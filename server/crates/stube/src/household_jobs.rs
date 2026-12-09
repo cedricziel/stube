@@ -10,7 +10,7 @@ use stube_sdk::authz::ObjectRef;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
-use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, SchemaFormat, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::time;
 use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
@@ -430,7 +430,15 @@ async fn cancel_route(
 pub fn routes() -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
-    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    id.schema = Some(
+        Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
+                .build(),
+        )
+        .into(),
+    );
     let components = components();
     let list_op = ["state", "queue", "kind", "cursor", "limit"]
         .into_iter()
@@ -441,6 +449,7 @@ pub fn routes() -> Vec<RouteSpec> {
             |operation, name| operation.parameter(query_parameter(name)),
         )
         .response("200", described("A page of household jobs", "JobPage"))
+        .response("400", problem_response("Invalid query parameters"))
         .build();
     [
         RouteSpec::new(1, Method::GET, "/jobs", get(list_route), list_op)
@@ -456,6 +465,8 @@ pub fn routes() -> Vec<RouteSpec> {
                 .tag("jobs")
                 .parameter(id.clone())
                 .response("200", described("A household job", "JobItem"))
+                .response("400", problem_response("Invalid job id"))
+                .response("404", problem_response("Job not found"))
                 .build(),
         )
         .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
@@ -470,6 +481,9 @@ pub fn routes() -> Vec<RouteSpec> {
                 .tag("jobs")
                 .parameter(id.clone())
                 .response("200", described("The retried job", "JobItem"))
+                .response("400", problem_response("Invalid job id"))
+                .response("404", problem_response("Job not found"))
+                .response("409", problem_response("Job cannot be retried"))
                 .build(),
         )
         .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:admin"))
@@ -484,6 +498,9 @@ pub fn routes() -> Vec<RouteSpec> {
                 .tag("jobs")
                 .parameter(id)
                 .response("200", described("The cancelled job", "JobItem"))
+                .response("400", problem_response("Invalid job id"))
+                .response("404", problem_response("Job not found"))
+                .response("409", problem_response("Job cannot be cancelled"))
                 .build(),
         )
         .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:admin"))
@@ -512,6 +529,15 @@ fn described(description: &str, name: &str) -> Response {
     response.content.insert(
         "application/json".to_owned(),
         Content::new(Some(Ref::from_schema_name(name))).into(),
+    );
+    response
+}
+
+fn problem_response(description: &str) -> Response {
+    let mut response = Response::new(description);
+    response.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("Problem"))).into(),
     );
     response
 }
