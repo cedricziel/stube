@@ -37,8 +37,8 @@ jobs:
           git commit -am "chore(deps): sync Cargo.lock with release version"
           git push
 
-      # GITHUB_TOKEN does not start pull_request workflows. Dispatch the same CI
-      # against the release PR head when the configured PAT is unavailable.
+      # A PR updated with GITHUB_TOKEN may wait for workflow approval; dispatch
+      # release validation explicitly when the configured PAT is unavailable.
       - if: steps.release.outputs.pr && env.RELEASE_PLEASE_TOKEN_AVAILABLE != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

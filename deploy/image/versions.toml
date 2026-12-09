@@ -5,5 +5,5 @@
 [database]
 image = "pgvector/pgvector"
 tag = "0.8.7-pg19-trixie"
-digest = "sha256:454ef8175fbb888961034dd4fa3a5334a138b277176052d32ab081ddc4d9f722"
+digest = "sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08"
 major = 19
