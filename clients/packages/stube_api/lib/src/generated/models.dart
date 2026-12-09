@@ -65,6 +65,18 @@ class AdminMounts {
   };
 }
 
+/// An album reference embedded in track responses.
+class AlbumCredit {
+  const AlbumCredit({required this.id, required this.title});
+
+  factory AlbumCredit.fromJson(Map<String, dynamic> json) =>
+      AlbumCredit(id: json['id'] as String, title: json['title'] as String);
+
+  final String id;
+  final String title;
+  Map<String, dynamic> toJson() => {'id': id, 'title': title};
+}
+
 /// A caller-visible album with tracks grouped by disc.
 class AlbumDetail {
   const AlbumDetail({
@@ -1547,4 +1559,161 @@ class Toggle {
 
   final bool enabled;
   Map<String, dynamic> toJson() => {'enabled': enabled};
+}
+
+/// Caller-visible track metadata and its Files source.
+class TrackDetail {
+  const TrackDetail({
+    this.album,
+    required this.artists,
+    this.bitrateKbps,
+    this.codec,
+    this.disc,
+    this.durationMs,
+    required this.file,
+    required this.fileName,
+    required this.genres,
+    required this.id,
+    required this.mime,
+    required this.revision,
+    required this.size,
+    required this.title,
+    this.track,
+    this.year,
+  });
+
+  factory TrackDetail.fromJson(Map<String, dynamic> json) => TrackDetail(
+    album: json['album'] == null
+        ? null
+        : AlbumCredit.fromJson(json['album'] as Map<String, dynamic>),
+    artists: (json['artists'] as List<dynamic>)
+        .map((item) => ArtistCredit.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    bitrateKbps: json['bitrate_kbps'] == null
+        ? null
+        : json['bitrate_kbps'] as int,
+    codec: json['codec'] == null ? null : json['codec'] as String,
+    disc: json['disc'] == null ? null : json['disc'] as int,
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    file: json['file'] as String,
+    fileName: json['file_name'] as String,
+    genres: (json['genres'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    id: json['id'] as String,
+    mime: json['mime'] as String,
+    revision: json['revision'] as int,
+    size: json['size'] as int,
+    title: json['title'] as String,
+    track: json['track'] == null ? null : json['track'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final AlbumCredit? album;
+  final List<ArtistCredit> artists;
+  final int? bitrateKbps;
+  final String? codec;
+  final int? disc;
+  final int? durationMs;
+  final String file;
+  final String fileName;
+  final List<String> genres;
+  final String id;
+  final String mime;
+  final int revision;
+  final int size;
+  final String title;
+  final int? track;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!.toJson(),
+    'artists': artists.map((item) => item.toJson()).toList(),
+    if (bitrateKbps != null) 'bitrate_kbps': bitrateKbps!,
+    if (codec != null) 'codec': codec!,
+    if (disc != null) 'disc': disc!,
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'file': file,
+    'file_name': fileName,
+    'genres': genres.map((item) => item).toList(),
+    'id': id,
+    'mime': mime,
+    'revision': revision,
+    'size': size,
+    'title': title,
+    if (track != null) 'track': track!,
+    if (year != null) 'year': year!,
+  };
+}
+
+/// A page of caller-visible track summaries.
+class TrackPage {
+  const TrackPage({required this.items, this.nextCursor});
+
+  factory TrackPage.fromJson(Map<String, dynamic> json) => TrackPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TrackSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TrackSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One caller-visible track in a paginated response.
+class TrackSummary {
+  const TrackSummary({
+    this.album,
+    required this.artists,
+    this.durationMs,
+    required this.file,
+    required this.fileName,
+    required this.id,
+    required this.mime,
+    required this.size,
+    required this.title,
+  });
+
+  factory TrackSummary.fromJson(Map<String, dynamic> json) => TrackSummary(
+    album: json['album'] == null
+        ? null
+        : AlbumCredit.fromJson(json['album'] as Map<String, dynamic>),
+    artists: (json['artists'] as List<dynamic>)
+        .map((item) => ArtistCredit.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    file: json['file'] as String,
+    fileName: json['file_name'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] as String,
+    size: json['size'] as int,
+    title: json['title'] as String,
+  );
+
+  final AlbumCredit? album;
+  final List<ArtistCredit> artists;
+  final int? durationMs;
+  final String file;
+  final String fileName;
+  final String id;
+  final String mime;
+  final int size;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!.toJson(),
+    'artists': artists.map((item) => item.toJson()).toList(),
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'file': file,
+    'file_name': fileName,
+    'id': id,
+    'mime': mime,
+    'size': size,
+    'title': title,
+  };
 }

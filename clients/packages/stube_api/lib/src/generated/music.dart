@@ -18,6 +18,13 @@ class MusicApi {
         decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getTrack
+  Future<TrackDetail> getTrack({required String id}) =>
+      _client.get<TrackDetail>(
+        '/api/music/v1/tracks/${id}',
+        decode: (json) => TrackDetail.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listAlbums
   Future<AlbumPage> listAlbums({String? cursor, int? limit}) =>
       _client.get<AlbumPage>(
@@ -33,4 +40,31 @@ class MusicApi {
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
         item: (json) => AlbumSummary.fromJson(json as Map<String, dynamic>),
       );
+
+  /// listTracks
+  Future<TrackPage> listTracks({String? cursor, int? limit, String? file}) =>
+      _client.get<TrackPage>(
+        '/api/music/v1/tracks',
+        query: {
+          'cursor': cursor?.toString(),
+          'limit': limit?.toString(),
+          'file': file?.toString(),
+        },
+        decode: (json) => TrackPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listTracks, all pages.
+  Stream<TrackSummary> listTracksAll({
+    String? cursor,
+    int? limit,
+    String? file,
+  }) => _client.pages(
+    '/api/music/v1/tracks',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'file': file?.toString(),
+    },
+    item: (json) => TrackSummary.fromJson(json as Map<String, dynamic>),
+  );
 }
