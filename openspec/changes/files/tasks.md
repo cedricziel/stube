@@ -168,7 +168,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 ## 22. WebDAV write methods
 
-- [ ] 22.1 Implement `PUT` (streamed `Blobs::put`, create or replace, `If-Match`, `If-None-Match: *`) and `MKCOL`; prove with `put_creates_file_visible_over_rest`, `put_by_viewer_is_403`, `put_over_quota_is_507`, `mkcol_with_missing_parent_is_409` and `read_only_app_password_cannot_mkcol`
+- [x] 22.1 Implement `PUT` (streamed `Blobs::put`, create or replace, `If-Match`, `If-None-Match: *`) and `MKCOL`; prove with `put_creates_file_visible_over_rest`, `put_by_viewer_is_403`, `put_over_quota_is_507`, `mkcol_with_missing_parent_is_409` and `read_only_app_password_cannot_mkcol`
 - [ ] 22.2 Implement `DELETE` (to trash), `MOVE` and `COPY` with `Destination` and `Overwrite`; prove with `move_overwrite_f_onto_existing_is_412`, `move_overwrite_t_trashes_target`, `foreign_destination_is_502` and `copy_over_10000_nodes_is_refused_before_copying`
 - [ ] 22.3 Implement `PROPPATCH` with dead properties; prove with `proppatch_stores_dead_property_and_refuses_live`, `proppatch_over_64_properties_is_refused` and `repeated_put_with_idempotency_key_header_is_ignored`
 

@@ -21,8 +21,8 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
     BlobHash, BlobMeta, ByteRange, ByteStream, ChangeKind, CoreProblem, ETag, FieldError, GlobalId,
-    Grant, HouseholdTx, IdError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
-    TxScope,
+    Grant, HouseholdTx, IdError, IfMatch, IfNoneMatch, IfNoneMatchFailed, ModuleCtx, Principal,
+    Problem, RouteMeta, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -239,28 +239,111 @@ pub async fn write(
     on_conflict: OnConflict,
     body: ByteStream,
 ) -> Result<(StatusCode, NodeItem), Problem> {
+    write_inner(
+        ctx,
+        principal,
+        WriteOptions {
+            parent,
+            name,
+            media_type,
+            on_conflict,
+            if_match: None,
+            if_none_match: None,
+        },
+        body,
+    )
+    .await
+}
+
+/// The request settings for a streamed [`write`].
+#[derive(Debug)]
+pub struct WriteOptions<'a> {
+    /// The destination folder.
+    pub parent: Uuid,
+    /// The new file's name.
+    pub name: &'a str,
+    /// The media type reported by the client.
+    pub media_type: Option<&'a str>,
+    /// How to resolve an existing sibling.
+    pub on_conflict: OnConflict,
+    /// The `If-Match` condition, when the protocol supplies one.
+    pub if_match: Option<&'a IfMatch>,
+    /// The `If-None-Match` condition, when the protocol supplies one.
+    pub if_none_match: Option<&'a IfNoneMatch>,
+}
+
+/// [`write`] with `WebDAV` entity-tag conditions. Conditions are checked before staging the
+/// body and rechecked with the serialized sibling write before the new blob is attached.
+///
+/// # Errors
+///
+/// As [`write`], plus `412 precondition-failed` when either condition does not match.
+pub async fn write_with_conditions(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    options: WriteOptions<'_>,
+    body: ByteStream,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    write_inner(ctx, principal, options, body).await
+}
+
+async fn write_inner(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    options: WriteOptions<'_>,
+    body: ByteStream,
+) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
-    let name = Name::parse(name, "/name")?;
+    let name = Name::parse(options.name, "/name")?;
     // Access and depth are checked before a byte is staged, so a refused write costs no
     // upload at all.
     let mut tx = ctx.begin(&scope).await?;
-    editable_parent(ctx, &mut tx, principal, parent).await?;
+    editable_parent(ctx, &mut tx, principal, options.parent).await?;
+    if options.if_match.is_some() || options.if_none_match.is_some() {
+        check_write_conditions(
+            ctx,
+            &mut tx,
+            principal,
+            options.parent,
+            &name,
+            options.if_match,
+            options.if_none_match,
+        )
+        .await?;
+    }
     tx.rollback().await?;
 
     let (meta, receipt) = ctx
         .blobs()
         .map_err(|e| Problem::internal(&e))?
-        .put(&scope, body, None, media_type)
+        .put(&scope, body, None, options.media_type)
         .await
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
-    let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
-    let (status, id, verb) = match resolve_name(&mut tx, parent, name, None, on_conflict, true)
-        .await?
+    let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
+    let (status, id, verb) = match resolve_name(
+        &mut tx,
+        options.parent,
+        name,
+        None,
+        options.on_conflict,
+        true,
+    )
+    .await?
     {
         Resolved::Free(name) => {
-            let id = insert_file(ctx, &mut tx, principal, parent, &name, &meta.hash, None).await?;
+            check_conditions(options.if_match, options.if_none_match, None)?;
+            let id = insert_file(
+                ctx,
+                &mut tx,
+                principal,
+                options.parent,
+                &name,
+                &meta.hash,
+                None,
+            )
+            .await?;
             let hint = hint(&mut tx, &chain, name.as_str()).await?;
             attach(
                 ctx,
@@ -281,6 +364,11 @@ pub async fn write(
             if file.origin != "managed" {
                 return Err(read_only());
             }
+            check_conditions(
+                options.if_match,
+                options.if_none_match,
+                Some(file.content_version),
+            )?;
             attach(
                 ctx,
                 &mut tx,
@@ -298,11 +386,61 @@ pub async fn write(
     };
     // The store already returned the metadata, so this is the only write it needs.
     let version = content_version(&mut tx, id).await?;
-    store_meta(&mut tx, id, &meta, version, media_type).await?;
+    store_meta(&mut tx, id, &meta, version, options.media_type).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
     tx.commit().await?;
     Ok((status, item))
+}
+
+/// Checks a write condition against a missing target or the existing content version.
+fn check_conditions(
+    if_match: Option<&IfMatch>,
+    if_none_match: Option<&IfNoneMatch>,
+    content_version: Option<i64>,
+) -> Result<(), Problem> {
+    let Some(content_version) = content_version else {
+        if let Some(if_match) = if_match {
+            if_match.check_missing()?;
+        }
+        return Ok(());
+    };
+    let etag = ETag::strong(u64::try_from(content_version).unwrap_or_default());
+    if let Some(if_match) = if_match {
+        if_match.check(&etag)?;
+    }
+    if let Some(if_none_match) = if_none_match {
+        match if_none_match.check(&etag) {
+            Ok(()) => {}
+            Err(IfNoneMatchFailed::PreconditionFailed(problem)) => return Err(problem),
+            Err(IfNoneMatchFailed::NotModified(_)) => {
+                return Err(Problem::core(CoreProblem::PreconditionFailed));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the target while the parent is locked and checks its current `ETag`.
+async fn check_write_conditions(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    name: &Name,
+    if_match: Option<&IfMatch>,
+    if_none_match: Option<&IfNoneMatch>,
+) -> Result<(), Problem> {
+    match resolve_name(tx, parent, name.clone(), None, OnConflict::Replace, true).await? {
+        Resolved::Free(_) => check_conditions(if_match, if_none_match, None),
+        Resolved::Replace(existing) => {
+            let file = writable_file(ctx, tx, principal, existing).await?;
+            if file.origin != "managed" {
+                return Err(read_only());
+            }
+            check_conditions(if_match, if_none_match, Some(file.content_version))
+        }
+    }
 }
 
 /// An existing file a content write replaces.

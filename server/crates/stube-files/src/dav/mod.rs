@@ -9,9 +9,10 @@
 mod layout;
 mod propfind;
 mod read;
+mod write;
 
 use axum::Extension;
-use axum::body::Bytes;
+use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
@@ -39,7 +40,7 @@ pub fn protocols() -> Vec<ProtocolSpec> {
 }
 
 /// The methods this module serves.
-const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD";
+const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL";
 
 /// The conditional headers of a `WebDAV` download.
 #[derive(Debug, Clone)]
@@ -78,7 +79,7 @@ async fn handle(
     uri: http::Uri,
     headers: HeaderMap,
     conditions: Conditions,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     // Design D13: links and tokens without a household are refused on every method,
     // `OPTIONS` included.
@@ -90,7 +91,10 @@ async fn handle(
     };
     match method.as_str() {
         "OPTIONS" => options(),
-        "PROPFIND" => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
+        "PROPFIND" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
+            Ok(body) => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
+            Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
+        },
         "GET" | "HEAD" => {
             read::handle(
                 &ctx,
@@ -102,6 +106,13 @@ async fn handle(
             )
             .await
         }
+        "PUT" => {
+            let media_type = headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
+            write::put(&ctx, &principal, &segments, media_type, &conditions, body).await
+        }
+        "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
         _ => {
             let mut response = raw(StatusCode::METHOD_NOT_ALLOWED);
             response

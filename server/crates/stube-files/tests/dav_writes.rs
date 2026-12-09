@@ -6,10 +6,13 @@ pub mod common;
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use common::{Storage, app_with_tokens_and_passwords, context_with, household, member, migrated};
+use futures_util::stream;
 use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
+use stube_files::{tree::OnConflict, uploads};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
@@ -105,6 +108,24 @@ impl World {
         .await;
         tx.commit().await.unwrap();
         folder
+    }
+
+    async fn seed_file(&self, name: &str, content: &[u8]) -> i64 {
+        let bytes = Bytes::copy_from_slice(content);
+        let body: stube_sdk::ByteStream =
+            Box::pin(stream::once(async move { Ok::<_, std::io::Error>(bytes) }));
+        let (_, file) = uploads::write(
+            &self.ctx,
+            &self.owner,
+            self.root,
+            name,
+            Some("text/plain"),
+            OnConflict::Fail,
+            body,
+        )
+        .await
+        .unwrap();
+        file.content_version
     }
 }
 
@@ -213,6 +234,35 @@ async fn mkcol_with_missing_parent_is_409() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mkcol_creates_folder_visible_over_rest() {
+    let world = World::new(None).await;
+
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::from_bytes(b"MKCOL").unwrap(),
+        "/dav/files/home/Letters/",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let folder = world
+        .children(world.root)
+        .await
+        .into_iter()
+        .find(|item| item["name"] == "Letters")
+        .unwrap();
+    assert_eq!(folder["kind"], "folder");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn read_only_app_password_cannot_mkcol() {
     let world = World::new(None).await;
 
@@ -229,4 +279,91 @@ async fn read_only_app_password_cannot_mkcol() {
 
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(world.children(world.root).await, Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_if_none_match_star_refuses_existing_file() {
+    let world = World::new(None).await;
+    let version = world.seed_file("conditional.txt", b"before").await;
+
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/conditional.txt",
+        OWNER,
+        &[("if-none-match", "*")],
+        Some(b"after"),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let file = world
+        .children(world.root)
+        .await
+        .into_iter()
+        .find(|item| item["name"] == "conditional.txt")
+        .unwrap();
+    assert_eq!(file["content_version"], version);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_if_match_accepts_current_content_tag() {
+    let world = World::new(None).await;
+    world.seed_file("conditional.txt", b"before").await;
+    let (read_status, headers, _) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/conditional.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(read_status, StatusCode::OK);
+    let etag = headers.get("etag").unwrap().to_str().unwrap().to_owned();
+
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/conditional.txt",
+        OWNER,
+        &[("if-match", &etag)],
+        Some(b"after"),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_if_match_rejects_stale_content_tag() {
+    let world = World::new(None).await;
+    world.seed_file("conditional.txt", b"before").await;
+
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/conditional.txt",
+        OWNER,
+        &[("if-match", "\"0\"")],
+        Some(b"after"),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
 }
