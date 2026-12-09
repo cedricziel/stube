@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use stube_sdk::authz::{Authz, ListedObjects};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{CoreProblem, HouseholdId, Principal, Problem};
+use stube_sdk::{CoreProblem, Principal, Problem};
 use uuid::Uuid;
 
 enum ListingPage {
