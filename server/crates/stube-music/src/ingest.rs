@@ -12,7 +12,7 @@ mod tests {
     use stube_sdk::GlobalId;
     use stube_sdk::HouseholdId;
     use stube_sdk::db::sqlx;
-    use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId};
+    use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventId};
     use stube_sdk::scope::TxScope;
     use stube_sdk::snapshot::SnapshotSource;
     use uuid::Uuid;
@@ -154,11 +154,32 @@ mod tests {
         result
     }
 
+    async fn deliver_via_subscriber(
+        fixture: &Fixture,
+        event: &EventEnvelope,
+    ) -> Result<(), stube_sdk::jobs::ErrorCode> {
+        crate::index::remember_context(&fixture.world.music);
+        let scope = TxScope::for_event(fixture.household, event.id.uuid().to_string());
+        let mut tx = ModuleTxSource::new(fixture.db.db().clone(), crate::MODULE_ID)
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let mut delivery = DeliveryTx::household(tx, scope);
+        let result = super::FilesHandler.handle(&mut delivery, event).await;
+        if result.is_ok() {
+            delivery.into_household().unwrap().commit().await.unwrap();
+        }
+        result
+    }
+
     #[tokio::test]
     async fn snapshot_creates_pending_track() {
         let fixture = fixture("01 - Rain.flac", "audio/flac").await;
 
-        deliver(&fixture, &fixture.event).await.unwrap();
+        deliver_via_subscriber(&fixture, &fixture.event)
+            .await
+            .unwrap();
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let track = sqlx::query_as::<_, (String, String, i64)>(
