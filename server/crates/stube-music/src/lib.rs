@@ -12,6 +12,8 @@ pub mod config;
 pub mod content;
 /// Background indexing for Files-derived tracks.
 pub mod index;
+/// Ingestion of Files snapshots and events into the derived Music library.
+pub mod ingest;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.

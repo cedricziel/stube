@@ -22,6 +22,7 @@ use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::time::OffsetDateTime;
@@ -311,6 +312,8 @@ impl Module for Core {
 pub struct World {
     /// Music's module context, holding the bound content service.
     pub music: ModuleCtx,
+    /// Jobs recorded by the Music context.
+    pub jobs: Arc<RecordedJobs>,
 }
 
 /// Builds the content service over `files` and Music's manifest.
@@ -377,9 +380,10 @@ pub fn world(db: &Db, files: &Files) -> World {
         .unwrap();
         content.register(&ctx);
     }
+    let jobs = Arc::new(RecordedJobs::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
-        .capabilities(&[Capability::Blobs]);
+        .capabilities(&[Capability::Blobs, Capability::Authz, Capability::Jobs]);
     let music = ModuleCtxBuilder::new(
         &manifest,
         serde_json::Value::Null,
@@ -388,11 +392,81 @@ pub fn world(db: &Db, files: &Files) -> World {
     .sealer(sealer.clone())
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(sealer)))
+    .service::<dyn stube_sdk::authz::Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(engine()),
+            stube_music::MODULE_ID,
+        )),
+    )
+    .service::<dyn Jobs>(Capability::Jobs, Arc::clone(&jobs))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
     .content(content.bind(stube_music::MODULE_ID))
     .build()
     .unwrap();
-    World { music }
+    World { music, jobs }
+}
+
+/// A Jobs fake that records requests made by a Music context.
+#[derive(Debug, Default)]
+pub struct RecordedJobs(std::sync::Mutex<Vec<EnqueueRequest>>);
+
+impl RecordedJobs {
+    /// All recorded requests.
+    #[must_use]
+    pub fn enqueued(&self) -> Vec<EnqueueRequest> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Recorded requests for `kind`.
+    #[must_use]
+    pub fn of_kind(&self, kind: &str) -> Vec<EnqueueRequest> {
+        self.enqueued()
+            .into_iter()
+            .filter(|request| request.kind == kind)
+            .collect()
+    }
+}
+
+impl Jobs for RecordedJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(req);
+        Box::pin(async { Ok(JobId::new()) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+        Box::pin(async { Ok(ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The bytes a read yields.
