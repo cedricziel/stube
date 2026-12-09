@@ -638,6 +638,23 @@ async fn backfill_delivers_all_live_files_before_live_events() {
 }
 
 #[tokio::test]
+async fn files_snapshot_keeps_subject_version_in_metadata() {
+    let world = World::new().await;
+    world.upload("versioned.jpg", b"versioned").await;
+
+    let mut tx = begin(world.db.db(), world.household).await;
+    let page = FilesSnapshot
+        .page(&world.ctx, &mut tx, None, 10)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(page.records.len(), 1);
+    assert_eq!(page.records[0].subject_version, Some(2));
+    assert!(page.records[0].data.get("subject_version").is_none());
+}
+
+#[tokio::test]
 async fn snapshot_excludes_trashed_files() {
     let world = World::new().await;
     let kept = world.upload("kept.jpg", b"kept").await;

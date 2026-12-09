@@ -303,7 +303,8 @@ mod tests {
                 at(),
             );
             let tx = self.begin().await;
-            let mut delivery = DeliveryTx::household(tx);
+            let scope = TxScope::for_job(self.household, SEARCH_INDEX_JOB);
+            let mut delivery = DeliveryTx::household(tx, scope);
             let result = self.deleted.handle(&mut delivery, &event).await;
             delivery.into_household().unwrap().commit().await.unwrap();
             result
