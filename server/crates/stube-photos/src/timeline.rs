@@ -322,7 +322,7 @@ mod tests {
     use stube_sdk::{Principal, Problem};
     use uuid::Uuid;
 
-    use super::{AssetKind, BucketList, TimelineView, bucket_list};
+    use super::{AssetKind, BucketList, TimelineView, aggregate_calls, bucket_list};
     use crate::test_support::{begin, engine, household, member, migrated};
 
     fn account(principal: &Principal) -> SubjectRef {
