@@ -6,7 +6,7 @@ Lets a module preserve a blob reference while copying or transforming its own ob
 
 ### Requirement: Scoped reference transfer
 
-The blob service SHALL let a module attach an existing blob to a target object by proving that a source object of the same module already references that blob. The source, target, blob, and transaction SHALL belong to the same household. The transaction scope SHALL be a job or event scope minted for that household. A successful transfer SHALL create an idempotent reference charged to the household and SHALL NOT read or write blob content. Invalid scopes, unknown blobs, or missing source references SHALL fail with `BlobError::NotFound`.
+The blob service SHALL attach an existing blob to a target when a source object already references it. Source and target SHALL belong to the same module; both, the blob, and transaction SHALL belong to the same household. The transaction SHALL use a job or event scope minted for that household. Transfers SHALL be idempotent, charge the household, and SHALL NOT read or write blob content. Invalid scopes, unknown blobs, or missing source references SHALL fail with `BlobError::NotFound`.
 
 #### Scenario: Transfer from an existing source object
 - **WHEN** a module transfers a blob referenced by its source object to another object in the same household during a job or event transaction
