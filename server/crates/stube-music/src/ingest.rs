@@ -565,6 +565,13 @@ mod tests {
         .unwrap();
         assert_eq!(row, (id, new_space, "Albums".into()));
         tx.commit().await.unwrap();
+        let jobs = fixture.world.jobs.of_kind("music.index");
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            !serde_json::from_str::<IndexPayload>(&jobs[1].payload)
+                .unwrap()
+                .reparse
+        );
     }
 
     #[tokio::test]
@@ -674,6 +681,10 @@ mod tests {
         ).bind(fixture.file_id).fetch_one(tx.conn()).await.unwrap();
         assert_eq!(row, (true, 3));
         tx.commit().await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].type_, "dev.stube.music.track.created");
+        assert_eq!(published[0].subject_version, Some(3));
     }
 
     #[tokio::test]
