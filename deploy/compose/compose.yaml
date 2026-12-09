@@ -13,6 +13,7 @@ services:
   db:
     image: ${STUBE_DB_IMAGE:-pgvector/pgvector:0.8.7-pg19-trixie@sha256:454ef8175fbb888961034dd4fa3a5334a138b277176052d32ab081ddc4d9f722}
     environment:
+      PGDATA: /var/lib/postgresql/data
       POSTGRES_USER: stube_admin
       POSTGRES_DB: stube
       POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
