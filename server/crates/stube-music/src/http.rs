@@ -2189,7 +2189,7 @@ mod tests {
     #[tokio::test]
     async fn genre_counts_use_only_the_callers_visible_tracks() {
         let fixture = fixture().await;
-        let other = common::member(fixture.db.db(), fixture.household, "other member").await;
+        let other = common::member(fixture.db.db(), fixture.household, "member").await;
         let caller_album = seed_artist_album(&fixture, "Caller Genres").await;
         let owner_album = seed_artist_album(&fixture, "Owner Genres").await;
         seed_genre_track(
