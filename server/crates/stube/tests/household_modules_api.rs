@@ -1059,7 +1059,7 @@ async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "pending").await;
     let mut tx = fx.db.instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.jobs SET run_at = '10000-01-01 00:00:00+00' WHERE id = $1")
+    sqlx::query("UPDATE core.jobs SET run_at = '0002-01-01 00:00:00+00 BC' WHERE id = $1")
         .bind(id)
         .execute(tx.conn())
         .await
