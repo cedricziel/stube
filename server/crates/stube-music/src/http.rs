@@ -1621,6 +1621,25 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    async fn artist_page(fixture: &Fixture, cursor: Option<String>) -> super::ArtistPage {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let page = list_artists_in(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &ArtistsQuery {
+                page: stube_sdk::PageRequest {
+                    cursor,
+                    limit: Some(1),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        page
+    }
+
     #[tokio::test]
     async fn artist_pages_skip_hidden_artists_and_use_visible_counts() {
         let fixture = fixture().await;
@@ -1683,47 +1702,19 @@ mod tests {
         )
         .await;
 
-        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        let first = list_artists_in(
-            &fixture.world.music,
-            &mut tx,
-            &fixture.caller,
-            &ArtistsQuery {
-                page: stube_sdk::PageRequest {
-                    cursor: None,
-                    limit: Some(1),
-                },
-            },
-        )
-        .await
-        .unwrap();
+        let first = artist_page(&fixture, None).await;
         assert_eq!(first.items.len(), 1);
         assert!(first.items[0].id.ends_with(&alpha.to_string()));
         assert_eq!(first.items[0].track_count, 2);
         assert_eq!(first.items[0].album_count, 1);
         assert!(first.next_cursor.is_some());
-        tx.commit().await.unwrap();
 
-        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        let second = list_artists_in(
-            &fixture.world.music,
-            &mut tx,
-            &fixture.caller,
-            &ArtistsQuery {
-                page: stube_sdk::PageRequest {
-                    cursor: first.next_cursor,
-                    limit: Some(1),
-                },
-            },
-        )
-        .await
-        .unwrap();
+        let second = artist_page(&fixture, first.next_cursor).await;
         assert_eq!(second.items.len(), 1);
         assert!(second.items[0].id.ends_with(&charlie.to_string()));
         assert_eq!(second.items[0].track_count, 1);
         assert_eq!(second.items[0].album_count, 0);
         assert!(second.next_cursor.is_none());
-        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
