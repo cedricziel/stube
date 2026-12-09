@@ -45,8 +45,8 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 9. Rendering, facets and cursors
 
-- [x] 9.1 Render items through `ObjectResolver` summaries with snippets from the first 16 KiB; prove with `render::tests::renamed_object_shows_current_title`, `resolver_omission_drops_item_and_refills_page`.
-- [x] 9.2 Implement facet counts over visible matches with `facets_exact`; prove with `facets::tests::counts_exclude_hidden_documents`, `hidden_only_facet_value_returns_empty`, `facets_exact_false_in_post_filter`.
+- [x] 9.1 Render items through `ObjectResolver` summaries with snippets from the first 16 KiB; prove with `render::tests::renamed_object_shows_current_title`, `resolver_omission_drops_item_and_refills_page`, `index::tests::browse_refills_past_resolver_omissions`.
+- [x] 9.2 Implement facet counts over visible matches with `facets_exact`; prove with `facets::tests::counts_exclude_hidden_documents`, `hidden_only_facet_value_returns_empty`, `facets_exact_false_in_post_filter`, `index::tests::post_filter_page_reports_inexact_facets`.
 - [x] 9.3 Implement sealed cursors (shown-ID hashes for ranked, last-shown keyset for browse); prove with `cursor::tests::no_repeats_while_documents_are_indexed`, `cursor_of_other_user_is_invalid_cursor_problem`, `cursor_for_other_query_is_invalid_cursor_problem`, `hidden_only_matches_yield_null_cursor`, `query::tests::browse_scan_uses_window_beyond_public_page_limit`.
 
 ## 10. Search REST, MCP and discovery
