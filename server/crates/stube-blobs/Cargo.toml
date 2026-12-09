@@ -16,43 +16,43 @@ kind = "core"
 testing = []
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["query", "tokio"] }
+axum = { workspace = true, default-features = false, features = ["query", "tokio"] }
 base64.workspace = true
-blake3 = "1.8.9"
-bytes = "1.12.2"
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-http = "1.6.0"
+blake3 = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http = { workspace = true }
 # `aws-base` with ring rather than `aws`, whose aws-lc-rs needs a C toolchain (as for
 # identity's egress client and sqlx).
-nix = { version = "0.32.0", features = ["fs"] }
-object_store = { version = "0.14.2", features = ["aws-base", "reqwest", "ring"] }
+nix = { workspace = true, features = ["fs"] }
+object_store = { workspace = true, features = ["aws-base", "reqwest", "ring"] }
 prometheus-client.workspace = true
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid", "json"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-thiserror = "2.0.21"
-time = "0.3.55"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "time"] }
-tracing = "0.1.44"
-uuid.workspace = true
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 stube-blobs = { path = ".", features = ["testing"] }
-http-body-util = "0.1.5"
+http-body-util = { workspace = true }
 stube-authz.workspace = true
 stube-identity.workspace = true
-tower = { version = "0.5.3", features = ["util"] }
-async-trait = "0.1.92"
-http = "1.6.0"
+tower = { workspace = true, features = ["util"] }
+async-trait = { workspace = true }
+http = { workspace = true }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
-tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 
 [lints]
 workspace = true

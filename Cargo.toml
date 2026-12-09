@@ -11,9 +11,69 @@ rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
-stube-dav = { path = "server/crates/stube-dav" }
+argon2 = "0.6.0"
+askama = "0.16.1"
+async_zip = { package = "astral_async_zip", version = "0.0.24" }
+async-trait = "0.1.92"
+axum = "0.8.9"
+base64 = "0.23.1"
+blake3 = "1.8.9"
+bytes = "1.12.2"
+caseless = "0.2.2"
+chacha20poly1305 = "0.11.0"
+chrono = "0.4.45"
+croner = "5.0.1"
+ed25519-dalek = "3.0.0"
+exif = { package = "kamadak-exif", version = "0.6.1" }
+figment = "0.10.19"
+futures-core = "0.3.34"
+futures-lite = "2.6.1"
+futures-util = "0.3.34"
+getrandom = "0.4.3"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+http = "1.6.0"
+http-body-util = "0.1.5"
+if-addrs = "0.15.0"
+image = "0.25.9"
+ipnet = "2.12.3"
+jiff = "1.1.0"
+jsonschema = "0.64"
+lofty = "0.26.0"
+matchit = "0.9.2"
+mime_guess = "2.0.5"
+moka = "0.12.16"
+nix = "0.32.0"
+nom-exif = "3.8.0"
+notify = "8.2.2"
+object_store = "0.14.2"
+opentelemetry = "0.33.1"
+opentelemetry-otlp = "0.33.1"
+opentelemetry-proto = "0.33.1"
+opentelemetry_sdk = "0.33.1"
+ort = "=2.0.0-rc.11"
+p256 = "0.14.0"
+percent-encoding = "2.3.2"
+proc-macro2 = "1.0.107"
+prometheus-client = "0.26.0"
+quick-xml = "0.42.0"
+quote = "1.0.47"
+reqwest = "0.13.5"
+rmcp = "~3.12"
+rsa = "0.10.0"
+rustix = "1.1.6"
+rustls = "0.23.48"
+rustls-native-certs = "0.8.5"
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_ignored = "0.1.14"
+serde_json = "1.0.154"
+serde_path_to_error = "0.1.20"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false }
 stube-authz = { path = "server/crates/stube-authz" }
 stube-blobs = { path = "server/crates/stube-blobs" }
+stube-dav = { path = "server/crates/stube-dav" }
 stube-db = { path = "server/crates/stube-db" }
 stube-files = { path = "server/crates/stube-files" }
 stube-gateway = { path = "server/crates/stube-gateway" }
@@ -25,17 +85,37 @@ stube-music = { path = "server/crates/stube-music" }
 stube-photos = { path = "server/crates/stube-photos" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
+stube-testkit = { path = "server/crates/stube-testkit" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
+stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }
 stube-xmp = { path = "server/crates/stube-xmp" }
-base64 = "0.23.1"
-prometheus-client = "0.26.0"
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.154"
-sha2 = "0.11.3"
-sqlx = { version = "0.9.1", default-features = false, features = ["time"] }
-uuid = { version = "1.29.3", features = ["std", "v7"] }
+subtle = "2.6.1"
+syn = "3.0.10"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+time = "0.3.55"
+tokenizers = "0.23.2"
+tokio = "1.54.1"
+tokio-stream = "0.1.19"
+tokio-util = "0.7"
+toml = "1.2.3"
+tonic = "0.14.9"
+totp-rs = "6.0.0"
+tower = "0.5.3"
+tower-http = "0.7.1"
+tracing = "0.1.44"
+tracing-opentelemetry = "0.34.0"
+tracing-subscriber = "0.3.23"
+trybuild = "1.0.126"
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+utoipa = "6.0.0"
+uuid = { version = "1.29.3", features = ["std"] }
+webauthn-rs = "0.6.2"
+wit-parser = "0.264.0"
 zeroize = "1.9.2"
+zip = "9.9.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

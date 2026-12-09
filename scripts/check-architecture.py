@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
+from pathlib import Path
 from typing import Any
 
 # The feature that unlocks host-only constructors in the SDK.
@@ -25,6 +27,11 @@ CORE_MINT = "core-mint"
 # protocol helper crate and nothing else from the workspace (photo-intelligence D1).
 ML_BIN_PREFIX = "stube-ml"
 ML_BIN_ALLOWED = frozenset({"helper"})
+
+# These capabilities are needed throughout the workspace. Other features stay with
+# their consumers because a workspace dependency's feature set reaches every user.
+WORKSPACE_FEATURES = {"serde": frozenset({"derive"}), "uuid": frozenset({"std"})}
+WORKSPACE_DEFAULT_FEATURES_FALSE = frozenset({"sqlx"})
 
 # kind -> kinds it may depend on
 ALLOWED: dict[str, frozenset[str]] = {
@@ -106,6 +113,7 @@ def main() -> int:
     ).stdout
     metadata = json.loads(out)
     errors = check(metadata)
+    errors.extend(workspace_dependency_errors(metadata))
     for error in errors:
         print(f"architecture: {error}", file=sys.stderr)
     if errors:
@@ -131,6 +139,111 @@ def module_crates(metadata: dict[str, Any]) -> list[str]:
         if p["id"] in members
         and ((p.get("metadata") or {}).get("stube") or {}).get("kind") == "module"
     )
+
+
+def dependency_tables(manifest: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    tables: list[tuple[str, dict[str, Any]]] = []
+    for role in ("dependencies", "build-dependencies", "dev-dependencies"):
+        value = manifest.get(role)
+        if isinstance(value, dict):
+            tables.append((role, value))
+    for target in (manifest.get("target") or {}).values():
+        if not isinstance(target, dict):
+            continue
+        for role in ("dependencies", "build-dependencies", "dev-dependencies"):
+            value = target.get(role)
+            if isinstance(value, dict):
+                tables.append((role, value))
+    return tables
+
+
+def dependency_ownership_errors(
+    workspace: dict[str, Any], members: list[tuple[str, dict[str, Any]]]
+) -> list[str]:
+    workspace_deps = ((workspace.get("workspace") or {}).get("dependencies") or {})
+    errors: list[str] = []
+    package_names = {name for name, _ in members}
+
+    for name, spec in workspace_deps.items():
+        if not isinstance(spec, dict):
+            continue
+        package = spec.get("package", name)
+        if package in package_names and "path" not in spec:
+            errors.append(
+                f"workspace dependency {name}: internal package {package} must use a path "
+                "source in [workspace.dependencies]"
+            )
+        features = frozenset(spec.get("features", []))
+        allowed_features = WORKSPACE_FEATURES.get(name, frozenset())
+        if features != allowed_features:
+            actual = ", ".join(sorted(features)) or "none"
+            allowed = ", ".join(sorted(allowed_features)) or "none"
+            errors.append(
+                f"workspace dependency {name}: features are [{actual}], but only "
+                f"[{allowed}] are shared baselines; keep specialized features with consumers"
+            )
+        if "default-features" in spec:
+            allowed = (
+                name in WORKSPACE_DEFAULT_FEATURES_FALSE
+                and spec["default-features"] is False
+            )
+            if not allowed:
+                errors.append(
+                    f"workspace dependency {name}: default-features may only be disabled "
+                    "for SQLx; set consumer-specific defaults in member manifests"
+                )
+        elif name in WORKSPACE_DEFAULT_FEATURES_FALSE:
+            errors.append(
+                f"workspace dependency {name}: set default-features = false to keep "
+                "runtime and TLS backend selection with consumers"
+            )
+
+    for owner, manifest in members:
+        for role, table in dependency_tables(manifest):
+            for key, raw_spec in table.items():
+                spec = {"version": raw_spec} if isinstance(raw_spec, str) else raw_spec
+                if not isinstance(spec, dict):
+                    continue
+                if spec.get("workspace") is True:
+                    if key not in workspace_deps:
+                        errors.append(
+                            f"{owner} [{role}] dependency {key}: workspace = true has no "
+                            "matching [workspace.dependencies] entry"
+                        )
+                    continue
+
+                package = spec.get("package", key)
+                if package in package_names:
+                    if (
+                        owner == package
+                        and role == "dev-dependencies"
+                        and spec.get("path") == "."
+                    ):
+                        continue
+                    errors.append(
+                        f"{owner} [{role}] dependency {key}: internal package {package} must "
+                        "use a [workspace.dependencies] path and workspace = true"
+                    )
+                else:
+                    errors.append(
+                        f"{owner} [{role}] dependency {key}: external dependencies must use "
+                        "workspace = true; centralize its version and source in "
+                        "[workspace.dependencies]"
+                    )
+    return errors
+
+
+def workspace_dependency_errors(metadata: dict[str, Any]) -> list[str]:
+    workspace_root = Path(metadata["workspace_root"])
+    workspace = tomllib.loads((workspace_root / "Cargo.toml").read_text())
+    member_ids = set(metadata["workspace_members"])
+    members: list[tuple[str, dict[str, Any]]] = []
+    for package in metadata["packages"]:
+        if package["id"] not in member_ids:
+            continue
+        manifest_path = Path(package["manifest_path"])
+        members.append((package["name"], tomllib.loads(manifest_path.read_text())))
+    return dependency_ownership_errors(workspace, members)
 
 
 if __name__ == "__main__":

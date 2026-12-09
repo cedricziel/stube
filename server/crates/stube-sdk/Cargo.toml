@@ -15,32 +15,32 @@ kind = "sdk"
 core-mint = []
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["json"] }
-bytes = "1.12.2"
-futures-core = "0.3.34"
-http = "1.6.0"
-jsonschema = { version = "0.64", default-features = false }
+axum = { workspace = true, default-features = false, features = ["json"] }
+bytes = { workspace = true }
+futures-core = { workspace = true }
+http = { workspace = true }
+jsonschema = { workspace = true, default-features = false }
 prometheus-client.workspace = true
-semver = "1.0.28"
+semver = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
-serde_path_to_error = "0.1.20"
+serde_path_to_error = { workspace = true }
 sha2.workspace = true
-sqlx = { workspace = true, features = ["postgres", "uuid"] }
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
-tokio = { version = "1.54.1", features = ["fs", "io-util"] }
-tracing = "0.1.44"
-utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
-uuid.workspace = true
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+thiserror = { workspace = true }
+time = { workspace = true, features = ["serde", "formatting", "parsing"] }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "uuid", "runtime-tokio"] }
-http-body-util = "0.1.5"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
-tower = { version = "0.5.3", features = ["util"] }
-trybuild = "1.0.126"
-wit-parser = "0.264.0"
+http-body-util = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+trybuild = { workspace = true }
+wit-parser = { workspace = true }
 
 [lints]
 workspace = true

@@ -12,19 +12,19 @@ publish = false
 kind = "core"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["json"] }
-bytes = "1.12.2"
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-http = "1.6.0"
+axum = { workspace = true, default-features = false, features = ["json"] }
+bytes = { workspace = true }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
 stube-authz.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
-tower = { version = "0.5.3", features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

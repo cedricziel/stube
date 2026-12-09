@@ -17,33 +17,33 @@ kind = "module"
 ignored = ["utoipa"]
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
-async_zip = { package = "astral_async_zip", version = "0.0.24", default-features = false, features = ["tokio"] }
-bytes = "1.12.2"
-caseless = "0.2.2"
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-futures-lite = "2.6.1"
-http = "1.6.0"
-mime_guess = "2.0.5"
-percent-encoding = "2.3.2"
+async_zip = { workspace = true, default-features = false, features = ["tokio"] }
+axum = { workspace = true, default-features = false, features = ["json", "query"] }
+bytes = { workspace = true }
+caseless = { workspace = true }
+futures-lite = { workspace = true }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http = { workspace = true }
+mime_guess = { workspace = true }
+percent-encoding = { workspace = true }
 prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_path_to_error = "0.1.20"
+serde_path_to_error = { workspace = true }
 # Feature only: the module queries through the SDK's `db::sqlx` re-export and decodes
 # `timestamptz` and `uuid` columns, whose support lives behind these features.
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-dav.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync"] }
-tracing = "0.1.44"
-utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
-unicode-normalization = "0.1.26"
-uuid = { workspace = true, features = ["serde"] }
-notify = "8.2.2"
+thiserror = { workspace = true }
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
+tracing = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
+unicode-normalization = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v7"] }
+notify = { workspace = true }
 
 [build-dependencies]
 stube-web-embed.workspace = true
@@ -58,10 +58,10 @@ stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-web.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
-tempfile = "3.27.0"
-time = "0.3.55"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "time"] }
-tower = { version = "0.5.3", features = ["util"] }
+tempfile = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true
