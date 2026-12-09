@@ -88,7 +88,7 @@ Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `
 Requires: authorization group 6 ("Listing").
 
 - [x] 12.1 Implement the visible set (D9, `library`, views, `max_library_set`) and bucket aggregation with etags and a pre-aggregate 30 s cache keyed by visible ids, view/kind, ACL epoch, Photos revision and caller state revision; missing state uses version `0`. Bypass the shared cache for transactions with an assigned PostgreSQL transaction ID so uncommitted results cannot be published across transactions. Prove with `timeline::tests::shared_folder_in_both_timelines`, `album_only_not_in_timeline`, `private_photo_never_counted`, `unshare_changes_etags_without_event`, `other_members_state_does_not_change_etag`, `first_favourite_changes_callers_timeline_etag`, `repeated_request_skips_bucket_aggregation`, `asset_change_invalidates_cached_buckets`, `rolled_back_state_is_not_cached_when_revision_is_reused`, `over_limit_is_library_too_large_problem`.
-- [ ] 12.2 Add `GET /timeline/buckets` and `GET /timeline/buckets/{key}` with ETag/304; prove with `http::tests::twenty_years_of_buckets`, `bucket_list_304`, `one_add_changes_one_bucket`, `invalid_view_is_validation_problem`, `bucket_13_is_validation_problem`, `empty_month_is_empty`, `link_timeline_is_403_problem`, `hidden_view_step_up_problem`.
+- [x] 12.2 Add `GET /timeline/buckets` and `GET /timeline/buckets/{key}` with ETag/304; prove with `http::tests::twenty_years_of_buckets`, `bucket_list_304`, `one_add_changes_one_bucket`, `bucket_contents_are_ordered_and_compact`, `invalid_view_is_validation_problem`, `bucket_13_is_validation_problem`, `empty_month_is_empty`, `link_timeline_is_403_problem`, `hidden_view_step_up_problem`.
 
 ## 13. Albums
 

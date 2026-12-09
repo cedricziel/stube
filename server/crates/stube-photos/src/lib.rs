@@ -4,6 +4,7 @@
 
 pub mod authz;
 pub mod config;
+pub mod http;
 pub mod ingest;
 mod lifecycle;
 pub mod manifest;
@@ -33,6 +34,9 @@ impl Module for Photos {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         for def in authz::types() {
             contributions.add(def);
+        }
+        for route in http::routes() {
+            contributions.add(route);
         }
         ingest::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());

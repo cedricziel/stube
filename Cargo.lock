@@ -5114,6 +5114,8 @@ dependencies = [
 name = "stube-photos"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
  "blake3",
  "bytes",
  "chrono",
@@ -5133,7 +5135,9 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tower",
  "tracing",
+ "utoipa",
  "uuid",
 ]
 
