@@ -208,7 +208,6 @@ pub async fn list(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    tx.commit().await?;
 
     let mut rows = rows;
     let next_cursor = if rows.len() > limit as usize {
@@ -228,6 +227,7 @@ pub async fn list(
         .into_iter()
         .map(JobItem::try_from)
         .collect::<Result<Vec<_>, _>>()?;
+    tx.commit().await?;
     Ok(JobPage { items, next_cursor })
 }
 
@@ -375,11 +375,12 @@ async fn mutate(
         .map_err(|error| Problem::internal(&error))?,
         _ => return Err(Problem::core(CoreProblem::Conflict)),
     };
-    tx.commit().await?;
-    result
+    let item = result
         .map(JobItem::try_from)
         .transpose()?
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    tx.commit().await?;
+    Ok(item)
 }
 
 fn retry_error(error: &stube_sdk::db::sqlx::Error) -> Problem {
