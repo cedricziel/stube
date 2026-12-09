@@ -194,7 +194,7 @@ async fn read_tags(
             {
                 return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
             }
-            tracing::warn!(%error, %file_id, "Music content read failed");
+            tracing::warn!(%error, file_id = %track.file_id, "Music content read failed");
             return Err(retry("content-read-failed"));
         }
         Err(_) => return Err(retry("tag-parser-timeout")),
@@ -215,12 +215,12 @@ async fn read_tags(
     let result = match tokio::time::timeout(PARSE_TIMEOUT, &mut worker).await {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => {
-            tracing::warn!(%error, %file_id, "Music tag parser failed");
+            tracing::warn!(%error, file_id = %track.file_id, "Music tag parser failed");
             return Err(retry("tag-parser-failed"));
         }
         Err(_) => {
             if let Err(error) = worker.await {
-                tracing::warn!(%error, %file_id, "Music tag parser failed after timeout");
+                tracing::warn!(%error, file_id = %track.file_id, "Music tag parser failed after timeout");
             }
             return Err(retry("tag-parser-timeout"));
         }
@@ -234,7 +234,7 @@ async fn read_tags(
         {
             return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
         }
-        tracing::warn!(%file_id, "Music content read failed during tag parsing");
+        tracing::warn!(file_id = %track.file_id, "Music content read failed during tag parsing");
         return Err(retry("content-read-failed"));
     }
     Ok(ParsedTags { etag, result })
