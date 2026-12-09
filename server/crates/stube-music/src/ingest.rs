@@ -2,12 +2,6 @@
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::missing_panics_doc,
-        reason = "database fixtures fail the test by panicking"
-    )]
-
     use stube_db::ModuleTxSource;
     use stube_sdk::GlobalId;
     use stube_sdk::HouseholdId;
@@ -141,7 +135,7 @@ mod tests {
         event: &EventEnvelope,
     ) -> Result<(), stube_sdk::jobs::ErrorCode> {
         let scope = TxScope::for_event(fixture.household, event.id.uuid().to_string());
-        let mut tx = ModuleTxSource::new(fixture.db.db().clone(), crate::MODULE_ID)
+        let tx = ModuleTxSource::new(fixture.db.db().clone(), crate::MODULE_ID)
             .unwrap()
             .begin(&scope)
             .await
@@ -160,7 +154,7 @@ mod tests {
     ) -> Result<(), stube_sdk::jobs::ErrorCode> {
         crate::index::remember_context(&fixture.world.music);
         let scope = TxScope::for_event(fixture.household, event.id.uuid().to_string());
-        let mut tx = ModuleTxSource::new(fixture.db.db().clone(), crate::MODULE_ID)
+        let tx = ModuleTxSource::new(fixture.db.db().clone(), crate::MODULE_ID)
             .unwrap()
             .begin(&scope)
             .await
@@ -267,7 +261,7 @@ mod tests {
         assert!(!track_exists);
         assert!(!tuple_exists);
         tx.commit().await.unwrap();
-        assert!(fixture.world.jobs.of_kind("music.index").is_empty());
+        assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
     }
 
     #[tokio::test]
@@ -285,7 +279,7 @@ mod tests {
         .unwrap();
         assert_eq!(tracks, 0);
         tx.commit().await.unwrap();
-        assert!(fixture.world.jobs.of_kind("music.index").is_empty());
+        assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
     }
 
     #[tokio::test]
@@ -369,7 +363,7 @@ mod tests {
         .unwrap();
         assert_eq!(image, ("album".into(), 0));
         tx.commit().await.unwrap();
-        assert!(fixture.world.jobs.of_kind("music.index").is_empty());
+        assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
     }
 
     #[tokio::test]
@@ -379,7 +373,7 @@ mod tests {
         event.type_ = "dev.stube.files.folder.created".into();
 
         assert!(deliver(&fixture, &event).await.is_err());
-        assert!(fixture.world.jobs.of_kind("music.index").is_empty());
+        assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
     }
 }
 use serde::Deserialize;
