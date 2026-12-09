@@ -423,10 +423,17 @@ fn credits(
     kind: &'static str,
     config: &crate::config::MusicConfig,
 ) -> Vec<ArtistCredit> {
+    let credit_name = credit_name.filter(|value| !value.trim().is_empty());
+    if names.is_empty() && credit_name.is_none() && fallback.is_empty() {
+        return Vec::new();
+    }
+    let kind = if names.is_empty() && credit_name.is_none() {
+        kind
+    } else {
+        "normal"
+    };
     let names = if names.is_empty() {
-        credit_name
-            .filter(|value| !value.trim().is_empty())
-            .map_or_else(|| vec![fallback.to_owned()], |value| vec![value.to_owned()])
+        credit_name.map_or_else(|| vec![fallback.to_owned()], |value| vec![value.to_owned()])
     } else {
         names
     };

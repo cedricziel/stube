@@ -885,8 +885,11 @@ mod tests {
     }
 
     fn context(db: &Db, content: Arc<dyn Content>) -> stube_sdk::ModuleCtx {
-        let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .capabilities(&[Capability::Db, Capability::Blobs]);
+        let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION")).capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Jobs,
+        ]);
         let seal = common::sealer();
         let household_modules = Arc::new(HouseholdModulesStore::new(
             db.clone(),
@@ -912,6 +915,10 @@ mod tests {
             ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
         ))
         .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(common::NoBlobs))
+        .service::<dyn stube_sdk::jobs::Jobs>(
+            Capability::Jobs,
+            Arc::new(common::RecordedJobs::default()),
+        )
         .content(content)
         .sealer(Arc::clone(&seal))
         .household_modules(household_modules)
