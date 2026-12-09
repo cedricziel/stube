@@ -12,9 +12,9 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
+use stube_sdk::time;
 use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
+use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 const LIST_OP: &str = "core.jobs.list";
@@ -82,10 +82,10 @@ struct JobRecord {
     priority: i16,
     attempt: i32,
     max_attempts: i32,
-    run_at: OffsetDateTime,
-    created_at: OffsetDateTime,
-    updated_at: OffsetDateTime,
-    finished_at: Option<OffsetDateTime>,
+    run_at: time::OffsetDateTime,
+    created_at: time::OffsetDateTime,
+    updated_at: time::OffsetDateTime,
+    finished_at: Option<time::OffsetDateTime>,
     error_code: Option<String>,
 }
 
@@ -133,7 +133,7 @@ impl TryFrom<JobRecord> for JobItem {
     }
 }
 
-fn format_time(time: OffsetDateTime) -> Result<String, Problem> {
+fn format_time(time: time::OffsetDateTime) -> Result<String, Problem> {
     time.format(&Rfc3339)
         .map_err(|error| Problem::internal(&error))
 }
