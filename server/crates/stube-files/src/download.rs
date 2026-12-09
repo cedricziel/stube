@@ -300,7 +300,7 @@ fn node_object(id: Uuid) -> ObjectRef {
 }
 
 /// The blob-storage owner of a file's content, `stube:files:file:<id>`.
-fn owner_of(id: Uuid) -> Result<GlobalId, Problem> {
+pub(crate) fn owner_of(id: Uuid) -> Result<GlobalId, Problem> {
     global_id(Kind::File, id)
         .parse()
         .map_err(|e: IdError| Problem::internal(&e))

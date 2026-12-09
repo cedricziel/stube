@@ -1,6 +1,7 @@
 //! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
 //! and the web desktop. The web UI lives in `web/`.
 
+pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
@@ -95,6 +96,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in download::routes() {
+            contributions.add(route);
+        }
+        for route in archive::routes() {
             contributions.add(route);
         }
         for route in mounts::routes() {

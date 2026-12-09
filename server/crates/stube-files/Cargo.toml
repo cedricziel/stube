@@ -18,7 +18,11 @@ ignored = ["utoipa"]
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
+async_zip = { package = "astral_async_zip", version = "0.0.24", default-features = false, features = ["tokio"] }
+bytes = "1.12.2"
 caseless = "0.2.2"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-lite = "2.6.1"
 http = "1.6.0"
 mime_guess = "2.0.5"
 percent-encoding = "2.3.2"
@@ -34,7 +38,7 @@ stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["macros"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync"] }
 tracing = "0.1.44"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 unicode-normalization = "0.1.26"
@@ -46,8 +50,6 @@ stube-web-embed.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
-bytes = "1.12.2"
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
