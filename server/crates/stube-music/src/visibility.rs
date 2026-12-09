@@ -1,110 +1,25 @@
 //! The caller-visible Music tracks used to scope library reads (music design D7).
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::collections::HashSet;
 
 use stube_sdk::authz::{Authz, ListedObjects};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{AccountId, CoreProblem, GlobalId, HouseholdId, Principal, Problem};
+use stube_sdk::{CoreProblem, HouseholdId, Principal, Problem};
 use uuid::Uuid;
-
-const CACHE_TTL: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-enum Caller {
-    Account(AccountId),
-    Link(GlobalId),
-    Token(String),
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-struct CacheKey {
-    household: HouseholdId,
-    caller: Caller,
-    acl_epoch: u64,
-}
-
-impl CacheKey {
-    fn new(household: HouseholdId, principal: &Principal, acl_epoch: u64) -> Self {
-        let caller = principal.account_id().map_or_else(
-            || {
-                principal.link_id().map_or_else(
-                    || Caller::Token(principal.token_id().as_str().to_owned()),
-                    |link| Caller::Link(link.clone()),
-                )
-            },
-            Caller::Account,
-        );
-        Self {
-            household,
-            caller,
-            acl_epoch,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-enum CachedSet {
-    AllObjects,
-    Ids(Arc<HashSet<Uuid>>),
-}
-
-#[derive(Clone, Debug)]
-struct CacheEntry {
-    loaded_at: Instant,
-    set: CachedSet,
-}
-
-#[derive(Debug, Default)]
-struct VisibilityCache(Mutex<HashMap<CacheKey, CacheEntry>>);
-
-impl VisibilityCache {
-    fn get(&self, key: &CacheKey, now: Instant) -> Option<CachedSet> {
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        entries.retain(|_, entry| now.saturating_duration_since(entry.loaded_at) < CACHE_TTL);
-        entries.get(key).map(|entry| entry.set.clone())
-    }
-
-    fn insert(&self, key: CacheKey, set: CachedSet, now: Instant) {
-        let mut entries = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        entries.retain(|cached_key, entry| {
-            now.saturating_duration_since(entry.loaded_at) < CACHE_TTL
-                && (cached_key.household != key.household
-                    || cached_key.caller != key.caller
-                    || cached_key.acl_epoch == key.acl_epoch)
-        });
-        entries.insert(
-            key,
-            CacheEntry {
-                loaded_at: now,
-                set,
-            },
-        );
-    }
-}
-
-static CACHE: OnceLock<VisibilityCache> = OnceLock::new();
 
 enum ListingPage {
     Continue(String),
-    Complete(CachedSet),
+    Complete(VisibleTrackSet),
 }
 
 fn accumulate_page(ids: &mut HashSet<Uuid>, page: ListedObjects) -> ListingPage {
     if page.all_objects {
-        return ListingPage::Complete(CachedSet::AllObjects);
+        return ListingPage::Complete(VisibleTrackSet::AllObjects);
     }
     ids.extend(page.items);
     match page.next_cursor {
         Some(cursor) => ListingPage::Continue(cursor),
-        None => ListingPage::Complete(CachedSet::Ids(Arc::new(std::mem::take(ids)))),
+        None => ListingPage::Complete(VisibleTrackSet::Ids(std::mem::take(ids))),
     }
 }
 
@@ -114,7 +29,7 @@ pub(crate) enum VisibleTrackSet {
     /// Every live Music track is visible; reads need no ID filter.
     AllObjects,
     /// Only these Music tracks are visible.
-    Ids(Arc<HashSet<Uuid>>),
+    Ids(HashSet<Uuid>),
 }
 
 impl VisibleTrackSet {
@@ -140,7 +55,9 @@ impl VisibleTrackSet {
     }
 }
 
-/// Load and cache all caller-visible Music tracks for one ACL epoch.
+/// Load all caller-visible Music tracks from the authorization service for this
+/// transaction. Do not reuse the result across requests: the ACL epoch omits structural
+/// containment changes.
 ///
 /// # Errors
 ///
@@ -156,17 +73,9 @@ pub(crate) async fn load(
     if tx.household() != household {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
-    let epoch = authz.acl_epoch(tx).await.map_err(Problem::from)?;
-    let key = CacheKey::new(household, principal, epoch);
-    let cache = CACHE.get_or_init(VisibilityCache::default);
-    let now = Instant::now();
-    if let Some(set) = cache.get(&key, now) {
-        return Ok(VisibleTrackSet::from(set));
-    }
-
     let mut ids = HashSet::new();
     let mut cursor = None;
-    let set = loop {
+    loop {
         let page: ListedObjects = authz
             .list_objects(
                 tx,
@@ -180,18 +89,7 @@ pub(crate) async fn load(
             .map_err(Problem::from)?;
         match accumulate_page(&mut ids, page) {
             ListingPage::Continue(next) => cursor = Some(next),
-            ListingPage::Complete(set) => break set,
-        }
-    };
-    cache.insert(key, set.clone(), now);
-    Ok(VisibleTrackSet::from(set))
-}
-
-impl From<CachedSet> for VisibleTrackSet {
-    fn from(value: CachedSet) -> Self {
-        match value {
-            CachedSet::AllObjects => Self::AllObjects,
-            CachedSet::Ids(ids) => Self::Ids(ids),
+            ListingPage::Complete(set) => return Ok(set),
         }
     }
 }
@@ -206,10 +104,7 @@ mod tests {
     use stube_sdk::{HouseholdId, Principal};
     use uuid::Uuid;
 
-    use super::{
-        Arc, CACHE_TTL, CacheKey, CachedSet, Caller, Duration, Instant, ListedObjects, ListingPage,
-        VisibilityCache, VisibleTrackSet, accumulate_page, load,
-    };
+    use super::{ListedObjects, ListingPage, VisibleTrackSet, accumulate_page, load};
     use crate::music_test_common as common;
 
     async fn fixture() -> (TestDb, HouseholdId, Principal, Principal) {
@@ -346,19 +241,17 @@ mod tests {
         let result = accumulate_page(&mut ids, page);
         assert!(matches!(
             &result,
-            ListingPage::Complete(CachedSet::AllObjects)
+            ListingPage::Complete(VisibleTrackSet::AllObjects)
         ));
         let ListingPage::Complete(set) = result else {
             return;
         };
-        let tracks = VisibleTrackSet::from(set);
-
-        assert!(tracks.ids().is_none());
-        assert_eq!(tracks.filter(&[Uuid::now_v7(), Uuid::now_v7()]), None);
+        assert!(set.ids().is_none());
+        assert_eq!(set.filter(&[Uuid::now_v7(), Uuid::now_v7()]), None);
     }
 
     #[tokio::test]
-    async fn acl_epoch_change_invalidates_cache() {
+    async fn acl_epoch_change_refreshes_visible_tracks() {
         let (db, household, owner, member) = fixture().await;
         let folder_id = Uuid::now_v7();
         let track_id = add_track(&db, household, &owner, folder_id, None, false).await;
@@ -396,20 +289,5 @@ mod tests {
 
         assert_eq!(tracks.ids().unwrap(), &HashSet::from([shared_track]));
         assert!(!tracks.ids().unwrap().contains(&private_track));
-    }
-
-    #[test]
-    fn cached_track_set_expires_after_one_minute() {
-        let cache = VisibilityCache::default();
-        let key = CacheKey {
-            household: HouseholdId::new(),
-            caller: Caller::Token("cache-expiry-test".to_owned()),
-            acl_epoch: 1,
-        };
-        let now = Instant::now();
-        cache.insert(key.clone(), CachedSet::Ids(Arc::new(HashSet::new())), now);
-
-        assert!(cache.get(&key, now + Duration::from_secs(59)).is_some());
-        assert!(cache.get(&key, now + CACHE_TTL).is_none());
     }
 }
