@@ -403,6 +403,7 @@ const FILE_EVENT_TYPES: &[&str] = &[
     "dev.stube.files.file.deleted",
     "dev.stube.files.file.snapshot",
 ];
+const FILES_MODULE_ID: &str = "files";
 
 /// Adds the household subscriber that seeds Music's derived file rows and index jobs.
 pub fn contribute(contributions: &mut Contributions) {
@@ -452,7 +453,7 @@ async fn handle_delivery(
     let tx = delivery
         .household_tx()
         .ok_or_else(|| code("not-household"))?;
-    apply_event(ctx, tx, &scope, event).await
+    handle(ctx, tx, &scope, event).await
 }
 
 const AUDIO_MIME_TYPES: &[&str] = &[
@@ -505,7 +506,7 @@ pub async fn handle(
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
     if scope.household() != event.household
-        || event.subject.module() != stube_files::MODULE_ID
+        || event.subject.module() != FILES_MODULE_ID
         || !FILE_EVENT_TYPES.contains(&event.type_.as_str())
     {
         return Err(code("event-invalid"));
@@ -528,9 +529,9 @@ pub async fn handle(
             code("event-invalid")
         })?;
     if file != event.subject
-        || file.module() != stube_files::MODULE_ID
+        || file.module() != FILES_MODULE_ID
         || file.type_name() != "file"
-        || parent.module() != stube_files::MODULE_ID
+        || parent.module() != FILES_MODULE_ID
         || parent.type_name() != "folder"
         || data.size < 0
     {
@@ -554,7 +555,7 @@ pub async fn handle(
         ));
         ctx.authz()
             .map_err(|error| {
-                tracing::warn!(%error, event.id = %event.id, "Music authorization service unavailable");
+                tracing::warn!(?error, event.id = %event.id, "Music authorization service unavailable");
                 code("authorization-unavailable")
             })?
             .write_scoped(tx, scope, &[tuple], &[])
@@ -572,7 +573,7 @@ pub async fn handle(
             .dedup_key(format!("index:{}", file.uuid()));
         ctx.jobs()
             .map_err(|error| {
-                tracing::warn!(%error, event.id = %event.id, "Music Jobs service unavailable");
+                tracing::warn!(?error, event.id = %event.id, "Music Jobs service unavailable");
                 code("jobs-unavailable")
             })?
             .enqueue(tx, request)
