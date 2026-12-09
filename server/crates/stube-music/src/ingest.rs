@@ -11,6 +11,7 @@ mod tests {
     use stube_sdk::snapshot::SnapshotSource;
     use uuid::Uuid;
 
+    use crate::index::IndexPayload;
     use crate::music_test_common as common;
 
     const FILE_SNAPSHOT: &str = "dev.stube.files.file.snapshot";
@@ -165,6 +166,126 @@ mod tests {
             delivery.into_household().unwrap().commit().await.unwrap();
         }
         result
+    }
+
+    fn file_event(
+        fixture: &Fixture,
+        type_: &str,
+        version: i64,
+        changes: serde_json::Value,
+    ) -> EventEnvelope {
+        let mut event = fixture.event.clone();
+        event.id = EventId::new();
+        event.type_ = type_.into();
+        event.subject_version = Some(version);
+        if let serde_json::Value::Object(changes) = changes {
+            for (key, value) in changes {
+                event.data[&key] = value;
+            }
+        }
+        event
+    }
+
+    fn folder_event(
+        fixture: &Fixture,
+        type_: &str,
+        id: Uuid,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let subject = GlobalId::from_parts("files", "folder", id).unwrap();
+        let mut event = EventEnvelope::new(
+            EventId::new(),
+            fixture.household,
+            "files",
+            type_,
+            subject,
+            data,
+            fixture.event.time,
+        );
+        event.subject_version = Some(2);
+        event
+    }
+
+    fn folder_data(
+        fixture: &Fixture,
+        folder_id: Uuid,
+        path: &str,
+        old_path: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("stube:files:folder:{folder_id}"),
+            "space": fixture.event.data["space"],
+            "parent": fixture.event.data["parent"],
+            "name": path.rsplit('/').next().unwrap_or(path),
+            "path": path,
+            "old_path": old_path,
+            "old_parent": fixture.event.data["parent"],
+            "changed": ["name", "path"],
+        })
+    }
+
+    async fn set_track_folder_path(fixture: &Fixture, path: &str) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("UPDATE m_music.tracks SET folder_path=$2 WHERE household_id=core.current_household() AND file_id=$1")
+            .bind(fixture.file_id).bind(path).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn insert_track_at_path(
+        fixture: &Fixture,
+        id: Uuid,
+        file_id: Uuid,
+        space: Uuid,
+        path: &str,
+    ) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id, id, file_id, file_version, space_id, folder_id, size, mime, folder_path, \
+              file_name, state, title, sort_title, title_key) \
+             VALUES (core.current_household(), $1, $2, 1, $3, $4, 48, 'audio/flac', $5, \
+                     'Rain.flac', 'indexed', 'Rain', 'Rain', 'rain')",
+        )
+        .bind(id)
+        .bind(file_id)
+        .bind(space)
+        .bind(Uuid::now_v7())
+        .bind(path)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn insert_folder_image(fixture: &Fixture, file_id: Uuid, space: Uuid, path: &str) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.folder_images \
+             (household_id, file_id, file_version, space_id, folder_id, folder_path, role, priority, size) \
+             VALUES (core.current_household(), $1, 1, $2, $3, $4, 'album', 0, 100)",
+        )
+        .bind(file_id)
+        .bind(space)
+        .bind(Uuid::now_v7())
+        .bind(path)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn seed_track(fixture: &Fixture) -> Uuid {
+        deliver(fixture, &fixture.event).await.unwrap();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
     }
 
     #[tokio::test]
@@ -375,12 +496,348 @@ mod tests {
         assert!(deliver(&fixture, &event).await.is_err());
         assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
     }
+
+    #[tokio::test]
+    async fn file_rename_updates_path_without_reparse() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let rename = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({"name":"New Rain.flac", "path":"Live/New Rain.flac", "changed":["name"]}),
+        );
+
+        deliver(&fixture, &rename).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, String, String, String, i64)>(
+            "SELECT id, file_name, folder_path, title, revision FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                id,
+                "New Rain.flac".into(),
+                "Live".into(),
+                "New Rain".into(),
+                1
+            )
+        );
+        tx.commit().await.unwrap();
+        let jobs = fixture.world.jobs.of_kind("music.index");
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            !serde_json::from_str::<IndexPayload>(&jobs[1].payload)
+                .unwrap()
+                .reparse
+        );
+    }
+
+    #[tokio::test]
+    async fn move_keeps_track_id() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let new_space = Uuid::now_v7();
+        let new_parent = Uuid::now_v7();
+        let moved = file_event(
+            &fixture,
+            "dev.stube.files.file.moved",
+            2,
+            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac"}),
+        );
+
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            "SELECT id, space_id, folder_path FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(row, (id, new_space, "Albums".into()));
+        tx.commit().await.unwrap();
+        let jobs = fixture.world.jobs.of_kind("music.index");
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            !serde_json::from_str::<IndexPayload>(&jobs[1].payload)
+                .unwrap()
+                .reparse
+        );
+    }
+
+    #[tokio::test]
+    async fn trash_hides_track_keeps_annotations_and_entries() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &trash).await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].type_, "dev.stube.music.track.deleted");
+        assert_eq!(published[0].subject_version, Some(1));
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let state = sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT trashed_at IS NOT NULL, \
+             EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1) \
+             FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(state, (true, true, true));
+        tx.commit().await.unwrap();
+    }
+
+    async fn insert_track_markers(fixture: &Fixture, track_id: Uuid) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let account = Uuid::now_v7();
+        let playlist = Uuid::now_v7();
+        sqlx::query("INSERT INTO m_music.annotations (household_id, account_id, object_type, object_id, starred_at) VALUES (core.current_household(), $1, 'track', $2, now())")
+            .bind(account).bind(track_id).execute(tx.conn()).await.unwrap();
+        sqlx::query("INSERT INTO m_music.playlists (household_id, id, owner_account_id, name) VALUES (core.current_household(), $1, $2, 'Saved')")
+            .bind(playlist).bind(account).execute(tx.conn()).await.unwrap();
+        sqlx::query("INSERT INTO m_music.playlist_entries (household_id, playlist_id, entry_id, position, track_id) VALUES (core.current_household(), $1, $2, 0, $3)")
+            .bind(playlist).bind(Uuid::now_v7()).bind(track_id).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restore_brings_back_same_id_and_stars() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+        let restore = file_event(
+            &fixture,
+            "dev.stube.files.file.restored",
+            3,
+            serde_json::json!({"live":true}),
+        );
+        deliver(&fixture, &trash).await.unwrap();
+        deliver(&fixture, &restore).await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(
+            published
+                .iter()
+                .map(|event| event.type_.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "dev.stube.music.track.deleted",
+                "dev.stube.music.track.created"
+            ]
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, bool, bool)>(
+            "SELECT id, trashed_at IS NULL, EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1) \
+             FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (id, true, true));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trash_then_restore_out_of_order_converges() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+        let restore = file_event(
+            &fixture,
+            "dev.stube.files.file.restored",
+            3,
+            serde_json::json!({"live":true}),
+        );
+        deliver(&fixture, &restore).await.unwrap();
+        deliver(&fixture, &trash).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (bool, i64)>(
+            "SELECT trashed_at IS NULL, file_version FROM m_music.tracks WHERE household_id=core.current_household() AND file_id=$1",
+        ).bind(fixture.file_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (true, 3));
+        tx.commit().await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].type_, "dev.stube.music.track.created");
+        assert_eq!(published[0].subject_version, Some(1));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_track_entries_annotations_and_tuples() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let deleted = file_event(
+            &fixture,
+            "dev.stube.files.file.deleted",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+        assert_eq!(
+            fixture.world.events.published()[0].type_,
+            "dev.stube.music.track.deleted"
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let remaining = sqlx::query_as::<_, (bool, bool, bool, bool)>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1), \
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1)",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(remaining, (false, false, false, false));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_play_meta_without_track() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let play_id = Uuid::now_v7();
+        let account = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("INSERT INTO m_music.plays (household_id, id, account_id, track_id, played_at, meta) VALUES (core.current_household(), $1, $2, $3, now(), '{\"title\":\"Rain\"}')")
+            .bind(play_id).bind(account).bind(id).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        let deleted = file_event(
+            &fixture,
+            "dev.stube.files.file.deleted",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Option<Uuid>, serde_json::Value)>(
+            "SELECT track_id, meta FROM m_music.plays WHERE household_id=core.current_household() AND id=$1",
+        ).bind(play_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (None, serde_json::json!({"title":"Rain"})));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_move_rewrites_prefix_in_space_only() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        let other_space = Uuid::now_v7();
+        let other_id = Uuid::now_v7();
+        let other_file = Uuid::now_v7();
+        insert_track_at_path(&fixture, other_id, other_file, other_space, "Old/Child").await;
+        let folder_id = Uuid::now_v7();
+        let moved = folder_event(
+            &fixture,
+            "dev.stube.files.folder.moved",
+            folder_id,
+            folder_data(&fixture, folder_id, "New", "Old"),
+        );
+
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let paths = sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT id, folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=ANY($1) ORDER BY id",
+        ).bind(vec![id, other_id]).fetch_all(tx.conn()).await.unwrap();
+        assert!(paths.contains(&(id, "New/Child".into())));
+        assert!(paths.contains(&(other_id, "Old/Child".into())));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_rename_rewrites_prefix() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        let image_id = Uuid::now_v7();
+        let space = Uuid::parse_str(fixture.event.data["space"].as_str().unwrap()).unwrap();
+        insert_folder_image(&fixture, image_id, space, "Old/Child").await;
+        let folder_id = Uuid::now_v7();
+        let updated = folder_event(
+            &fixture,
+            "dev.stube.files.folder.updated",
+            folder_id,
+            folder_data(&fixture, folder_id, "Renamed", "Old"),
+        );
+
+        deliver(&fixture, &updated).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let path = sqlx::query_scalar::<_, String>(
+            "SELECT folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(path, "Renamed/Child");
+        let image_path = sqlx::query_scalar::<_, String>(
+            "SELECT folder_path FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$1",
+        ).bind(image_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(image_path, "Renamed/Child");
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_delete_removes_subtree_rows() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        insert_track_markers(&fixture, id).await;
+        let image_id = Uuid::now_v7();
+        let space = Uuid::parse_str(fixture.event.data["space"].as_str().unwrap()).unwrap();
+        insert_folder_image(&fixture, image_id, space, "Old/Child").await;
+        let folder_id = Uuid::now_v7();
+        let deleted = folder_event(
+            &fixture,
+            "dev.stube.files.folder.deleted",
+            folder_id,
+            folder_data(&fixture, folder_id, "Old", "Old"),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let remaining = sqlx::query_as::<_, (bool, bool, bool, bool)>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$2)",
+        ).bind(id).bind(image_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(remaining, (false, false, false, false));
+        tx.commit().await.unwrap();
+    }
 }
 use serde::Deserialize;
 use std::sync::Arc;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::events::{
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, NewEvent,
+};
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
@@ -397,7 +854,24 @@ const FILE_EVENT_TYPES: &[&str] = &[
     "dev.stube.files.file.deleted",
     "dev.stube.files.file.snapshot",
 ];
+const FOLDER_EVENT_TYPES: &[&str] = &[
+    "dev.stube.files.folder.moved",
+    "dev.stube.files.folder.updated",
+    "dev.stube.files.folder.deleted",
+];
 const FILES_MODULE_ID: &str = "files";
+const TRACK_CREATED: &str = "dev.stube.music.track.created";
+const TRACK_UPDATED: &str = "dev.stube.music.track.updated";
+const TRACK_DELETED: &str = "dev.stube.music.track.deleted";
+
+#[derive(Debug, Clone, Copy)]
+struct FileEvent<'a> {
+    event: &'a EventEnvelope,
+    data: &'a FileData,
+    file_id: Uuid,
+    folder_id: Uuid,
+    version: i64,
+}
 
 /// Adds the household subscriber that seeds Music's derived file rows and index jobs.
 pub fn contribute(contributions: &mut Contributions) {
@@ -415,6 +889,14 @@ pub fn contribute(contributions: &mut Contributions) {
         ["dev.stube.files.file.*"],
         Arc::new(FilesHandler),
     ));
+    contributions.add(EventSubscriber::new(
+        "music.folders",
+        FOLDER_EVENT_TYPES.iter().copied(),
+        Arc::new(FilesHandler),
+    ));
+    for type_ in [TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED] {
+        contributions.add(EventType::new(type_).client_visible("view"));
+    }
 }
 
 #[derive(Debug)]
@@ -447,7 +929,11 @@ async fn handle_delivery(
     let tx = delivery
         .household_tx()
         .ok_or_else(|| code("not-household"))?;
-    handle(ctx, tx, &scope, event).await
+    if FOLDER_EVENT_TYPES.contains(&event.type_.as_str()) {
+        handle_folder(ctx, tx, &scope, event).await
+    } else {
+        handle(ctx, tx, &scope, event).await
+    }
 }
 
 const AUDIO_MIME_TYPES: &[&str] = &[
@@ -481,6 +967,8 @@ struct FileData {
     media_type: Option<String>,
     size: i64,
     live: bool,
+    #[serde(default)]
+    changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,74 +1023,466 @@ async fn handle(
     if version < 1 {
         return Err(code("event-invalid"));
     }
+    handle_file_event(
+        ctx,
+        tx,
+        scope,
+        FileEvent {
+            event,
+            data: &data,
+            file_id: file.uuid(),
+            folder_id: parent.uuid(),
+            version,
+        },
+    )
+    .await
+}
 
-    if is_audio(data.media_type.as_deref()) {
-        let Some(track_id) =
-            upsert_track(tx, event, &data, file.uuid(), parent.uuid(), version).await?
-        else {
+async fn handle_file_event(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    if file.event.type_ == "dev.stube.files.file.deleted" {
+        return delete_file(ctx, tx, scope, file.event, file.file_id, file.version).await;
+    }
+    if matches!(
+        file.event.type_.as_str(),
+        "dev.stube.files.file.trashed" | "dev.stube.files.file.restored"
+    ) {
+        return handle_file_visibility(ctx, tx, scope, file).await;
+    }
+    if is_audio(file.data.media_type.as_deref()) {
+        return upsert_audio(ctx, tx, scope, file).await;
+    }
+    if let Some(image) = folder_image(&file.data.name) {
+        upsert_folder_image(
+            tx,
+            file.event,
+            file.data,
+            file.file_id,
+            file.folder_id,
+            file.version,
+            image,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn handle_file_visibility(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    let live = file.event.type_ == "dev.stube.files.file.restored";
+    if file.data.live != live {
+        return Err(code("event-invalid"));
+    }
+    if is_audio(file.data.media_type.as_deref()) {
+        let existing = track_state(tx, file.file_id).await?;
+        if existing.is_some_and(|(_, stored_version, _, _)| file.version <= stored_version) {
+            return Ok(());
+        }
+        let was_trashed = existing.map(|(_, _, trashed, _)| trashed);
+        let Some(track_id) = upsert_track(tx, file, false).await? else {
             return Ok(());
         };
-        let tuple = TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("music/track", track_id),
-            "source",
-            SubjectRef::new("files/file", file.uuid()),
-        ));
-        ctx.authz()
-            .map_err(|error| {
-                tracing::warn!(?error, event.id = %event.id, "Music authorization service unavailable");
-                code("authorization-unavailable")
-            })?
-            .write_scoped(tx, scope, &[tuple], &[])
-            .await
-            .map_err(|error| {
-                tracing::warn!(?error, event.id = %event.id, "Music source tuple write failed");
-                code("authorization-write-failed")
-            })?;
-        let payload = IndexPayload::new(file.uuid(), true);
-        let request = EnqueueRequest::typed::<IndexPayload>(&payload)
+        write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
+        if live {
+            enqueue_index(ctx, tx, file.event, file.file_id, false).await?;
+            let version = revision(tx, track_id).await?;
+            publish_track_event(ctx, tx, file.event, track_id, TRACK_CREATED, version).await?;
+        } else if was_trashed == Some(false) {
+            let version = revision(tx, track_id).await?;
+            publish_track_event(ctx, tx, file.event, track_id, TRACK_DELETED, version).await?;
+        }
+    } else if let Some(image) = folder_image(&file.data.name) {
+        upsert_folder_image(
+            tx,
+            file.event,
+            file.data,
+            file.file_id,
+            file.folder_id,
+            file.version,
+            image,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn upsert_audio(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    let reparse = match file.event.type_.as_str() {
+        "dev.stube.files.file.updated" => file.data.changed.iter().any(|field| field == "content"),
+        "dev.stube.files.file.moved" => false,
+        _ => true,
+    };
+    let existing = track_state(tx, file.file_id).await?;
+    if existing.is_some_and(|(_, stored_version, _, _)| file.version <= stored_version) {
+        return Ok(());
+    }
+    let was_existing = existing.is_some();
+    let Some(track_id) = upsert_track(tx, file, reparse).await? else {
+        return Ok(());
+    };
+    write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
+    enqueue_index(ctx, tx, file.event, file.file_id, reparse).await?;
+    if was_existing
+        && file.event.type_ == "dev.stube.files.file.updated"
+        && file
+            .data
+            .changed
+            .iter()
+            .any(|field| field == "content" || field == "name")
+    {
+        let revision = revision(tx, track_id).await?;
+        publish_track_event(ctx, tx, file.event, track_id, TRACK_UPDATED, revision).await?;
+    }
+    Ok(())
+}
+
+async fn write_source(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+    file_id: Uuid,
+    track_id: Uuid,
+) -> Result<(), ErrorCode> {
+    let tuple = TupleWrite::permanent(TupleKey::new(
+        ObjectRef::new("music/track", track_id),
+        "source",
+        SubjectRef::new("files/file", file_id),
+    ));
+    ctx.authz()
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music authorization service unavailable");
+            code("authorization-unavailable")
+        })?
+        .write_scoped(tx, scope, &[tuple], &[])
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music source tuple write failed");
+            code("authorization-write-failed")
+        })?;
+    Ok(())
+}
+
+async fn enqueue_index(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+    file_id: Uuid,
+    reparse: bool,
+) -> Result<(), ErrorCode> {
+    let payload = IndexPayload::new(file_id, reparse);
+    let request = EnqueueRequest::typed::<IndexPayload>(&payload)
             .map_err(|error| {
                 tracing::warn!(%error, event.id = %event.id, "Music index payload serialization failed");
                 code("payload-invalid")
             })?
-            .dedup_key(format!("index:{}", file.uuid()));
-        ctx.jobs()
-            .map_err(|error| {
-                tracing::warn!(?error, event.id = %event.id, "Music Jobs service unavailable");
-                code("jobs-unavailable")
-            })?
-            .enqueue(tx, request)
+            .dedup_key(format!("index:{file_id}"));
+    ctx.jobs()
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music Jobs service unavailable");
+            code("jobs-unavailable")
+        })?
+        .enqueue(tx, request)
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music index enqueue failed");
+            code("index-enqueue-failed")
+        })?;
+    Ok(())
+}
+
+type TrackState = (Uuid, i64, bool, i64);
+
+async fn track_state(tx: &mut HouseholdTx, file_id: Uuid) -> Result<Option<TrackState>, ErrorCode> {
+    sqlx::query_as::<_, TrackState>(
+        "SELECT id, file_version, trashed_at IS NOT NULL, revision \
+         FROM m_music.tracks WHERE household_id=core.current_household() AND file_id=$1 FOR UPDATE",
+    )
+    .bind(file_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, %file_id, "Music lifecycle track lookup failed");
+        code("database-unavailable")
+    })
+}
+
+async fn revision(tx: &mut HouseholdTx, track_id: Uuid) -> Result<i64, ErrorCode> {
+    sqlx::query_scalar(
+        "SELECT revision FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND id=$1",
+    )
+    .bind(track_id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, %track_id, "Music track revision lookup failed");
+        code("database-unavailable")
+    })
+}
+
+async fn publish_track_event(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+    track_id: Uuid,
+    type_: &str,
+    revision: i64,
+) -> Result<(), ErrorCode> {
+    let subject = GlobalId::from_parts(crate::MODULE_ID, "track", track_id).map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music track event ID is invalid");
+        code("event-invalid")
+    })?;
+    let data = serde_json::json!({
+        "album": null,
+        "artists": [],
+        "file": event.subject.to_string(),
+    });
+    ctx.events()
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music Events service unavailable");
+            code("events-unavailable")
+        })?
+        .publish(
+            tx,
+            NewEvent::new(type_, subject, data.to_string()).subject_version(revision),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music track event publish failed");
+            code("event-publish-failed")
+        })?;
+    Ok(())
+}
+
+async fn delete_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+    file_id: Uuid,
+    version: i64,
+) -> Result<(), ErrorCode> {
+    if let Some((track_id, stored_version, trashed, track_revision)) =
+        track_state(tx, file_id).await?
+    {
+        if version <= stored_version {
+            return Ok(());
+        }
+        remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
+    }
+    sqlx::query(
+        "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
+         AND file_id=$1 AND file_version < $2",
+    )
+    .bind(file_id)
+    .bind(version)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music folder image delete failed");
+        code("database-unavailable")
+    })?;
+    Ok(())
+}
+
+async fn remove_track(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+    track_id: Uuid,
+    trashed: bool,
+    track_revision: i64,
+) -> Result<(), ErrorCode> {
+    ctx.authz()
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music authorization service unavailable");
+            code("authorization-unavailable")
+        })?
+        .remove_object_scoped(tx, scope, &ObjectRef::new("music/track", track_id))
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, event.id = %event.id, "Music track tuple removal failed");
+            code("authorization-write-failed")
+        })?;
+    for query in [
+        "DELETE FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1",
+        "DELETE FROM m_music.annotations WHERE household_id=core.current_household() AND object_type='track' AND object_id=$1",
+        "UPDATE m_music.plays SET track_id=NULL WHERE household_id=core.current_household() AND track_id=$1",
+        "DELETE FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+    ] {
+        sqlx::query(query)
+            .bind(track_id)
+            .execute(tx.conn())
             .await
             .map_err(|error| {
-                tracing::warn!(?error, event.id = %event.id, "Music index enqueue failed");
-                code("index-enqueue-failed")
+                tracing::warn!(%error, event.id = %event.id, %track_id, "Music track cleanup failed");
+                code("database-unavailable")
             })?;
+    }
+    if !trashed {
+        publish_track_event(
+            ctx,
+            tx,
+            event,
+            track_id,
+            TRACK_DELETED,
+            track_revision.saturating_add(1),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct FolderData {
+    id: String,
+    space: Uuid,
+    path: String,
+    old_path: String,
+    changed: Vec<String>,
+}
+
+async fn handle_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    if scope.household() != event.household
+        || event.subject.module() != FILES_MODULE_ID
+        || !FOLDER_EVENT_TYPES.contains(&event.type_.as_str())
+    {
+        return Err(code("event-invalid"));
+    }
+    let data: FolderData = serde_json::from_value(event.data.clone()).map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music Files folder event data is invalid");
+        code("event-invalid")
+    })?;
+    let folder: GlobalId = data.id.parse().map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music Files folder ID is invalid");
+        code("event-invalid")
+    })?;
+    let version = event.subject_version.ok_or_else(|| code("event-invalid"))?;
+    if folder != event.subject || folder.type_name() != "folder" || version < 1 {
+        return Err(code("event-invalid"));
+    }
+    if event.type_ == "dev.stube.files.folder.deleted" {
+        return delete_folder(ctx, tx, scope, event, &data).await;
+    }
+    if event.type_ == "dev.stube.files.folder.updated"
+        && !data
+            .changed
+            .iter()
+            .any(|field| field == "name" || field == "path")
+    {
         return Ok(());
     }
+    rewrite_folder_prefix(tx, event, data.space, &data.old_path, &data.path).await
+}
 
-    if let Some(image) = folder_image(&data.name) {
-        upsert_folder_image(tx, event, &data, file.uuid(), parent.uuid(), version, image).await?;
+async fn rewrite_folder_prefix(
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+    space: Uuid,
+    old_path: &str,
+    new_path: &str,
+) -> Result<(), ErrorCode> {
+    for query in [
+        "UPDATE m_music.tracks SET folder_path=$3 || substring(folder_path FROM length($2)+1), \
+           revision=revision+1, updated_at=now() \
+         WHERE household_id=core.current_household() AND space_id=$1 \
+           AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
+        "UPDATE m_music.folder_images SET folder_path=$3 || substring(folder_path FROM length($2)+1) \
+         WHERE household_id=core.current_household() AND space_id=$1 \
+           AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
+    ] {
+        sqlx::query(query)
+            .bind(space)
+            .bind(old_path)
+            .bind(new_path)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, event.id = %event.id, "Music folder path update failed");
+                code("database-unavailable")
+            })?;
     }
+    Ok(())
+}
+
+async fn delete_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+    data: &FolderData,
+) -> Result<(), ErrorCode> {
+    let tracks = sqlx::query_as::<_, (Uuid, bool, i64)>(
+        "SELECT id, trashed_at IS NOT NULL, revision FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND space_id=$1 \
+           AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/') FOR UPDATE",
+    )
+    .bind(data.space)
+    .bind(&data.path)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music folder subtree lookup failed");
+        code("database-unavailable")
+    })?;
+    for (track_id, trashed, track_revision) in tracks {
+        remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
+    }
+    sqlx::query(
+        "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
+         AND space_id=$1 AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
+    )
+    .bind(data.space)
+    .bind(&data.path)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music folder image subtree delete failed");
+        code("database-unavailable")
+    })?;
     Ok(())
 }
 
 async fn upsert_track(
     tx: &mut HouseholdTx,
-    event: &EventEnvelope,
-    data: &FileData,
-    file_id: Uuid,
-    folder_id: Uuid,
-    version: i64,
+    file: FileEvent<'_>,
+    reparse: bool,
 ) -> Result<Option<Uuid>, ErrorCode> {
-    let mime = data
+    let mime = file
+        .data
         .media_type
         .as_deref()
         .ok_or_else(|| code("event-invalid"))?;
-    let file_name = data.name.as_str();
+    let file_name = file.data.name.as_str();
     let title = title_from_name(file_name);
     let config = crate::config::MusicConfig::default();
     let sort_title = crate::normalise::sort_name(&title, &config.ignored_articles);
     let title_key = crate::normalise::key(&title);
-    let folder_path = data.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let folder_path = file
+        .data
+        .path
+        .rsplit_once('/')
+        .map_or("", |(folder, _)| folder);
     let row = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO m_music.tracks \
            (household_id, id, file_id, file_version, space_id, folder_id, size, mime, \
@@ -613,29 +1493,41 @@ async fn upsert_track(
            file_version = EXCLUDED.file_version, space_id = EXCLUDED.space_id, \
            folder_id = EXCLUDED.folder_id, size = EXCLUDED.size, mime = EXCLUDED.mime, \
            folder_path = EXCLUDED.folder_path, file_name = EXCLUDED.file_name, \
-           trashed_at = EXCLUDED.trashed_at, state = 'pending', error_code = NULL, \
-           tag_status = 'none', title = EXCLUDED.title, sort_title = EXCLUDED.sort_title, \
-           title_key = EXCLUDED.title_key, revision = tracks.revision + 1, updated_at = now() \
+           trashed_at = EXCLUDED.trashed_at, \
+           state = CASE WHEN $14 THEN 'pending' ELSE tracks.state END, \
+           error_code = CASE WHEN $14 THEN NULL ELSE tracks.error_code END, \
+           tag_status = CASE WHEN $14 THEN 'none' ELSE tracks.tag_status END, \
+           title = CASE WHEN $14 OR tracks.tag_status = 'none' \
+                          OR tracks.tag_metadata->>'_fallback_title' = 'true' \
+                        THEN EXCLUDED.title ELSE tracks.title END, \
+           sort_title = CASE WHEN $14 OR tracks.tag_status = 'none' \
+                               OR tracks.tag_metadata->>'_fallback_title' = 'true' \
+                             THEN EXCLUDED.sort_title ELSE tracks.sort_title END, \
+           title_key = CASE WHEN $14 OR tracks.tag_status = 'none' \
+                              OR tracks.tag_metadata->>'_fallback_title' = 'true' \
+                            THEN EXCLUDED.title_key ELSE tracks.title_key END, \
+           revision = tracks.revision + 1, updated_at = now() \
          WHERE tracks.file_version < EXCLUDED.file_version \
          RETURNING id",
     )
     .bind(Uuid::now_v7())
-    .bind(file_id)
-    .bind(version)
-    .bind(data.space)
-    .bind(folder_id)
-    .bind(data.size)
+    .bind(file.file_id)
+    .bind(file.version)
+    .bind(file.data.space)
+    .bind(file.folder_id)
+    .bind(file.data.size)
     .bind(mime)
     .bind(folder_path)
     .bind(file_name)
-    .bind(data.live)
+    .bind(file.data.live)
     .bind(&title)
     .bind(sort_title)
     .bind(title_key)
+    .bind(reparse)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| {
-        tracing::warn!(%error, event.id = %event.id, "Music track snapshot write failed");
+        tracing::warn!(%error, event.id = %file.event.id, "Music track snapshot write failed");
         code("database-unavailable")
     })?;
     Ok(row)

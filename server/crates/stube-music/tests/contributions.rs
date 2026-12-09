@@ -131,7 +131,7 @@ fn contributions_pass_startup_validation() {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, subscriber)| subscriber)
         .collect();
-    assert_eq!(subscribers.len(), 2);
+    assert_eq!(subscribers.len(), 3);
     assert!(
         subscribers
             .iter()
@@ -141,6 +141,11 @@ fn contributions_pass_startup_validation() {
         subscribers
             .iter()
             .any(|subscriber| { subscriber.name == "music.files-live" && !subscriber.backfill })
+    );
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
     );
     stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
 }

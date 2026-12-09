@@ -22,6 +22,8 @@ use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::events::{EventError, EventId, Events, NewEvent};
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
@@ -349,6 +351,8 @@ pub struct World {
     pub music: ModuleCtx,
     /// Jobs recorded by the Music context.
     pub jobs: Arc<RecordedJobs>,
+    /// Events published by the Music context.
+    pub events: Arc<RecordedEvents>,
 }
 
 /// Builds the content service over `files` and Music's manifest.
@@ -399,29 +403,17 @@ pub fn world(db: &Db, files: &Files) -> World {
     );
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
-    for (manifest, _) in order.iter() {
-        if manifest.id != "files" {
-            continue;
-        }
-        let ctx = ModuleCtxBuilder::new(
-            manifest,
-            serde_json::Value::Null,
-            ModuleMetrics::new(manifest.id, Arc::clone(&metrics)),
-        )
-        .sealer(Arc::clone(&sealer))
-        .household_modules(household_modules.clone())
-        .cursors(Arc::new(SealedCursors::new(Arc::clone(&sealer))))
-        .build()
-        .unwrap();
-        content.register(&ctx);
-    }
+    let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
+    register_files_content(&content, files_modules, &metrics, &sealer);
     let jobs = Arc::new(RecordedJobs::default());
+    let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
         .capabilities(&[
             Capability::Db,
             Capability::Blobs,
             Capability::Authz,
+            Capability::Events,
             Capability::Jobs,
         ])
         .content_reads(&["files/file"]);
@@ -444,11 +436,76 @@ pub fn world(db: &Db, files: &Files) -> World {
         )),
     )
     .service::<dyn Jobs>(Capability::Jobs, jobs.clone())
+    .service::<dyn Events>(Capability::Events, events.clone())
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
     .content(content.bind(stube_music::MODULE_ID))
     .build()
     .unwrap();
-    World { music, jobs }
+    World {
+        music,
+        jobs,
+        events,
+    }
+}
+
+fn register_files_content(
+    content: &ContentService,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+) {
+    let files = Files::default();
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .sealer(Arc::clone(sealer))
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .build()
+    .unwrap();
+    content.register(&ctx);
+}
+
+/// An Events fake that records client-visible publications.
+#[derive(Debug, Default)]
+pub struct RecordedEvents {
+    requests: std::sync::Mutex<Vec<NewEvent>>,
+}
+
+impl RecordedEvents {
+    /// All published events.
+    #[must_use]
+    pub fn published(&self) -> Vec<NewEvent> {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Events for RecordedEvents {
+    fn publish<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        event: NewEvent,
+    ) -> BoxFuture<'a, Result<EventId, EventError>> {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event);
+        Box::pin(async { Ok(EventId::new()) })
+    }
+
+    fn lanes_passed<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: EventId,
+    ) -> BoxFuture<'a, Result<bool, EventError>> {
+        Box::pin(async { Ok(true) })
+    }
 }
 
 /// A Jobs fake that records requests made by a Music context.
