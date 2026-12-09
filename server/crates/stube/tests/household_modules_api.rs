@@ -996,6 +996,72 @@ async fn retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged() {
 }
 
 #[tokio::test]
+async fn retry_conflicts_when_newer_same_key_is_running() {
+    let fx = fixture().await;
+    let older = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
+    let newer = insert_job_with_dedup(&fx.db, fx.household, "running", Some("retry-key")).await;
+    assert!(newer > older);
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{older}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-newer-running\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:conflict");
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let rows: Vec<(Uuid, String, i32, Option<String>)> = sqlx::query_as(
+        "SELECT id, state::text, attempt, error_code FROM core.jobs \
+         WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(vec![older, newer])
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        rows,
+        [
+            (older, "dead".to_owned(), 4, Some("failed".to_owned())),
+            (newer, "running".to_owned(), 4, Some("failed".to_owned()))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn retry_denied_for_member_leaves_job_metadata_unchanged() {
+    let fx = fixture().await;
+    let id = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "bob",
+        &[("idempotency-key", "\"member-retry\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let row: (String, i32, Option<String>) =
+        sqlx::query_as("SELECT state::text, attempt, error_code FROM core.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(row, ("dead".to_owned(), 4, Some("failed".to_owned())));
+}
+
+#[tokio::test]
 async fn retry_replayed_with_same_idempotency_key_returns_first_response() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "dead").await;
