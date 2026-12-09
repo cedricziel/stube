@@ -58,6 +58,53 @@ impl ApiHandle {
     pub(crate) fn get(&self) -> Option<Arc<SearchService>> {
         self.0.get().cloned()
     }
+
+    /// Runs one household query through the core search service.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts, or the query's authorization, cursor,
+    /// semantic-availability or database problem.
+    pub async fn query(
+        &self,
+        principal: &Principal,
+        query: SearchQuery,
+    ) -> Result<SearchPage, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        service.execute_query(principal, query).await
+    }
+
+    /// Reads the calling household's search language.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts, or the settings authorization/database
+    /// problem.
+    pub async fn settings(&self, principal: &Principal) -> Result<crate::Settings, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        service.settings(principal).await
+    }
+
+    /// Changes the calling household's search language.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts, or the settings authorization, language or
+    /// database problem.
+    pub async fn put_settings(
+        &self,
+        principal: &Principal,
+        language: &str,
+    ) -> Result<crate::Settings, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        service.put_settings(principal, language).await
+    }
 }
 
 struct QueryRuntime {

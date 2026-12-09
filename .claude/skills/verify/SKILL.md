@@ -182,6 +182,11 @@ for path in ui/manifest ui/desktop me/tokens me/app-passwords; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Search and its household settings need a signed-in person.
+for path in search search/settings; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # The blob read route answers only a signed-in caller, whether the blob exists or not.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

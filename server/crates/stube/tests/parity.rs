@@ -13,15 +13,18 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use parity::{Fixture, create_item, item_id, project, route_extra_scopes, tool_names, tools};
+use parity::{
+    Fixture, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names, tools,
+};
 use serde_json::json;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 4] = [
+const CASES: [&str; 5] = [
     "demo_get",
     "core_whoami",
     "core_list_households",
     "core_resolve",
+    "core_search",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.
@@ -183,4 +186,94 @@ async fn resolve_matches_rest() {
     assert_eq!(mcp["items"].as_array().unwrap().len(), 1, "{mcp}");
     assert_eq!(mcp, rest);
     f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_search_matches_rest() {
+    let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+    f.seed_search_note("Invoice", "household invoice text")
+        .await;
+    let api_token = f.token("user", "core:read notes:read", "/api", f.home);
+    let mcp_token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+    let mut rest = f.rest(&api_token, "GET", "/api/v1/search?query=invoice", None);
+    let mcp = f.mcp_call(&mcp_token, "core_search", &json!({"query": "invoice"}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    let mut mcp_body = mcp.structured().clone();
+    // Both calls resolve the same object independently; its live update timestamp can
+    // advance between them, and transport JSON rounds an f32 to its shortest spelling.
+    for item in rest.body["items"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("updated_at");
+        item.as_object_mut().unwrap().remove("score");
+    }
+    for item in mcp_body["items"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("updated_at");
+        item.as_object_mut().unwrap().remove("score");
+    }
+    assert_eq!(mcp_body, rest.body);
+    assert_eq!(rest.body["items"][0]["title"], "Search note");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_search_denied_returns_no_items() {
+    let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+    f.seed_search_note("Private invoice", "invoice text").await;
+    let token = f.token("agent", "core:read", "/mcp", f.home);
+
+    let mcp = f.mcp_call(&token, "core_search", &json!({"query": "invoice"}));
+
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.structured()["items"], json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_search_admin_tools_listed() {
+    let f = fixture().await;
+    let token = f.token("agent", "core:read core:admin", "/mcp", f.home);
+
+    let response = f.mcp_list(&token);
+    let tools = response.body["result"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+
+    assert!(names.contains(&"core_search"), "{names:?}");
+    assert!(
+        names.iter().all(|name| !name.contains("search_settings")),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().all(|name| !name.contains("search_reindex")),
+        "{names:?}"
+    );
+    f.stop().await;
+}
+
+mod mcp {
+    mod tests {
+        use super::super::parity::{Fixture, SearchNotes};
+        use serde_json::json;
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn core_search_invalid_limit_is_validation_problem() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+            let mcp = f.mcp_call(
+                &token,
+                "core_search",
+                &json!({"query": "invoice", "limit": 500}),
+            );
+
+            assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+            assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+            assert_eq!(mcp.tool_problem()["status"], 400);
+            f.stop().await;
+        }
+    }
 }

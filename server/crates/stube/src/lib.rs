@@ -11,6 +11,7 @@ mod mcp_dispatch;
 pub mod metrics;
 pub mod objects;
 mod scratch;
+pub mod search;
 pub mod server;
 pub mod settings;
 pub mod startup;

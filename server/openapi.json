@@ -1086,6 +1086,167 @@
         ],
         "type": "object"
       },
+      "SearchFacet": {
+        "description": "Counts for a requested facet key.",
+        "properties": {
+          "key": {
+            "description": "The facet key.",
+            "type": "string"
+          },
+          "values": {
+            "description": "Values sorted by frequency.",
+            "items": {
+              "$ref": "#/components/schemas/SearchFacetCount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "values"
+        ],
+        "type": "object"
+      },
+      "SearchFacetCount": {
+        "description": "One requested facet and its visible counts.",
+        "properties": {
+          "count": {
+            "description": "The number of visible matching documents.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "description": "The facet value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "type": "object"
+      },
+      "SearchItem": {
+        "description": "A search item combines the current object summary with the indexed snippet and rank.",
+        "properties": {
+          "deep_link": {
+            "description": "The client route that opens the object.",
+            "type": "string"
+          },
+          "icon": {
+            "description": "The shared icon name.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The object's global ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "The media type, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "The visible rank score.",
+            "format": "float",
+            "type": "number"
+          },
+          "snippet": {
+            "description": "An untrusted excerpt from the indexed text.",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "A secondary line, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The object's current title.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The object's type, e.g. `files/file`.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "The summary's update time.",
+            "type": "string"
+          },
+          "web_url": {
+            "description": "The absolute web URL, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "icon",
+          "updated_at",
+          "deep_link",
+          "snippet",
+          "score"
+        ],
+        "type": "object"
+      },
+      "SearchResponse": {
+        "description": "One visible search page.",
+        "properties": {
+          "facets": {
+            "description": "Counts for requested facets.",
+            "items": {
+              "$ref": "#/components/schemas/SearchFacet"
+            },
+            "type": "array"
+          },
+          "facets_exact": {
+            "description": "Whether facet counts cover the complete visible match set.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "The visible objects in search order.",
+            "items": {
+              "$ref": "#/components/schemas/SearchItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The opaque cursor for the next page, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "facets",
+          "facets_exact"
+        ],
+        "type": "object"
+      },
+      "SearchSettings": {
+        "additionalProperties": false,
+        "description": "The body of search settings routes.",
+        "properties": {
+          "language": {
+            "description": "A PostgreSQL text-search configuration Stube advertises.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "language"
+        ],
+        "type": "object"
+      },
       "ServiceAccountRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6412,6 +6573,301 @@
           {
             "oidc": [
               "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "search",
+        "parameters": [
+          {
+            "description": "Full-text query; omit to browse",
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeatable <module>/<type> filter",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeatable facet value filter",
+            "in": "query",
+            "name": "facet.<key>",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated facet keys to count",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "lexical, semantic or hybrid",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Embedding space",
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive RFC 3339 lower bound",
+            "in": "query",
+            "name": "updated_after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive RFC 3339 upper bound",
+            "in": "query",
+            "name": "updated_before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size from 1 to 100",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque cursor from the preceding page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "The visible search page"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read",
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/search/settings": {
+      "get": {
+        "operationId": "getSearchSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchSettings"
+                }
+              }
+            },
+            "description": "The household search settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read",
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
+      "put": {
+        "operationId": "putSearchSettings",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchSettings"
+                }
+              }
+            },
+            "description": "The household search settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write",
+              "core:admin"
             ]
           }
         ],

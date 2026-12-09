@@ -1,5 +1,4 @@
-//! The core's own MCP tools (mcp-host design D10): `core_whoami`,
-//! `core_list_households` and `core_resolve`, each mirroring a REST operation.
+//! The core's own MCP tools: session and household identity, object resolution and search.
 
 use stube_sdk::mcp::{OutputTrust, ToolAnnotations, ToolSpec};
 
@@ -11,6 +10,9 @@ pub const LIST_HOUSEHOLDS: &str = "list_households";
 
 /// The tool that resolves global IDs into summaries.
 pub const RESOLVE: &str = "resolve";
+
+/// Searches objects visible to the caller.
+pub const SEARCH: &str = "search";
 
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
@@ -123,5 +125,53 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        search_tool(annotations)?,
     ])
+}
+
+fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        SEARCH,
+        "Search",
+        "Searches visible objects by text, type, facets and update time.",
+    )
+    .input_schema(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "type": {"type": "array", "items": {"type": "string"}},
+                "facet_filters": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {"type": "string"}
+                    }
+                },
+                "facets": {"type": "array", "items": {"type": "string"}},
+                "mode": {"type": "string", "enum": ["lexical", "semantic", "hybrid"]},
+                "space": {"type": "string"},
+                "updated_after": {"type": "string", "format": "date-time"},
+                "updated_before": {"type": "string", "format": "date-time"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "cursor": {"type": "string"}
+            },
+            "additionalProperties": false
+    }))
+    .output_schema(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "items": {"type": "array", "items": {"type": "object"}},
+                "next_cursor": {"type": ["string", "null"]},
+                "facets": {"type": "array", "items": {"type": "object"}},
+                "facets_exact": {"type": "boolean"}
+            },
+            "required": ["items", "next_cursor", "facets", "facets_exact"],
+            "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .extra_scopes(["core:read"])
+    // Search results include household-authored titles and snippets.
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/search")
+    .build()
 }
