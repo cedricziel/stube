@@ -802,6 +802,7 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("household-jobs", crate::household_jobs::contribute)
         .with_part("settings", crate::settings::contribute(settings))
         .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))

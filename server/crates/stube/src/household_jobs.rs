@@ -1,0 +1,503 @@
+//! Household job administration over REST (jobs-and-events D6).
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::Method;
+use axum::routing::{get, post};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::response::Response;
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref};
+use stube_sdk::time::format_description::well_known::Rfc3339;
+use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
+use uuid::Uuid;
+
+const LIST_OP: &str = "core.jobs.list";
+
+/// Filters and paging for `GET /api/v1/jobs`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobQuery {
+    /// State to include.
+    pub state: Option<String>,
+    /// Queue to include.
+    pub queue: Option<String>,
+    /// Job kind to include.
+    pub kind: Option<String>,
+    /// Sealed cursor from the preceding page.
+    pub cursor: Option<String>,
+    /// Number of jobs to return, from 1 to 100.
+    pub limit: Option<u32>,
+}
+
+/// A safe job summary. The payload is intentionally absent.
+#[derive(Debug, Deserialize, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct JobItem {
+    /// The job's UUID.
+    pub id: String,
+    /// The registered job kind.
+    pub kind: String,
+    /// The queue name.
+    pub queue: String,
+    /// The job state.
+    pub state: String,
+    /// The fairness priority.
+    pub priority: i16,
+    /// Attempts made so far.
+    pub attempt: i32,
+    /// Maximum attempts.
+    pub max_attempts: i32,
+    /// When the job is next eligible to run.
+    pub run_at: String,
+    /// When the job was created.
+    pub created_at: String,
+    /// When the job was last updated.
+    pub updated_at: String,
+    /// When the job finished, if it has.
+    pub finished_at: Option<String>,
+    /// A safe, validated error code, if present.
+    pub error_code: Option<String>,
+}
+
+/// One page of household jobs.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[schema(as = JobPage)]
+pub struct JobPage {
+    /// The matching jobs.
+    pub items: Vec<JobItem>,
+    /// A sealed cursor for the next page.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(stube_sdk::db::sqlx::FromRow)]
+struct JobRecord {
+    id: Uuid,
+    kind: String,
+    queue: String,
+    state: String,
+    priority: i16,
+    attempt: i32,
+    max_attempts: i32,
+    run_at: stube_sdk::time::OffsetDateTime,
+    created_at: stube_sdk::time::OffsetDateTime,
+    updated_at: stube_sdk::time::OffsetDateTime,
+    finished_at: Option<stube_sdk::time::OffsetDateTime>,
+    error_code: Option<String>,
+}
+
+impl TryFrom<JobRecord> for JobItem {
+    type Error = Problem;
+
+    fn try_from(record: JobRecord) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: record.id.to_string(),
+            kind: record.kind,
+            queue: record.queue,
+            state: record.state,
+            priority: record.priority,
+            attempt: record.attempt,
+            max_attempts: record.max_attempts,
+            run_at: format_time(record.run_at)?,
+            created_at: format_time(record.created_at)?,
+            updated_at: format_time(record.updated_at)?,
+            finished_at: record.finished_at.map(format_time).transpose()?,
+            error_code: record.error_code,
+        })
+    }
+}
+
+fn format_time(time: stube_sdk::time::OffsetDateTime) -> Result<String, Problem> {
+    time.format(&Rfc3339)
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// The household's jobs, without their private payloads.
+pub async fn list(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &JobQuery,
+) -> Result<JobPage, Problem> {
+    let mut tx = household_tx(ctx, principal).await?;
+    require_manage(ctx, principal, &mut tx, false).await?;
+    let query_fp = stube_sdk::query_fingerprint(query)?;
+    let after = match query.cursor.as_deref() {
+        Some(cursor) => ctx
+            .cursors()
+            .open(principal, LIST_OP, query_fp, cursor)?
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or_else(|| {
+                Problem::validation([stube_sdk::FieldError::new(
+                    "/cursor",
+                    "the cursor is not valid for this request",
+                )])
+            })?,
+        None => Uuid::nil(),
+    };
+    if let Some(state) = query.state.as_deref()
+        && ![
+            "scheduled",
+            "pending",
+            "running",
+            "succeeded",
+            "dead",
+            "cancelled",
+        ]
+        .contains(&state)
+    {
+        return Err(Problem::validation([stube_sdk::FieldError::new(
+            "/state",
+            "is not a job state",
+        )]));
+    }
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(Problem::validation([stube_sdk::FieldError::new(
+            "/limit",
+            "must be between 1 and 100",
+        )]));
+    }
+    let rows: Vec<JobRecord> = stube_sdk::db::sqlx::query_as(
+        "SELECT id, kind, queue, state::text AS state, priority, attempt, max_attempts, \
+           run_at, created_at, updated_at, finished_at, error_code \
+         FROM core.jobs WHERE household_id = $1 \
+           AND ($2::uuid IS NULL OR id < $2) \
+           AND ($3::text IS NULL OR state::text = $3) \
+           AND ($4::text IS NULL OR queue = $4) \
+           AND ($5::text IS NULL OR kind = $5) \
+         ORDER BY id DESC LIMIT $6",
+    )
+    .bind(tx.household())
+    .bind(query.cursor.as_ref().map(|_| after))
+    .bind(&query.state)
+    .bind(&query.queue)
+    .bind(&query.kind)
+    .bind(i64::from(limit) + 1)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+
+    let mut rows = rows;
+    let next_cursor = if rows.len() > limit as usize {
+        rows.truncate(limit as usize);
+        let last = rows
+            .last()
+            .map(|row| row.id.to_string())
+            .unwrap_or_default();
+        Some(
+            ctx.cursors()
+                .seal(principal, LIST_OP, query_fp, &json!(last))?,
+        )
+    } else {
+        None
+    };
+    let items = rows
+        .into_iter()
+        .map(JobItem::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(JobPage { items, next_cursor })
+}
+
+/// One household job, hidden when the caller cannot manage the household.
+pub async fn get(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
+    let mut tx = household_tx(ctx, principal).await?;
+    require_manage(ctx, principal, &mut tx, true).await?;
+    let item: Option<JobRecord> = stube_sdk::db::sqlx::query_as(
+        "SELECT id, kind, queue, state::text AS state, priority, attempt, max_attempts, \
+           run_at, created_at, updated_at, finished_at, error_code \
+         FROM core.jobs WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    item.map(JobItem::try_from)
+        .transpose()?
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
+/// Retry a dead or cancelled job, resetting its attempt and error metadata.
+pub async fn retry(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
+    mutate(ctx, principal, id, Mutation::Retry).await
+}
+
+/// Cancel a scheduled, pending or running job.
+pub async fn cancel(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
+    mutate(ctx, principal, id, Mutation::Cancel).await
+}
+
+async fn household_tx(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+) -> Result<stube_sdk::scope::HouseholdTx, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    ctx.begin(&scope).await
+}
+
+async fn require_manage(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    hide_denial: bool,
+) -> Result<(), Problem> {
+    let household = tx.household();
+    let allowed = ctx
+        .authz()?
+        .check(
+            tx,
+            principal,
+            "manage",
+            &ObjectRef::new("core/household", household.uuid()),
+        )
+        .await?;
+    if allowed {
+        Ok(())
+    } else if hide_denial {
+        Err(Problem::core(CoreProblem::NotFound))
+    } else {
+        Err(Problem::core(CoreProblem::Forbidden))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mutation {
+    Retry,
+    Cancel,
+}
+
+async fn mutate(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    mutation: Mutation,
+) -> Result<JobItem, Problem> {
+    let mut tx = household_tx(ctx, principal).await?;
+    require_manage(ctx, principal, &mut tx, true).await?;
+    let state: Option<String> = stube_sdk::db::sqlx::query_scalar(
+        "SELECT state::text FROM core.jobs WHERE household_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let state = state.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let result: Option<JobRecord> = match mutation {
+        Mutation::Retry if state == "dead" || state == "cancelled" => {
+            stube_sdk::db::sqlx::query_as(
+                "UPDATE core.jobs SET state = 'scheduled', attempt = 0, \
+                   error_code = NULL, cancel_requested = false, claim_token = NULL, \
+                   lease_expires_at = NULL, run_at = now(), \
+                   finished_at = NULL, updated_at = now() \
+                 WHERE household_id = $1 AND id = $2 \
+                 RETURNING id, kind, queue, state::text AS state, priority, attempt, \
+                   max_attempts, run_at, created_at, updated_at, finished_at, error_code",
+            )
+            .bind(tx.household())
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| retry_error(&error))?
+        }
+        Mutation::Cancel if state == "scheduled" || state == "pending" => {
+            stube_sdk::db::sqlx::query_as(
+                "UPDATE core.jobs SET state = 'cancelled', error_code = 'cancelled', \
+                   finished_at = now(), updated_at = now() WHERE household_id = $1 AND id = $2 \
+                 RETURNING id, kind, queue, state::text AS state, priority, attempt, \
+                   max_attempts, run_at, created_at, updated_at, finished_at, error_code",
+            )
+            .bind(tx.household())
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?
+        }
+        Mutation::Cancel if state == "running" => stube_sdk::db::sqlx::query_as(
+            "UPDATE core.jobs SET cancel_requested = true, updated_at = now() \
+                 WHERE household_id = $1 AND id = $2 \
+                 RETURNING id, kind, queue, state::text AS state, priority, attempt, \
+                   max_attempts, run_at, created_at, updated_at, finished_at, error_code",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?,
+        _ => return Err(Problem::core(CoreProblem::Conflict)),
+    };
+    tx.commit().await?;
+    result
+        .map(JobItem::try_from)
+        .transpose()?
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
+fn retry_error(error: &stube_sdk::db::sqlx::Error) -> Problem {
+    if error
+        .as_database_error()
+        .and_then(|database| database.constraint())
+        == Some("jobs_dedup")
+    {
+        Problem::core(CoreProblem::Conflict)
+    } else {
+        Problem::internal(error)
+    }
+}
+
+async fn list_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Query(query): Query<JobQuery>,
+) -> Result<Json<JobPage>, Problem> {
+    Ok(Json(list(&ctx, &principal, &query).await?))
+}
+
+async fn get_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<JobItem>, Problem> {
+    Ok(Json(get(&ctx, &principal, id).await?))
+}
+
+async fn retry_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<JobItem>, Problem> {
+    Ok(Json(retry(&ctx, &principal, id).await?))
+}
+
+async fn cancel_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<JobItem>, Problem> {
+    Ok(Json(cancel(&ctx, &principal, id).await?))
+}
+
+/// The household-admin job endpoints of `/api/v1`.
+pub fn routes() -> Vec<RouteSpec> {
+    let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
+    id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.schema = Some(
+        stube_sdk::openapi::openapi::schema::Schema::Object(
+            stube_sdk::openapi::openapi::schema::ObjectBuilder::new()
+                .schema_type(stube_sdk::openapi::openapi::schema::Type::String)
+                .build(),
+        )
+        .into(),
+    );
+    let components = components();
+    let list_op = ["state", "queue", "kind", "cursor", "limit"]
+        .into_iter()
+        .fold(
+            OperationBuilder::new()
+                .operation_id(Some("coreListJobs"))
+                .tag("jobs"),
+            |operation, name| operation.parameter(query_parameter(name)),
+        )
+        .response("200", described("A page of household jobs", "JobPage"))
+        .build();
+    [
+        RouteSpec::new(1, Method::GET, "/jobs", get(list_route), list_op)
+            .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
+            .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/jobs/{id}",
+            get(get_route),
+            OperationBuilder::new()
+                .operation_id(Some("coreGetJob"))
+                .tag("jobs")
+                .parameter(id.clone())
+                .response("200", described("A household job", "JobItem"))
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
+        .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/jobs/{id}/retry",
+            post(retry_route),
+            OperationBuilder::new()
+                .operation_id(Some("coreRetryJob"))
+                .tag("jobs")
+                .parameter(id.clone())
+                .response("200", described("The retried job", "JobItem"))
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:admin"))
+        .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/jobs/{id}/cancel",
+            post(cancel_route),
+            OperationBuilder::new()
+                .operation_id(Some("coreCancelJob"))
+                .tag("jobs")
+                .parameter(id)
+                .response("200", described("The cancelled job", "JobItem"))
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:admin"))
+        .with_components(components),
+    ]
+    .into()
+}
+
+fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
+    let mut parameter = stube_sdk::openapi::openapi::path::Parameter::new(name);
+    parameter.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Query;
+    parameter.description = Some(format!("Optional {name} filter or paging value"));
+    let schema_type = if name == "limit" {
+        Type::Integer
+    } else {
+        Type::String
+    };
+    parameter.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(schema_type).build()).into());
+    parameter
+}
+
+fn described(description: &str, name: &str) -> Response {
+    let mut response = Response::new(description);
+    response.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(Ref::from_schema_name(name))).into(),
+    );
+    response
+}
+
+fn components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("JobItem".to_owned(), JobItem::schema());
+    components
+        .schemas
+        .insert("JobPage".to_owned(), JobPage::schema());
+    components
+}
+
+/// Adds the household job routes to the core contribution set.
+pub fn contribute(
+    contributions: &mut stube_sdk::Contributions,
+) -> Result<(), stube_sdk::ModuleError> {
+    for route in routes() {
+        contributions.add(route);
+    }
+    Ok(())
+}
