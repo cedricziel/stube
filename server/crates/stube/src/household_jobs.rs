@@ -541,3 +541,27 @@ pub fn contribute(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::routes;
+
+    #[test]
+    fn job_list_query_parameters_are_optional_in_openapi() {
+        let route = routes()
+            .into_iter()
+            .find(|route| route.path == "/jobs")
+            .expect("job list route exists");
+        let parameters = serde_json::to_value(route.op)
+            .expect("job list operation serializes")
+            .get("parameters")
+            .and_then(serde_json::Value::as_array)
+            .expect("job list operation has parameters");
+
+        assert_eq!(parameters.len(), 5);
+        for parameter in parameters {
+            assert_eq!(parameter["in"], "query");
+            assert_eq!(parameter["required"], false);
+        }
+    }
+}
