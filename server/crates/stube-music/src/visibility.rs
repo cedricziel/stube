@@ -1,5 +1,189 @@
 //! The caller-visible Music tracks used to scope library reads (music design D7).
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use stube_sdk::authz::{Authz, ListedObjects};
+use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{AccountId, CoreProblem, GlobalId, HouseholdId, Principal, Problem};
+use uuid::Uuid;
+
+const CACHE_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Caller {
+    Account(AccountId),
+    Link(GlobalId),
+    Token(String),
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct CacheKey {
+    household: HouseholdId,
+    caller: Caller,
+    acl_epoch: u64,
+}
+
+impl CacheKey {
+    fn new(household: HouseholdId, principal: &Principal, acl_epoch: u64) -> Self {
+        let caller = principal.account_id().map_or_else(
+            || {
+                principal.link_id().map_or_else(
+                    || Caller::Token(principal.token_id().as_str().to_owned()),
+                    |link| Caller::Link(link.clone()),
+                )
+            },
+            Caller::Account,
+        );
+        Self {
+            household,
+            caller,
+            acl_epoch,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum CachedSet {
+    AllObjects,
+    Ids(Arc<HashSet<Uuid>>),
+}
+
+#[derive(Clone, Debug)]
+struct CacheEntry {
+    loaded_at: Instant,
+    set: CachedSet,
+}
+
+#[derive(Debug, Default)]
+struct VisibilityCache(Mutex<HashMap<CacheKey, CacheEntry>>);
+
+impl VisibilityCache {
+    fn get(&self, key: &CacheKey, now: Instant) -> Option<CachedSet> {
+        let mut entries = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries.retain(|_, entry| now.saturating_duration_since(entry.loaded_at) < CACHE_TTL);
+        entries.get(key).map(|entry| entry.set.clone())
+    }
+
+    fn insert(&self, key: CacheKey, set: CachedSet, now: Instant) {
+        let mut entries = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries.retain(|cached_key, entry| {
+            now.saturating_duration_since(entry.loaded_at) < CACHE_TTL
+                && (cached_key.household != key.household
+                    || cached_key.caller != key.caller
+                    || cached_key.acl_epoch == key.acl_epoch)
+        });
+        entries.insert(
+            key,
+            CacheEntry {
+                loaded_at: now,
+                set,
+            },
+        );
+    }
+}
+
+static CACHE: OnceLock<VisibilityCache> = OnceLock::new();
+
+/// The track IDs visible to one caller, or the household-wide fast path.
+#[derive(Clone, Debug)]
+pub(crate) enum VisibleTrackSet {
+    /// Every live Music track is visible; reads need no ID filter.
+    AllObjects,
+    /// Only these Music tracks are visible.
+    Ids(Arc<HashSet<Uuid>>),
+}
+
+impl VisibleTrackSet {
+    /// The caller-visible IDs, or `None` when the query should skip the ID filter.
+    #[must_use]
+    pub(crate) fn ids(&self) -> Option<&HashSet<Uuid>> {
+        match self {
+            Self::AllObjects => None,
+            Self::Ids(ids) => Some(ids),
+        }
+    }
+
+    /// A filtered candidate list, or `None` to skip filtering for all objects.
+    #[must_use]
+    pub(crate) fn filter(&self, candidates: &[Uuid]) -> Option<Vec<Uuid>> {
+        self.ids().map(|visible| {
+            candidates
+                .iter()
+                .copied()
+                .filter(|id| visible.contains(id))
+                .collect()
+        })
+    }
+}
+
+/// Load and cache all caller-visible Music tracks for one ACL epoch.
+///
+/// # Errors
+///
+/// Returns the authorization or household problem from the current transaction.
+pub(crate) async fn load(
+    authz: &dyn Authz,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<VisibleTrackSet, Problem> {
+    let household = principal
+        .household_id()
+        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+    if tx.household() != household {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let epoch = authz.acl_epoch(tx).await.map_err(Problem::from)?;
+    let key = CacheKey::new(household, principal, epoch);
+    let cache = CACHE.get_or_init(VisibilityCache::default);
+    let now = Instant::now();
+    if let Some(set) = cache.get(&key, now) {
+        return Ok(VisibleTrackSet::from(set));
+    }
+
+    let mut ids = HashSet::new();
+    let mut cursor = None;
+    let set = loop {
+        let page: ListedObjects = authz
+            .list_objects(
+                tx,
+                principal,
+                "view",
+                "music/track",
+                cursor.as_deref(),
+                u16::MAX,
+            )
+            .await
+            .map_err(Problem::from)?;
+        if page.all_objects {
+            break CachedSet::AllObjects;
+        }
+        ids.extend(page.items);
+        let Some(next) = page.next_cursor else {
+            break CachedSet::Ids(Arc::new(ids));
+        };
+        cursor = Some(next);
+    };
+    cache.insert(key, set.clone(), now);
+    Ok(VisibleTrackSet::from(set))
+}
+
+impl From<CachedSet> for VisibleTrackSet {
+    fn from(value: CachedSet) -> Self {
+        match value {
+            CachedSet::AllObjects => Self::AllObjects,
+            CachedSet::Ids(ids) => Self::Ids(ids),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![expect(clippy::unwrap_used, reason = "test fixtures fail by panicking")]
@@ -8,13 +192,15 @@ mod tests {
     use std::collections::HashSet;
 
     use stube_db::testing::TestDb;
-    use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;
-    use stube_sdk::scope::HouseholdTx;
     use stube_sdk::{HouseholdId, Principal};
     use uuid::Uuid;
 
-    use super::{VisibleTrackSet, load};
+    use super::{
+        Arc, CACHE_TTL, CacheKey, CachedSet, Caller, Duration, Instant, VisibilityCache,
+        VisibleTrackSet, load,
+    };
     use crate::music_test_common as common;
 
     async fn fixture() -> (TestDb, HouseholdId, Principal, Principal) {
@@ -113,6 +299,26 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    async fn revoke_folder_view(
+        db: &TestDb,
+        household: HouseholdId,
+        owner: &Principal,
+        folder_id: Uuid,
+        viewer: &Principal,
+    ) {
+        let mut tx = common::begin(db.db(), household).await;
+        let tuple = TupleKey::new(
+            ObjectRef::new("files/folder", folder_id),
+            "viewer",
+            account(viewer),
+        );
+        common::engine()
+            .write(&mut tx, owner, &[], &[tuple])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     async fn visible(
         db: &TestDb,
         household: HouseholdId,
@@ -132,7 +338,7 @@ mod tests {
 
         let tracks = visible(&db, household, &member).await;
 
-        assert!(tracks.is_all_objects());
+        assert!(tracks.ids().is_none());
         assert_eq!(tracks.filter(&[track_id, Uuid::now_v7()]), None);
     }
 
@@ -154,6 +360,12 @@ mod tests {
         let tracks = visible(&db, household, &member).await;
 
         assert_eq!(tracks.ids().unwrap(), &HashSet::from([track_id]));
+
+        revoke_folder_view(&db, household, &owner, folder_id, &member).await;
+
+        let tracks = visible(&db, household, &member).await;
+
+        assert!(tracks.ids().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -168,6 +380,21 @@ mod tests {
         let tracks = visible(&db, household, &member).await;
 
         assert_eq!(tracks.ids().unwrap(), &HashSet::from([shared_track]));
-        assert!(!tracks.contains(private_track));
+        assert!(!tracks.ids().unwrap().contains(&private_track));
+    }
+
+    #[test]
+    fn cached_track_set_expires_after_one_minute() {
+        let cache = VisibilityCache::default();
+        let key = CacheKey {
+            household: HouseholdId::new(),
+            caller: Caller::Token("cache-expiry-test".to_owned()),
+            acl_epoch: 1,
+        };
+        let now = Instant::now();
+        cache.insert(key.clone(), CachedSet::Ids(Arc::new(HashSet::new())), now);
+
+        assert!(cache.get(&key, now + Duration::from_secs(59)).is_some());
+        assert!(cache.get(&key, now + CACHE_TTL).is_none());
     }
 }

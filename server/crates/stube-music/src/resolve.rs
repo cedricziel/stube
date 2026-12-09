@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef};
+use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{Actor, HouseholdTx};
 use stube_sdk::time::OffsetDateTime;
@@ -199,40 +199,11 @@ async fn visible(
     let Some(caller) = caller else {
         return Ok(tracks.iter().copied().collect());
     };
-    // The common household case grants `view` on every track; then no per-track check is
-    // needed (design D7's `all_objects` fast path).
-    let every_track = authz
-        .list_objects(tx, caller, "view", "music/track", None, 1)
-        .await
-        .map_err(Problem::from)?;
-    if every_track.all_objects {
-        return Ok(tracks.iter().copied().collect());
+    let visible = crate::visibility::load(authz, tx, caller).await?;
+    match visible.filter(tracks) {
+        Some(ids) => Ok(ids.into_iter().collect()),
+        None => Ok(tracks.iter().copied().collect()),
     }
-    let unique: Vec<Uuid> = tracks
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let mut visible = HashSet::with_capacity(unique.len());
-    for chunk in unique.chunks(MAX_BATCH) {
-        let objects: Vec<ObjectRef> = chunk
-            .iter()
-            .map(|track| ObjectRef::new("music/track", *track))
-            .collect();
-        let allowed = authz
-            .check_batch(tx, caller, "view", &objects)
-            .await
-            .map_err(Problem::from)?;
-        visible.extend(
-            chunk
-                .iter()
-                .zip(allowed)
-                .filter(|(_, allowed)| *allowed)
-                .map(|(track, _)| *track),
-        );
-    }
-    Ok(visible)
 }
 
 fn summary(

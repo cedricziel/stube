@@ -26,8 +26,7 @@ pub mod settings;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
 pub mod tags;
-/// Authorization-aware track set regressions for Music library reads.
-#[cfg(test)]
+/// Authorization-aware visible-track sets for Music library reads.
 pub mod visibility;
 
 use stube_sdk::{
