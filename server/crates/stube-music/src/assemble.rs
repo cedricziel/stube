@@ -1,10 +1,15 @@
 //! Album and artist identity assembled from indexed track metadata.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::authz::{MAX_BATCH, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Contributions, ModuleCtx, TxScope};
+use uuid::Uuid;
 
 /// The household library refresh job.
 pub const ALBUM_REFRESH_JOB: &str = "music.album-refresh";
@@ -27,6 +32,73 @@ pub fn contribute(contributions: &mut Contributions) {
     );
 }
 
+/// Enqueues one coalesced household refresh in the caller's transaction.
+pub(crate) async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed::<AlbumRefreshPayload>(&AlbumRefreshPayload::default())
+        .map_err(|_| error_code("payload-invalid"))?
+        .dedup_key("library");
+    ctx.jobs()
+        .map_err(|_| error_code("jobs-unavailable"))?
+        .enqueue(tx, request)
+        .await
+        .map_err(|_| error_code("album-refresh-enqueue-failed"))?;
+    Ok(())
+}
+
+/// Removes an old track's album and artist memberships before its row is deleted.
+pub(crate) async fn remove_track_relations(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    track_id: Uuid,
+) -> Result<(), ErrorCode> {
+    let album = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT album_id FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+    )
+    .bind(track_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| error_code("database-unavailable"))?
+    .flatten();
+    let artists = sqlx::query_scalar::<_, Uuid>(
+        "SELECT artist_id FROM m_music.track_artists WHERE household_id=core.current_household() \
+         AND track_id=$1 AND role='artist'",
+    )
+    .bind(track_id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| error_code("database-unavailable"))?;
+    let mut tuples = Vec::with_capacity(artists.len() + if album.is_some() { 1 } else { 0 });
+    if let Some(album_id) = album {
+        tuples.push(relation("music/album", album_id, track_id));
+        let album_artists = sqlx::query_scalar::<_, Uuid>(
+            "SELECT artist_id FROM m_music.album_artists WHERE household_id=core.current_household() AND album_id=$1",
+        )
+        .bind(album_id)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|_| error_code("database-unavailable"))?;
+        tuples.extend(
+            album_artists
+                .into_iter()
+                .map(|artist| relation("music/artist", artist, track_id)),
+        );
+    }
+    tuples.extend(
+        artists
+            .into_iter()
+            .map(|artist| relation("music/artist", artist, track_id)),
+    );
+    if !tuples.is_empty() {
+        ctx.authz()
+            .map_err(|_| error_code("authorization-unavailable"))?
+            .write_scoped(tx, scope, &[], &tuples)
+            .await
+            .map_err(|_| error_code("authorization-write-failed"))?;
+    }
+    Ok(())
+}
+
 async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
     let Some(ctx) = crate::index::module_context() else {
         return JobOutcome::Retry {
@@ -46,21 +118,702 @@ async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
 
 /// Rebuilds albums, artists, track credits and their authorization tuples.
 pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload) -> JobOutcome {
-    let Ok(tx) = ctx.begin(scope).await else {
-        return JobOutcome::Retry {
-            after: None,
-            code: stube_sdk::jobs::ErrorCode::new("database-unavailable")
-                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
-        };
+    let config = match ctx.config::<crate::config::MusicConfig>() {
+        Ok(config) => config,
+        Err(_) => return permanent("invalid-config"),
     };
+    let mut tx = match ctx.begin(scope).await {
+        Ok(tx) => tx,
+        Err(_) => return retry("database-unavailable"),
+    };
+    if refresh(ctx, &mut tx, scope, &config).await.is_err() {
+        return retry("database-unavailable");
+    }
     match tx.commit().await {
         Ok(()) => JobOutcome::Done,
-        Err(_) => JobOutcome::Retry {
-            after: None,
-            code: stube_sdk::jobs::ErrorCode::new("database-unavailable")
-                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
-        },
+        Err(_) => retry("database-unavailable"),
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TagMetadata {
+    album: Option<String>,
+    album_sort: Option<String>,
+    album_artists: Vec<String>,
+    album_artist_sorts: Vec<String>,
+    artists: Vec<String>,
+    artist_sorts: Vec<String>,
+    artist_credit: Option<String>,
+    composers: Vec<String>,
+    compilation: serde_json::Value,
+    mbid_artists: Vec<String>,
+    mbid_release: Option<String>,
+    mbid_release_group: Option<String>,
+    mbid_album_artists: Vec<String>,
+    release_types: Vec<String>,
+    labels: Vec<String>,
+    year: Option<String>,
+    release_date: Option<String>,
+    original_date: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ArtistCredit {
+    name: String,
+    sort_name: String,
+    name_key: String,
+    mbid: Option<Uuid>,
+    kind: &'static str,
+}
+
+#[derive(Clone)]
+struct Track {
+    id: Uuid,
+    live: bool,
+    folder_path: String,
+    album: String,
+    album_sort: String,
+    album_key: String,
+    release_mbid: Option<Uuid>,
+    release_group_mbid: Option<Uuid>,
+    release_types: Vec<String>,
+    labels: Vec<String>,
+    year: Option<i16>,
+    release_date: Option<String>,
+    original_date: Option<String>,
+    duration_ms: i32,
+    genres: Vec<String>,
+    artists: Vec<ArtistCredit>,
+    album_artists: Vec<ArtistCredit>,
+    composers: Vec<ArtistCredit>,
+    compilation: bool,
+}
+
+struct AlbumPlan {
+    key: String,
+    title: String,
+    sort_title: String,
+    title_key: String,
+    folder_path: String,
+    release_mbid: Option<Uuid>,
+    release_group_mbid: Option<Uuid>,
+    year: Option<i16>,
+    release_date: Option<String>,
+    original_date: Option<String>,
+    compilation: bool,
+    release_types: Vec<String>,
+    labels: Vec<String>,
+    genres: Vec<String>,
+    duration_ms: i64,
+    track_count: i32,
+    tracks: Vec<Track>,
+    album_artists: Vec<ArtistCredit>,
+}
+
+async fn refresh(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    config: &crate::config::MusicConfig,
+) -> Result<(), ()> {
+    let household = tx.household().uuid();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(household.to_string())
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+    let old_relations = existing_relations(tx).await?;
+    let tracks = load_tracks(tx, config).await?;
+    sqlx::query("DELETE FROM m_music.track_artists WHERE household_id=core.current_household()")
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+    sqlx::query(
+        "UPDATE m_music.tracks SET album_id=NULL WHERE household_id=core.current_household()",
+    )
+    .execute(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    let plans = album_plans(tracks, config);
+    let mut artist_cache = HashMap::new();
+    let mut new_relations = BTreeSet::new();
+    for plan in plans {
+        persist_album(tx, &plan, config, &mut artist_cache, &mut new_relations).await?;
+    }
+    sqlx::query(
+        "DELETE FROM m_music.albums a WHERE a.household_id=core.current_household() \
+         AND NOT EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id AND t.album_id=a.id)",
+    )
+    .execute(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    sqlx::query(
+        "DELETE FROM m_music.artists a WHERE a.household_id=core.current_household() \
+         AND NOT EXISTS (SELECT 1 FROM m_music.track_artists ta WHERE ta.household_id=a.household_id AND ta.artist_id=a.id) \
+         AND NOT EXISTS (SELECT 1 FROM m_music.album_artists aa WHERE aa.household_id=a.household_id AND aa.artist_id=a.id)",
+    )
+    .execute(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    let removed: Vec<_> = old_relations.difference(&new_relations).cloned().collect();
+    let added: Vec<_> = new_relations
+        .difference(&old_relations)
+        .cloned()
+        .map(TupleWrite::permanent)
+        .collect();
+    let authz = ctx.authz().map_err(|_| ())?;
+    for chunk in removed.chunks(MAX_BATCH) {
+        authz
+            .write_scoped(tx, scope, &[], chunk)
+            .await
+            .map_err(|_| ())?;
+    }
+    for chunk in added.chunks(MAX_BATCH) {
+        authz
+            .write_scoped(tx, scope, chunk, &[])
+            .await
+            .map_err(|_| ())?;
+    }
+    Ok(())
+}
+
+async fn load_tracks(
+    tx: &mut HouseholdTx,
+    config: &crate::config::MusicConfig,
+) -> Result<Vec<Track>, ()> {
+    let rows = sqlx::query_as::<_, (Uuid, bool, String, Option<i32>, Vec<String>, String)>(
+        "SELECT id, trashed_at IS NULL, folder_path, duration_ms, genres, tag_metadata::text \
+         FROM m_music.tracks WHERE household_id=core.current_household() \
+           AND state IN ('indexed','failed') ORDER BY id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, live, folder, duration, genres, metadata)| {
+            let metadata = serde_json::from_str::<TagMetadata>(&metadata).unwrap_or_default();
+            track_from_metadata(
+                id,
+                live,
+                folder,
+                duration.unwrap_or_default(),
+                genres,
+                metadata,
+                config,
+            )
+        })
+        .collect())
+}
+
+fn track_from_metadata(
+    id: Uuid,
+    live: bool,
+    folder_path: String,
+    duration_ms: i32,
+    genres: Vec<String>,
+    metadata: TagMetadata,
+    config: &crate::config::MusicConfig,
+) -> Track {
+    let artists = credits(
+        metadata.artists,
+        metadata.artist_sorts,
+        metadata.mbid_artists,
+        metadata.artist_credit.as_deref(),
+        "Unknown Artist",
+        "unknown",
+        config,
+    );
+    let album_artists = credits(
+        metadata.album_artists,
+        metadata.album_artist_sorts,
+        metadata.mbid_album_artists,
+        None,
+        "",
+        "normal",
+        config,
+    );
+    let composers = metadata
+        .composers
+        .into_iter()
+        .map(|name| credit(name, None, "normal", config))
+        .collect();
+    let album = metadata
+        .album
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            folder_path
+                .rsplit('/')
+                .next()
+                .unwrap_or("Unknown Album")
+                .to_owned()
+        });
+    let release_mbid = parse_uuid(metadata.mbid_release.as_deref());
+    let release_group_mbid = parse_uuid(metadata.mbid_release_group.as_deref());
+    let compilation = truthy(&metadata.compilation)
+        || metadata
+            .release_types
+            .iter()
+            .any(|value| crate::normalise::key(value).contains("compilation"))
+        || album_artists
+            .iter()
+            .any(|artist| is_various(&artist.name, config));
+    let album_artists = if compilation
+        && (album_artists.is_empty()
+            || album_artists
+                .iter()
+                .any(|artist| is_various(&artist.name, config)))
+    {
+        vec![credit(
+            "Various Artists".to_owned(),
+            None,
+            "various",
+            config,
+        )]
+    } else {
+        album_artists
+    };
+    let album_key = if let Some(mbid) = release_mbid {
+        format!("mb:{mbid}")
+    } else if !album_artists.is_empty() {
+        format!(
+            "tag:{}|{}",
+            album_artists
+                .iter()
+                .map(artist_identity)
+                .collect::<Vec<_>>()
+                .join("|"),
+            crate::normalise::key(&album)
+        )
+    } else if compilation {
+        format!("tag:various artists|{}", crate::normalise::key(&album))
+    } else {
+        format!("dir:{folder_path}|{}", crate::normalise::key(&album))
+    };
+    let album_sort = metadata
+        .album_sort
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| crate::normalise::sort_name(&album, &config.ignored_articles));
+    Track {
+        id,
+        live,
+        folder_path,
+        album,
+        album_sort,
+        album_key,
+        release_mbid,
+        release_group_mbid,
+        release_types: metadata.release_types,
+        labels: metadata.labels,
+        year: metadata.year.and_then(|year| year.parse().ok()),
+        release_date: metadata.release_date,
+        original_date: metadata.original_date,
+        duration_ms,
+        genres,
+        artists,
+        album_artists,
+        composers,
+        compilation,
+    }
+}
+
+fn credits(
+    names: Vec<String>,
+    sorts: Vec<String>,
+    mbids: Vec<String>,
+    credit_name: Option<&str>,
+    fallback: &str,
+    kind: &'static str,
+    config: &crate::config::MusicConfig,
+) -> Vec<ArtistCredit> {
+    let names = if names.is_empty() {
+        credit_name
+            .filter(|value| !value.trim().is_empty())
+            .map_or_else(|| vec![fallback.to_owned()], |value| vec![value.to_owned()])
+    } else {
+        names
+    };
+    let ids = (mbids.len() == names.len()).then_some(mbids);
+    names
+        .into_iter()
+        .enumerate()
+        .map(|(position, name)| {
+            let sort_name = sorts
+                .get(position)
+                .filter(|value| !value.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| crate::normalise::sort_name(&name, &config.ignored_articles));
+            credit(
+                name,
+                ids.as_ref()
+                    .and_then(|values| values.get(position))
+                    .and_then(|value| parse_uuid(Some(value))),
+                kind,
+                config,
+            )
+            .with_sort(sort_name)
+        })
+        .collect()
+}
+
+impl ArtistCredit {
+    fn with_sort(mut self, sort_name: String) -> Self {
+        self.sort_name = sort_name;
+        self
+    }
+}
+
+fn credit(
+    name: String,
+    mbid: Option<Uuid>,
+    kind: &'static str,
+    _config: &crate::config::MusicConfig,
+) -> ArtistCredit {
+    ArtistCredit {
+        name_key: crate::normalise::key(&name),
+        sort_name: name.clone(),
+        name,
+        mbid,
+        kind,
+    }
+}
+
+fn parse_uuid(value: Option<&str>) -> Option<Uuid> {
+    value.and_then(|value| Uuid::parse_str(value).ok())
+}
+
+fn truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Bool(value) => *value,
+        serde_json::Value::String(value) => {
+            matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        }
+        serde_json::Value::Number(value) => value.as_i64() == Some(1),
+        _ => false,
+    }
+}
+
+fn is_various(name: &str, config: &crate::config::MusicConfig) -> bool {
+    let key = crate::normalise::key(name);
+    config
+        .various_artists_names
+        .iter()
+        .any(|candidate| crate::normalise::key(candidate) == key)
+}
+
+fn artist_identity(artist: &ArtistCredit) -> String {
+    artist.mbid.map_or_else(
+        || format!("name:{}", artist.name_key),
+        |id| format!("mbid:{id}"),
+    )
+}
+
+fn album_plans(tracks: Vec<Track>, config: &crate::config::MusicConfig) -> Vec<AlbumPlan> {
+    let mut groups = BTreeMap::<String, Vec<Track>>::new();
+    for track in tracks {
+        groups
+            .entry(track.album_key.clone())
+            .or_default()
+            .push(track);
+    }
+    groups
+        .into_iter()
+        .map(|(key, tracks)| album_plan(key, tracks, config))
+        .collect()
+}
+
+fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConfig) -> AlbumPlan {
+    let mut unique_artists = BTreeMap::<String, ArtistCredit>::new();
+    let mut explicit_album_artists = BTreeMap::<String, ArtistCredit>::new();
+    let mut genres = BTreeSet::new();
+    let mut release_types = BTreeSet::new();
+    let mut labels = BTreeSet::new();
+    let mut compilation = false;
+    let mut duration_ms = 0_i64;
+    let mut track_count = 0_i32;
+    for track in &tracks {
+        for artist in &track.artists {
+            unique_artists.insert(artist_identity(artist), artist.clone());
+        }
+        for artist in &track.album_artists {
+            explicit_album_artists.insert(artist_identity(artist), artist.clone());
+        }
+        release_types.extend(track.release_types.iter().cloned());
+        labels.extend(track.labels.iter().cloned());
+        compilation |= track.compilation;
+        if track.live {
+            track_count = track_count.saturating_add(1);
+            genres.extend(track.genres.iter().cloned());
+            duration_ms += i64::from(track.duration_ms);
+        }
+    }
+    compilation |= explicit_album_artists
+        .values()
+        .any(|artist| is_various(&artist.name, config));
+    if explicit_album_artists.is_empty() && unique_artists.len() > 1 {
+        compilation = true;
+    }
+    let album_artists = if compilation {
+        vec![credit(
+            "Various Artists".to_owned(),
+            None,
+            "various",
+            config,
+        )]
+    } else if !explicit_album_artists.is_empty() {
+        explicit_album_artists.into_values().collect()
+    } else {
+        unique_artists.into_values().collect()
+    };
+    let first = &tracks[0];
+    AlbumPlan {
+        key,
+        title: first.album.clone(),
+        sort_title: first.album_sort.clone(),
+        title_key: crate::normalise::key(&first.album),
+        folder_path: tracks
+            .iter()
+            .map(|track| track.folder_path.as_str())
+            .min()
+            .unwrap_or(&first.folder_path)
+            .to_owned(),
+        release_mbid: first.release_mbid,
+        release_group_mbid: first.release_group_mbid,
+        year: tracks.iter().find_map(|track| track.year),
+        release_date: tracks.iter().find_map(|track| track.release_date.clone()),
+        original_date: tracks.iter().find_map(|track| track.original_date.clone()),
+        compilation,
+        release_types: release_types.into_iter().collect(),
+        labels: labels.into_iter().collect(),
+        genres: genres.into_iter().collect(),
+        duration_ms,
+        track_count,
+        tracks,
+        album_artists,
+    }
+}
+
+async fn persist_album(
+    tx: &mut HouseholdTx,
+    plan: &AlbumPlan,
+    config: &crate::config::MusicConfig,
+    artist_cache: &mut HashMap<String, Uuid>,
+    relations: &mut BTreeSet<TupleKey>,
+) -> Result<(), ()> {
+    let album_id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO m_music.albums \
+         (household_id,id,album_key,title,sort_title,title_key,mbid_release,mbid_release_group,year,release_date,original_date, \
+          compilation,release_types,record_labels,genres,folder_path,track_count,duration_ms) \
+         VALUES (core.current_household(),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) \
+         ON CONFLICT (household_id,album_key) DO UPDATE SET title=EXCLUDED.title, sort_title=EXCLUDED.sort_title, \
+          title_key=EXCLUDED.title_key, mbid_release=EXCLUDED.mbid_release, mbid_release_group=EXCLUDED.mbid_release_group, \
+          year=EXCLUDED.year, release_date=EXCLUDED.release_date, original_date=EXCLUDED.original_date, \
+          compilation=EXCLUDED.compilation, release_types=EXCLUDED.release_types, record_labels=EXCLUDED.record_labels, \
+          genres=EXCLUDED.genres, folder_path=EXCLUDED.folder_path, track_count=EXCLUDED.track_count, \
+          duration_ms=EXCLUDED.duration_ms, revision=m_music.albums.revision+1, updated_at=now() RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(&plan.key)
+    .bind(&plan.title)
+    .bind(&plan.sort_title)
+    .bind(&plan.title_key)
+    .bind(plan.release_mbid)
+    .bind(plan.release_group_mbid)
+    .bind(plan.year)
+    .bind(&plan.release_date)
+    .bind(&plan.original_date)
+    .bind(plan.compilation)
+    .bind(&plan.release_types)
+    .bind(&plan.labels)
+    .bind(&plan.genres)
+    .bind(&plan.folder_path)
+    .bind(plan.track_count)
+    .bind(plan.duration_ms)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    sqlx::query("DELETE FROM m_music.album_artists WHERE household_id=core.current_household() AND album_id=$1")
+        .bind(album_id).execute(tx.conn()).await.map_err(|_| ())?;
+    for (position, artist) in plan.album_artists.iter().enumerate() {
+        let artist_id = ensure_artist(tx, artist_cache, artist).await?;
+        sqlx::query(
+            "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
+             VALUES (core.current_household(),$1,$2,$3)",
+        )
+        .bind(album_id)
+        .bind(i16::try_from(position).unwrap_or(i16::MAX))
+        .bind(artist_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+    }
+    for track in &plan.tracks {
+        sqlx::query("UPDATE m_music.tracks SET album_id=$1 WHERE household_id=core.current_household() AND id=$2")
+            .bind(album_id).bind(track.id).execute(tx.conn()).await.map_err(|_| ())?;
+        if track.live {
+            relations.insert(relation("music/album", album_id, track.id));
+            for artist in &plan.album_artists {
+                let artist_id = ensure_artist(tx, artist_cache, artist).await?;
+                relations.insert(relation("music/artist", artist_id, track.id));
+            }
+        }
+        persist_track_credits(tx, track, album_id, config, artist_cache, relations).await?;
+    }
+    Ok(())
+}
+
+async fn persist_track_credits(
+    tx: &mut HouseholdTx,
+    track: &Track,
+    _album_id: Uuid,
+    _config: &crate::config::MusicConfig,
+    artist_cache: &mut HashMap<String, Uuid>,
+    relations: &mut BTreeSet<TupleKey>,
+) -> Result<(), ()> {
+    for (role, artists) in [("artist", &track.artists), ("composer", &track.composers)] {
+        for (position, artist) in artists.iter().enumerate() {
+            let artist_id = ensure_artist(tx, artist_cache, artist).await?;
+            sqlx::query(
+                "INSERT INTO m_music.track_artists (household_id,track_id,role,position,artist_id,credited_name) \
+                 VALUES (core.current_household(),$1,$2,$3,$4,$5)",
+            )
+            .bind(track.id)
+            .bind(role)
+            .bind(i16::try_from(position).unwrap_or(i16::MAX))
+            .bind(artist_id)
+            .bind(&artist.name)
+            .execute(tx.conn())
+            .await
+            .map_err(|_| ())?;
+            if role == "artist" && track.live {
+                relations.insert(relation("music/artist", artist_id, track.id));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn ensure_artist(
+    tx: &mut HouseholdTx,
+    cache: &mut HashMap<String, Uuid>,
+    artist: &ArtistCredit,
+) -> Result<Uuid, ()> {
+    let identity = artist.mbid.map_or_else(
+        || format!("name:{}", artist.name_key),
+        |id| format!("mbid:{id}"),
+    );
+    if let Some(id) = cache.get(&identity) {
+        return Ok(*id);
+    }
+    let existing = if let Some(mbid) = artist.mbid {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM m_music.artists WHERE household_id=core.current_household() AND mbid=$1",
+        )
+        .bind(mbid)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| ())?
+        .or(
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM m_music.artists WHERE household_id=core.current_household() \
+                 AND mbid IS NULL AND name_key=$1 FOR UPDATE",
+            )
+            .bind(&artist.name_key)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|_| ())?,
+        )
+    } else {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM m_music.artists WHERE household_id=core.current_household() \
+             AND mbid IS NULL AND name_key=$1 FOR UPDATE",
+        )
+        .bind(&artist.name_key)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| ())?
+    };
+    let id = existing.unwrap_or_else(Uuid::now_v7);
+    sqlx::query(
+        "INSERT INTO m_music.artists (household_id,id,name,sort_name,name_key,mbid,kind) \
+         VALUES (core.current_household(),$1,$2,$3,$4,$5,$6) \
+         ON CONFLICT (household_id,id) DO UPDATE SET name=EXCLUDED.name,sort_name=EXCLUDED.sort_name, \
+          name_key=EXCLUDED.name_key,mbid=EXCLUDED.mbid,kind=EXCLUDED.kind,revision=m_music.artists.revision+1,updated_at=now()",
+    )
+    .bind(id)
+    .bind(&artist.name)
+    .bind(&artist.sort_name)
+    .bind(&artist.name_key)
+    .bind(artist.mbid)
+    .bind(artist.kind)
+    .execute(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    cache.insert(identity, id);
+    Ok(id)
+}
+
+fn relation(type_name: &str, id: Uuid, track_id: Uuid) -> TupleKey {
+    TupleKey::new(
+        ObjectRef::new(type_name, id),
+        "track",
+        SubjectRef::new("music/track", track_id),
+    )
+}
+
+async fn existing_relations(tx: &mut HouseholdTx) -> Result<BTreeSet<TupleKey>, ()> {
+    let albums = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT album_id,id FROM m_music.tracks WHERE household_id=core.current_household() AND album_id IS NOT NULL",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    let artists = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT artist_id,track_id FROM m_music.track_artists WHERE household_id=core.current_household() AND role='artist'",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    let album_artists = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT aa.artist_id,t.id FROM m_music.album_artists aa \
+         JOIN m_music.tracks t ON t.household_id=aa.household_id AND t.album_id=aa.album_id \
+         WHERE aa.household_id=core.current_household()",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    Ok(albums
+        .into_iter()
+        .map(|(album, track)| relation("music/album", album, track))
+        .chain(
+            artists
+                .into_iter()
+                .map(|(artist, track)| relation("music/artist", artist, track)),
+        )
+        .chain(
+            album_artists
+                .into_iter()
+                .map(|(artist, track)| relation("music/artist", artist, track)),
+        )
+        .collect())
+}
+
+fn retry(slug: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: error_code(slug),
+    }
+}
+
+fn permanent(slug: &'static str) -> JobOutcome {
+    JobOutcome::Permanent {
+        code: error_code(slug),
+    }
+}
+
+fn error_code(slug: &'static str) -> ErrorCode {
+    ErrorCode::new(slug).unwrap_or(ErrorCode::PANICKED)
 }
 
 #[cfg(test)]
@@ -217,6 +970,20 @@ mod tests {
         id
     }
 
+    async fn track_artist_id(fixture: &Fixture, track_id: Uuid) -> Option<Uuid> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let id = sqlx::query_scalar(
+            "SELECT artist_id FROM m_music.track_artists WHERE household_id=core.current_household() \
+             AND track_id=$1 AND role='artist' AND position=0",
+        )
+        .bind(track_id)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
     #[tokio::test]
     async fn same_title_different_album_artists_are_two_albums() {
         let fixture = fixture().await;
@@ -288,12 +1055,12 @@ mod tests {
     async fn mbid_joins_spelling_variants() {
         let fixture = fixture().await;
         let mbid = "11111111-1111-4111-8111-111111111111";
-        track(
+        let first = track(
             &fixture,
             TrackSeed::new("A", "Song A", "Album A", &["Beyonce"]).artist_mbids(&[mbid]),
         )
         .await;
-        track(
+        let second = track(
             &fixture,
             TrackSeed::new("B", "Song B", "Album B", &["Beyoncé"]).artist_mbids(&[mbid]),
         )
@@ -302,9 +1069,10 @@ mod tests {
         refresh(&fixture).await;
 
         assert_eq!(
-            artist_id(&fixture, "Beyonce").await,
-            artist_id(&fixture, "Beyoncé").await
+            track_artist_id(&fixture, first).await,
+            track_artist_id(&fixture, second).await
         );
+        assert!(track_artist_id(&fixture, first).await.is_some());
     }
 
     #[tokio::test]
@@ -337,8 +1105,13 @@ mod tests {
         )
         .await;
         refresh(&fixture).await;
+        let album = album_rows(&fixture).await[0].0;
         let artist = artist_id(&fixture, "Artist").await.unwrap();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let scope = TxScope::for_job(fixture.household, "music.album-refresh");
+        super::remove_track_relations(&fixture.world.music, &mut tx, &scope, track_id)
+            .await
+            .unwrap();
         sqlx::query(
             "DELETE FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
         )
@@ -353,6 +1126,20 @@ mod tests {
         assert_eq!(album_rows(&fixture).await.len(), 0);
         assert!(artist_id(&fixture, "Artist").await.is_none());
         assert_ne!(artist, Uuid::nil());
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let stale_tuples = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM core.authz_tuples WHERE household_id=core.current_household() \
+             AND subject_type='music/track' AND subject_id=$1 \
+             AND ((object_type='music/album' AND object_id=$2) OR (object_type='music/artist' AND object_id=$3))",
+        )
+        .bind(track_id)
+        .bind(album)
+        .bind(artist)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(stale_tuples, 0);
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
