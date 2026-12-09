@@ -4,11 +4,18 @@ use stube_sdk::Migration;
 
 /// The migrations of schema `m_photos`. Photo-intelligence appends its own after these
 /// through the `PhotoIntelligence` hook (design D13).
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "photos",
-    sql: include_str!("../migrations/0001_photos.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "photos",
+        sql: include_str!("../migrations/0001_photos.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "timeline-cache-revisions",
+        sql: include_str!("../migrations/0002_timeline_cache_revisions.sql"),
+    },
+];
 
 #[cfg(test)]
 mod tests {
@@ -17,11 +24,13 @@ mod tests {
 
     use crate::test_support::{begin, household, migrated};
 
-    /// Every table the migration creates; the RLS test writes one row into each.
-    const TABLES: [&str; 6] = [
+    /// Every table the migrations create; the RLS test writes one row into each.
+    const TABLES: [&str; 8] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
+        "m_photos.timeline_revisions",
+        "m_photos.account_state_revisions",
         "m_photos.derivatives",
         "m_photos.sidecar_files",
         "m_photos.stube_sidecars",
@@ -46,7 +55,7 @@ mod tests {
         .map(|_| id)
     }
 
-    /// One row in each of the six tables, in `home`'s own transaction.
+    /// One row in each of the eight tables, in `home`'s own transaction.
     async fn fill(db: &stube_db::Db, home: stube_sdk::HouseholdId) {
         let mut tx = begin(db, home).await;
         let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();

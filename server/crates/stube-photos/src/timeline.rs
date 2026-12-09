@@ -13,6 +13,8 @@ const AUTHZ_PAGE_SIZE: u16 = 500;
 const CACHE_TTL: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 10_000;
 static BUCKET_CACHE: OnceLock<Mutex<HashMap<String, (Instant, BucketList)>>> = OnceLock::new();
+#[cfg(test)]
+static AGGREGATE_CALLS: OnceLock<Mutex<HashMap<Uuid, usize>>> = OnceLock::new();
 
 /// A state-filtered timeline view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,18 @@ pub async fn bucket_list(
 ) -> Result<BucketList, Problem> {
     let ids = library_ids(tx, authz, principal, max_library_set).await?;
     let account_id = principal.account_id().map(|id| id.uuid());
+    let authz_revision = authz.acl_epoch(tx).await.map_err(Problem::from)?;
+    let (photos_revision, state_revision): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE((SELECT photos_revision FROM m_photos.timeline_revisions \
+                           WHERE household_id = $1), 0), \
+                COALESCE((SELECT revision FROM m_photos.account_state_revisions \
+                           WHERE household_id = $1 AND account_id = $2), 0)",
+    )
+    .bind(tx.household())
+    .bind(account_id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let view_name = match view {
         TimelineView::Timeline => "timeline",
         TimelineView::Favourites => "favourites",
@@ -83,13 +97,28 @@ pub async fn bucket_list(
         AssetKind::Photo => "photo",
         AssetKind::Video => "video",
     });
+    let cache_key = fingerprint(
+        tx.household().uuid(),
+        account_id,
+        view_name,
+        kind_name,
+        authz_revision,
+        photos_revision,
+        state_revision,
+        &ids,
+    );
+    if let Some(result) = cache_get(&cache_key) {
+        return Ok(result);
+    }
     let grouped: Vec<(String, i64, String)> = if ids.is_empty() {
         Vec::new()
     } else {
+        #[cfg(test)]
+        record_aggregate(tx.household().uuid());
         sqlx::query_as::<_, (String, i64, String)>(
             "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
              string_agg(concat(a.id::text, ':', a.revision::text, ':', \
-               COALESCE(s.version, 1)::text), ';' ORDER BY a.id) \
+               COALESCE(s.version, 0)::text), ';' ORDER BY a.id) \
              FROM unnest($1::uuid[]) AS visible(id) \
              JOIN m_photos.assets a ON a.id = visible.id \
              LEFT JOIN m_photos.asset_account_state s \
@@ -113,16 +142,6 @@ pub async fn bucket_list(
         .await
         .map_err(|error| Problem::internal(&error))?
     };
-    let cache_key = fingerprint(
-        tx.household().uuid(),
-        account_id,
-        view_name,
-        kind_name,
-        &grouped,
-    );
-    if let Some(result) = cache_get(&cache_key) {
-        return Ok(result);
-    }
     let buckets: Vec<Bucket> = grouped
         .iter()
         .map(|(key, count, members)| Bucket {
@@ -204,7 +223,10 @@ fn fingerprint(
     account: Option<Uuid>,
     view: &str,
     kind: Option<&str>,
-    buckets: &[(String, i64, String)],
+    authz_revision: u64,
+    photos_revision: i64,
+    state_revision: i64,
+    visible_ids: &[Uuid],
 ) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(household.as_bytes());
@@ -213,10 +235,11 @@ fn fingerprint(
     }
     hasher.update(view.as_bytes());
     hasher.update(kind.unwrap_or_default().as_bytes());
-    for (month, count, members) in buckets {
-        hasher.update(month.as_bytes());
-        hasher.update(&count.to_be_bytes());
-        hasher.update(members.as_bytes());
+    hasher.update(&authz_revision.to_be_bytes());
+    hasher.update(&photos_revision.to_be_bytes());
+    hasher.update(&state_revision.to_be_bytes());
+    for id in visible_ids {
+        hasher.update(id.as_bytes());
     }
     hasher.finalize().to_hex().to_string()
 }
@@ -243,6 +266,27 @@ fn cache_put(key: String, value: BucketList) {
         entries.clear();
     }
     entries.insert(key, (Instant::now(), value));
+}
+
+#[cfg(test)]
+fn record_aggregate(household: Uuid) {
+    *AGGREGATE_CALLS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .entry(household)
+        .or_default() += 1;
+}
+
+#[cfg(test)]
+fn aggregate_calls(household: Uuid) -> usize {
+    AGGREGATE_CALLS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .get(&household)
+        .copied()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -467,6 +511,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn first_favourite_changes_callers_timeline_etag() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let file = Uuid::now_v7();
+        let asset_id = asset(&mut tx, &alice, file, "2026-07-01 10:00:00").await;
+        share_file(&mut tx, &alice, file, &bob).await;
+        let alice_before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        let bob_before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, favourite) VALUES (core.current_household(), $1, $2, true)")
+            .bind(asset_id)
+            .bind(alice.account_id().unwrap().uuid())
+            .execute(tx.conn()).await.unwrap();
+
+        let alice_after = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        let bob_after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        assert_ne!(alice_before.buckets[0].etag, alice_after.buckets[0].etag);
+        assert_eq!(bob_before, bob_after);
+    }
+
+    #[tokio::test]
     async fn over_limit_is_library_too_large_problem() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
@@ -491,5 +567,54 @@ mod tests {
             problem.type_uri(),
             "urn:stube:problem:photos:library-too-large"
         );
+    }
+
+    #[tokio::test]
+    async fn repeated_request_skips_bucket_aggregation() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
+
+        let first = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        let after_first = aggregate_calls(home.uuid());
+        let second = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(after_first, 1);
+        assert_eq!(aggregate_calls(home.uuid()), after_first);
+    }
+
+    #[tokio::test]
+    async fn asset_change_invalidates_cached_buckets() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let asset_id = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
+        let before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET taken_local = '2026-08-04 10:15:00', \
+             revision = revision + 1 WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(asset_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        let after = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        assert_eq!(before.buckets[0].key, "2026-07");
+        assert_eq!(after.buckets[0].key, "2026-08");
+        assert_ne!(before.etag, after.etag);
     }
 }
