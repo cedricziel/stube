@@ -82,7 +82,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
-            return retry("database-unavailable");
+            return retry("database-read-begin");
         }
     };
     let row = match sqlx::query_as::<_, (i64, String, String, bool)>(
@@ -97,12 +97,12 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(None) => return JobOutcome::Done,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not read Music track for indexing");
-            return retry("database-unavailable");
+            return retry("database-read-track");
         }
     };
     if let Err(problem) = initial_tx.commit().await {
         tracing::warn!(?problem, %file_id, "could not close Music index read transaction");
-        return retry("database-unavailable");
+        return retry("database-read-commit");
     }
     let (version, file_name, folder_path, trashed) = row;
     if trashed {
@@ -266,7 +266,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music index transaction");
-            return retry("database-unavailable");
+            return retry("database-write-begin");
         }
     };
     let current_version = match sqlx::query_scalar::<_, i64>(
@@ -282,7 +282,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(None) => return JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not lock Music track after indexing");
-            return retry("database-unavailable");
+            return retry("database-write-lock");
         }
     };
     if current_version != version {
@@ -368,13 +368,13 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
                 tracing::warn!(?problem, %file_id, "could not commit Music index update");
-                retry("database-unavailable")
+                retry("database-write-commit")
             }
         },
         Ok(_) => JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music track metadata");
-            retry("database-unavailable")
+            retry("database-write-track")
         }
     }
 }
@@ -384,7 +384,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music fallback refresh transaction");
-            return retry("database-unavailable");
+            return retry("database-fallback-begin");
         }
     };
     let row = match sqlx::query_as::<
@@ -412,7 +412,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(None) => return JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
-            return retry("database-unavailable");
+            return retry("database-fallback-lock");
         }
     };
     let (file_name, folder_path, title, sort_title, title_key, mut metadata, trashed) = row;
@@ -462,12 +462,12 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
                 tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
-                retry("database-unavailable")
+                retry("database-fallback-commit")
             }
         },
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
-            retry("database-unavailable")
+            retry("database-fallback-update")
         }
     }
 }
