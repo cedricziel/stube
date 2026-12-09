@@ -1445,7 +1445,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn household_term_grants_admin_without_query() {
+    async fn household_term_grants_admin_without_tuple_query() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1470,14 +1470,26 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // The household term is decided from the role alone: it grants even when
-        // the subject set is empty and the tuple table cannot be read.
+        tx.commit().await.unwrap();
+
+        // Hold a conflicting table lock from another connection. The revision
+        // snapshot query remains available, while any tuple-table query fails
+        // promptly with lock_timeout.
+        let mut tuple_lock = fx.db().pool().begin().await.unwrap();
+        sqlx::query("LOCK TABLE core.authz_tuples IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *tuple_lock)
+            .await
+            .unwrap();
+
+        // The household term is decided from the role alone, even when the
+        // subject set is empty and no tuple-table read is possible.
         let admin = super::SubjectSet {
             household: Some(h),
             role: Some(stube_sdk::principal::Role::Admin),
             ..super::SubjectSet::default()
         };
-        sqlx::query("SET LOCAL statement_timeout = 1")
+        let mut tx = fx.tx(h).await;
+        sqlx::query("SET LOCAL lock_timeout = '100ms'")
             .execute(tx.conn())
             .await
             .unwrap();
@@ -1487,6 +1499,7 @@ mod tests {
                 .await
                 .unwrap()
         );
+        tuple_lock.rollback().await.unwrap();
     }
 
     #[tokio::test]
