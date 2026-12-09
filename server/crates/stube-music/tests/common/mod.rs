@@ -2,7 +2,6 @@
 //! transactions and the authorization engine started as the server starts it.
 
 #![expect(
-    clippy::unwrap_used,
     clippy::missing_panics_doc,
     reason = "fixtures fail the test by panicking"
 )]
@@ -168,6 +167,8 @@ pub enum Stored {
     Bytes(Vec<u8>),
     /// A file on an external mount, which the content service serves the same way.
     External(Vec<u8>),
+    /// A managed file whose `ETag` can change between range reads.
+    Versioned(Vec<u8>, String),
     /// An offline external mount.
     Offline,
 }
@@ -191,6 +192,32 @@ impl Files {
     #[must_use]
     pub fn external(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
         self.add(household, Stored::External(bytes.to_vec()))
+    }
+
+    /// Adds a managed file with a chosen content validator.
+    #[must_use]
+    pub fn versioned(&self, household: HouseholdId, bytes: &[u8], etag: &str) -> GlobalId {
+        self.add(
+            household,
+            Stored::Versioned(bytes.to_vec(), etag.to_owned()),
+        )
+    }
+
+    /// Replaces bytes and validator for a versioned test file.
+    pub fn replace_versioned(
+        &self,
+        household: HouseholdId,
+        file_id: uuid::Uuid,
+        bytes: &[u8],
+        etag: &str,
+    ) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (household, file_id),
+                Stored::Versioned(bytes.to_vec(), etag.to_owned()),
+            );
     }
 
     /// Adds a file whose mount is offline.
@@ -251,8 +278,9 @@ impl ContentSource for Source {
             .get(&(scope.household(), id.uuid()))
             .cloned();
         Box::pin(async move {
-            let bytes = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
-                Stored::Bytes(bytes) | Stored::External(bytes) => bytes,
+            let (bytes, etag) = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
+                Stored::Bytes(bytes) | Stored::External(bytes) => (bytes, "v1".to_owned()),
+                Stored::Versioned(bytes, etag) => (bytes, etag),
                 Stored::Offline => {
                     return Err(Problem::module(
                         "files",
@@ -280,7 +308,7 @@ impl ContentSource for Source {
                 ContentMeta::new(
                     size,
                     Some("audio/flac".to_owned()),
-                    "v1".to_owned(),
+                    etag,
                     OffsetDateTime::UNIX_EPOCH,
                 ),
                 selected,
@@ -408,7 +436,7 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
 
 /// A blob store the content tests never call: they read through the content service.
 #[derive(Debug)]
-struct NoBlobs;
+pub struct NoBlobs;
 
 fn no_writes() -> stube_sdk::BlobError {
     stube_sdk::BlobError::Backend("the content tests never write blobs".into())

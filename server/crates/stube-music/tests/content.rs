@@ -2,6 +2,7 @@
 //! the core's object content service, by global id, whether Files stores them or they sit
 //! on an external mount.
 
+#[expect(clippy::unwrap_used, reason = "shared fixtures fail by panicking")]
 pub mod common;
 
 use axum::response::IntoResponse as _;

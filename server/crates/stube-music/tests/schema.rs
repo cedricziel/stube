@@ -47,7 +47,10 @@ async fn passes_schema_only_lexer() {
             .await
             .unwrap();
 
-    assert_eq!(applied, 1);
+    assert_eq!(
+        usize::try_from(applied).unwrap(),
+        stube_music::migrations::MIGRATIONS.len()
+    );
 }
 
 #[tokio::test]

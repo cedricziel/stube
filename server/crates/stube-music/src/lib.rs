@@ -1,9 +1,17 @@
 //! The Music module (music design D1): a library derived from the audio files in Files,
 //! served over REST, MCP and `OpenSubsonic`.
 
+#[cfg(test)]
+extern crate self as stube_music;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+pub mod music_test_common;
+
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Background indexing for Files-derived tracks.
+pub mod index;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
@@ -34,6 +42,7 @@ impl Module for Music {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        index::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);
         }
@@ -60,6 +69,7 @@ impl Module for Music {
                 .config()
                 .map_err(|error| ModuleError(error.to_string()))?;
             config.validate()?;
+            index::remember_context(&ctx);
             let scratch = ctx
                 .scratch()
                 .map_err(|error| ModuleError(error.to_string()))?;

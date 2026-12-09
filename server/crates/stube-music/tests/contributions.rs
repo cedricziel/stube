@@ -5,6 +5,7 @@
 
 use stube_sdk::authz::AuthzTypeDef;
 use stube_sdk::contributions::collect;
+use stube_sdk::jobs::JobKind;
 use stube_sdk::settings::SettingsSchema;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
@@ -105,4 +106,16 @@ fn contributions_pass_startup_validation() {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .collect();
     assert_eq!(schemas.len(), 1, "Music contributes one settings schema");
+
+    let jobs: Vec<_> = collected
+        .contributions
+        .get::<JobKind>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, job)| job)
+        .collect();
+    assert_eq!(jobs.len(), 1, "Music contributes the index job");
+    assert_eq!(jobs[0].kind, stube_music::index::INDEX_JOB);
+    assert_eq!(jobs[0].queue, "media");
+    assert_eq!(jobs[0].lease, std::time::Duration::from_secs(300));
+    assert_eq!(jobs[0].max_attempts, 5);
 }

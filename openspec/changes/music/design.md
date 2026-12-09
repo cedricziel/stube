@@ -154,7 +154,7 @@ CREATE TABLE tracks (
   year smallint, release_date text, original_date text, genres text[] NOT NULL DEFAULT '{}',
   bpm smallint, comment text, isrc text[] NOT NULL DEFAULT '{}',
   mbid_recording uuid, mbid_track uuid, replay_gain jsonb, lyrics jsonb,
-  explicit text CHECK (explicit IN ('explicit','clean')), artwork_id uuid,
+  explicit text CHECK (explicit IN ('explicit','clean')), tag_metadata jsonb NOT NULL DEFAULT '{}', artwork_id uuid,
   revision bigint NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id), UNIQUE (household_id, file_id),
@@ -256,6 +256,8 @@ music.index job ──► read head/tail via ctx.content() ──► lofty parse
 **Folder events** (`music.folders`, no backfill; data per Files, reconciliation F9: `{id, space, parent, name, path, old_path, old_parent}`). `folder.moved` and `folder.updated` whose `changed` contains `name` or `path` (a rename) rewrite the `folder_path` prefix `old_path` → `path` of tracks and folder images in that space in one statement and enqueue album refreshes for the affected albums. `folder.deleted` deletes the subtree's rows with the same steps as a file `deleted` (a safety net; Files also emits per-file events for subtree trash and restore).
 
 **Index job.** Runs `lofty` in `spawn_blocking` with `ParseOptions` limits (no picture larger than 20 MiB, allocation limit 64 MiB, 30 s budget), then opens one `HouseholdTx` and re-reads the track row `FOR UPDATE`; if `file_version` advanced since the job read it, the job exits `Done` (the newer event enqueued another run). Outcomes: tags parsed (`indexed`, `tag_status = full|partial`), no tags (`indexed`, `none`, file-name fallbacks), unreadable (`failed`, `error_code` `tags-unreadable`, the track stays playable with fallbacks), source unavailable (`Retry`). The job detects MP4/M4A files whose `moov` atom follows `mdat` and sets `seekable_input_required` (D8).
+
+**Raw metadata for assembly.** The index job persists the bounded, normalized album and artist tag fields in `tracks.tag_metadata` as JSONB. Group 8.2 consumes this cache to assemble album and artist rows without reading the file again. It contains tag values only; content bytes and embedded picture bytes are never stored there.
 
 **Album refresh job.** Recomputes an album's `track_count`, `duration_ms`, union of genres, compilation flag, album artists, artwork choice (D6) and the album's authz tuples; deletes the album (and publishes `album.deleted`) when no tracks remain; likewise deletes artists with no album credit and no track credit. It is deduplicated per album/artist, so a 500-track import triggers one refresh per album.
 

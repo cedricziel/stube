@@ -160,3 +160,33 @@ async fn large_read_crosses_block_boundaries() {
     let start = usize::try_from(start).unwrap();
     assert_eq!(read, bytes[start..start + read.len()]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn etag_change_mid_read_is_rejected() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = household(db, "A").await;
+    let alice = member(db, h, "owner").await;
+    let files = Files::default();
+    let bytes = vec![0_u8; usize::try_from(BLOCK_SIZE).unwrap() * 18];
+    let file = files.versioned(h, &bytes, "first");
+    let world = world(db, &files);
+    grant(db, h, &alice, &file).await;
+    let scope = TxScope::from_principal(&alice).unwrap();
+    let mut source = RangedSource::open(world.music.clone(), scope, file.clone())
+        .await
+        .unwrap();
+
+    files.replace_versioned(h, file.uuid(), &bytes, "second");
+    let error = tokio::task::spawn_blocking(move || {
+        source.seek(SeekFrom::Start(BLOCK_SIZE * 17)).unwrap();
+        let mut byte = [0_u8; 1];
+        source.read_exact(&mut byte)
+    })
+    .await
+    .unwrap()
+    .unwrap_err();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::Other);
+    assert!(error.to_string().contains("changed during ranged read"));
+}
