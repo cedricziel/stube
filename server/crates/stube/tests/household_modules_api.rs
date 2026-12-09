@@ -757,8 +757,20 @@ async fn token_without_household_is_403_household_required() {
 #[tokio::test]
 async fn other_household_job_is_404_not_found() {
     let fx = fixture().await;
+    let own = insert_job(&fx.db, fx.household, "dead").await;
     let household_b = Households::new(fx.db.clone()).create("B").await.unwrap().id;
     let foreign = insert_job(&fx.db, household_b, "dead").await;
+
+    let visible = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{own}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(visible.status, StatusCode::OK, "{}", visible.body);
 
     let answer = send(
         &fx,
@@ -778,6 +790,17 @@ async fn other_household_job_is_404_not_found() {
 async fn member_get_is_404_not_found() {
     let fx = fixture().await;
     let own = insert_job(&fx.db, fx.household, "dead").await;
+
+    let visible = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{own}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(visible.status, StatusCode::OK, "{}", visible.body);
 
     let answer = send(
         &fx,
@@ -899,6 +922,17 @@ async fn cancel_replayed_with_same_idempotency_key_returns_first_response() {
 async fn member_cancel_is_404_and_job_unchanged() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "pending").await;
+
+    let visible = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{id}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(visible.status, StatusCode::OK, "{}", visible.body);
 
     let answer = send(
         &fx,
