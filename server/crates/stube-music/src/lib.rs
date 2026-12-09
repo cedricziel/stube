@@ -4,6 +4,8 @@
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Background indexing for Files-derived tracks.
+pub mod index;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
