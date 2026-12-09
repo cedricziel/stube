@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_db::ModuleTxSource;
-use stube_jobs::runner::{Running, finish, heartbeat, run_claimed, run_queue};
+use stube_jobs::runner::{Running, finish, finish_to, heartbeat, run_claimed, run_queue};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
@@ -287,6 +287,76 @@ async fn retry_superseded_by_reenqueued_dedup_key_is_cancelled() {
 
     assert_eq!(fx.job(first).await.0, "cancelled");
     assert_eq!(fx.job(second).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let older = fx.pending("files", a, "files.thumbnail").await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'dead', dedup_key = 'photo:1', \
+             finished_at = now(), error_code = 'failed' WHERE id = $1",
+    )
+    .bind(older)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = fx.tx("files", a).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let job = fx.claim("default", 1).await.remove(0);
+    assert_eq!(job.id, newer);
+    assert!(newer > older);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'scheduled', attempt = 0, error_code = NULL, \
+             finished_at = NULL WHERE id = $1",
+    )
+    .bind(older)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("exif-unreadable").unwrap(),
+    };
+    let result = finish_to(tx.conn(), &job, &retry).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(result.as_deref(), Some("scheduled"));
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, state::text, error_code FROM core.jobs WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(vec![older, newer])
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        rows,
+        [
+            (older, "cancelled".to_owned(), Some("superseded".to_owned())),
+            (
+                newer,
+                "scheduled".to_owned(),
+                Some("exif-unreadable".to_owned())
+            )
+        ]
+    );
 }
 
 #[tokio::test]
