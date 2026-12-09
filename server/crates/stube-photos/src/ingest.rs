@@ -161,7 +161,7 @@ async fn handle_lifecycle(
             .bind(trashed)
             .execute(tx.conn())
             .await
-            .map_err(storage_error)?;
+            .map_err(|error| storage_error(&error))?;
             Ok(())
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
@@ -183,7 +183,7 @@ async fn handle_lifecycle(
             .bind(trashed)
             .execute(tx.conn())
             .await
-            .map_err(storage_error)?;
+            .map_err(|error| storage_error(&error))?;
             Ok(())
         }
         FOLDER_DELETED => {
@@ -200,7 +200,7 @@ async fn handle_lifecycle(
             .bind(path)
             .fetch_all(tx.conn())
             .await
-            .map_err(storage_error)?;
+            .map_err(|error| storage_error(&error))?;
             for file in files {
                 let subject = GlobalId::from_parts("files", "file", file)
                     .map_err(|_| error_code("invalid-id"))?;
@@ -209,7 +209,7 @@ async fn handle_lifecycle(
                 delete_file(ctx, tx, scope, &child).await?;
             }
             sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
-                .bind(tx.household()).bind(path).execute(tx.conn()).await.map_err(storage_error)?;
+                .bind(tx.household()).bind(path).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
             Ok(())
         }
         _ => Ok(()),
@@ -259,7 +259,7 @@ async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .bind(folder)
     .execute(tx.conn())
     .await
-    .map_err(storage_error)?;
+    .map_err(|error| storage_error(&error))?;
     sqlx::query(
         "UPDATE m_photos.sidecar_files SET content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
          full_name = CASE WHEN $5 THEN $6 ELSE full_name END, folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
@@ -275,7 +275,7 @@ async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .bind(split_stem(&data.path).1)
     .execute(tx.conn())
     .await
-    .map_err(storage_error)?;
+    .map_err(|error| storage_error(&error))?;
     Ok(())
 }
 
@@ -312,7 +312,7 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .bind(path)
     .execute(tx.conn())
     .await
-    .map_err(storage_error)?;
+    .map_err(|error| storage_error(&error))?;
     sqlx::query(
         "UPDATE m_photos.sidecar_files SET folder_path = $3 || substring(folder_path from length($2) + 1) \
          WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
@@ -322,7 +322,7 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .bind(path)
     .execute(tx.conn())
     .await
-    .map_err(storage_error)?;
+    .map_err(|error| storage_error(&error))?;
     Ok(())
 }
 
@@ -339,14 +339,14 @@ async fn delete_file(
     .bind(event.subject.uuid())
     .fetch_optional(tx.conn())
     .await
-    .map_err(storage_error)?;
+    .map_err(|error| storage_error(&error))?;
     let Some((asset, revision)) = asset else {
         sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
             .bind(tx.household())
             .bind(event.subject.uuid())
             .execute(tx.conn())
             .await
-            .map_err(storage_error)?;
+            .map_err(|error| storage_error(&error))?;
         return Ok(());
     };
     sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (file_id = $2 OR asset_id = $3)")
@@ -355,7 +355,7 @@ async fn delete_file(
         .bind(asset)
         .execute(tx.conn())
         .await
-        .map_err(storage_error)?;
+        .map_err(|error| storage_error(&error))?;
     let owner =
         GlobalId::from_parts("photos", "asset", asset).map_err(|_| error_code("invalid-id"))?;
     ctx.authz()
@@ -373,7 +373,7 @@ async fn delete_file(
         .bind(asset)
         .execute(tx.conn())
         .await
-        .map_err(storage_error)?;
+        .map_err(|error| storage_error(&error))?;
     ctx.events()
         .map_err(|_| error_code("events-unavailable"))?
         .publish(
@@ -390,7 +390,7 @@ async fn delete_file(
     Ok(())
 }
 
-fn storage_error(error: sqlx::Error) -> ErrorCode {
+fn storage_error(error: &sqlx::Error) -> ErrorCode {
     tracing::warn!(%error, "Photos could not apply a Files lifecycle event");
     error_code("photos-storage")
 }
