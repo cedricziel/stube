@@ -255,7 +255,7 @@ pub async fn write(
     .await
 }
 
-/// The request settings for a streamed [`write`].
+/// The request settings for streaming file creation or replacement.
 #[derive(Debug)]
 pub struct WriteOptions<'a> {
     /// The destination folder.
@@ -272,12 +272,12 @@ pub struct WriteOptions<'a> {
     pub if_none_match: Option<&'a IfNoneMatch>,
 }
 
-/// [`write`] with `WebDAV` entity-tag conditions. Conditions are checked before staging the
+/// Conditioned variant of [`write()`]. Conditions are checked before staging the
 /// body and rechecked with the serialized sibling write before the new blob is attached.
 ///
 /// # Errors
 ///
-/// As [`write`], plus `412 precondition-failed` when either condition does not match.
+/// As [`write()`], plus `412 precondition-failed` when either condition does not match.
 pub async fn write_with_conditions(
     ctx: &ModuleCtx,
     principal: &Principal,
