@@ -5,6 +5,8 @@
 pub mod authz;
 pub mod config;
 pub mod ingest;
+#[cfg(test)]
+mod lifecycle;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;

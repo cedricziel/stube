@@ -278,7 +278,7 @@ fn extension_kind(name: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex, OnceLock};
 
@@ -297,7 +297,7 @@ mod tests {
     use crate::test_support::{begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
-    struct EventRecorder(Mutex<Vec<NewEvent>>);
+    pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -341,7 +341,10 @@ mod tests {
         }
     }
 
-    fn handler(enabled: bool, events: Arc<EventRecorder>) -> Arc<dyn super::EventHandler> {
+    pub(crate) fn handler(
+        enabled: bool,
+        events: Arc<EventRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
         let manifest =
             Manifest::new("photos", "0.1.0").capabilities(&[Capability::Events, Capability::Authz]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
@@ -358,12 +361,16 @@ mod tests {
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
             .unwrap();
+        handler_from_context(ctx)
+    }
+
+    pub(crate) fn handler_from_context(ctx: ModuleCtx) -> Arc<dyn super::EventHandler> {
         let context = Arc::new(OnceLock::new());
         context.set(ctx).unwrap();
         file_subscriber(context).handler
     }
 
-    fn file_event(
+    pub(crate) fn file_event(
         household: stube_sdk::HouseholdId,
         file: &GlobalId,
         media_type: &str,
@@ -421,7 +428,11 @@ mod tests {
         )
     }
 
-    async fn deliver(db: &stube_db::Db, handler: &dyn super::EventHandler, event: &EventEnvelope) {
+    pub(crate) async fn deliver(
+        db: &stube_db::Db,
+        handler: &dyn super::EventHandler,
+        event: &EventEnvelope,
+    ) {
         let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
         let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
         handler.handle(&mut delivery, event).await.unwrap();
