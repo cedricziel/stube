@@ -349,6 +349,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worker_scratch_isolated_from_server_scratch() {
+        let data = tempfile::tempdir().unwrap();
+        let config = config(64);
+        let server_file = config.dir(data.path()).join("music/server-state");
+        std::fs::create_dir_all(server_file.parent().unwrap()).unwrap();
+        std::fs::write(&server_file, b"keep").unwrap();
+
+        let worker = ScratchRoot::prepare_worker(&config, data.path(), ["music"])
+            .await
+            .unwrap();
+        let worker_dir = worker.for_module("music").unwrap();
+        assert!(server_file.exists());
+        drop(worker);
+        assert!(server_file.exists());
+        drop(worker_dir);
+
+        let worker_root = config.dir(data.path()).join(".workers");
+        assert_eq!(std::fs::read_dir(worker_root).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn worker_scratch_refuses_symlinked_worker_root() {
+        let data = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let workers = config(64).dir(data.path()).join(".workers");
+        std::fs::create_dir_all(workers.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &workers).unwrap();
+
+        let error = ScratchRoot::prepare_worker(&config(64), data.path(), ["music"])
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ScratchStartupError::Symlink(path) if path == workers));
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
     async fn traversal_is_invalid_path() {
         let (_data, root) = prepared(64).await;
         let scratch = root.for_module("music").unwrap();
