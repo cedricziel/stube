@@ -209,12 +209,13 @@ impl World {
 
     async fn create_folder(&self, parent: Uuid, name: &str) -> Uuid {
         let body = serde_json::json!({"parent": folder_gid(parent), "name": name}).to_string();
+        let key = format!("\"copy-large-folder-{parent}-{name}\"");
         let (status, response) = call(
             self.app(&self.alice),
             Method::POST,
             "/api/files/v1/folders",
             "test",
-            Some("\"copy-large-folder\""),
+            Some(&key),
             Some(&body),
         )
         .await;
