@@ -959,13 +959,28 @@ mod tests {
         rows
     }
 
-    async fn artist_id(fixture: &Fixture, name: &str) -> Option<Uuid> {
+    async fn artist_id(fixture: &Fixture, name: &str, kind: &str) -> Option<Uuid> {
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let id = sqlx::query_scalar(
             "SELECT id FROM m_music.artists WHERE household_id=core.current_household() \
-             AND name=$1 AND kind='normal'",
+             AND name=$1 AND kind=$2",
         )
         .bind(name)
+        .bind(kind)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn album_artist_id(fixture: &Fixture, album_id: Uuid) -> Option<Uuid> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let id = sqlx::query_scalar(
+            "SELECT artist_id FROM m_music.album_artists WHERE household_id=core.current_household() \
+             AND album_id=$1",
+        )
+        .bind(album_id)
         .fetch_optional(tx.conn())
         .await
         .unwrap();
@@ -1051,7 +1066,10 @@ mod tests {
         let albums = album_rows(&fixture).await;
         assert_eq!(albums.len(), 1);
         assert!(albums[0].3);
-        assert!(artist_id(&fixture, "Various Artists").await.is_some());
+        let various = artist_id(&fixture, "Various Artists", "various")
+            .await
+            .unwrap();
+        assert_eq!(album_artist_id(&fixture, albums[0].0).await, Some(various));
     }
 
     #[tokio::test]
@@ -1087,7 +1105,7 @@ mod tests {
         )
         .await;
         refresh(&fixture).await;
-        let before = artist_id(&fixture, "Beyoncé").await.unwrap();
+        let before = artist_id(&fixture, "Beyoncé", "normal").await.unwrap();
         let mbid = "22222222-2222-4222-8222-222222222222";
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         sqlx::query("UPDATE m_music.tracks SET tag_metadata=jsonb_set(tag_metadata, '{mbid_artists}', $2) WHERE household_id=core.current_household() AND id=$1")
@@ -1096,7 +1114,7 @@ mod tests {
 
         refresh(&fixture).await;
 
-        assert_eq!(artist_id(&fixture, "Beyoncé").await, Some(before));
+        assert_eq!(artist_id(&fixture, "Beyoncé", "normal").await, Some(before));
     }
 
     #[tokio::test]
@@ -1109,7 +1127,7 @@ mod tests {
         .await;
         refresh(&fixture).await;
         let album = album_rows(&fixture).await[0].0;
-        let artist = artist_id(&fixture, "Artist").await.unwrap();
+        let artist = artist_id(&fixture, "Artist", "normal").await.unwrap();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let scope = TxScope::for_job(fixture.household, "music.album-refresh");
         super::remove_track_relations(&fixture.world.music, &mut tx, &scope, track_id)
@@ -1127,7 +1145,7 @@ mod tests {
         refresh(&fixture).await;
 
         assert_eq!(album_rows(&fixture).await.len(), 0);
-        assert!(artist_id(&fixture, "Artist").await.is_none());
+        assert!(artist_id(&fixture, "Artist", "normal").await.is_none());
         assert_ne!(artist, Uuid::nil());
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let stale_tuples = sqlx::query_scalar::<_, i64>(
