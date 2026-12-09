@@ -296,8 +296,8 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
          original_date = $17, genres = $18, disc_no = $19, disc_total = $20, \
          disc_subtitle = $21, track_no = $22, track_total = $23, bpm = $24, comment = $25, \
          isrc = $26, mbid_recording = $27, mbid_track = $28, \
-         replay_gain = $29, lyrics = $30, explicit = $31, \
-         tag_metadata = $32, revision = revision + 1, updated_at = now() \
+         replay_gain = $29::jsonb, lyrics = $30::jsonb, explicit = $31, \
+         tag_metadata = $32::jsonb, revision = revision + 1, updated_at = now() \
          WHERE household_id = core.current_household() AND file_id = $33 AND file_version = $34",
     )
     .bind(etag)
@@ -345,10 +345,14 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             .as_deref()
             .and_then(|value| value.parse::<Uuid>().ok()),
     )
-    .bind(serde_json::to_value(tags.replay_gain).unwrap_or(serde_json::Value::Null))
-    .bind(lyrics_json(tags.lyrics, tags.synced_lyrics))
+    .bind(
+        serde_json::to_value(tags.replay_gain)
+            .unwrap_or(serde_json::Value::Null)
+            .to_string(),
+    )
+    .bind(lyrics_json(tags.lyrics, tags.synced_lyrics).map(|value| value.to_string()))
     .bind(explicit(tags.explicit.as_deref()))
-    .bind(metadata)
+    .bind(metadata.to_string())
     .bind(file_id)
     .bind(version)
     .execute(tx.conn())
@@ -377,19 +381,8 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             return retry("database-unavailable");
         }
     };
-    let row = match sqlx::query_as::<
-        _,
-        (
-            String,
-            String,
-            String,
-            String,
-            String,
-            serde_json::Value,
-            bool,
-        ),
-    >(
-        "SELECT file_name, folder_path, title, sort_title, title_key, tag_metadata, \
+    let row = match sqlx::query_as::<_, (String, String, String, String, String, String, bool)>(
+        "SELECT file_name, folder_path, title, sort_title, title_key, tag_metadata::text, \
                 trashed_at IS NOT NULL \
          FROM m_music.tracks WHERE household_id = core.current_household() \
            AND file_id = $1 FOR UPDATE",
@@ -405,7 +398,14 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             return retry("database-unavailable");
         }
     };
-    let (file_name, folder_path, title, sort_title, title_key, mut metadata, trashed) = row;
+    let (file_name, folder_path, title, sort_title, title_key, metadata_json, trashed) = row;
+    let mut metadata: serde_json::Value = match serde_json::from_str(&metadata_json) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
+            return retry("database-unavailable");
+        }
+    };
     if trashed {
         return JobOutcome::Done;
     }
@@ -437,13 +437,13 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     };
     let result = sqlx::query(
         "UPDATE m_music.tracks SET title = $1, sort_title = $2, title_key = $3, \
-         tag_metadata = $4, revision = revision + 1, updated_at = now() \
+         tag_metadata = $4::jsonb, revision = revision + 1, updated_at = now() \
          WHERE household_id = core.current_household() AND file_id = $5",
     )
     .bind(effective_title)
     .bind(effective_sort)
     .bind(effective_key)
-    .bind(metadata)
+    .bind(metadata.to_string())
     .bind(file_id)
     .execute(tx.conn())
     .await;
@@ -810,10 +810,10 @@ mod tests {
                 String,
                 Option<String>,
                 String,
-                serde_json::Value,
+                String,
             ),
         >(
-            "SELECT state, error_code, title, content_etag, tag_status, tag_metadata \
+            "SELECT state, error_code, title, content_etag, tag_status, tag_metadata::text \
              FROM m_music.tracks \
              WHERE household_id = core.current_household() AND file_id = $1",
         )
@@ -822,7 +822,15 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        row
+        let (state, error_code, title, content_etag, tag_status, metadata) = row;
+        (
+            state,
+            error_code,
+            title,
+            content_etag,
+            tag_status,
+            serde_json::from_str(&metadata).unwrap(),
+        )
     }
 
     #[tokio::test]
