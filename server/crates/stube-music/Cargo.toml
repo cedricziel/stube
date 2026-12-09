@@ -21,7 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 stube-sdk.workspace = true
-tokio = { version = "1.54.1", features = ["rt"] }
+tokio = { version = "1.54.1", features = ["rt", "time"] }
 tracing = "0.1.44"
 unicode-normalization = "0.1.26"
 uuid.workspace = true

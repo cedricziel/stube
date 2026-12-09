@@ -57,7 +57,7 @@ Requires: files group 1 ("SDK: object content contract"); files group 2 ("Core: 
 
 Requires: jobs-and-events group 1 ("Contracts in stube-sdk").
 
-- [ ] 8.1 Implement job `music.index` (version re-check under `FOR UPDATE`, outcomes of D5, file-name fallbacks, `Unknown Artist`); prove with `index::tests::newer_file_version_aborts_done`, `index::tests::untagged_wav_uses_file_and_folder_names`, `index::tests::unreadable_tags_index_as_failed_but_playable`, `index::tests::unavailable_source_retries`.
+- [x] 8.1 Implement job `music.index` (version re-check under `FOR UPDATE`, outcomes of D5, file-name fallbacks, `Unknown Artist`, and normalized tag metadata retained for 8.2); prove with `index::tests::newer_file_version_aborts_done`, `index::tests::untagged_wav_uses_file_and_folder_names`, `index::tests::unreadable_tags_index_as_failed_but_playable`, `index::tests::unavailable_source_retries`.
 - [ ] 8.2 Implement album keys, artist identity and compilation rules (D6) and job `music.album-refresh` with album/artist tuples and empty-object deletion; prove with `assemble::tests::same_title_different_album_artists_are_two_albums`, `assemble::tests::multi_disc_folders_join_by_album_artist`, `assemble::tests::untagged_folder_with_many_artists_is_various_compilation`, `assemble::tests::mbid_joins_spelling_variants`, `assemble::tests::name_only_artist_upgraded_by_mbid`, `assemble::tests::last_track_removed_deletes_album_and_artist`, `assemble::tests::import_of_500_tracks_refreshes_each_album_once`.
 
 ## 9. Artwork

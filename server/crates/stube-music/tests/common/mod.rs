@@ -408,7 +408,7 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
 
 /// A blob store the content tests never call: they read through the content service.
 #[derive(Debug)]
-struct NoBlobs;
+pub struct NoBlobs;
 
 fn no_writes() -> stube_sdk::BlobError {
     stube_sdk::BlobError::Backend("the content tests never write blobs".into())

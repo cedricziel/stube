@@ -1,15 +1,919 @@
-//! Indexing jobs for Music tracks.
+//! Background indexing for Files-derived tracks.
+
+use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::{Contributions, GlobalId, ModuleCtx, Problem, TxScope};
+use uuid::Uuid;
+
+use crate::config::MusicConfig;
+
+/// The job kind that parses one Files object into Music track metadata.
+pub const INDEX_JOB: &str = "music.index";
+
+const SOURCE_UNAVAILABLE: &str = "urn:stube:problem:music:source-unavailable";
+const SOURCE_RETRY: Duration = Duration::from_secs(30);
+const PARSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
+
+/// The payload for one track's metadata parse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexPayload {
+    /// The UUID from the `files/file` global ID.
+    pub file_id: Uuid,
+    /// Whether this job should parse bytes even when metadata is already present.
+    #[serde(default)]
+    pub reparse: bool,
+}
+
+impl IndexPayload {
+    /// Creates a parse request for `file_id`.
+    #[must_use]
+    pub const fn new(file_id: Uuid, reparse: bool) -> Self {
+        Self { file_id, reparse }
+    }
+}
+
+impl JobPayload for IndexPayload {
+    const KIND: &'static str = INDEX_JOB;
+}
+
+/// Adds the Music index job to the module's validated contributions.
+pub fn contribute(contributions: &mut Contributions) {
+    contributions.add(
+        JobKind::typed(index_job)
+            .queue("media")
+            .lease(Duration::from_secs(300))
+            .max_attempts(5),
+    );
+}
+
+/// Stores the module context used by job handlers after startup.
+pub fn remember_context(ctx: &ModuleCtx) {
+    let _ = CONTEXT.set(ctx.clone());
+}
+
+async fn index_job(job: JobCtx, payload: IndexPayload) -> JobOutcome {
+    let Some(ctx) = CONTEXT.get() else {
+        return JobOutcome::Retry {
+            after: Some(Duration::from_millis(500)),
+            code: code("not-ready"),
+        };
+    };
+    let Some(scope) = job.scope() else {
+        return JobOutcome::Permanent {
+            code: code("not-household"),
+        };
+    };
+    run(ctx, &scope, payload).await
+}
+
+async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutcome {
+    let file_id = payload.file_id;
+    if !payload.reparse {
+        return refresh_fallbacks(ctx, scope, file_id).await;
+    }
+    let mut initial_tx = match ctx.begin(scope).await {
+        Ok(tx) => tx,
+        Err(problem) => {
+            tracing::warn!(%problem, %file_id, "could not open Music index read transaction");
+            return retry("database-unavailable");
+        }
+    };
+    let row = match sqlx::query_as::<_, (i64, String, String, bool)>(
+        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL \
+         FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
+    )
+    .bind(file_id)
+    .fetch_optional(initial_tx.conn())
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return JobOutcome::Done,
+        Err(problem) => {
+            tracing::warn!(%problem, %file_id, "could not read Music track for indexing");
+            return retry("database-unavailable");
+        }
+    };
+    if let Err(problem) = initial_tx.commit().await {
+        tracing::warn!(%problem, %file_id, "could not close Music index read transaction");
+        return retry("database-unavailable");
+    }
+    let (version, file_name, folder_path, trashed) = row;
+    if trashed {
+        return JobOutcome::Done;
+    }
+
+    let file = match GlobalId::from_parts("files", "file", file_id) {
+        Ok(file) => file,
+        Err(error) => {
+            tracing::error!(%error, %file_id, "Music track has an invalid Files id");
+            return JobOutcome::Permanent {
+                code: code("invalid-file-id"),
+            };
+        }
+    };
+    let ctx_for_parse = ctx.clone();
+    let scope_for_parse = scope.clone();
+    let parse = async move {
+        let source = crate::ranged::RangedSource::open(ctx_for_parse, scope_for_parse, file)
+            .await
+            .map_err(ParseFailure::Source)?;
+        let etag = source.etag().to_owned();
+        let problem = Arc::new(Mutex::new(None));
+        let parse = tokio::task::spawn_blocking(move || {
+            let mut source = TrackedSource { source, problem };
+            let parsed = crate::tags::read(&mut source);
+            let size = source.source.size();
+            let problem = source
+                .problem
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            (parsed, size, etag, problem)
+        })
+        .await
+        .map_err(ParseFailure::Join)?;
+        Ok::<_, ParseFailure>(parse)
+    };
+    let (parsed, _size, etag, source_problem) =
+        match tokio::time::timeout(PARSE_TIMEOUT, parse).await {
+            Ok(Ok(parsed)) => parsed,
+            Ok(Err(ParseFailure::Source(error))) => {
+                if crate::ranged::problem(&error)
+                    .is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE)
+                {
+                    return retry_after(SOURCE_RETRY, "source-unavailable");
+                }
+                tracing::warn!(%error, %file_id, "Music content read failed");
+                return retry("content-read-failed");
+            }
+            Ok(Err(ParseFailure::Join(error))) => {
+                tracing::warn!(%error, %file_id, "Music tag parser failed");
+                return retry("tag-parser-failed");
+            }
+            Err(_) => return retry("tag-parser-timeout"),
+        };
+
+    let config = match ctx.config::<MusicConfig>() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(%error, "Music configuration could not be read by index job");
+            return JobOutcome::Permanent {
+                code: code("invalid-config"),
+            };
+        }
+    };
+    if let Some(problem) = source_problem
+        && problem.type_uri() == SOURCE_UNAVAILABLE
+    {
+        return retry_after(SOURCE_RETRY, "source-unavailable");
+    }
+    let (mut tags, audio, unreadable) = match parsed {
+        Ok((tags, audio)) => (
+            crate::normalise::normalize(tags, &config),
+            Some(audio),
+            false,
+        ),
+        Err(_) => (crate::tags::TrackTags::default(), None, true),
+    };
+    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
+    let had_metadata = has_metadata(&tags);
+    let fallback_title = tags.title.is_none();
+    let fallback_album = tags.album.is_none();
+    let fallback_artist = tags.artists.is_empty();
+    let incomplete = tags.title.is_none() || tags.artists.is_empty() || tags.album.is_none();
+    if tags.title.is_none() {
+        tags.title = Some(fallback.title.clone());
+    }
+    if tags.artists.is_empty() {
+        tags.artists.push(fallback.artist.clone());
+    }
+    if tags.album.is_none() {
+        tags.album = Some(fallback.album.clone());
+    }
+    let tag_status = if unreadable {
+        "none"
+    } else if had_metadata {
+        if incomplete { "partial" } else { "full" }
+    } else {
+        "none"
+    };
+    let state = if unreadable { "failed" } else { "indexed" };
+    let error_code = unreadable.then_some("tags-unreadable");
+    let title = tags.title.as_deref().unwrap_or(&fallback.title);
+    let sort_title = tags
+        .title_sort
+        .clone()
+        .unwrap_or_else(|| crate::normalise::sort_name(title, &config.ignored_articles));
+    let title_key = crate::normalise::key(title);
+    let album = tags.album.as_deref().unwrap_or(&fallback.album);
+    let album_sort = tags
+        .album_sort
+        .clone()
+        .unwrap_or_else(|| crate::normalise::sort_name(album, &config.ignored_articles));
+    let metadata = serde_json::json!({
+        "_fallback_title": fallback_title,
+        "_fallback_album": fallback_album,
+        "_fallback_artist": fallback_artist,
+        "album": album,
+        "album_sort": album_sort,
+        "album_artist_credit": tags.album_artist_credit,
+        "album_artists": tags.album_artists,
+        "album_artist_sorts": tags.album_artist_sorts,
+        "album_artists_from_credit": tags.album_artists_from_credit,
+        "artists": tags.artists,
+        "artist_credit": tags.artist_credit,
+        "artist_sorts": tags.artist_sorts,
+        "artists_from_credit": tags.artists_from_credit,
+        "composers": tags.composers,
+        "compilation": tags.compilation,
+        "mbid_artists": tags.mbid_artists,
+        "mbid_release": tags.mbid_release,
+        "mbid_release_group": tags.mbid_release_group,
+        "mbid_album_artists": tags.mbid_album_artists,
+        "release_types": tags.release_types,
+        "labels": tags.labels,
+        "year": tags.date.as_deref().and_then(|date| date.get(..4)),
+        "release_date": tags.date,
+        "original_date": tags.original_date,
+        "genres": tags.genres,
+    });
+    let (duration_ms, bitrate, sample_rate, bit_depth, channels, container, seekable) = audio
+        .map(|audio| {
+            (
+                i32::try_from(audio.duration_ms.unwrap_or_default()).ok(),
+                audio
+                    .bitrate_kbps
+                    .and_then(|value| i32::try_from(value).ok()),
+                audio
+                    .sample_rate
+                    .and_then(|value| i32::try_from(value).ok()),
+                audio.bit_depth.map(i16::from),
+                audio.channels.map(i16::from),
+                audio.container,
+                audio.seekable_input_required,
+            )
+        })
+        .unwrap_or((None, None, None, None, None, None, false));
+
+    let mut tx = match ctx.begin(scope).await {
+        Ok(tx) => tx,
+        Err(problem) => {
+            tracing::warn!(%problem, %file_id, "could not open Music index transaction");
+            return retry("database-unavailable");
+        }
+    };
+    let current_version = match sqlx::query_scalar::<_, i64>(
+        "SELECT file_version FROM m_music.tracks \
+         WHERE household_id = core.current_household() AND file_id = $1 \
+         FOR UPDATE",
+    )
+    .bind(file_id)
+    .fetch_optional(tx.conn())
+    .await
+    {
+        Ok(Some(version)) => version,
+        Ok(None) => return JobOutcome::Done,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not lock Music track after indexing");
+            return retry("database-unavailable");
+        }
+    };
+    if current_version != version {
+        return JobOutcome::Done;
+    }
+    let result = sqlx::query(
+        "UPDATE m_music.tracks SET content_etag = $1, state = $2, error_code = $3, \
+         tag_status = $4, container = $5, codec = NULL, duration_ms = $6, bitrate_kbps = $7, \
+         sample_rate = $8, bit_depth = $9, channels = $10, seekable_input_required = $11, \
+         title = $12, sort_title = $13, title_key = $14, year = $15, release_date = $16, \
+         original_date = $17, genres = $18, disc_no = $19, disc_total = $20, \
+         disc_subtitle = $21, track_no = $22, track_total = $23, bpm = $24, comment = $25, \
+         isrc = $26, mbid_recording = $27, mbid_track = $28, mbid_release = $29, \
+         mbid_release_group = $30, replay_gain = $31, lyrics = $32, explicit = $33, \
+         tag_metadata = $34, revision = revision + 1, updated_at = now() \
+         WHERE household_id = core.current_household() AND file_id = $35 AND file_version = $36",
+    )
+    .bind(etag)
+    .bind(state)
+    .bind(error_code)
+    .bind(tag_status)
+    .bind(container)
+    .bind(duration_ms)
+    .bind(bitrate)
+    .bind(sample_rate)
+    .bind(bit_depth)
+    .bind(channels)
+    .bind(seekable)
+    .bind(title)
+    .bind(sort_title)
+    .bind(title_key)
+    .bind(
+        tags.date
+            .as_deref()
+            .and_then(|date| date.get(..4))
+            .and_then(|year| year.parse::<i16>().ok()),
+    )
+    .bind(tags.date)
+    .bind(tags.original_date)
+    .bind(tags.genres)
+    .bind(tags.disc_number.as_deref().and_then(parse_number))
+    .bind(tags.disc_total.as_deref().and_then(parse_number))
+    .bind(tags.disc_subtitle)
+    .bind(tags.track_number.as_deref().and_then(parse_number))
+    .bind(tags.track_total.as_deref().and_then(parse_number))
+    .bind(
+        tags.bpm
+            .as_deref()
+            .and_then(|value| value.parse::<i16>().ok()),
+    )
+    .bind(tags.comment)
+    .bind(tags.isrcs)
+    .bind(
+        tags.mbid_recording
+            .as_deref()
+            .and_then(|value| value.parse::<Uuid>().ok()),
+    )
+    .bind(
+        tags.mbid_track
+            .as_deref()
+            .and_then(|value| value.parse::<Uuid>().ok()),
+    )
+    .bind(
+        tags.mbid_release
+            .as_deref()
+            .and_then(|value| value.parse::<Uuid>().ok()),
+    )
+    .bind(
+        tags.mbid_release_group
+            .as_deref()
+            .and_then(|value| value.parse::<Uuid>().ok()),
+    )
+    .bind(serde_json::to_value(tags.replay_gain).unwrap_or(serde_json::Value::Null))
+    .bind(lyrics_json(tags.lyrics, tags.synced_lyrics))
+    .bind(explicit(tags.explicit.as_deref()))
+    .bind(metadata)
+    .bind(file_id)
+    .bind(version)
+    .execute(tx.conn())
+    .await;
+    match result {
+        Ok(result) if result.rows_affected() == 1 => match tx.commit().await {
+            Ok(()) => JobOutcome::Done,
+            Err(problem) => {
+                tracing::warn!(%problem, %file_id, "could not commit Music index update");
+                retry("database-unavailable")
+            }
+        },
+        Ok(_) => JobOutcome::Done,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not update Music track metadata");
+            retry("database-unavailable")
+        }
+    }
+}
+
+async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
+    let mut tx = match ctx.begin(scope).await {
+        Ok(tx) => tx,
+        Err(problem) => {
+            tracing::warn!(%problem, %file_id, "could not open Music fallback refresh transaction");
+            return retry("database-unavailable");
+        }
+    };
+    let row = match sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            String,
+            String,
+            String,
+            serde_json::Value,
+            bool,
+        ),
+    >(
+        "SELECT file_name, folder_path, title, sort_title, title_key, tag_metadata, \
+                trashed_at IS NOT NULL \
+         FROM m_music.tracks WHERE household_id = core.current_household() \
+           AND file_id = $1 FOR UPDATE",
+    )
+    .bind(file_id)
+    .fetch_optional(tx.conn())
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return JobOutcome::Done,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
+            return retry("database-unavailable");
+        }
+    };
+    let (file_name, folder_path, title, sort_title, title_key, mut metadata, trashed) = row;
+    if trashed {
+        return JobOutcome::Done;
+    }
+    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
+    let config = match ctx.config::<MusicConfig>() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(%error, "Music configuration could not be read by index job");
+            return JobOutcome::Permanent {
+                code: code("invalid-config"),
+            };
+        }
+    };
+    let title_is_fallback = metadata["_fallback_title"] == true;
+    if metadata["_fallback_album"] == true {
+        metadata["album"] = serde_json::Value::String(fallback.album.clone());
+        metadata["album_sort"] = serde_json::Value::String(crate::normalise::sort_name(
+            &fallback.album,
+            &config.ignored_articles,
+        ));
+    }
+    let (effective_title, effective_sort, effective_key) = if title_is_fallback {
+        let title = fallback.title;
+        let sort = crate::normalise::sort_name(&title, &config.ignored_articles);
+        let key = crate::normalise::key(&title);
+        (title, sort, key)
+    } else {
+        (title, sort_title, title_key)
+    };
+    let result = sqlx::query(
+        "UPDATE m_music.tracks SET title = $1, sort_title = $2, title_key = $3, \
+         tag_metadata = $4, revision = revision + 1, updated_at = now() \
+         WHERE household_id = core.current_household() AND file_id = $5",
+    )
+    .bind(effective_title)
+    .bind(effective_sort)
+    .bind(effective_key)
+    .bind(metadata)
+    .bind(file_id)
+    .execute(tx.conn())
+    .await;
+    match result {
+        Ok(_) => match tx.commit().await {
+            Ok(()) => JobOutcome::Done,
+            Err(problem) => {
+                tracing::warn!(%problem, %file_id, "could not commit Music fallback refresh");
+                retry("database-unavailable")
+            }
+        },
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
+            retry("database-unavailable")
+        }
+    }
+}
+
+enum ParseFailure {
+    Source(io::Error),
+    Join(tokio::task::JoinError),
+}
+
+struct TrackedSource {
+    source: crate::ranged::RangedSource,
+    problem: Arc<Mutex<Option<Problem>>>,
+}
+
+impl Read for TrackedSource {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.source.read(buffer).inspect_err(|error| {
+            if let Some(problem) = crate::ranged::problem(error) {
+                *self.problem.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(problem.clone());
+            }
+        })
+    }
+}
+
+impl Seek for TrackedSource {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.source.seek(position).inspect_err(|error| {
+            if let Some(problem) = crate::ranged::problem(error) {
+                *self.problem.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(problem.clone());
+            }
+        })
+    }
+}
+
+struct FallbackMetadata {
+    title: String,
+    album: String,
+    artist: String,
+}
+
+fn fallback_metadata(path: &str) -> FallbackMetadata {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let title = file
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .map_or(file, |(stem, _)| stem);
+    let album = folder
+        .rsplit('/')
+        .next()
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or("Unknown Album");
+    FallbackMetadata {
+        title: title.to_owned(),
+        album: album.to_owned(),
+        artist: "Unknown Artist".to_owned(),
+    }
+}
+
+fn has_metadata(tags: &crate::tags::TrackTags) -> bool {
+    tags.title.is_some()
+        || tags.title_sort.is_some()
+        || tags.artist_credit.is_some()
+        || !tags.artists.is_empty()
+        || !tags.artist_sorts.is_empty()
+        || tags.album_artist_credit.is_some()
+        || !tags.album_artists.is_empty()
+        || tags.album.is_some()
+        || tags.album_sort.is_some()
+        || tags.track_number.is_some()
+        || tags.disc_number.is_some()
+        || tags.date.is_some()
+        || !tags.genres.is_empty()
+        || tags.compilation.is_some()
+        || tags.mbid_recording.is_some()
+        || tags.mbid_track.is_some()
+        || tags.mbid_release.is_some()
+        || tags.mbid_release_group.is_some()
+        || !tags.pictures.is_empty()
+        || tags.lyrics.is_some()
+        || tags.synced_lyrics.is_some()
+}
+
+fn parse_number(value: &str) -> Option<i16> {
+    let number = value.split('/').next()?.parse::<i32>().ok()?;
+    i16::try_from(number).ok()
+}
+
+fn explicit(value: Option<&str>) -> Option<&'static str> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "explicit" | "yes" => Some("explicit"),
+        "0" | "false" | "clean" | "no" => Some("clean"),
+        _ => None,
+    }
+}
+
+fn lyrics_json(lyrics: Option<String>, synced: Option<String>) -> Option<serde_json::Value> {
+    match (lyrics, synced) {
+        (None, None) => None,
+        (lyrics, synced) => Some(serde_json::json!({
+            "lyrics": lyrics,
+            "synced": synced,
+        })),
+    }
+}
+
+fn retry(slug: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: code(slug),
+    }
+}
+
+fn retry_after(after: Duration, slug: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: Some(after),
+        code: code(slug),
+    }
+}
+
+fn code(slug: &'static str) -> ErrorCode {
+    ErrorCode::new(slug).unwrap_or(ErrorCode::PANICKED)
+}
 
 #[cfg(test)]
 mod tests {
-    use super::fallback_metadata;
+    #![expect(
+        clippy::unwrap_used,
+        clippy::missing_panics_doc,
+        reason = "the test fixtures fail by panicking"
+    )]
 
-    #[test]
-    fn untagged_wav_uses_file_and_folder_names() {
-        let fallback = fallback_metadata("Rehearsals/Demo 3.wav");
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-        assert_eq!(fallback.title, "Demo 3");
-        assert_eq!(fallback.album, "Rehearsals");
-        assert_eq!(fallback.artist, "Unknown Artist");
+    use bytes::Bytes;
+    use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+    use stube_db::testing::TestDb;
+    use stube_db::{Db, ModuleTxSource};
+    use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
+    use stube_sdk::content::{Content, ContentMeta, ContentRead};
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+    use stube_sdk::jobs::JobOutcome;
+    use stube_sdk::scope::{TxScope, TxSource};
+    use stube_sdk::time::OffsetDateTime;
+    use stube_sdk::{
+        BoxFuture, Capability, CoreProblem, GlobalId, Manifest, Problem, SharedMetrics,
+    };
+    use uuid::Uuid;
+
+    use super::{INDEX_JOB, IndexPayload, fallback_metadata, run};
+
+    use crate::music_test_common as common;
+
+    #[derive(Clone)]
+    enum ContentBehavior {
+        Bytes(Vec<u8>),
+        Unavailable,
+        BumpVersion {
+            bytes: Vec<u8>,
+            db: Db,
+            file_id: Uuid,
+        },
+    }
+
+    struct TestContent {
+        behavior: ContentBehavior,
+        bumped: AtomicBool,
+    }
+
+    impl TestContent {
+        fn new(behavior: ContentBehavior) -> Self {
+            Self {
+                behavior,
+                bumped: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl Content for TestContent {
+        fn read<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            _: &'a GlobalId,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async move {
+                let bytes = match &self.behavior {
+                    ContentBehavior::Bytes(bytes) | ContentBehavior::BumpVersion { bytes, .. } => {
+                        bytes.clone()
+                    }
+                    ContentBehavior::Unavailable => {
+                        return Err(Problem::module(
+                            "files",
+                            "mount-unavailable",
+                            http::StatusCode::SERVICE_UNAVAILABLE,
+                            "The mount is offline",
+                        ));
+                    }
+                };
+                if let ContentBehavior::BumpVersion { db, file_id, .. } = &self.behavior
+                    && !self.bumped.swap(true, Ordering::SeqCst)
+                {
+                    let source = ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap();
+                    let mut tx = source.begin(scope).await.unwrap();
+                    sqlx::query(
+                        "UPDATE m_music.tracks SET file_version = file_version + 1 \
+                         WHERE household_id = core.current_household() AND file_id = $1",
+                    )
+                    .bind(file_id)
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                }
+                let total = u64::try_from(bytes.len()).unwrap();
+                let selected = range.resolve(total).ok_or_else(|| {
+                    Problem::standard(
+                        RANGE_NOT_SATISFIABLE,
+                        http::StatusCode::RANGE_NOT_SATISFIABLE,
+                        "Range",
+                    )
+                })?;
+                let body = Bytes::from(bytes).slice(
+                    usize::try_from(selected.start).unwrap()
+                        ..usize::try_from(selected.end).unwrap(),
+                );
+                Ok(ContentRead::new(
+                    ContentMeta::new(
+                        total,
+                        Some("audio/wav".to_owned()),
+                        "test-etag".to_owned(),
+                        OffsetDateTime::UNIX_EPOCH,
+                    ),
+                    selected,
+                    Box::pin(futures_util::stream::iter([Ok::<_, std::io::Error>(body)])),
+                ))
+            })
+        }
+
+        fn read_for<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: &'a GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+        }
+    }
+
+    async fn database() -> TestDb {
+        common::migrated().await
+    }
+
+    fn context(db: &Db, content: Arc<dyn Content>) -> stube_sdk::ModuleCtx {
+        let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION"))
+            .capabilities(&[Capability::Db, Capability::Blobs]);
+        let seal = common::sealer();
+        let household_modules = Arc::new(HouseholdModulesStore::new(
+            db.clone(),
+            [
+                ModuleAvailability {
+                    id: "files".into(),
+                    default_enabled: true,
+                    instance_enabled: true,
+                },
+                ModuleAvailability {
+                    id: "music".into(),
+                    default_enabled: true,
+                    instance_enabled: true,
+                },
+            ],
+        ));
+        ModuleCtxBuilder::new(
+            &manifest,
+            serde_json::Value::Null,
+            ModuleMetrics::new(crate::MODULE_ID, Arc::new(SharedMetrics::default())),
+        )
+        .tx_source(Arc::new(
+            ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
+        ))
+        .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(common::NoBlobs))
+        .content(content)
+        .sealer(Arc::clone(&seal))
+        .household_modules(household_modules)
+        .cursors(Arc::new(stube_gateway::SealedCursors::new(seal)))
+        .build()
+        .unwrap()
+    }
+
+    async fn insert_track(db: &Db, household: stube_sdk::HouseholdId) -> (Uuid, TxScope) {
+        let file_id = Uuid::now_v7();
+        let mut tx = common::begin(db, household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id, id, file_id, file_version, space_id, folder_id, size, mime, \
+              folder_path, file_name, state, title, sort_title, title_key) \
+             VALUES (core.current_household(), $1, $2, 1, $3, $4, 48, 'audio/wav', \
+                     'Rehearsals', 'Demo 3.wav', 'pending', 'Demo 3', 'Demo 3', 'demo 3')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(file_id)
+        .bind(Uuid::now_v7())
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (file_id, TxScope::for_job(household, INDEX_JOB))
+    }
+
+    fn wav() -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(48);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&40_u32.to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes
+    }
+
+    async fn track_state(
+        db: &Db,
+        scope: &TxScope,
+        file_id: Uuid,
+    ) -> (
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        String,
+        serde_json::Value,
+    ) {
+        let mut tx = common::begin_as(db, scope).await;
+        let row = sqlx::query_as::<
+            _,
+            (
+                String,
+                Option<String>,
+                String,
+                Option<String>,
+                String,
+                serde_json::Value,
+            ),
+        >(
+            "SELECT state, error_code, title, content_etag, tag_status, tag_metadata \
+             FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    #[tokio::test]
+    async fn newer_file_version_aborts_done() {
+        let db = database().await;
+        let household = common::household(db.db(), "index version").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::BumpVersion {
+            bytes: wav(),
+            db: db.db().clone(),
+            file_id,
+        }));
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done));
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "pending");
+        assert_eq!(state.3, None);
+    }
+
+    #[tokio::test]
+    async fn untagged_wav_uses_file_and_folder_names() {
+        let db = database().await;
+        let household = common::household(db.db(), "index fallback").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Bytes(wav())));
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done));
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "indexed");
+        assert_eq!(state.2, "Demo 3");
+        assert_eq!(state.4, "none");
+        assert_eq!(state.5["album"], "Rehearsals");
+        assert_eq!(state.5["artists"], serde_json::json!(["Unknown Artist"]));
+    }
+
+    #[tokio::test]
+    async fn unreadable_tags_index_as_failed_but_playable() {
+        let db = database().await;
+        let household = common::household(db.db(), "index unreadable").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Bytes(
+            b"not audio".to_vec(),
+        )));
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done));
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "failed");
+        assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
+        assert_eq!(state.2, "Demo 3");
+    }
+
+    #[tokio::test]
+    async fn unavailable_source_retries() {
+        let db = database().await;
+        let household = common::household(db.db(), "index unavailable").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Unavailable));
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert!(
+            matches!(outcome, JobOutcome::Retry { code, .. } if code.as_str() == "source-unavailable")
+        );
+        assert_eq!(track_state(db.db(), &scope, file_id).await.0, "pending");
     }
 }

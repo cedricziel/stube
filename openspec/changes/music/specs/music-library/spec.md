@@ -154,6 +154,11 @@ A file without tags SHALL be indexed with its file name as title, its folder nam
 - **WHEN** an MP3 has a corrupt ID3v2 header that the parser rejects
 - **THEN** the track is listed with file-name fallbacks, `state` `failed` and `error_code` `tags-unreadable`, and it is still streamable
 
+#### Scenario: Parsed tags are retained for album assembly
+
+- **WHEN** a track is indexed from tags containing album and artist metadata
+- **THEN** the normalized metadata needed for deterministic album and artist assembly is retained with the track without storing source audio or embedded picture bytes
+
 ### Requirement: Audio properties are read with partial reads
 
 The index job SHALL record duration, codec, bitrate, sample rate, bit depth and channel count of every track, and SHALL read only the byte ranges of the source it needs for tags and properties.
