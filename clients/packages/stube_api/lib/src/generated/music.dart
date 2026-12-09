@@ -18,6 +18,13 @@ class MusicApi {
         decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getArtist
+  Future<ArtistDetail> getArtist({required String id}) =>
+      _client.get<ArtistDetail>(
+        '/api/music/v1/artists/${id}',
+        decode: (json) => ArtistDetail.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getTrack
   Future<TrackDetail> getTrack({required String id}) =>
       _client.get<TrackDetail>(
@@ -39,6 +46,22 @@ class MusicApi {
         '/api/music/v1/albums',
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
         item: (json) => AlbumSummary.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listArtists
+  Future<ArtistPage> listArtists({String? cursor, int? limit}) =>
+      _client.get<ArtistPage>(
+        '/api/music/v1/artists',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => ArtistPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listArtists, all pages.
+  Stream<ArtistSummary> listArtistsAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/music/v1/artists',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => ArtistSummary.fromJson(json as Map<String, dynamic>),
       );
 
   /// listTracks

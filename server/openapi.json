@@ -246,6 +246,38 @@
         ],
         "type": "object"
       },
+      "ArtistAlbum": {
+        "description": "An album associated with a caller-visible artist.",
+        "properties": {
+          "id": {
+            "description": "Stable global album ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Album title.",
+            "type": "string"
+          },
+          "track_count": {
+            "description": "Number of this artist's visible tracks on the album.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "year": {
+            "description": "Release year when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "track_count"
+        ],
+        "type": "object"
+      },
       "ArtistCredit": {
         "description": "An artist credit attached to an album track.",
         "properties": {
@@ -261,6 +293,105 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "ArtistDetail": {
+        "description": "Caller-visible artist details, albums and appearances.",
+        "properties": {
+          "album_count": {
+            "description": "Number of this caller's visible albums credited to the artist as album artist.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "albums": {
+            "description": "Albums where the artist is an album artist.",
+            "items": {
+              "$ref": "#/components/schemas/ArtistAlbum"
+            },
+            "type": "array"
+          },
+          "appears_on": {
+            "description": "Albums where the artist is credited on a track but is not an album artist.",
+            "items": {
+              "$ref": "#/components/schemas/ArtistAlbum"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Stable global artist ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Artist display name.",
+            "type": "string"
+          },
+          "track_count": {
+            "description": "Number of this caller's visible tracks credited to the artist.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "track_count",
+          "album_count",
+          "albums",
+          "appears_on"
+        ],
+        "type": "object"
+      },
+      "ArtistPage": {
+        "description": "A page of caller-visible artist summaries.",
+        "properties": {
+          "items": {
+            "description": "This page's artists.",
+            "items": {
+              "$ref": "#/components/schemas/ArtistSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Sealed cursor for the next page, when more visible artists remain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ArtistSummary": {
+        "description": "One caller-visible artist in a paginated response.",
+        "properties": {
+          "album_count": {
+            "description": "Number of this caller's visible albums credited to the artist as album artist.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "Stable global artist ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Artist display name.",
+            "type": "string"
+          },
+          "track_count": {
+            "description": "Number of this caller's visible tracks credited to the artist.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "track_count",
+          "album_count"
         ],
         "type": "object"
       },
@@ -3765,6 +3896,168 @@
               }
             },
             "description": "The album is missing or not visible"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/artists": {
+      "get": {
+        "operationId": "listArtists",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtistPage"
+                }
+              }
+            },
+            "description": "The caller-visible album data"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The artist cursor is invalid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/artists/{id}": {
+      "get": {
+        "operationId": "getArtist",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtistDetail"
+                }
+              }
+            },
+            "description": "The caller-visible album data"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The artist is missing or not visible"
           },
           "429": {
             "content": {
