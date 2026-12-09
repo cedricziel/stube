@@ -11,6 +11,7 @@ mod tests {
     use stube_sdk::snapshot::SnapshotSource;
     use uuid::Uuid;
 
+    use crate::index::IndexPayload;
     use crate::music_test_common as common;
 
     const FILE_SNAPSHOT: &str = "dev.stube.files.file.snapshot";
