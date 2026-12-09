@@ -492,12 +492,6 @@ fn global_id(kind: &str, id: Uuid) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::missing_panics_doc,
-        clippy::unwrap_used,
-        reason = "test fixtures fail loudly on invalid setup"
-    )]
-
     use stube_db::testing::TestDb;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;

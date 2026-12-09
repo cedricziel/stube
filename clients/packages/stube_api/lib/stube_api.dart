@@ -2,7 +2,7 @@
 library;
 
 export 'src/generated/core.dart';
-export 'src/generated/music.dart';
 export 'src/generated/models.dart';
+export 'src/generated/music.dart';
 export 'src/runtime/stube_client.dart';
 export 'src/runtime/stube_problem.dart';
