@@ -332,15 +332,36 @@ async fn mutate(
 ) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
-    let state: Option<String> = stube_sdk::db::sqlx::query_scalar(
-        "SELECT state::text FROM core.jobs WHERE household_id = $1 AND id = $2 FOR UPDATE",
+    let job: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
+        "SELECT state::text, kind, dedup_key FROM core.jobs \
+         WHERE household_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(tx.household())
     .bind(id)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let state = state.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let (state, kind, dedup_key) = job.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if matches!(mutation, Mutation::Retry)
+        && (state == "dead" || state == "cancelled")
+        && let Some(dedup_key) = dedup_key
+    {
+        let newer_active: bool = stube_sdk::db::sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.jobs \
+             WHERE household_id = $1 AND kind = $2 AND dedup_key = $3 AND id > $4 \
+               AND state IN ('scheduled', 'pending', 'running'))",
+        )
+        .bind(tx.household())
+        .bind(kind)
+        .bind(dedup_key)
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if newer_active {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+    }
     let result: Option<JobRecord> = match mutation {
         Mutation::Retry if state == "dead" || state == "cancelled" => {
             stube_sdk::db::sqlx::query_as(

@@ -95,17 +95,43 @@ pub async fn finish_to(
         // A newer SDK outcome this host does not know: fail safe.
         _ => ("dead", Some(&ErrorCode::PANICKED), None),
     };
+    if state == "scheduled" {
+        let current: Option<(Option<String>,)> = sqlx::query_as(
+            "SELECT dedup_key FROM core.jobs \
+             WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+               AND NOT cancel_requested FOR UPDATE",
+        )
+        .bind(job.id)
+        .bind(job.claim_token)
+        .fetch_optional(conn)
+        .await?;
+        if let Some((Some(dedup_key),)) = current {
+            // The newer running job wins when a concurrent retry reactivates an older row.
+            sqlx::query(
+                "UPDATE core.jobs SET state = 'cancelled', error_code = 'superseded', \
+                     updated_at = now(), finished_at = now() \
+                 WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 \
+                   AND dedup_key = $3 AND id < $4 AND state IN ('scheduled', 'pending')",
+            )
+            .bind(job.household)
+            .bind(&job.kind)
+            .bind(dedup_key)
+            .bind(job.id)
+            .execute(conn)
+            .await?;
+        }
+    }
     // A retry whose dedup key was enqueued again while it ran is superseded by that
-    // job: it would collide with it on `jobs_dedup`, and the new job does the work. A
-    // job whose cancellation was requested ends `cancelled` unless it succeeded: a
-    // `Done` that raced the cancel stays `succeeded` (D5).
+    // newer job because it would collide on `jobs_dedup`. A job whose
+    // cancellation was requested ends `cancelled` unless it succeeded: a `Done` that
+    // raced the cancel stays `succeeded` (D5).
     sqlx::query_scalar(
         "WITH s AS (SELECT $3 = 'scheduled' AND EXISTS ( \
                        SELECT 1 FROM core.jobs j, core.jobs d \
                        WHERE j.id = $1 AND j.dedup_key IS NOT NULL \
                          AND d.household_id IS NOT DISTINCT FROM j.household_id \
                          AND d.kind = j.kind AND d.dedup_key = j.dedup_key \
-                         AND d.state IN ('scheduled', 'pending') AND d.id <> j.id) \
+                         AND d.state IN ('scheduled', 'pending') AND d.id > j.id) \
                      AS superseded) \
          UPDATE core.jobs SET \
                 state = CASE WHEN s.superseded OR (cancel_requested AND $3 <> 'succeeded') \
