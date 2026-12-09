@@ -262,7 +262,7 @@ impl Engine {
             .schema()
             .get(type_name)
             .is_some_and(|ty| ty.permission(permission).is_some());
-        let schema_key = Arc::as_ptr(&self.schema) as usize;
+        let schema_key = std::ptr::from_ref(self.schema()) as usize;
         let local_key_allowed = !dirty && !subjects.truncated() && is_permission;
         if local_key_allowed
             && let Some(set) = tx

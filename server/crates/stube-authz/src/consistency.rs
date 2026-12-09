@@ -82,7 +82,7 @@ impl TxAuthz {
         set: Arc<[Uuid]>,
     ) {
         let key_bytes = type_name.len() + permission.len() + 128;
-        let bytes = set.len().saturating_mul(std::mem::size_of::<Uuid>()) + key_bytes;
+        let bytes = set.len().saturating_mul(size_of::<Uuid>()) + key_bytes;
         if bytes > MAX_LISTED_SET_BYTES {
             return;
         }
