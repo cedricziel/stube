@@ -103,7 +103,7 @@ pub async fn finish_to(
         )
         .bind(job.id)
         .bind(job.claim_token)
-        .fetch_optional(conn)
+        .fetch_optional(&mut *conn)
         .await?;
         if let Some((Some(dedup_key),)) = current {
             // The newer running job wins when a concurrent retry reactivates an older row.
@@ -117,7 +117,7 @@ pub async fn finish_to(
             .bind(&job.kind)
             .bind(dedup_key)
             .bind(job.id)
-            .execute(conn)
+            .execute(&mut *conn)
             .await?;
         }
     }
