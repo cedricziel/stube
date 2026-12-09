@@ -219,6 +219,17 @@ async fn ready_is_503_while_loading() {
 }
 
 #[tokio::test]
+async fn ready_is_503_when_model_has_not_loaded_once() {
+    let (status, _, body) = get(app(ModelState::Unloaded), "/readyz", None).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:models-loading"
+    );
+}
+
+#[tokio::test]
 async fn ready_when_loaded() {
     let (status, _, body) = get(app(ModelState::Ready), "/readyz", None).await;
 
