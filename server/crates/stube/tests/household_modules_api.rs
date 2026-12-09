@@ -87,7 +87,7 @@ impl Module for Core {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         stube_authz::builtins::contribute(contributions)?;
         stube::household_modules::contribute(&self.0)(contributions)?;
-        Ok(())
+        stube::household_jobs::contribute(contributions)
     }
 }
 
@@ -834,6 +834,17 @@ async fn cursor_from_other_filter_rejected() {
     .await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     let cursor = first.json()["next_cursor"].as_str().unwrap().to_owned();
+    let next = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs?state=dead&limit=1&cursor={cursor}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(next.status, StatusCode::OK, "{}", next.body);
+    assert_eq!(next.json()["items"].as_array().unwrap().len(), 1);
     let answer = send(
         &fx,
         Method::GET,
@@ -864,7 +875,7 @@ async fn retry_dead_job_resets_attempts() {
     .await;
 
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert_eq!(answer.json()["state"], "pending");
+    assert_eq!(answer.json()["state"], "scheduled");
     assert_eq!(answer.json()["attempt"], 0);
     assert!(answer.json()["error_code"].is_null());
 }

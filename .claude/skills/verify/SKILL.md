@@ -264,6 +264,19 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -d '{"parent":"stube:files:folder:0190aa00-0000-7000-8000-000000000001"}' \
   "http://127.0.0.1:$port/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000002/copy" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Household job routes reject unauthenticated reads and replayable mutations.
+job_id=0190aa00-0000-7000-8000-000000000001
+for path in "/api/v1/jobs" "/api/v1/jobs/$job_id"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+for action in retry cancel; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+    -H 'Idempotency-Key: "verify-job-admin"' \
+    "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
