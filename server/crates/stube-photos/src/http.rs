@@ -19,6 +19,7 @@ use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use time::OffsetDateTime;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::config::PhotosConfig;
@@ -30,24 +31,24 @@ struct TimelineQuery {
     kind: Option<String>,
 }
 
-#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 struct PhotosTimelineBucketList {
     buckets: Vec<PhotosTimelineBucket>,
 }
 
-#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 struct PhotosTimelineBucket {
     key: String,
     count: u64,
     etag: String,
 }
 
-#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 struct PhotosTimelineBucketContents {
     items: Vec<PhotosTimelineBucketItem>,
 }
 
-#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 struct PhotosTimelineBucketItem {
     id: String,
     taken_local: String,

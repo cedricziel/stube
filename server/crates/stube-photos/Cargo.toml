@@ -28,7 +28,7 @@ stube-xmp.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
-sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 uuid.workspace = true
 
 [dev-dependencies]
