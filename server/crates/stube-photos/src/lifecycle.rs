@@ -1,7 +1,5 @@
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
-
     use std::sync::{Arc, Mutex};
 
     use serde_json::json;
