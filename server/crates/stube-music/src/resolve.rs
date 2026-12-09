@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use stube_sdk::authz::{Authz, ObjectRef};
+use stube_sdk::authz::Authz;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{Actor, HouseholdTx};
 use stube_sdk::time::OffsetDateTime;
