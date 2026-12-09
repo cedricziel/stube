@@ -334,7 +334,7 @@ Maintenance loop, every process, every 1 s, each step in its own `InstanceTx` in
 - **Error text** is never stored. `error_code` is a slug the handler chose, such as `payload-invalid`, `exif-unreadable` or `lease-expired`. Free text, which may contain file names, goes only to logs and traces, joined by `job.id`. That makes `error_code` safe to show to household and instance admins alike.
 - **Household access** goes through `Authz::check(principal, "manage", core/household:<hh>)`. A denied list returns 403 `forbidden`, because the endpoint is not secret. A denied single job returns 404 `not-found`. A token without a household, such as an instance-admin token (R20), gets 403 `household-required`.
 - **Cursors** are AEAD-sealed through the gateway helper and bound to principal, household, endpoint and filter (R30).
-- **Retry** is allowed from `dead` or `cancelled`. The job goes to `pending` with `attempt = 0`, a fresh `vstart` and the `error_code` cleared.
+- **Retry** is allowed from `dead` or `cancelled`. The job returns to `scheduled` with `run_at = now()`, `attempt = 0` and the `error_code` cleared; promotion moves it to `pending` with a fair `vstart` without bypassing tenant RLS.
 - **Cancel:** from `scheduled` or `pending` the job goes directly to `cancelled`. From `running`, `cancel_requested` is set and D5 decides the end state. Any other transition returns 409 `conflict`.
 - **Route metadata:** `RouteMeta { idempotency: Replay, extra_scopes: [core:admin] }` for household routes, and `extra_scopes: [instance:admin]` for instance routes.
 

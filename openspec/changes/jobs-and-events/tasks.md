@@ -77,14 +77,14 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 8. Household job admin REST
 
-- [ ] 8.1 Add the service functions and `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` with sealed cursors and `RouteMeta` `extra_scopes: [core:admin]` (D6). Prove with failing tests:
+- [x] 8.1 Add the service functions and `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` with sealed cursors and `RouteMeta` `extra_scopes: [core:admin]` (D6). Prove with failing tests:
   - `admin_lists_only_own_household_dead_jobs_without_payload`
   - `member_list_is_403_forbidden`
   - `token_without_household_is_403_household_required`
   - `other_household_job_is_404_not_found`
   - `member_get_is_404_not_found`
   - `cursor_from_other_filter_rejected`
-- [ ] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
+- [x] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
   - `retry_dead_job_resets_attempts`
   - `retry_running_job_is_409_conflict`
   - `retry_replayed_with_same_idempotency_key_returns_first_response`
