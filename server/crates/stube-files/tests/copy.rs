@@ -205,6 +205,79 @@ impl World {
     }
 }
 
+async fn add_mount_with_external_file(world: &World, parent: Uuid) {
+    let admin = member(world.db.db(), world.household, "owner").await;
+    let mut tx = begin(world.db.db(), world.household).await;
+    let mount_id = Uuid::now_v7();
+    let mount_folder = Uuid::now_v7();
+    let external_file = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+         name_key, origin, mount_id, ext_path) VALUES \
+         (core.current_household(), $1, 'folder', $2, $3, 'mount', 'mount', \
+         'external', $4, '')",
+    )
+    .bind(mount_folder)
+    .bind(world.alice_space)
+    .bind(parent)
+    .bind(mount_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, created_by) \
+         VALUES (core.current_household(), $1, 'fixture', $2, 'ready', $3)",
+    )
+    .bind(mount_id)
+    .bind(mount_folder)
+    .bind(admin.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+         name_key, origin, mount_id, ext_path, size) VALUES \
+         (core.current_household(), $1, 'file', $2, $3, 'photo.jpg', 'photo.jpg', \
+         'external', $4, 'photo.jpg', 10)",
+    )
+    .bind(external_file)
+    .bind(world.alice_space)
+    .bind(mount_folder)
+    .bind(mount_id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    world
+        .ctx
+        .authz()
+        .unwrap()
+        .write(
+            &mut tx,
+            &admin,
+            &[
+                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                    ObjectRef::new("files/folder", mount_folder),
+                    "parent",
+                    stube_sdk::authz::SubjectRef::new("files/folder", parent),
+                )),
+                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                    ObjectRef::new("files/mount", mount_id),
+                    "folder",
+                    stube_sdk::authz::SubjectRef::new("files/folder", mount_folder),
+                )),
+                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                    ObjectRef::new("files/file", external_file),
+                    "parent",
+                    stube_sdk::authz::SubjectRef::new("files/folder", mount_folder),
+                )),
+            ],
+            &[],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn file_copy_shares_blob_without_new_bytes() {
     let world = World::new().await;
@@ -531,41 +604,10 @@ async fn copy_folder_with_external_descendant_is_read_only() {
             "source",
         )
         .await;
-        let external_file = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
-             name_key, origin, mount_id, ext_path, size) VALUES \
-             (core.current_household(), $1, 'file', $2, $3, 'photo.jpg', 'photo.jpg', \
-             'external', $4, 'nested/photo.jpg', 10)",
-        )
-        .bind(external_file)
-        .bind(world.alice_space)
-        .bind(folder)
-        .bind(Uuid::now_v7())
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        world
-            .ctx
-            .authz()
-            .unwrap()
-            .write(
-                &mut tx,
-                &world.alice,
-                &[stube_sdk::authz::TupleWrite::permanent(
-                    stube_sdk::authz::TupleKey::new(
-                        ObjectRef::new("files/file", external_file),
-                        "parent",
-                        stube_sdk::authz::SubjectRef::new("files/folder", folder),
-                    ),
-                )],
-                &[],
-            )
-            .await
-            .unwrap();
         tx.commit().await.unwrap();
         folder
     };
+    add_mount_with_external_file(&world, source_folder).await;
 
     let (status, problem) = world
         .copy(
