@@ -8,6 +8,7 @@ pub mod common;
 use common::{begin, begin_as, engine, member, migrated};
 use stube_music::resolve::{Kind, summaries};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::principal::Role;
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{GlobalId, ObjectSummary};
 use uuid::Uuid;
@@ -17,6 +18,7 @@ struct Library {
     album: Uuid,
     artist: Uuid,
     track: Uuid,
+    file: Uuid,
     playlist: Uuid,
 }
 
@@ -25,6 +27,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
     let album = Uuid::now_v7();
     let artist = Uuid::now_v7();
     let track = Uuid::now_v7();
+    let file = Uuid::now_v7();
     let playlist = Uuid::now_v7();
     let (space, folder) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
@@ -60,7 +63,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
          'Music', 'cherub.flac', 'indexed', 'Cherub', 'cherub', 'cherub', $5)",
     )
     .bind(track)
-    .bind(Uuid::now_v7())
+    .bind(file)
     .bind(space)
     .bind(folder)
     .bind(album)
@@ -99,6 +102,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
         album,
         artist,
         track,
+        file,
         playlist,
     }
 }
@@ -409,6 +413,53 @@ async fn grant_files(
     engine().write(tx, alice, &add, &[]).await.unwrap();
 }
 
+async fn grant_folder_tracks(
+    tx: &mut HouseholdTx,
+    owner: &stube_sdk::Principal,
+    folder_id: Uuid,
+    audience: SubjectRef,
+    tracks: &[(Uuid, Uuid)],
+) {
+    let folder = ObjectRef::new("files/folder", folder_id);
+    let mut tuples = vec![
+        TupleWrite::permanent(TupleKey::new(
+            folder.clone(),
+            "owner",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        )),
+        TupleWrite::permanent(TupleKey::new(folder, "viewer", audience)),
+    ];
+    for (track, file) in tracks {
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", *file),
+            "parent",
+            SubjectRef::new("files/folder", folder_id),
+        )));
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", *track),
+            "source",
+            SubjectRef::new("files/file", *file),
+        )));
+    }
+    engine().write(tx, owner, &tuples, &[]).await.unwrap();
+}
+
+async fn summaries_as(
+    db: &stube_db::Db,
+    scope: &TxScope,
+    kind: Kind,
+    object: GlobalId,
+) -> ObjectSummary {
+    let mut tx = begin_as(db, scope).await;
+    let summary = only(
+        summaries(&engine(), &mut tx, scope, kind, &[object])
+            .await
+            .unwrap(),
+    );
+    tx.commit().await.unwrap();
+    summary
+}
+
 /// The artist's album count and the playlist's entry count are per caller (design D7):
 /// a track the caller may not view is neither counted nor numbered.
 #[tokio::test]
@@ -465,6 +516,151 @@ async fn counts_cover_only_tracks_the_caller_may_view() {
         .unwrap(),
     );
     assert_eq!(playlist.subtitle.as_deref(), Some("2 tracks"));
+}
+
+#[tokio::test]
+async fn guest_summaries_exclude_member_only_tracks() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let owner = member(db, h, "owner").await;
+    let member_principal = member(db, h, "member").await;
+    let guest = member_principal.clone().with_membership_role(Role::Guest);
+    let mut tx = begin(db, h).await;
+    let library = library(&mut tx).await;
+    let guest_visible = second_album(&mut tx, library.artist, library.playlist).await;
+    let member_folder = Uuid::now_v7();
+    let guest_folder = Uuid::now_v7();
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        member_folder,
+        SubjectRef::new("core/household", h.uuid()).with_relation("edit"),
+        &[(library.track, library.file)],
+    )
+    .await;
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        guest_folder,
+        SubjectRef::new("core/household", h.uuid()).with_relation("view"),
+        &[guest_visible],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let member_scope = TxScope::from_principal(&member_principal).unwrap();
+    assert_eq!(
+        summaries_as(
+            db,
+            &member_scope,
+            Kind::Playlist,
+            id("playlist", library.playlist),
+        )
+        .await
+        .subtitle
+        .as_deref(),
+        Some("2 tracks")
+    );
+
+    let guest_scope = TxScope::from_principal(&guest).unwrap();
+    assert_eq!(
+        summaries_as(
+            db,
+            &guest_scope,
+            Kind::Playlist,
+            id("playlist", library.playlist),
+        )
+        .await
+        .subtitle
+        .as_deref(),
+        Some("1 track")
+    );
+    assert_eq!(
+        summaries_as(db, &guest_scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 album")
+    );
+}
+
+#[tokio::test]
+async fn playlist_and_artist_counts_update_after_structural_file_move() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let owner = member(db, h, "owner").await;
+    let viewer = member(db, h, "member").await;
+    let mut tx = begin(db, h).await;
+    let library = library(&mut tx).await;
+    let second = second_album(&mut tx, library.artist, library.playlist).await;
+    let old_folder = Uuid::now_v7();
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        old_folder,
+        SubjectRef::new("core/account", viewer.account_id().unwrap().uuid()),
+        &[(library.track, library.file), second],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let scope = TxScope::from_principal(&viewer).unwrap();
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Playlist, id("playlist", library.playlist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("2 tracks")
+    );
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("2 albums")
+    );
+
+    let new_folder = Uuid::now_v7();
+    let mut tx = begin(db, h).await;
+    let old_parent = TupleKey::new(
+        ObjectRef::new("files/file", library.file),
+        "parent",
+        SubjectRef::new("files/folder", old_folder),
+    );
+    let add = [
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/folder", new_folder),
+            "owner",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        )),
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", library.file),
+            "parent",
+            SubjectRef::new("files/folder", new_folder),
+        )),
+    ];
+    engine()
+        .write(&mut tx, &owner, &add, &[old_parent])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Playlist, id("playlist", library.playlist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 track")
+    );
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 album")
+    );
 }
 
 /// A live track keeps its album resolvable even next to a trashed sibling, and a trashed
