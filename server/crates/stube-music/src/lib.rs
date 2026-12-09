@@ -7,6 +7,8 @@ extern crate self as stube_music;
 #[path = "../tests/common/mod.rs"]
 pub mod music_test_common;
 
+/// Deterministic album and artist assembly from indexed tracks.
+pub mod assemble;
 pub mod authz;
 pub mod config;
 pub mod content;
@@ -44,6 +46,7 @@ impl Module for Music {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        assemble::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);
         for def in authz::types() {
