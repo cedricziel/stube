@@ -1,6 +1,6 @@
 ## 1. Direct Files previews
-- [ ] 1.1 Add large_video_seeks_via_partial_content and unauthorized_media_returns_no_bytes. Wire native audio/video to the authenticated content route through the shell SDK. Preserve link restrictions, photo preview and download fallback.
-- [ ] 1.2 Verify photo_before_ingestion and mp3_before_indexing in browser tests. Smoke-test upload, play and seek with an empty Music library.
+- [x] 1.1 Add large_video_seeks_via_partial_content and unauthorized_media_returns_no_bytes. Wire native audio/video to the authenticated content route through the shell SDK. Preserve link restrictions, photo preview and download fallback.
+- [ ] 1.2 Browser verification follow-up (owner: Codex/T3 maintaining PR #415). Add browser coverage for `photo_before_ingestion` and `mp3_before_indexing`. On a disposable authenticated instance, upload a valid synthetic MP3 through Files with Music enabled and an empty library; verify actual playback advances `currentTime`, seeking changes position through the streaming Range/206 path, and Music remains unindexed. Record the tested app SHA and browser/environment.
 
 ## 2. Receiver authorization
 - [ ] 2.1 Add grant_rechecks_source_access, grant_is_household_and_item_scoped and expired_grant_denies_range. Implement expiring grant storage, receiver reads, redaction and revocation.

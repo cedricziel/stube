@@ -183,15 +183,18 @@ pub(crate) fn shared_services(
         stube_sdk::CORE_ID,
         Arc::clone(&kind_registry),
     ));
-    let search = Arc::new(stube_search::SearchService::new(
-        db.clone(),
-        Arc::clone(&kind_registry),
-        &contributions,
-        &metrics,
-        search_config,
-        Arc::clone(&authz),
-        Arc::clone(&household_modules),
-    ));
+    let search = Arc::new(
+        stube_search::SearchService::new(
+            db.clone(),
+            Arc::clone(&kind_registry),
+            &contributions,
+            &metrics,
+            search_config,
+            Arc::clone(&authz),
+            Arc::clone(&household_modules),
+        )
+        .with_query_services(Arc::clone(&contributions), Arc::clone(&cursors)),
+    );
     let export_modules = modules
         .iter()
         .map(|module| crate::exports::ExportModule {

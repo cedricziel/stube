@@ -16,33 +16,33 @@ stube-db.workspace = true
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk.workspace = true
-axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
+axum = { workspace = true, default-features = false, features = ["json", "query"] }
 base64.workspace = true
-hmac = "0.13.0"
-http = "1.6.0"
+hmac = { workspace = true }
+http = { workspace = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
-subtle = "2.6.1"
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting"] }
-tokio = { version = "1.54.1", features = ["rt", "sync"] }
-tracing = "0.1.44"
-url = { version = "2.5.9", features = ["serde"] }
-uuid.workspace = true
+subtle = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true, features = ["formatting"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+url = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["v7"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-http-body-util = "0.1.5"
+http-body-util = { workspace = true }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
-tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
-uuid.workspace = true
-tower = { version = "0.5.3", features = ["util"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v7"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

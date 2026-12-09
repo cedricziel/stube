@@ -33,6 +33,7 @@ import {
 } from "../desktop/persist.ts";
 
 export interface ShellEnv {
+  readonly origin: string;
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly windowStorage: WindowLayoutStorage;
   readonly compact: boolean;
@@ -142,6 +143,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     return true;
   };
   const api = createApi({
+    origin: env.origin,
     fetch: env.fetch,
     csrfToken: () => session.csrf_token,
     newKey: env.newKey,

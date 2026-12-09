@@ -129,6 +129,32 @@ async fn range_resume_returns_206_with_content_range() {
 }
 
 #[tokio::test]
+async fn large_video_seeks_via_partial_content() {
+    let size = 64 * 1024 * 1024 + 1;
+    let content = vec![0x5a; size];
+    let (_db, _, _, _, app, id) = owned_file("home-video.mp4", "video/mp4", &content).await;
+    let last = (size - 1).to_string();
+
+    let (status, headers, body) = request(
+        app,
+        Method::GET,
+        &format!("{}?disposition=inline", path(id)),
+        TOKEN,
+        &[("range", &format!("bytes={last}-{last}"))],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        "bytes 67108864-67108864/67108865"
+    );
+    assert_eq!(headers[header::CONTENT_LENGTH], "1");
+    assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(body.as_ref(), &[0x5a]);
+}
+
+#[tokio::test]
 async fn if_range_with_old_etag_returns_full_200() {
     let content: Vec<u8> = (0..1000_u32).map(|i| (i % 251) as u8).collect();
     let (_db, _, _, _, app, id) =
@@ -263,6 +289,28 @@ async fn download_of_invisible_file_is_not_found() {
     assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
     let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["type"], "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn unauthorized_media_returns_no_bytes() {
+    let secret = [0x93; 64];
+    let (db, _, bob, blobs, _, id) = owned_file("private-video.mp4", "video/mp4", &secret).await;
+    let app = app_for(&db, &blobs, &bob);
+
+    let (status, headers, body) = request(
+        app,
+        Method::GET,
+        &format!("{}?disposition=inline", path(id)),
+        TOKEN,
+        &[("range", "bytes=0-63")],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:not-found");
+    assert!(!body.windows(secret.len()).any(|window| window == secret));
 }
 
 #[tokio::test]

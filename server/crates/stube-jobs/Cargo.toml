@@ -12,27 +12,28 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
-croner = { version = "5.0.1", default-features = false, features = ["jiff", "std"] }
-getrandom = "0.4.3"
-jiff = { version = "1.1.0", features = ["tzdb-bundle-always"] }
+croner = { workspace = true, default-features = false, features = ["jiff", "std"] }
+getrandom = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-thiserror = "2.0.21"
-time = "0.3.55"
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1.44"
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
-time = { version = "0.3.55", features = ["macros"] }
+uuid = { workspace = true, features = ["v7"] }
+time = { workspace = true, features = ["macros"] }
 serde.workspace = true
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

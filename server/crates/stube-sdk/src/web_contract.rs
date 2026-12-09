@@ -2,7 +2,7 @@
 
 /// The version of the web module contract the server's shell and bundle checks implement. It
 /// equals `CONTRACT_VERSION` in `web/packages/sdk/src/index.ts`; a test keeps the two in step.
-pub const WEB_CONTRACT_VERSION: &str = "1.0.0";
+pub const WEB_CONTRACT_VERSION: &str = "1.1.0";
 
 #[cfg(test)]
 mod tests {

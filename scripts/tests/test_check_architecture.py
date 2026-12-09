@@ -169,6 +169,114 @@ class CheckArchitectureTest(unittest.TestCase):
         )
         self.assertEqual(check_architecture.module_crates(md), ["files", "photos"])
 
+    def test_consumer_features_and_self_test_dependency_pass(self) -> None:
+        workspace = {
+            "workspace": {
+                "dependencies": {
+                    "serde": {"version": "1", "features": ["derive"]},
+                    "exif": {"package": "kamadak-exif", "version": "0.6.1"},
+                    "sqlx": {"version": "0.9", "default-features": False},
+                    "uuid": {"version": "1", "features": ["std"]},
+                    "stube-sdk": {"path": "server/crates/stube-sdk"},
+                }
+            }
+        }
+        members = [
+            (
+                "stube-sdk",
+                {
+                    "package": {"name": "stube-sdk"},
+                    "dependencies": {
+                        "serde": {"workspace": True},
+                        "sqlx": {
+                            "workspace": True,
+                            "features": ["postgres", "time"],
+                        },
+                        "uuid": {"workspace": True, "features": ["v7"]},
+                    },
+                    "dev-dependencies": {
+                        "stube-sdk": {"path": ".", "features": ["testing"]}
+                    },
+                },
+            ),
+            (
+                "files",
+                {
+                    "package": {"name": "files"},
+                    "dependencies": {
+                        "sqlx": {"workspace": True, "features": ["postgres"]},
+                        "exif": {"workspace": True, "optional": True},
+                    },
+                },
+            ),
+        ]
+        self.assertEqual(
+            check_architecture.dependency_ownership_errors(workspace, members), []
+        )
+
+    def test_direct_external_version_is_rejected_with_workspace_guidance(self) -> None:
+        errors = check_architecture.dependency_ownership_errors(
+            {"workspace": {"dependencies": {}}},
+            [
+                (
+                    "core",
+                    {
+                        "package": {"name": "core"},
+                        "dependencies": {"serde": {"version": "1.0"}},
+                    },
+                )
+            ],
+        )
+        self.assertTrue(any("serde" in e and "workspace = true" in e for e in errors), errors)
+
+    def test_target_specific_direct_external_dependency_is_rejected(self) -> None:
+        errors = check_architecture.dependency_ownership_errors(
+            {"workspace": {"dependencies": {}}},
+            [
+                (
+                    "core",
+                    {
+                        "package": {"name": "core"},
+                        "target": {
+                            "cfg(windows)": {
+                                "dependencies": {"windows-sys": "0.60"}
+                            }
+                        },
+                    },
+                )
+            ],
+        )
+        self.assertTrue(any("windows-sys" in e for e in errors), errors)
+
+    def test_direct_internal_path_dependency_is_rejected(self) -> None:
+        errors = check_architecture.dependency_ownership_errors(
+            {"workspace": {"dependencies": {}}},
+            [
+                (
+                    "files",
+                    {
+                        "package": {"name": "files"},
+                        "dependencies": {"stube-sdk": {"path": "../stube-sdk"}},
+                    },
+                ),
+                ("stube-sdk", {"package": {"name": "stube-sdk"}}),
+            ],
+        )
+        self.assertTrue(any("stube-sdk" in e and "workspace = true" in e for e in errors), errors)
+
+    def test_specialized_workspace_feature_is_rejected(self) -> None:
+        errors = check_architecture.dependency_ownership_errors(
+            {
+                "workspace": {
+                    "dependencies": {
+                        "ort": {"version": "2", "features": ["tls-native"]}
+                    }
+                }
+            },
+            [],
+        )
+        self.assertTrue(any("[tls-native]" in e and "ort" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

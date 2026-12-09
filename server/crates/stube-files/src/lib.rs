@@ -1,6 +1,7 @@
 //! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
 //! and the web desktop. The web UI lives in `web/`.
 
+pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
@@ -53,6 +54,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mount_scan_lease",
         sql: include_str!("../migrations/0002_mount_scan_lease.sql"),
     },
+    Migration {
+        version: 3,
+        name: "mount_removal_plan",
+        sql: include_str!("../migrations/0003_mount_removal_plan.sql"),
+    },
 ];
 
 /// The Files module.
@@ -90,6 +96,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in download::routes() {
+            contributions.add(route);
+        }
+        for route in archive::routes() {
             contributions.add(route);
         }
         for route in mounts::routes() {
@@ -159,6 +168,10 @@ impl Module for Files {
                 .per_household(),
         );
         contributions.add(mounts::recover_kind());
+        contributions.add(JobKind::new(
+            mounts::DETACH_KIND,
+            Arc::new(mounts::DetachJob),
+        ));
         contributions.add(mounts::recover_schedule());
         // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
         // often enough that the longest interval is never late by much.

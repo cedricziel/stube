@@ -54,6 +54,7 @@ export function fakeServer(): FakeServer {
     inFlight: 0,
     maxInFlight: 0,
     api: {
+      mediaUrl: (path) => `https://stube.test${path}`,
       fetch: async (path, init = {}) => {
         const method = (init.method ?? "GET").toUpperCase();
         const headers = new Headers(init.headers);

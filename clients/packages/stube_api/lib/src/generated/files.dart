@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -10,6 +12,10 @@ class FilesApi {
   const FilesApi(this._client);
 
   final StubeClient _client;
+
+  /// archiveFolder
+  Future<Stream<List<int>>> archiveFolder({required String id}) =>
+      _client.getStream('/api/files/v1/folders/${id}/archive');
 
   /// attachMount
   Future<void> attachMount() => _client.post<void>('/api/files/v1/mounts');
@@ -36,6 +42,13 @@ class FilesApi {
       _client.delete<PurgeAccepted>(
         '/api/files/v1/trash/${id}',
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// detachMount
+  Future<DetachAccepted> detachMount({required String id}) =>
+      _client.delete<DetachAccepted>(
+        '/api/files/v1/mounts/${id}',
+        decode: (json) => DetachAccepted.fromJson(json as Map<String, dynamic>),
       );
 
   /// downloadFile
@@ -88,11 +101,14 @@ class FilesApi {
       _client.put<void>('/api/files/v1/files/${id}/content');
 
   /// rescanMount
-  Future<RescanAccepted> rescanMount({required String id}) =>
-      _client.post<RescanAccepted>(
-        '/api/files/v1/mounts/${id}/scan',
-        decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
-      );
+  Future<RescanAccepted> rescanMount({
+    required String id,
+    RescanRequest? body,
+  }) => _client.post<RescanAccepted>(
+    '/api/files/v1/mounts/${id}/scan',
+    body: body?.toJson(),
+    decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
+  );
 
   /// restoreNode
   Future<void> restoreNode({required String id}) =>

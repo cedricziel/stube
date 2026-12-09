@@ -35,6 +35,7 @@ function open(shown = DOCS, server: FakeServer = fakeServer()) {
   });
   let listingReads = 0;
   const api: ApiAccess = {
+    mediaUrl: (path) => `https://stube.test${path}`,
     fetch: (path, init) => {
       if (path.includes(`/folders/${pathId(shown.id)}/children?`)) listingReads += 1;
       return path.startsWith("/api/v1/uploads") ||

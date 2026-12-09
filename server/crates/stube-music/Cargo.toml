@@ -12,22 +12,23 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
-bytes = "1.12.2"
-caseless = "0.2.2"
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-http = "1.6.0"
-lofty = "0.26.0"
+bytes = { workspace = true }
+caseless = { workspace = true }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http = { workspace = true }
+lofty = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
-serde_path_to_error = "0.1.20"
+serde_path_to_error = { workspace = true }
 stube-sdk.workspace = true
-tokio = { version = "1.54.1", features = ["rt"] }
-tracing = "0.1.44"
-unicode-normalization = "0.1.26"
+tokio = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+unicode-normalization = { workspace = true }
 uuid.workspace = true
 
 [dev-dependencies]
-axum = { version = "0.8.9", default-features = false }
+uuid = { workspace = true, features = ["v7"] }
+axum = { workspace = true, default-features = false }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
@@ -37,7 +38,7 @@ stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-search.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 
 [lints]
 workspace = true

@@ -27,6 +27,7 @@ function api(answer: (path: string, init: RequestInit) => Response) {
   return {
     fetch,
     api: createApi({
+      origin: "https://stube.test",
       fetch,
       csrfToken: () => "csrf",
       newKey: () => "key-1",

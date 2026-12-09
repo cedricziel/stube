@@ -49,6 +49,7 @@ function setup(
   });
   const requests: unknown[] = [];
   const api: ApiAccess = {
+    mediaUrl: (path) => `https://stube.test${path}`,
     fetch: vi.fn((path: string, init?: RequestInit) => {
       expect([path, init?.method]).toEqual(["/api/v1/objects/resolve", "POST"]);
       const { ids } = JSON.parse(init?.body as string) as { ids: string[] };

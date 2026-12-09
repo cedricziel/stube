@@ -55,6 +55,8 @@ export default defineConfig({
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`.
 
+Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded and use `ctx.api.fetch` for downloads.
+
 ## Shared web components
 
 `@stube/ui` (client-architecture design D20) holds the shared Svelte components. Each one follows its WAI-ARIA Authoring Practices pattern and takes its looks only from tokens. Use them before writing your own; a test checks that this table matches the package's exports. For choosing between them, extending one with a variant, or the table/stats contracts, load the `ui-components` skill.

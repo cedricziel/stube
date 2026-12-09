@@ -48,6 +48,18 @@ describe("createTestContext", () => {
     ]);
   });
 
+  it("builds_only_same_origin_media_urls", () => {
+    const ctx = createTestContext();
+
+    expect(ctx.api.mediaUrl("/api/files/v1/files/42/content")).toBe(
+      "http://stube.test/api/files/v1/files/42/content",
+    );
+    expect(() => ctx.api.mediaUrl("https://evil.example/media")).toThrow(
+      TypeError,
+    );
+    expect(() => ctx.api.mediaUrl("/\t/evil.example/media")).toThrow(TypeError);
+  });
+
   it("starting_route_keeps_its_query", () => {
     const ctx = createTestContext({ route: "/folder/1?sort=name" });
     expect(ctx.route.path).toBe("/folder/1");

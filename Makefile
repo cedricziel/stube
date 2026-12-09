@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check machete dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -20,6 +20,10 @@ architecture:
 # Deployment inputs (distribution design D2): image pins and runtime packages.
 deploy-check:
 	python3 scripts/check-deploy.py
+
+postgres-compatibility-check:
+	cargo build --locked -p stube
+	scripts/postgres-compatibility/restore.sh
 
 semver:
 	scripts/sdk-semver.sh

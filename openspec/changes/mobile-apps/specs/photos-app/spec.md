@@ -63,6 +63,20 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **WHEN** the viewed photo is deleted elsewhere and its preview request answers 404 `urn:stube:problem:not-found`
 - **THEN** the viewer shows "This photo was deleted" and moves to the next item
 
+### Requirement: The library adapts without losing selection or viewer state
+
+The timeline SHALL adjust the number of tiles that fit the content area. Compact windows SHALL show the grid and viewer as successive screens. Wide windows SHALL show the timeline alongside the viewer when both fit. Both SHALL provide the same selection, viewer, and info actions. Resizing SHALL preserve the timeline position, selected assets, open asset, zoom, and video position while access still permits them.
+
+#### Scenario: Review selected photos in Split View
+
+- **WHEN** a person selects photos, opens one in the viewer, then resizes the iPad from wide to compact and back
+- **THEN** the same asset remains open, and returning to the timeline shows the same selection and scroll anchor
+
+#### Scenario: Selected asset is no longer visible
+
+- **WHEN** an open asset is revalidated during a resize and answers 404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`
+- **THEN** the app removes the asset from the viewer and selection and clears its cached presentation from both layouts
+
 ### Requirement: Albums
 
 The app SHALL list albums, create, rename and delete albums, and add and remove assets through the photos module API, sending an `Idempotency-Key` with every mutation.
