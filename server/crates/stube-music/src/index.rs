@@ -616,7 +616,11 @@ impl Read for TrackedSource {
 impl Seek for TrackedSource {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.source.seek(position).inspect_err(|error| {
-            if error.kind() == io::ErrorKind::InvalidData {
+            // RangedSource validates offsets locally; parser probes can seek before byte zero.
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput
+            ) {
                 return;
             }
             self.failed.store(true, Ordering::SeqCst);
@@ -1110,6 +1114,27 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(comment.as_deref(), Some("demo"));
+    }
+
+    #[tokio::test]
+    async fn short_wavpack_header_does_not_retry_for_local_seek() {
+        let db = database().await;
+        let household = common::household(db.db(), "index short wavpack").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Bytes(b"wvpk".to_vec())));
+
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+
+        assert!(
+            matches!(outcome, JobOutcome::Done),
+            "a local parser seek must not become a content retry: {outcome:?}"
+        );
+        assert_eq!(track_state(db.db(), &scope, file_id).await.0, "indexed");
     }
 
     #[tokio::test]
