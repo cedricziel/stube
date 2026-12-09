@@ -18,10 +18,23 @@ use uuid::Uuid;
 const FILE_SUBSCRIBER: &str = "photos.files";
 const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
+const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
+
+const FILE_UPDATED: &str = "dev.stube.files.file.updated";
+const FILE_MOVED: &str = "dev.stube.files.file.moved";
+const FILE_TRASHED: &str = "dev.stube.files.file.trashed";
+const FILE_RESTORED: &str = "dev.stube.files.file.restored";
+const FILE_DELETED: &str = "dev.stube.files.file.deleted";
+const FOLDER_UPDATED: &str = "dev.stube.files.folder.updated";
+const FOLDER_MOVED: &str = "dev.stube.files.folder.moved";
+const FOLDER_TRASHED: &str = "dev.stube.files.folder.trashed";
+const FOLDER_RESTORED: &str = "dev.stube.files.folder.restored";
+const FOLDER_DELETED: &str = "dev.stube.files.folder.deleted";
 
 /// Contributes the Files event subscriber and the asset creation event type.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(EventType::new(ASSET_CREATED));
+    contributions.add(EventType::new(ASSET_DELETED));
     contributions.add(file_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
 }
@@ -38,7 +51,19 @@ fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
 fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     EventSubscriber::new(
         LIVE_FILE_SUBSCRIBER,
-        ["dev.stube.files.file.created"],
+        [
+            "dev.stube.files.file.created",
+            FILE_UPDATED,
+            FILE_MOVED,
+            FILE_TRASHED,
+            FILE_RESTORED,
+            FILE_DELETED,
+            FOLDER_UPDATED,
+            FOLDER_MOVED,
+            FOLDER_TRASHED,
+            FOLDER_RESTORED,
+            FOLDER_DELETED,
+        ],
         Arc::new(FilesEvents(context)),
     )
 }
@@ -64,17 +89,17 @@ impl EventHandler for FilesEvents {
             {
                 return Ok(());
             }
-            if !(event.type_ == "dev.stube.files.file.created"
-                || event.type_ == "dev.stube.files.file.snapshot")
-            {
-                return Ok(());
-            }
             let Some(scope) = delivery.household_scope().cloned() else {
                 return Err(error_code("wrong-scope"));
             };
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
+            if event.type_ != "dev.stube.files.file.created"
+                && event.type_ != "dev.stube.files.file.snapshot"
+            {
+                return handle_lifecycle(ctx, tx, &scope, event).await;
+            }
             let Some(asset_id) = insert_file(tx, &event.subject, event)
                 .await
                 .map_err(|error| {
@@ -114,6 +139,260 @@ impl EventHandler for FilesEvents {
             Ok(())
         })
     }
+}
+
+async fn handle_lifecycle(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &stube_sdk::TxScope,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    match event.type_.as_str() {
+        FILE_UPDATED | FILE_MOVED => update_file(tx, event).await,
+        FILE_TRASHED | FILE_RESTORED => {
+            let trashed = event.type_ == FILE_TRASHED;
+            sqlx::query(
+                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
+                 revision = revision + 1, updated_at = now() \
+                 WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            Ok(())
+        }
+        FILE_DELETED => delete_file(ctx, tx, scope, event).await,
+        FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
+        FOLDER_TRASHED | FOLDER_RESTORED => {
+            let path = event
+                .data
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let trashed = event.type_ == FOLDER_TRASHED;
+            sqlx::query(
+                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
+                 revision = revision + 1, updated_at = now() \
+                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+            )
+            .bind(tx.household())
+            .bind(path)
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            Ok(())
+        }
+        FOLDER_DELETED => {
+            let path = event
+                .data
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let files: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT file_id FROM m_photos.assets WHERE household_id = $1 \
+                 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') ORDER BY id",
+            )
+            .bind(tx.household())
+            .bind(path)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            for file in files {
+                let subject = GlobalId::from_parts("files", "file", file)
+                    .map_err(|_| error_code("invalid-id"))?;
+                let mut child = event.clone();
+                child.subject = subject;
+                delete_file(ctx, tx, scope, &child).await?;
+            }
+            sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
+                .bind(tx.household()).bind(path).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
+    let data: FileData =
+        serde_json::from_value(event.data.clone()).map_err(|_| error_code("invalid-event"))?;
+    let changed = event
+        .data
+        .get("changed")
+        .and_then(serde_json::Value::as_array);
+    let content_changed = event.type_ == FILE_UPDATED
+        && changed.is_some_and(|fields| fields.iter().any(|field| field == "content"));
+    let name_changed = event.type_ == FILE_MOVED
+        || (event.type_ == FILE_UPDATED
+            && changed.is_some_and(|fields| fields.iter().any(|field| field == "name")));
+    if !content_changed && !name_changed {
+        return Ok(());
+    }
+    let (folder, _) = split_stem(&data.path);
+    let hash = data
+        .blake3
+        .as_deref()
+        .map(BlobHash::from_str)
+        .transpose()
+        .map_err(|_| error_code("invalid-event"))?
+        .map(|hash| hash.as_bytes().to_vec());
+    sqlx::query(
+        "UPDATE m_photos.assets SET \
+         content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+         content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+         state = CASE WHEN $3 THEN 'pending' ELSE state END, \
+         file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
+         folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
+         revision = revision + 1, updated_at = now() \
+         WHERE household_id = $1 AND file_id = $2",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .bind(content_changed)
+    .bind(data.content_version)
+    .bind(hash)
+    .bind(name_changed)
+    .bind(&data.name)
+    .bind(folder)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    sqlx::query(
+        "UPDATE m_photos.sidecar_files SET content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+         full_name = CASE WHEN $5 THEN $6 ELSE full_name END, folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
+         stem = CASE WHEN $5 THEN $8 ELSE stem END WHERE household_id = $1 AND file_id = $2",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .bind(content_changed)
+    .bind(data.content_version)
+    .bind(name_changed)
+    .bind(&data.name)
+    .bind(folder)
+    .bind(split_stem(&data.path).1)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    Ok(())
+}
+
+async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
+    let changed = event
+        .data
+        .get("changed")
+        .and_then(serde_json::Value::as_array);
+    if event.type_ == FOLDER_UPDATED
+        && !changed.is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|field| field == "name" || field == "path")
+        })
+    {
+        return Ok(());
+    }
+    let old = event
+        .data
+        .get("old_path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| error_code("invalid-event"))?;
+    let path = event
+        .data
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| error_code("invalid-event"))?;
+    sqlx::query(
+        "UPDATE m_photos.assets SET folder_path = $3 || substring(folder_path from length($2) + 1) \
+         WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+    )
+    .bind(tx.household())
+    .bind(old)
+    .bind(path)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    sqlx::query(
+        "UPDATE m_photos.sidecar_files SET folder_path = $3 || substring(folder_path from length($2) + 1) \
+         WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+    )
+    .bind(tx.household())
+    .bind(old)
+    .bind(path)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    Ok(())
+}
+
+async fn delete_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &stube_sdk::TxScope,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    let asset: Option<(Uuid, i64)> = sqlx::query_as(
+        "SELECT id, revision FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    let Some((asset, revision)) = asset else {
+        sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (file_id = $2 OR asset_id = $3)")
+        .bind(tx.household())
+        .bind(event.subject.uuid())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+    let owner =
+        GlobalId::from_parts("photos", "asset", asset).map_err(|_| error_code("invalid-id"))?;
+    ctx.authz()
+        .map_err(|_| error_code("authorization"))?
+        .remove_object_scoped(tx, scope, &ObjectRef::new("photos/asset", asset))
+        .await
+        .map_err(|_| error_code("authorization"))?;
+    ctx.blobs()
+        .map_err(|_| error_code("blobs-unavailable"))?
+        .release(tx, &owner, None)
+        .await
+        .map_err(|_| error_code("blob-release"))?;
+    sqlx::query("DELETE FROM m_photos.assets WHERE household_id = $1 AND id = $2")
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+    ctx.events()
+        .map_err(|_| error_code("events-unavailable"))?
+        .publish(
+            tx,
+            NewEvent::new(
+                ASSET_DELETED,
+                owner,
+                serde_json::json!({"file": event.subject}).to_string(),
+            )
+            .subject_version(revision + 1),
+        )
+        .await
+        .map_err(|_| error_code("event-publish"))?;
+    Ok(())
+}
+
+fn storage_error(error: &sqlx::Error) -> ErrorCode {
+    tracing::warn!(%error, "Photos could not apply a Files lifecycle event");
+    error_code("photos-storage")
 }
 
 fn error_code(code: &'static str) -> ErrorCode {
@@ -278,7 +557,7 @@ fn extension_kind(name: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex, OnceLock};
 
@@ -293,11 +572,14 @@ mod tests {
     };
     use uuid::Uuid;
 
-    use super::file_subscriber;
+    use super::{
+        FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
+        FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
+    };
     use crate::test_support::{begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
-    struct EventRecorder(Mutex<Vec<NewEvent>>);
+    pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -341,7 +623,10 @@ mod tests {
         }
     }
 
-    fn handler(enabled: bool, events: Arc<EventRecorder>) -> Arc<dyn super::EventHandler> {
+    pub(crate) fn handler(
+        enabled: bool,
+        events: Arc<EventRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
         let manifest =
             Manifest::new("photos", "0.1.0").capabilities(&[Capability::Events, Capability::Authz]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
@@ -358,12 +643,16 @@ mod tests {
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
             .unwrap();
+        handler_from_context(ctx)
+    }
+
+    pub(crate) fn handler_from_context(ctx: ModuleCtx) -> Arc<dyn super::EventHandler> {
         let context = Arc::new(OnceLock::new());
         context.set(ctx).unwrap();
         file_subscriber(context).handler
     }
 
-    fn file_event(
+    pub(crate) fn file_event(
         household: stube_sdk::HouseholdId,
         file: &GlobalId,
         media_type: &str,
@@ -421,7 +710,11 @@ mod tests {
         )
     }
 
-    async fn deliver(db: &stube_db::Db, handler: &dyn super::EventHandler, event: &EventEnvelope) {
+    pub(crate) async fn deliver(
+        db: &stube_db::Db,
+        handler: &dyn super::EventHandler,
+        event: &EventEnvelope,
+    ) {
         let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
         let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
         handler.handle(&mut delivery, event).await.unwrap();
@@ -746,6 +1039,21 @@ mod tests {
         assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
         assert_eq!(live_subscriber.name, "photos.files.live");
         assert!(!live_subscriber.backfill);
-        assert_eq!(live_subscriber.patterns, ["dev.stube.files.file.created"]);
+        assert_eq!(
+            live_subscriber.patterns,
+            [
+                "dev.stube.files.file.created",
+                FILE_UPDATED,
+                FILE_MOVED,
+                FILE_TRASHED,
+                FILE_RESTORED,
+                FILE_DELETED,
+                FOLDER_UPDATED,
+                FOLDER_MOVED,
+                FOLDER_TRASHED,
+                FOLDER_RESTORED,
+                FOLDER_DELETED,
+            ]
+        );
     }
 }
