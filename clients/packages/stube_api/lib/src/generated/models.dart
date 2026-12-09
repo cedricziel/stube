@@ -212,6 +212,34 @@ class AlbumTrack {
   };
 }
 
+/// An album associated with a caller-visible artist.
+class ArtistAlbum {
+  const ArtistAlbum({
+    required this.id,
+    required this.title,
+    required this.trackCount,
+    this.year,
+  });
+
+  factory ArtistAlbum.fromJson(Map<String, dynamic> json) => ArtistAlbum(
+    id: json['id'] as String,
+    title: json['title'] as String,
+    trackCount: json['track_count'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final String id;
+  final String title;
+  final int trackCount;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'track_count': trackCount,
+    if (year != null) 'year': year!,
+  };
+}
+
 /// An artist credit attached to an album track.
 class ArtistCredit {
   const ArtistCredit({required this.id, required this.name});
@@ -222,6 +250,95 @@ class ArtistCredit {
   final String id;
   final String name;
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+/// Caller-visible artist details, albums and appearances.
+class ArtistDetail {
+  const ArtistDetail({
+    required this.albumCount,
+    required this.albums,
+    required this.appearsOn,
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory ArtistDetail.fromJson(Map<String, dynamic> json) => ArtistDetail(
+    albumCount: json['album_count'] as int,
+    albums: (json['albums'] as List<dynamic>)
+        .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    appearsOn: (json['appears_on'] as List<dynamic>)
+        .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    id: json['id'] as String,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final List<ArtistAlbum> albums;
+  final List<ArtistAlbum> appearsOn;
+  final String id;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'albums': albums.map((item) => item.toJson()).toList(),
+    'appears_on': appearsOn.map((item) => item.toJson()).toList(),
+    'id': id,
+    'name': name,
+    'track_count': trackCount,
+  };
+}
+
+/// A page of caller-visible artist summaries.
+class ArtistPage {
+  const ArtistPage({required this.items, this.nextCursor});
+
+  factory ArtistPage.fromJson(Map<String, dynamic> json) => ArtistPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ArtistSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<ArtistSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One caller-visible artist in a paginated response.
+class ArtistSummary {
+  const ArtistSummary({
+    required this.albumCount,
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory ArtistSummary.fromJson(Map<String, dynamic> json) => ArtistSummary(
+    albumCount: json['album_count'] as int,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final String id;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'id': id,
+    'name': name,
+    'track_count': trackCount,
+  };
 }
 
 /// Which roles a household audience covers.

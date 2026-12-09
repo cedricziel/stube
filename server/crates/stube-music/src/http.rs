@@ -1,6 +1,6 @@
-//! Household-scoped album browsing (Music design D10).
+//! Household-scoped library browsing (Music design D10).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -23,8 +23,10 @@ use crate::visibility;
 
 const ALBUMS_OP: &str = "albums";
 const TRACKS_OP: &str = "tracks";
+const ARTISTS_OP: &str = "artists";
 
 stube_sdk::id_kind!(Album, "music", "album");
+stube_sdk::id_kind!(Artist, "music", "artist");
 stube_sdk::id_kind!(Track, "music", "track");
 
 /// Pagination and the optional Files source filter for `GET /tracks`.
@@ -191,6 +193,71 @@ pub struct AlbumDetail {
     pub discs: Vec<Disc>,
 }
 
+/// Pagination parameters for `GET /artists`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct ArtistsQuery {
+    #[serde(flatten, default)]
+    page: PageRequest,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct ArtistCursor {
+    name_key: String,
+    id: Uuid,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// One caller-visible artist in a paginated response.
+pub struct ArtistSummary {
+    /// Stable global artist ID.
+    pub id: String,
+    /// Artist display name.
+    pub name: String,
+    /// Number of this caller's visible tracks credited to the artist.
+    pub track_count: usize,
+    /// Number of this caller's visible albums credited to the artist as album artist.
+    pub album_count: usize,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// A page of caller-visible artist summaries.
+pub struct ArtistPage {
+    /// This page's artists.
+    pub items: Vec<ArtistSummary>,
+    /// Sealed cursor for the next page, when more visible artists remain.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// An album associated with a caller-visible artist.
+pub struct ArtistAlbum {
+    /// Stable global album ID.
+    pub id: String,
+    /// Album title.
+    pub title: String,
+    /// Release year when known.
+    pub year: Option<i16>,
+    /// Number of this artist's visible tracks on the album.
+    pub track_count: usize,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// Caller-visible artist details, albums and appearances.
+pub struct ArtistDetail {
+    /// Stable global artist ID.
+    pub id: String,
+    /// Artist display name.
+    pub name: String,
+    /// Number of this caller's visible tracks credited to the artist.
+    pub track_count: usize,
+    /// Number of this caller's visible albums credited to the artist as album artist.
+    pub album_count: usize,
+    /// Albums where the artist is an album artist.
+    pub albums: Vec<ArtistAlbum>,
+    /// Albums where the artist is credited on a track but is not an album artist.
+    pub appears_on: Vec<ArtistAlbum>,
+}
+
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
 /// One disc in an album.
 pub struct Disc {
@@ -235,7 +302,28 @@ struct AlbumRow {
     compilation: bool,
 }
 
-/// Returns the album routes. GET defaults to the gateway's `music:read` scope.
+#[derive(Debug)]
+struct ArtistRow {
+    id: Uuid,
+    name: String,
+    name_key: String,
+}
+
+#[derive(Debug)]
+struct ArtistTrackCredit {
+    artist_id: Uuid,
+    track_id: Uuid,
+    album_id: Option<Uuid>,
+    album_artist: bool,
+}
+
+#[derive(Default)]
+struct ArtistCounts {
+    tracks: HashSet<Uuid>,
+    albums: HashSet<Uuid>,
+}
+
+/// Returns Music browse routes; GET defaults to the gateway's `music:read` scope.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
     vec![
@@ -255,6 +343,38 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(track_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/artists",
+            get(list_artists_route),
+            OperationBuilder::new()
+                .operation_id(Some("listArtists"))
+                .tag("music")
+                .parameter(query_parameter("cursor", Type::String))
+                .parameter(query_parameter("limit", Type::Integer))
+                .response("200", json_response("ArtistPage"))
+                .response("400", problem_response("The artist cursor is invalid"))
+                .build(),
+        )
+        .with_components(artist_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/artists/{id}",
+            get(detail_artist_route),
+            OperationBuilder::new()
+                .operation_id(Some("getArtist"))
+                .tag("music")
+                .parameter(path_parameter("id"))
+                .response("200", json_response("ArtistDetail"))
+                .response(
+                    "404",
+                    problem_response("The artist is missing or not visible"),
+                )
+                .build(),
+        )
+        .with_components(artist_components()),
         RouteSpec::new(
             1,
             Method::GET,
@@ -320,6 +440,22 @@ async fn detail_track_route(
     IdPath(id): IdPath<Track>,
 ) -> Result<Json<TrackDetail>, Problem> {
     Ok(Json(detail_track(&ctx, &principal, id.uuid()).await?))
+}
+
+async fn list_artists_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Query(query): Query<ArtistsQuery>,
+) -> Result<Json<ArtistPage>, Problem> {
+    Ok(Json(list_artists(&ctx, &principal, &query).await?))
+}
+
+async fn detail_artist_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    IdPath(id): IdPath<Artist>,
+) -> Result<Json<ArtistDetail>, Problem> {
+    Ok(Json(detail_artist(&ctx, &principal, id.uuid()).await?))
 }
 
 /// Lists caller-visible, indexed tracks in stable title order.
@@ -414,6 +550,158 @@ pub async fn list_tracks_in(
         })
         .collect();
     Ok(TrackPage { items, next_cursor })
+}
+
+/// Lists artists with at least one currently visible, indexed track.
+///
+/// # Errors
+///
+/// Returns a household, authorization, cursor, or database problem.
+pub async fn list_artists(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &ArtistsQuery,
+) -> Result<ArtistPage, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let page = list_artists_in(ctx, &mut tx, principal, query).await?;
+    tx.commit().await?;
+    Ok(page)
+}
+
+/// [`list_artists`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Returns authorization, cursor, or database problems.
+pub async fn list_artists_in(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    query: &ArtistsQuery,
+) -> Result<ArtistPage, Problem> {
+    if principal.household_id() != Some(tx.household()) {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let fingerprint = query_fingerprint(query)?;
+    let after = query
+        .page
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            ctx.cursors()
+                .open(principal, ARTISTS_OP, fingerprint, cursor)
+                .and_then(|value| {
+                    serde_json::from_value::<ArtistCursor>(value).map_err(|error| {
+                        Problem::validation([stube_sdk::FieldError::new(
+                            "/cursor",
+                            error.to_string(),
+                        )])
+                    })
+                })
+        })
+        .transpose()?;
+    let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
+    let mut visible = Vec::with_capacity(limit.saturating_add(1));
+    let mut scan_after = after;
+    while visible.len() <= limit {
+        let rows = sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT ar.id,ar.name,ar.name_key FROM m_music.artists ar \
+             WHERE ar.household_id=core.current_household() \
+               AND ($1::text IS NULL OR (ar.name_key,ar.id)>($1,$2)) \
+               AND (EXISTS (SELECT 1 FROM m_music.album_artists aa \
+                     JOIN m_music.tracks t ON t.household_id=aa.household_id AND t.album_id=aa.album_id \
+                     WHERE aa.household_id=ar.household_id AND aa.artist_id=ar.id \
+                       AND t.state='indexed' AND t.trashed_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM m_music.track_artists ta \
+                     JOIN m_music.tracks t ON t.household_id=ta.household_id AND t.id=ta.track_id \
+                     WHERE ta.household_id=ar.household_id AND ta.artist_id=ar.id AND ta.role='artist' \
+                       AND t.state='indexed' AND t.trashed_at IS NULL)) \
+             ORDER BY ar.name_key,ar.id LIMIT $3",
+        )
+        .bind(scan_after.as_ref().map(|key| key.name_key.as_str()))
+        .bind(scan_after.as_ref().map_or(Uuid::nil(), |key| key.id))
+        .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX))
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?
+        .into_iter()
+        .map(|(id, name, name_key)| ArtistRow { id, name, name_key })
+        .collect::<Vec<_>>();
+        if rows.is_empty() {
+            break;
+        }
+        let batch_len = rows.len();
+        scan_after = rows.last().map(|artist| ArtistCursor {
+            name_key: artist.name_key.clone(),
+            id: artist.id,
+        });
+        visible.extend(artist_summaries(ctx, tx, principal, &rows).await?);
+        if batch_len < MAX_BATCH {
+            break;
+        }
+    }
+    let next_cursor = if visible.len() > limit {
+        visible.truncate(limit);
+        let (_, cursor) = visible
+            .last()
+            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        Some(ctx.cursors().seal(
+            principal,
+            ARTISTS_OP,
+            fingerprint,
+            &serde_json::to_value(cursor).map_err(|error| Problem::internal(&error))?,
+        )?)
+    } else {
+        None
+    };
+    Ok(ArtistPage {
+        items: visible.into_iter().map(|(summary, _)| summary).collect(),
+        next_cursor,
+    })
+}
+
+async fn artist_summaries(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    artists: &[ArtistRow],
+) -> Result<Vec<(ArtistSummary, ArtistCursor)>, Problem> {
+    let ids: Vec<_> = artists.iter().map(|artist| artist.id).collect();
+    let credits = artist_track_credits(tx, &ids).await?;
+    let track_ids: Vec<_> = credits.iter().map(|credit| credit.track_id).collect();
+    let allowed = visibility::candidates(ctx.authz()?, tx, principal, &track_ids).await?;
+    let mut counts = HashMap::<Uuid, ArtistCounts>::new();
+    for credit in credits {
+        if !allowed.contains(&credit.track_id) {
+            continue;
+        }
+        let count = counts.entry(credit.artist_id).or_default();
+        count.tracks.insert(credit.track_id);
+        if credit.album_artist
+            && let Some(album_id) = credit.album_id
+        {
+            count.albums.insert(album_id);
+        }
+    }
+    Ok(artists
+        .iter()
+        .filter_map(|artist| {
+            let count = counts.get(&artist.id)?;
+            Some((
+                ArtistSummary {
+                    id: global_id("artist", artist.id),
+                    name: artist.name.clone(),
+                    track_count: count.tracks.len(),
+                    album_count: count.albums.len(),
+                },
+                ArtistCursor {
+                    name_key: artist.name_key.clone(),
+                    id: artist.id,
+                },
+            ))
+        })
+        .collect())
 }
 
 async fn collect_visible_tracks(
@@ -568,6 +856,160 @@ pub async fn detail_track_in(
     })
 }
 
+/// Returns one caller-visible artist, albums and appearances.
+///
+/// # Errors
+///
+/// Returns `not-found` for a missing artist or one with no visible, indexed tracks.
+pub async fn detail_artist(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<ArtistDetail, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let detail = detail_artist_in(ctx, &mut tx, principal, id).await?;
+    tx.commit().await?;
+    Ok(detail)
+}
+
+/// [`detail_artist`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Returns `not-found` for a missing artist or one with no visible, indexed tracks.
+pub async fn detail_artist_in(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<ArtistDetail, Problem> {
+    if principal.household_id() != Some(tx.household()) {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let credits = artist_track_credits(tx, &[id]).await?;
+    let track_ids: Vec<_> = credits.iter().map(|credit| credit.track_id).collect();
+    let allowed = visibility::candidates(ctx.authz()?, tx, principal, &track_ids).await?;
+    let visible: Vec<_> = credits
+        .into_iter()
+        .filter(|credit| allowed.contains(&credit.track_id))
+        .collect();
+    if visible.is_empty() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let name = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM m_music.artists WHERE household_id=core.current_household() AND id=$1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let track_count = visible
+        .iter()
+        .map(|credit| credit.track_id)
+        .collect::<HashSet<_>>()
+        .len();
+    let mut albums = HashMap::<Uuid, HashSet<Uuid>>::new();
+    let mut appears_on = HashMap::<Uuid, HashSet<Uuid>>::new();
+    for credit in visible {
+        let Some(album_id) = credit.album_id else {
+            continue;
+        };
+        let collection = if credit.album_artist {
+            &mut albums
+        } else {
+            &mut appears_on
+        };
+        collection
+            .entry(album_id)
+            .or_default()
+            .insert(credit.track_id);
+    }
+    let album_ids: Vec<_> = albums.keys().chain(appears_on.keys()).copied().collect();
+    let album_rows = sqlx::query_as::<_, (Uuid, String, String, Option<i16>)>(
+        "SELECT id,title,title_key,year FROM m_music.albums \
+         WHERE household_id=core.current_household() AND id=ANY($1) \
+         ORDER BY title_key,id",
+    )
+    .bind(&album_ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut artist_albums = Vec::new();
+    let mut artist_appears_on = Vec::new();
+    for (album_id, title, _title_key, year) in album_rows {
+        if let Some(tracks) = albums.get(&album_id) {
+            artist_albums.push(ArtistAlbum {
+                id: global_id("album", album_id),
+                title: title.clone(),
+                year,
+                track_count: tracks.len(),
+            });
+        }
+        if let Some(tracks) = appears_on.get(&album_id) {
+            artist_appears_on.push(ArtistAlbum {
+                id: global_id("album", album_id),
+                title,
+                year,
+                track_count: tracks.len(),
+            });
+        }
+    }
+    let album_count = artist_albums.len();
+    Ok(ArtistDetail {
+        id: global_id("artist", id),
+        name,
+        track_count,
+        album_count,
+        albums: artist_albums,
+        appears_on: artist_appears_on,
+    })
+}
+
+async fn artist_track_credits(
+    tx: &mut stube_sdk::HouseholdTx,
+    artist_ids: &[Uuid],
+) -> Result<Vec<ArtistTrackCredit>, Problem> {
+    if artist_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>, bool)>(
+        "SELECT credits.artist_id,credits.track_id,credits.album_id,credits.album_artist \
+         FROM ( \
+           SELECT aa.artist_id,t.id AS track_id,t.album_id,true AS album_artist \
+           FROM m_music.album_artists aa \
+           JOIN m_music.tracks t ON t.household_id=aa.household_id AND t.album_id=aa.album_id \
+           WHERE aa.household_id=core.current_household() AND aa.artist_id=ANY($1) \
+             AND t.state='indexed' AND t.trashed_at IS NULL \
+           UNION \
+           SELECT ta.artist_id,t.id AS track_id,t.album_id, \
+             EXISTS (SELECT 1 FROM m_music.album_artists aa \
+               WHERE aa.household_id=ta.household_id AND aa.album_id=t.album_id \
+                 AND aa.artist_id=ta.artist_id) AS album_artist \
+           FROM m_music.track_artists ta \
+           JOIN m_music.tracks t ON t.household_id=ta.household_id AND t.id=ta.track_id \
+           WHERE ta.household_id=core.current_household() AND ta.artist_id=ANY($1) \
+             AND ta.role='artist' AND t.state='indexed' AND t.trashed_at IS NULL \
+         ) AS credits ORDER BY credits.artist_id,credits.track_id",
+    )
+    .bind(artist_ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(artist_id, track_id, album_id, album_artist)| ArtistTrackCredit {
+                artist_id,
+                track_id,
+                album_id,
+                album_artist,
+            },
+        )
+        .collect())
+}
+
 fn parse_file_filter(value: &str) -> Result<Uuid, Problem> {
     let file: GlobalId = value.parse::<GlobalId>().map_err(|error| {
         Problem::validation([stube_sdk::FieldError::new("/file", error.to_string())])
@@ -623,6 +1065,24 @@ fn track_components() -> Components {
     components
         .schemas
         .insert("AlbumCredit".to_owned(), AlbumCredit::schema());
+    components
+}
+
+fn artist_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("ArtistSummary".to_owned(), ArtistSummary::schema());
+    components
+        .schemas
+        .insert("ArtistPage".to_owned(), ArtistPage::schema());
+    components
+        .schemas
+        .insert("ArtistAlbum".to_owned(), ArtistAlbum::schema());
+    components
+        .schemas
+        .insert("ArtistDetail".to_owned(), ArtistDetail::schema());
     components
 }
 
@@ -964,7 +1424,10 @@ mod tests {
     use stube_sdk::{HouseholdId, Principal};
     use uuid::Uuid;
 
-    use super::{AlbumsQuery, TracksQuery, detail_in, detail_track_in, list_in, list_tracks_in};
+    use super::{
+        AlbumsQuery, ArtistsQuery, TracksQuery, detail_artist_in, detail_in, detail_track_in,
+        list_artists_in, list_in, list_tracks_in,
+    };
     use crate::music_test_common as common;
 
     #[test]
@@ -972,6 +1435,13 @@ mod tests {
         let routes = super::routes();
         assert!(routes.iter().any(|route| route.path == "/tracks"));
         assert!(routes.iter().any(|route| route.path == "/tracks/{id}"));
+    }
+
+    #[test]
+    fn artist_list_and_detail_routes_are_registered() {
+        let routes = super::routes();
+        assert!(routes.iter().any(|route| route.path == "/artists"));
+        assert!(routes.iter().any(|route| route.path == "/artists/{id}"));
     }
 
     struct Fixture {
@@ -1033,6 +1503,405 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
         (track_id, file_id)
+    }
+
+    async fn seed_artist(fixture: &Fixture, name: &str) -> Uuid {
+        let id = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.artists (household_id,id,name,sort_name,name_key) \
+             VALUES (core.current_household(),$1,$2,$2,lower($2))",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn seed_artist_album(fixture: &Fixture, title: &str) -> Uuid {
+        let id = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.albums \
+             (household_id,id,album_key,title,sort_title,title_key,folder_path) \
+             VALUES (core.current_household(),$1,$2,$3,$3,lower($3),'Music')",
+        )
+        .bind(id)
+        .bind(format!("key-{id}"))
+        .bind(title)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    async fn seed_artist_track(
+        fixture: &Fixture,
+        artist_id: Uuid,
+        title: &str,
+        album_id: Option<Uuid>,
+        visible: bool,
+        album_artist: bool,
+        track_artist: bool,
+    ) {
+        let track_id = Uuid::now_v7();
+        let file_id = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path,file_name,state,title,sort_title,title_key,album_id) \
+             VALUES (core.current_household(),$1,$2,1,$3,$4,128,'audio/flac','Music',$5,'indexed',$6,$6,lower($6),$7)",
+        )
+        .bind(track_id)
+        .bind(file_id)
+        .bind(Uuid::now_v7())
+        .bind(Uuid::now_v7())
+        .bind(format!("{title}.flac"))
+        .bind(title)
+        .bind(album_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        if album_artist {
+            sqlx::query(
+                "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
+                 VALUES (core.current_household(),$1,0,$2) ON CONFLICT DO NOTHING",
+            )
+            .bind(album_id.unwrap())
+            .bind(artist_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        if track_artist {
+            sqlx::query(
+                "INSERT INTO m_music.track_artists \
+                 (household_id,track_id,role,position,artist_id,credited_name) \
+                 VALUES (core.current_household(),$1,'artist',0,$2,$3)",
+            )
+            .bind(track_id)
+            .bind(artist_id)
+            .bind(title)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        let mut tuples = vec![TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", track_id),
+            "source",
+            SubjectRef::new("files/file", file_id),
+        ))];
+        if album_artist || track_artist {
+            tuples.push(TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("music/artist", artist_id),
+                "track",
+                SubjectRef::new("music/track", track_id),
+            )));
+        }
+        if visible {
+            tuples.push(TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", file_id),
+                "viewer",
+                SubjectRef::new("core/account", fixture.caller.account_id().unwrap().uuid()),
+            )));
+        }
+        common::engine()
+            .write(&mut tx, &fixture.owner, &tuples, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn seed_artist_tracks_past_authz_cutoff(
+        fixture: &Fixture,
+        artist_id: Uuid,
+        album_id: Uuid,
+        hidden_tracks: usize,
+    ) {
+        let mut tracks: Vec<_> = (0..=hidden_tracks)
+            .map(|_| (Uuid::now_v7(), Uuid::now_v7()))
+            .collect();
+        tracks.sort_unstable_by_key(|(track_id, _)| *track_id);
+        let track_ids: Vec<_> = tracks.iter().map(|(track_id, _)| *track_id).collect();
+        let file_ids: Vec<_> = tracks.iter().map(|(_, file_id)| *file_id).collect();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
+             VALUES (core.current_household(),$1,0,$2)",
+        )
+        .bind(album_id)
+        .bind(artist_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        for start in (0..track_ids.len()).step_by(500) {
+            let end = (start + 500).min(track_ids.len());
+            let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+                "INSERT INTO m_music.tracks \
+                 (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path,\
+                  file_name,state,title,sort_title,title_key,album_id) ",
+            );
+            query.push_values(start..end, |mut values, index| {
+                let title = format!("Cutoff Track {index:04}");
+                values
+                    .push("core.current_household()")
+                    .push_bind(track_ids[index])
+                    .push_bind(file_ids[index])
+                    .push("1")
+                    .push_bind(Uuid::now_v7())
+                    .push_bind(Uuid::now_v7())
+                    .push("128")
+                    .push("'audio/flac'")
+                    .push("'Music'")
+                    .push_bind(format!("{title}.flac"))
+                    .push("'indexed'")
+                    .push_bind(title.clone())
+                    .push_bind(title.clone())
+                    .push("lower(")
+                    .push_bind_unseparated(title)
+                    .push_unseparated(")")
+                    .push_bind(album_id);
+            });
+            query.build().execute(tx.conn()).await.unwrap();
+        }
+
+        let mut tuples: Vec<_> = track_ids
+            .iter()
+            .copied()
+            .map(|track_id| {
+                TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("music/artist", artist_id),
+                    "track",
+                    SubjectRef::new("music/track", track_id),
+                ))
+            })
+            .collect();
+        let visible_track = *track_ids.last().unwrap();
+        let visible_file = *file_ids.last().unwrap();
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", visible_track),
+            "source",
+            SubjectRef::new("files/file", visible_file),
+        )));
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", visible_file),
+            "viewer",
+            SubjectRef::new("core/account", fixture.caller.account_id().unwrap().uuid()),
+        )));
+        common::engine()
+            .write(&mut tx, &fixture.owner, &tuples, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn artist_page(fixture: &Fixture, cursor: Option<String>) -> super::ArtistPage {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let page = list_artists_in(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &ArtistsQuery {
+                page: stube_sdk::PageRequest {
+                    cursor,
+                    limit: Some(1),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        page
+    }
+
+    #[tokio::test]
+    async fn artist_pages_skip_hidden_artists_and_use_visible_counts() {
+        let fixture = fixture().await;
+        let alpha = seed_artist(&fixture, "Alpha Artist").await;
+        let alpha_album = seed_artist_album(&fixture, "Alpha Album").await;
+        seed_artist_track(
+            &fixture,
+            alpha,
+            "Alpha One",
+            Some(alpha_album),
+            true,
+            true,
+            true,
+        )
+        .await;
+        seed_artist_track(
+            &fixture,
+            alpha,
+            "Alpha Two",
+            Some(alpha_album),
+            true,
+            true,
+            true,
+        )
+        .await;
+        seed_artist_track(
+            &fixture,
+            alpha,
+            "Alpha Hidden",
+            Some(alpha_album),
+            false,
+            true,
+            true,
+        )
+        .await;
+
+        let hidden = seed_artist(&fixture, "Bravo Hidden").await;
+        let hidden_album = seed_artist_album(&fixture, "Hidden Album").await;
+        seed_artist_track(
+            &fixture,
+            hidden,
+            "Hidden Track",
+            Some(hidden_album),
+            false,
+            true,
+            true,
+        )
+        .await;
+
+        let charlie = seed_artist(&fixture, "Charlie Artist").await;
+        let charlie_album = seed_artist_album(&fixture, "Charlie Album").await;
+        seed_artist_track(
+            &fixture,
+            charlie,
+            "Charlie Track",
+            Some(charlie_album),
+            true,
+            false,
+            true,
+        )
+        .await;
+
+        let first = artist_page(&fixture, None).await;
+        assert_eq!(first.items.len(), 1);
+        assert!(first.items[0].id.ends_with(&alpha.to_string()));
+        assert_eq!(first.items[0].track_count, 2);
+        assert_eq!(first.items[0].album_count, 1);
+        assert!(first.next_cursor.is_some());
+
+        let second = artist_page(&fixture, first.next_cursor).await;
+        assert_eq!(second.items.len(), 1);
+        assert!(second.items[0].id.ends_with(&charlie.to_string()));
+        assert_eq!(second.items[0].track_count, 1);
+        assert_eq!(second.items[0].album_count, 0);
+        assert!(second.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn artist_detail_lists_visible_albums_and_appearances() {
+        let fixture = fixture().await;
+        let artist = seed_artist(&fixture, "Detail Artist").await;
+        let album = seed_artist_album(&fixture, "Artist Album").await;
+        seed_artist_track(
+            &fixture,
+            artist,
+            "Visible Album Track",
+            Some(album),
+            true,
+            true,
+            true,
+        )
+        .await;
+        seed_artist_track(
+            &fixture,
+            artist,
+            "Hidden Album Track",
+            Some(album),
+            false,
+            true,
+            true,
+        )
+        .await;
+        let appearance = seed_artist_album(&fixture, "Appearance Album").await;
+        seed_artist_track(
+            &fixture,
+            artist,
+            "Featured Track",
+            Some(appearance),
+            true,
+            false,
+            true,
+        )
+        .await;
+        let hidden_album = seed_artist_album(&fixture, "Hidden Album").await;
+        seed_artist_track(
+            &fixture,
+            artist,
+            "Hidden Album Artist Track",
+            Some(hidden_album),
+            false,
+            true,
+            false,
+        )
+        .await;
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let detail = detail_artist_in(&fixture.world.music, &mut tx, &fixture.caller, artist)
+            .await
+            .unwrap();
+        assert_eq!(detail.track_count, 2);
+        assert_eq!(detail.album_count, 1);
+        assert_eq!(detail.albums.len(), 1);
+        assert_eq!(detail.albums[0].title, "Artist Album");
+        assert_eq!(detail.albums[0].track_count, 1);
+        assert_eq!(detail.appears_on.len(), 1);
+        assert_eq!(detail.appears_on[0].title, "Appearance Album");
+        assert_eq!(detail.appears_on[0].track_count, 1);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invisible_artist_is_404() {
+        let fixture = fixture().await;
+        let artist = seed_artist(&fixture, "Private Artist").await;
+        let album = seed_artist_album(&fixture, "Private Album").await;
+        seed_artist_track(
+            &fixture,
+            artist,
+            "Private Track",
+            Some(album),
+            false,
+            true,
+            true,
+        )
+        .await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let problem = detail_artist_in(&fixture.world.music, &mut tx, &fixture.caller, artist)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
+        assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn artist_detail_finds_visible_credit_after_authz_cutoff() {
+        let fixture = fixture().await;
+        let artist = seed_artist(&fixture, "Late Visible Artist").await;
+        let album = seed_artist_album(&fixture, "Late Visible Album").await;
+        seed_artist_tracks_past_authz_cutoff(&fixture, artist, album, 2_001).await;
+
+        let page = artist_page(&fixture, None).await;
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].track_count, 1);
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let detail = detail_artist_in(&fixture.world.music, &mut tx, &fixture.caller, artist)
+            .await
+            .unwrap();
+        assert_eq!(detail.track_count, 1);
+        assert_eq!(detail.album_count, 1);
+        assert_eq!(detail.albums.len(), 1);
+        assert_eq!(detail.albums[0].track_count, 1);
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
