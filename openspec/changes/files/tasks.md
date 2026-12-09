@@ -71,7 +71,7 @@ Requires: blob-storage group 6 ("Blob read endpoint and trait read").
 
 - [x] 9.1 Implement `GET/HEAD /files/{id}/content` for managed files with ranges, `If-Range`, `If-None-Match`, `If-Match`; prove with `range_resume_returns_206_with_content_range`, `if_range_with_old_etag_returns_full_200` and `range_beyond_size_is_416`
 - [x] 9.2 Implement the content safety headers and the inline allow list; prove with `html_is_always_attachment_with_sandbox_csp`, `jpeg_inline_has_nosniff_and_filename_star` and `download_of_invisible_file_is_not_found`
-- [ ] 9.3 Implement the streamed ZIP archive with per-entry `view` filtering; prove with `archive_omits_invisible_subfolder`, `archive_uses_zip64_for_large_entries` and `archive_of_invisible_folder_is_not_found`
+- [x] 9.3 Implement the streamed ZIP archive with per-entry `view` filtering; prove with `archive_omits_invisible_subfolder`, `archive_uses_zip64_for_large_entries` and `archive_of_invisible_folder_is_not_found`
 
 ## 10. Rename, move and copy
 
@@ -182,7 +182,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 - [ ] 24.1 Implement `ExternalFs` on Linux with `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`, optional `RESOLVE_NO_XDEV`) and the component-wise fallback; prove with `symlink_component_is_not_followed`, `dotdot_component_is_rejected_before_syscall`, `symlink_swapped_in_after_scan_is_not_found` and `bind_mount_crossing_is_refused_with_one_filesystem`
 - [ ] 24.2 Verify `(dev, ino)` after open and queue targeted rescans on mismatch; prove with `replaced_inode_returns_not_found_and_queues_rescan` and `opener_never_opens_for_writing` (seccomp-free check: all open flags asserted read-only)
-- [ ] 24.3 Implement external downloads and copies through the opener and the `ContentSource` for `files/file`; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob` and `photos_style_job_reads_external_file_via_ctx_content`
+- [ ] 24.3 Implement external downloads, copies and streamed archive entries through the opener and the `ContentSource` for `files/file`; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob`, `photos_style_job_reads_external_file_via_ctx_content`, `archive_reads_external_file_via_opener` and `archive_lists_external_open_failures`
 
 ## 25. External mounts: attach and administration
 

@@ -11,6 +11,10 @@ class FilesApi {
 
   final StubeClient _client;
 
+  /// archiveFolder
+  Future<void> archiveFolder({required String id}) =>
+      _client.get<void>('/api/files/v1/folders/${id}/archive');
+
   /// attachMount
   Future<void> attachMount() => _client.post<void>('/api/files/v1/mounts');
 
