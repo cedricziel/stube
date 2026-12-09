@@ -812,6 +812,51 @@ class FilesPatchNode {
   };
 }
 
+/// A page of genres from this caller's visible tracks.
+class GenrePage {
+  const GenrePage({required this.items, this.nextCursor});
+
+  factory GenrePage.fromJson(Map<String, dynamic> json) => GenrePage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => GenreSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<GenreSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One genre from this caller's visible tracks.
+class GenreSummary {
+  const GenreSummary({
+    required this.albumCount,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory GenreSummary.fromJson(Map<String, dynamic> json) => GenreSummary(
+    albumCount: json['album_count'] as int,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'name': name,
+    'track_count': trackCount,
+  };
+}
+
 /// The body of `PUT /admin/files/mounts/{id}/households`.
 class HouseholdList {
   const HouseholdList({required this.households});

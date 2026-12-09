@@ -64,6 +64,22 @@ class MusicApi {
         item: (json) => ArtistSummary.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listGenres
+  Future<GenrePage> listGenres({String? cursor, int? limit}) =>
+      _client.get<GenrePage>(
+        '/api/music/v1/genres',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => GenrePage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listGenres, all pages.
+  Stream<GenreSummary> listGenresAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/music/v1/genres',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => GenreSummary.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listTracks
   Future<TrackPage> listTracks({String? cursor, int? limit, String? file}) =>
       _client.get<TrackPage>(
