@@ -46,10 +46,18 @@ pub(crate) struct TxAuthz {
     pub(crate) subjects: HashMap<PrincipalKey, Arc<SubjectSet>>,
     pub(crate) memo: HashMap<Arc<SubjectSet>, Memo>,
     /// Candidate IDs retained only for this transaction's paginated listings.
-    listed_sets: HashMap<(usize, Arc<SubjectSet>, String, String), Arc<[Uuid]>>,
+    listed_sets: HashMap<ListedSetKey, Arc<[Uuid]>>,
     /// Approximate retained bytes, capped so unusually broad listings cannot pin an
     /// unbounded candidate set for the lifetime of a long transaction.
     pub(crate) listed_set_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ListedSetKey {
+    schema: usize,
+    subjects: Arc<SubjectSet>,
+    type_name: String,
+    permission: String,
 }
 
 /// Maximum candidate memory retained by one transaction's paginated listings.
@@ -64,12 +72,12 @@ impl TxAuthz {
         permission: &str,
     ) -> Option<Arc<[Uuid]>> {
         self.listed_sets
-            .get(&(
+            .get(&ListedSetKey {
                 schema,
-                Arc::clone(subjects),
-                type_name.to_owned(),
-                permission.to_owned(),
-            ))
+                subjects: Arc::clone(subjects),
+                type_name: type_name.to_owned(),
+                permission: permission.to_owned(),
+            })
             .cloned()
     }
 
@@ -86,12 +94,12 @@ impl TxAuthz {
         if bytes > MAX_LISTED_SET_BYTES {
             return;
         }
-        let key = (
+        let key = ListedSetKey {
             schema,
             subjects,
-            type_name.to_owned(),
-            permission.to_owned(),
-        );
+            type_name: type_name.to_owned(),
+            permission: permission.to_owned(),
+        };
         if self.listed_sets.contains_key(&key) {
             return;
         }
