@@ -660,20 +660,35 @@ fn has_metadata(tags: &crate::tags::TrackTags) -> bool {
         || !tags.artist_sorts.is_empty()
         || tags.album_artist_credit.is_some()
         || !tags.album_artists.is_empty()
+        || !tags.album_artist_sorts.is_empty()
         || tags.album.is_some()
         || tags.album_sort.is_some()
         || tags.track_number.is_some()
+        || tags.track_total.is_some()
         || tags.disc_number.is_some()
+        || tags.disc_total.is_some()
+        || tags.disc_subtitle.is_some()
         || tags.date.is_some()
+        || tags.original_date.is_some()
         || !tags.genres.is_empty()
+        || !tags.composers.is_empty()
         || tags.compilation.is_some()
         || tags.mbid_recording.is_some()
         || tags.mbid_track.is_some()
         || tags.mbid_release.is_some()
         || tags.mbid_release_group.is_some()
+        || !tags.mbid_artists.is_empty()
+        || !tags.mbid_album_artists.is_empty()
+        || !tags.release_types.is_empty()
+        || !tags.replay_gain.is_empty()
         || !tags.pictures.is_empty()
         || tags.lyrics.is_some()
         || tags.synced_lyrics.is_some()
+        || !tags.labels.is_empty()
+        || !tags.isrcs.is_empty()
+        || tags.bpm.is_some()
+        || tags.comment.is_some()
+        || tags.explicit.is_some()
 }
 
 fn parse_number(value: &str) -> Option<i16> {
@@ -945,6 +960,35 @@ mod tests {
         file
     }
 
+    fn flac_with_comment(comment: &str) -> Vec<u8> {
+        let vendor = b"stube-test";
+        let comment = format!("COMMENT={comment}");
+        let mut comments = Vec::new();
+        comments.extend_from_slice(&u32::try_from(vendor.len()).unwrap().to_le_bytes());
+        comments.extend_from_slice(vendor);
+        comments.extend_from_slice(&1_u32.to_le_bytes());
+        comments.extend_from_slice(&u32::try_from(comment.len()).unwrap().to_le_bytes());
+        comments.extend_from_slice(comment.as_bytes());
+
+        let length = comments.len();
+        let mut file = b"fLaC".to_vec();
+        file.extend_from_slice(&[0, 0, 0, 34]);
+        let mut stream_info = [0_u8; 34];
+        stream_info[0..2].copy_from_slice(&4096_u16.to_be_bytes());
+        stream_info[2..4].copy_from_slice(&4096_u16.to_be_bytes());
+        let properties = (44_100_u64 << 44) | (1 << 41) | (15 << 36) | 0xac44;
+        stream_info[10..18].copy_from_slice(&properties.to_be_bytes());
+        file.extend_from_slice(&stream_info);
+        file.extend_from_slice(&[
+            0x84,
+            u8::try_from(length >> 16).unwrap(),
+            u8::try_from((length >> 8) & 0xff).unwrap(),
+            u8::try_from(length & 0xff).unwrap(),
+        ]);
+        file.extend_from_slice(&comments);
+        file
+    }
+
     async fn track_state(
         db: &Db,
         scope: &TxScope,
@@ -1033,6 +1077,39 @@ mod tests {
         assert_eq!(state.4, "none");
         assert_eq!(state.5["album"], "Rehearsals");
         assert_eq!(state.5["artists"], serde_json::json!(["Unknown Artist"]));
+    }
+
+    #[tokio::test]
+    async fn comment_only_flac_is_retained_as_metadata() {
+        let db = database().await;
+        let household = common::household(db.db(), "index comment only").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Bytes(flac_with_comment(
+            "demo",
+        ))));
+
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "indexed");
+        assert_eq!(state.4, "partial");
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let comment = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT comment FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(comment.as_deref(), Some("demo"));
     }
 
     #[tokio::test]
