@@ -45,6 +45,7 @@ impl Module for Music {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         index::contribute(contributions);
+        ingest::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);
         }

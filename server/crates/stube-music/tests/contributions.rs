@@ -41,6 +41,12 @@ impl Module for FilesTypes {
         for def in stube_files::authz::types() {
             contributions.add(def);
         }
+        for event_type in stube_files::events::event_types() {
+            contributions.add(event_type);
+        }
+        contributions.add::<Box<dyn stube_sdk::snapshot::SnapshotSource>>(Box::new(
+            stube_files::snapshot::FilesSnapshot,
+        ));
         Ok(())
     }
 }
@@ -118,4 +124,23 @@ fn contributions_pass_startup_validation() {
     assert_eq!(jobs[0].queue, "media");
     assert_eq!(jobs[0].lease, std::time::Duration::from_secs(300));
     assert_eq!(jobs[0].max_attempts, 5);
+
+    let subscribers: Vec<_> = collected
+        .contributions
+        .get::<stube_sdk::events::EventSubscriber>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, subscriber)| subscriber)
+        .collect();
+    assert_eq!(subscribers.len(), 2);
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.files" && subscriber.backfill })
+    );
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.files-live" && !subscriber.backfill })
+    );
+    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
 }

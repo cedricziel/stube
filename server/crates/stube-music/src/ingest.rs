@@ -9,9 +9,10 @@ mod tests {
     )]
 
     use stube_db::ModuleTxSource;
+    use stube_sdk::GlobalId;
     use stube_sdk::HouseholdId;
     use stube_sdk::db::sqlx;
-    use stube_sdk::events::{EventEnvelope, EventId};
+    use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId};
     use stube_sdk::scope::TxScope;
     use stube_sdk::snapshot::SnapshotSource;
     use uuid::Uuid;
@@ -31,8 +32,11 @@ mod tests {
     async fn fixture(name: &str, media_type: &str) -> Fixture {
         let db = common::migrated().await;
         let household = common::household(db.db(), "Music ingestion").await;
-        let world = common::world(db.db(), &common::Files::default());
-        let file_id = Uuid::now_v7();
+        let files = common::Files::default();
+        let content = wav();
+        let file = files.versioned(household, &content, "\"version-1\"");
+        let file_id = file.uuid();
+        let world = common::world(db.db(), &files);
         let space_id = Uuid::now_v7();
         let root_id = Uuid::now_v7();
         let mut files_tx = ModuleTxSource::new(db.db().clone(), stube_files::MODULE_ID)
@@ -62,7 +66,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
              origin, blob_hash, media_type, size) \
-             VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, $7, 42)",
+             VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, $7, $8)",
         )
         .bind(file_id)
         .bind(space_id)
@@ -71,6 +75,7 @@ mod tests {
         .bind(stube_files::names::name_key(name))
         .bind(vec![7_u8; 32])
         .bind(media_type)
+        .bind(i64::try_from(content.len()).unwrap())
         .execute(files_tx.conn())
         .await
         .unwrap();
@@ -91,10 +96,8 @@ mod tests {
             .into_iter()
             .find(|record| record.subject.uuid() == file_id)
             .unwrap();
+        assert_eq!(record.subject_version, Some(1));
         let event_id = EventId::new();
-        // SnapshotRecord and the current backfill path do not expose the Files row version.
-        // Keep the fixture on the real snapshot data path and supply the version explicitly
-        // until the shared SDK propagation lands.
         let event = EventEnvelope::new(
             event_id,
             household,
@@ -104,7 +107,7 @@ mod tests {
             record.data,
             record.time,
         )
-        .with_subject_version(Some(1))
+        .with_subject_version(record.subject_version)
         .with_snapshot();
         Fixture {
             db,
@@ -113,6 +116,24 @@ mod tests {
             event,
             world,
         }
+    }
+
+    fn wav() -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(48);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&40_u32.to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes
     }
 
     async fn deliver(
@@ -125,9 +146,12 @@ mod tests {
             .begin(&scope)
             .await
             .unwrap();
-        super::handle(&fixture.world.music, &mut tx, &scope, event).await?;
-        tx.commit().await.unwrap();
-        Ok(())
+        let mut delivery = DeliveryTx::household(tx, scope);
+        let result = super::handle_delivery(&fixture.world.music, &mut delivery, event).await;
+        if result.is_ok() {
+            delivery.into_household().unwrap().commit().await.unwrap();
+        }
+        result
     }
 
     #[tokio::test]
@@ -160,9 +184,69 @@ mod tests {
         assert!(source, "the track source tuple is committed with the track");
         tx.commit().await.unwrap();
 
+        let file = GlobalId::from_parts("files", "file", fixture.file_id).unwrap();
+        let scope = TxScope::for_job(fixture.household, "music.index");
+        let content = fixture
+            .world
+            .music
+            .content()
+            .unwrap()
+            .read(&scope, &file, stube_sdk::blobs::ByteRange::Full)
+            .await
+            .unwrap();
+        assert_eq!(common::body(content).await, wav());
+
         let jobs = fixture.world.jobs.of_kind("music.index");
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].payload.contains(&fixture.file_id.to_string()));
+
+        let payload = serde_json::from_str(&jobs[0].payload).unwrap();
+        let scope = TxScope::for_job(fixture.household, "music.index");
+        let outcome = crate::index::run(&fixture.world.music, &scope, payload).await;
+        assert!(matches!(outcome, stube_sdk::jobs::JobOutcome::Done));
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let state = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT state, error_code FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(state, ("indexed".into(), None));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn index_enqueue_failure_rolls_back_track_and_source_tuple() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        fixture.world.jobs.fail_next_enqueue();
+
+        let result = deliver(&fixture, &fixture.event).await;
+
+        assert!(matches!(result, Err(error) if error.as_str() == "index-enqueue-failed"));
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let track_exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1)",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let tuple_exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+             WHERE household_id = core.current_household() AND object_type = 'music/track' \
+               AND subject_type = 'files/file' AND subject_id = $1)",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(!track_exists);
+        assert!(!tuple_exists);
+        tx.commit().await.unwrap();
+        assert!(fixture.world.jobs.of_kind("music.index").is_empty());
     }
 
     #[tokio::test]
@@ -278,12 +362,13 @@ mod tests {
     }
 }
 use serde::Deserialize;
+use std::sync::Arc;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::EventEnvelope;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{GlobalId, ModuleCtx};
+use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
 use crate::index::IndexPayload;
@@ -297,6 +382,57 @@ const FILE_EVENT_TYPES: &[&str] = &[
     "dev.stube.files.file.deleted",
     "dev.stube.files.file.snapshot",
 ];
+
+/// Adds the household subscriber that seeds Music's derived file rows and index jobs.
+pub fn contribute(contributions: &mut Contributions) {
+    // Backfill emits synthetic snapshot events; the second subscriber receives live Files events.
+    contributions.add(
+        EventSubscriber::new(
+            "music.files",
+            ["dev.stube.files.file.snapshot"],
+            Arc::new(FilesHandler),
+        )
+        .backfill(),
+    );
+    contributions.add(EventSubscriber::new(
+        "music.files-live",
+        ["dev.stube.files.file.*"],
+        Arc::new(FilesHandler),
+    ));
+}
+
+#[derive(Debug)]
+struct FilesHandler;
+
+impl EventHandler for FilesHandler {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = crate::index::module_context() else {
+                return Err(code("not-ready"));
+            };
+            handle_delivery(ctx, tx, event).await
+        })
+    }
+}
+
+async fn handle_delivery(
+    ctx: &ModuleCtx,
+    delivery: &mut DeliveryTx,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    let scope = delivery
+        .household_scope()
+        .cloned()
+        .ok_or_else(|| code("not-household"))?;
+    let tx = delivery
+        .household_tx()
+        .ok_or_else(|| code("not-household"))?;
+    apply_event(ctx, tx, &scope, event).await
+}
 
 const AUDIO_MIME_TYPES: &[&str] = &[
     "audio/mpeg",

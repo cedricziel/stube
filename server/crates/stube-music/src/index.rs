@@ -59,6 +59,10 @@ pub fn remember_context(ctx: &ModuleCtx) {
     let _ = CONTEXT.set(ctx.clone());
 }
 
+pub(crate) fn module_context() -> Option<&'static ModuleCtx> {
+    CONTEXT.get()
+}
+
 async fn index_job(job: JobCtx, payload: IndexPayload) -> JobOutcome {
     let Some(ctx) = CONTEXT.get() else {
         return JobOutcome::Retry {
@@ -103,7 +107,7 @@ struct IndexedTrack {
     tag_metadata: String,
 }
 
-async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutcome {
+pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutcome {
     let file_id = payload.file_id;
     let track = match load_track(ctx, scope, file_id).await {
         Ok(Some(track)) => track,

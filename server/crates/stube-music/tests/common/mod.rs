@@ -252,7 +252,13 @@ impl Module for Files {
         for def in stube_files::authz::types() {
             contributions.add(def);
         }
+        for event_type in stube_files::events::event_types() {
+            contributions.add(event_type);
+        }
         contributions.add::<Box<dyn ContentSource>>(Box::new(Source(self.clone())));
+        contributions.add::<Box<dyn stube_sdk::snapshot::SnapshotSource>>(Box::new(
+            stube_files::snapshot::FilesSnapshot,
+        ));
         Ok(())
     }
 }
@@ -412,12 +418,21 @@ pub fn world(db: &Db, files: &Files) -> World {
     let jobs = Arc::new(RecordedJobs::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
-        .capabilities(&[Capability::Blobs, Capability::Authz, Capability::Jobs]);
+        .capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Authz,
+            Capability::Jobs,
+        ])
+        .content_reads(&["files/file"]);
     let music = ModuleCtxBuilder::new(
         &manifest,
-        serde_json::Value::Null,
+        serde_json::json!({}),
         ModuleMetrics::new(stube_music::MODULE_ID, metrics),
     )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_music::MODULE_ID).unwrap(),
+    ))
     .sealer(sealer.clone())
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(sealer)))
@@ -438,13 +453,16 @@ pub fn world(db: &Db, files: &Files) -> World {
 
 /// A Jobs fake that records requests made by a Music context.
 #[derive(Debug, Default)]
-pub struct RecordedJobs(std::sync::Mutex<Vec<EnqueueRequest>>);
+pub struct RecordedJobs {
+    requests: std::sync::Mutex<Vec<EnqueueRequest>>,
+    fail_next_enqueue: std::sync::atomic::AtomicBool,
+}
 
 impl RecordedJobs {
     /// All recorded requests.
     #[must_use]
     pub fn enqueued(&self) -> Vec<EnqueueRequest> {
-        self.0
+        self.requests
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -458,6 +476,12 @@ impl RecordedJobs {
             .filter(|request| request.kind == kind)
             .collect()
     }
+
+    /// Makes the next enqueue fail before recording a request.
+    pub fn fail_next_enqueue(&self) {
+        self.fail_next_enqueue
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Jobs for RecordedJobs {
@@ -466,7 +490,13 @@ impl Jobs for RecordedJobs {
         _: &'a mut HouseholdTx,
         req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
-        self.0
+        if self
+            .fail_next_enqueue
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Box::pin(async { Err(JobError::Internal) });
+        }
+        self.requests
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(req);
