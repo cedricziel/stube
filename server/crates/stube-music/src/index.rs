@@ -1,6 +1,19 @@
 //! Indexing jobs for Music tracks.
 
 #[cfg(test)]
+#[derive(Default)]
+struct FallbackMetadata {
+    title: String,
+    album: String,
+    artist: String,
+}
+
+#[cfg(test)]
+fn fallback_metadata(_: &str) -> FallbackMetadata {
+    FallbackMetadata::default()
+}
+
+#[cfg(test)]
 mod tests {
     use super::fallback_metadata;
 
