@@ -320,10 +320,10 @@ impl World {
 
 async fn add_mount_with_external_file(world: &World, parent: Uuid) {
     let admin = member(world.db.db(), world.household, "owner").await;
-    let mut tx = begin(world.db.db(), world.household).await;
     let mount_id = Uuid::now_v7();
     let mount_folder = Uuid::now_v7();
     let external_file = Uuid::now_v7();
+    let mut tx = begin(world.db.db(), world.household).await;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, mount_id, ext_path) VALUES \
@@ -781,6 +781,115 @@ async fn copy_of_2000_files_returns_202_and_completes() {
 }
 
 #[tokio::test]
+async fn large_copy_completes_nested_tree_after_short_batch() {
+    let world = World::new().await;
+    let source = world.create_folder(world.alice_root, "nested-source").await;
+    let nested = world.create_file_folder(source, 500).await;
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "nested-copy",
+            "copy-nested-large",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let jobs = world.jobs.of_kind("files.copy-tree");
+    let payload: stube_files::copy::CopyPayload = serde_json::from_str(&jobs[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+
+    let nested_copy: Uuid = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let id = sqlx::query_scalar(
+            "SELECT id FROM m_files.nodes WHERE household_id = core.current_household() \
+             AND parent_id = $1 AND name = 'large-source' AND trashed_at IS NULL",
+        )
+        .bind(payload.target)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    };
+    assert_eq!(
+        world.child_count(nested_copy).await,
+        500,
+        "source folder {nested}"
+    );
+}
+
+#[tokio::test]
+async fn large_copy_does_not_restore_trashed_descendants() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let mut tx = begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "UPDATE m_files.nodes SET trashed_at = now() \
+         WHERE household_id = core.current_household() AND id = ( \
+           SELECT id FROM m_files.nodes WHERE household_id = core.current_household() \
+            AND parent_id = $1 ORDER BY name DESC LIMIT 1)",
+    )
+    .bind(source)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "copy-live-only",
+            "copy-live-only",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let payload: stube_files::copy::CopyPayload =
+        serde_json::from_str(&world.jobs.of_kind("files.copy-tree")[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+
+    assert_eq!(world.child_count(payload.target).await, 500);
+}
+
+#[tokio::test]
+async fn large_copy_skips_external_descendants_attached_after_acceptance() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "copy-before-mount",
+            "copy-before-mount",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    add_mount_with_external_file(&world, source).await;
+    let payload: stube_files::copy::CopyPayload =
+        serde_json::from_str(&world.jobs.of_kind("files.copy-tree")[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+
+    assert_eq!(world.child_count(payload.target).await, 501);
+}
+
+#[tokio::test]
 async fn copy_retry_with_same_key_returns_same_job() {
     let world = World::new().await;
     let source = world.create_file_folder(world.alice_root, 501).await;
@@ -839,6 +948,13 @@ async fn copy_tree_job_resumes_after_crash() {
     assert_eq!(world.child_count(payload.target).await, 500);
     assert_eq!(world.blob_calls.puts.load(Ordering::Relaxed), 1);
     assert_eq!(world.blob_calls.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(world.child_count(payload.target).await, 500);
+    assert!(
+        !stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .unwrap()
+    );
+    assert_eq!(world.child_count(payload.target).await, 500);
     assert!(
         stube_files::copy::step(&world.ctx, &scope, &payload)
             .await
