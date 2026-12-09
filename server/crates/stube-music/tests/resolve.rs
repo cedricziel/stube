@@ -13,7 +13,7 @@ use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
 use stube_sdk::principal::Role;
-use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, GlobalId, ObjectSummary, Principal};
 use uuid::Uuid;
 
@@ -381,8 +381,8 @@ async fn same_album_track(
 /// and `hidden` shared with `alice` only.
 async fn grant_files(
     tx: &mut HouseholdTx,
-    alice: &stube_sdk::Principal,
-    bob: &stube_sdk::Principal,
+    alice: &Principal,
+    bob: &Principal,
     visible: &[(Uuid, Uuid)],
     hidden: &[(Uuid, Uuid)],
 ) {
@@ -419,7 +419,7 @@ async fn grant_files(
 
 async fn grant_folder_tracks(
     tx: &mut HouseholdTx,
-    owner: &stube_sdk::Principal,
+    owner: &Principal,
     folder_id: Uuid,
     audience: SubjectRef,
     tracks: &[(Uuid, Uuid)],
