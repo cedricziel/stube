@@ -977,8 +977,8 @@ async fn copy_tree_job_retries_committed_batch_without_duplicates() {
             .unwrap()
     );
     assert_eq!(world.child_count(payload.target).await, 500);
-    assert_eq!(world.blob_calls.puts.load(Ordering::Relaxed), 1);
-    assert_eq!(world.blob_calls.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(world.blob_calls.puts.load(Ordering::Relaxed), 0);
+    assert_eq!(world.blob_calls.reads.load(Ordering::Relaxed), 0);
     assert_eq!(world.child_count(payload.target).await, 500);
     assert!(
         !stube_files::copy::step(&world.ctx, &scope, &payload)
