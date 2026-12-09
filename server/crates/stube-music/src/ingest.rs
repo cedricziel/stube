@@ -499,7 +499,7 @@ struct FolderImage {
 ///
 /// The host advances the event cursor only when this transaction commits. The same
 /// transaction contains the Music row, its source tuple and the index enqueue.
-pub async fn handle(
+async fn handle(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     scope: &TxScope,
