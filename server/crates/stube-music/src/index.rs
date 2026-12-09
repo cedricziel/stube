@@ -82,7 +82,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
-            return retry("database-read-begin");
+            return retry("database-unavailable");
         }
     };
     let row = match sqlx::query_as::<_, (i64, String, String, bool)>(
@@ -97,12 +97,12 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(None) => return JobOutcome::Done,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not read Music track for indexing");
-            return retry("database-read-track");
+            return retry("database-unavailable");
         }
     };
     if let Err(problem) = initial_tx.commit().await {
         tracing::warn!(?problem, %file_id, "could not close Music index read transaction");
-        return retry("database-read-commit");
+        return retry("database-unavailable");
     }
     let (version, file_name, folder_path, trashed) = row;
     if trashed {
@@ -266,7 +266,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music index transaction");
-            return retry("database-write-begin");
+            return retry("database-unavailable");
         }
     };
     let current_version = match sqlx::query_scalar::<_, i64>(
@@ -282,7 +282,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(None) => return JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not lock Music track after indexing");
-            return retry("database-write-lock");
+            return retry("database-unavailable");
         }
     };
     if current_version != version {
@@ -295,10 +295,10 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
          title = $12, sort_title = $13, title_key = $14, year = $15, release_date = $16, \
          original_date = $17, genres = $18, disc_no = $19, disc_total = $20, \
          disc_subtitle = $21, track_no = $22, track_total = $23, bpm = $24, comment = $25, \
-         isrc = $26, mbid_recording = $27, mbid_track = $28, mbid_release = $29, \
-         mbid_release_group = $30, replay_gain = $31, lyrics = $32, explicit = $33, \
-         tag_metadata = $34, revision = revision + 1, updated_at = now() \
-         WHERE household_id = core.current_household() AND file_id = $35 AND file_version = $36",
+         isrc = $26, mbid_recording = $27, mbid_track = $28, \
+         replay_gain = $29, lyrics = $30, explicit = $31, \
+         tag_metadata = $32, revision = revision + 1, updated_at = now() \
+         WHERE household_id = core.current_household() AND file_id = $33 AND file_version = $34",
     )
     .bind(etag)
     .bind(state)
@@ -345,16 +345,6 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             .as_deref()
             .and_then(|value| value.parse::<Uuid>().ok()),
     )
-    .bind(
-        tags.mbid_release
-            .as_deref()
-            .and_then(|value| value.parse::<Uuid>().ok()),
-    )
-    .bind(
-        tags.mbid_release_group
-            .as_deref()
-            .and_then(|value| value.parse::<Uuid>().ok()),
-    )
     .bind(serde_json::to_value(tags.replay_gain).unwrap_or(serde_json::Value::Null))
     .bind(lyrics_json(tags.lyrics, tags.synced_lyrics))
     .bind(explicit(tags.explicit.as_deref()))
@@ -368,13 +358,13 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
                 tracing::warn!(?problem, %file_id, "could not commit Music index update");
-                retry("database-write-commit")
+                retry("database-unavailable")
             }
         },
         Ok(_) => JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music track metadata");
-            retry("database-write-track")
+            retry("database-unavailable")
         }
     }
 }
@@ -384,7 +374,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(tx) => tx,
         Err(problem) => {
             tracing::warn!(?problem, %file_id, "could not open Music fallback refresh transaction");
-            return retry("database-fallback-begin");
+            return retry("database-unavailable");
         }
     };
     let row = match sqlx::query_as::<
@@ -412,7 +402,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(None) => return JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
-            return retry("database-fallback-lock");
+            return retry("database-unavailable");
         }
     };
     let (file_name, folder_path, title, sort_title, title_key, mut metadata, trashed) = row;
@@ -462,12 +452,12 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
                 tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
-                retry("database-fallback-commit")
+                retry("database-unavailable")
             }
         },
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
-            retry("database-fallback-update")
+            retry("database-unavailable")
         }
     }
 }
