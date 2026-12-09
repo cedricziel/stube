@@ -366,7 +366,7 @@ struct GenreCounts {
 /// Returns Music browse routes; GET defaults to the gateway's `music:read` scope.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    vec![
+    let mut routes = vec![
         RouteSpec::new(
             1,
             Method::GET,
@@ -447,6 +447,13 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(track_components()),
+    ];
+    routes.extend(album_routes());
+    routes
+}
+
+fn album_routes() -> [RouteSpec; 2] {
+    [
         RouteSpec::new(
             1,
             Method::GET,
@@ -756,7 +763,25 @@ pub async fn list_genres_in(
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let fingerprint = query_fingerprint(query)?;
-    let after = query
+    let after = open_genre_cursor(ctx, principal, query, fingerprint)?;
+    let counts = visible_genre_counts(ctx, tx, principal).await?;
+    genre_page(
+        ctx,
+        principal,
+        fingerprint,
+        after,
+        counts,
+        usize::try_from(query.page.limit()).unwrap_or(usize::MAX),
+    )
+}
+
+fn open_genre_cursor(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &GenresQuery,
+    fingerprint: [u8; 32],
+) -> Result<Option<GenreCursor>, Problem> {
+    query
         .page
         .cursor
         .as_deref()
@@ -772,7 +797,14 @@ pub async fn list_genres_in(
                     })
                 })
         })
-        .transpose()?;
+        .transpose()
+}
+
+async fn visible_genre_counts(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+) -> Result<BTreeMap<(String, String), GenreCounts>, Problem> {
     let mut counts = BTreeMap::<(String, String), GenreCounts>::new();
     let mut scan_after = None;
     loop {
@@ -812,8 +844,17 @@ pub async fn list_genres_in(
             break;
         }
     }
+    Ok(counts)
+}
 
-    let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
+fn genre_page(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    fingerprint: [u8; 32],
+    after: Option<GenreCursor>,
+    counts: BTreeMap<(String, String), GenreCounts>,
+    limit: usize,
+) -> Result<GenrePage, Problem> {
     let mut items: Vec<_> = counts
         .into_iter()
         .filter(|((name_key, name), _)| {
