@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["json", "query"] }
 bytes = { workspace = true }
 caseless = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
@@ -28,7 +29,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 uuid = { workspace = true, features = ["v7"] }
-axum = { workspace = true, default-features = false }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }

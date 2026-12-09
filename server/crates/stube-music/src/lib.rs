@@ -12,6 +12,8 @@ pub mod assemble;
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Household-scoped REST endpoints for browsing albums.
+pub mod http;
 /// Background indexing for Files-derived tracks.
 pub mod index;
 /// Ingestion of Files snapshots and events into the derived Music library.
@@ -60,6 +62,9 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
+        for route in http::routes() {
+            contributions.add(route);
+        }
         Ok(())
     }
 
