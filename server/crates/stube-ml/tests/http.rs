@@ -109,6 +109,14 @@ fn tiny_app_with_limits(
     max_queue: usize,
     batch_wait: std::time::Duration,
 ) -> Router {
+    router(tiny_app_state_with_limits(max_batch, max_queue, batch_wait))
+}
+
+fn tiny_app_state_with_limits(
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Arc<App> {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -121,16 +129,20 @@ fn tiny_app_with_limits(
     let (inference, errors) =
         InferenceSet::load_with_limits(&entries, &root, max_batch, max_queue, batch_wait);
     assert!(errors.is_empty(), "{errors:?}");
-    router(Arc::new(App {
+    Arc::new(App {
         models,
         inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
-    }))
+    })
 }
 
 fn tiny_face_app(include_face: bool) -> Router {
+    router(tiny_face_app_state(include_face))
+}
+
+fn tiny_face_app_state(include_face: bool) -> Arc<App> {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -142,13 +154,13 @@ fn tiny_face_app(include_face: bool) -> Router {
     let models = stube_ml::models::verify(&root, &entries);
     let (inference, errors) = InferenceSet::load(&entries, &root);
     assert!(errors.is_empty(), "{errors:?}");
-    router(Arc::new(App {
+    Arc::new(App {
         models,
         inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
-    }))
+    })
 }
 
 fn png(color: [u8; 3]) -> Vec<u8> {
@@ -396,6 +408,24 @@ async fn full_queue_is_503_with_retry_after() {
         "urn:stube:problem:ml-worker:overloaded"
     );
     assert_eq!(first_result.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn unloaded_model_reloads_on_next_request() {
+    let app = tiny_face_app_state(true);
+    let key = "test-tiny-face@1".parse().unwrap();
+    let unloaded = app
+        .inference
+        .as_ref()
+        .unwrap()
+        .unload_idle(std::time::Instant::now() + std::time::Duration::from_secs(16 * 60));
+    assert_eq!(unloaded, vec![key]);
+
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
+    let (status, _, body) = post(router(app), "/v1/faces", &content_type, body).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(json(&body)["results"][0]["faces"].is_array());
 }
 
 #[tokio::test]
