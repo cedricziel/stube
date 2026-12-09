@@ -21,8 +21,8 @@ use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, Response as ApiResponse,
 };
 use stube_sdk::{
-    BlobHash, ByteRange, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx,
-    ModuleCtx, Principal, Problem, PutReceipt, RouteSpec, TxScope,
+    BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
+    Principal, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -87,7 +87,6 @@ struct CopyBatchRow {
 struct CopyBatchContext<'a> {
     scope: &'a TxScope,
     space: Uuid,
-    receipts: BTreeMap<BlobHash, PutReceipt>,
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyBatchRow {
@@ -544,11 +543,7 @@ pub async fn step(
         tx.commit().await?;
         return Ok(true);
     };
-    let mut batch = CopyBatchContext {
-        scope,
-        space,
-        receipts: BTreeMap::new(),
-    };
+    let mut batch = CopyBatchContext { scope, space };
     for batch_row in rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
         let id = copy_node_scoped(
@@ -689,26 +684,15 @@ async fn copy_node_scoped(
             tracing::error!(%error, "the blob store is unavailable");
             Problem::core(CoreProblem::Internal)
         })?;
-        if let std::collections::btree_map::Entry::Vacant(entry) = batch.receipts.entry(hash) {
-            let read = blobs
-                .read(batch.scope, &source_gid, &hash, ByteRange::Full)
-                .await?;
-            let (_, receipt) = blobs
-                .put(
-                    batch.scope,
-                    read.body,
-                    Some(hash),
-                    source.media_type.as_deref(),
-                )
-                .await?;
-            entry.insert(receipt);
-        }
-        let receipt = batch
-            .receipts
-            .get(&hash)
-            .ok_or_else(|| Problem::internal(&MissingCopyReceipt))?;
         blobs
-            .reference_scoped(tx, batch.scope, &hash, &owner, receipt, Some(name.as_str()))
+            .reference_from_scoped(
+                tx,
+                batch.scope,
+                &hash,
+                &source_gid,
+                &owner,
+                Some(name.as_str()),
+            )
             .await?;
     }
     Ok(id)
@@ -876,10 +860,6 @@ struct MissingCopiedParent;
 #[derive(Debug, thiserror::Error)]
 #[error("copy root was not produced")]
 struct MissingCopiedRoot;
-
-#[derive(Debug, thiserror::Error)]
-#[error("blob receipt missing after storing a copied blob")]
-struct MissingCopyReceipt;
 
 #[cfg(test)]
 mod tests {
