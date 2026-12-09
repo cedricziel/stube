@@ -996,6 +996,42 @@ async fn retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged() {
 }
 
 #[tokio::test]
+async fn retry_conflicts_with_older_scheduled_same_key_and_keeps_jobs_unchanged() {
+    let fx = fixture().await;
+    let scheduled =
+        insert_job_with_dedup(&fx.db, fx.household, "scheduled", Some("retry-key")).await;
+    let dead = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
+    assert!(scheduled < dead);
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{dead}/retry"),
+        "alice",
+        Some("older-key-conflict"),
+        None,
+    )
+    .await;
+
+    assert_problem(answer, StatusCode::CONFLICT, "conflict");
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let states: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, state::text FROM core.jobs WHERE id = ANY($1) ORDER BY id")
+            .bind(vec![scheduled, dead])
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        states,
+        [
+            (scheduled, "scheduled".to_owned()),
+            (dead, "dead".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
 async fn retry_conflicts_when_newer_same_key_is_running() {
     let fx = fixture().await;
     let older = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
