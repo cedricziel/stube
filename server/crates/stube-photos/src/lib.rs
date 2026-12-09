@@ -10,9 +10,9 @@ pub mod manifest;
 pub mod meta;
 pub mod migrations;
 pub mod surface;
-pub mod timeline;
 #[cfg(test)]
 mod test_support;
+pub mod timeline;
 
 use std::sync::{Arc, OnceLock};
 

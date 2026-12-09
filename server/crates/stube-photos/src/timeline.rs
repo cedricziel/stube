@@ -1,12 +1,22 @@
 //! Viewer-specific timeline bucket aggregation (Photos design D9).
 
-use stube_sdk::{Problem, Principal};
-use stube_sdk::authz::Authz;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use stube_sdk::authz::{Authz, ListedObjects};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{Principal, Problem};
+use uuid::Uuid;
+
+const AUTHZ_PAGE_SIZE: u16 = 500;
+const CACHE_TTL: Duration = Duration::from_secs(30);
+const CACHE_CAPACITY: usize = 10_000;
+static BUCKET_CACHE: OnceLock<Mutex<HashMap<String, (Instant, BucketList)>>> = OnceLock::new();
 
 /// A state-filtered timeline view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TimelineView {
+pub enum TimelineView {
     /// Assets outside the archive and hidden views.
     Timeline,
     /// Assets marked favourite by the caller.
@@ -19,7 +29,7 @@ pub(crate) enum TimelineView {
 
 /// A non-empty month in the caller's visible library.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Bucket {
+pub struct Bucket {
     /// Local capture month in `YYYY-MM` form.
     pub key: String,
     /// Visible assets in this month.
@@ -30,37 +40,219 @@ pub(crate) struct Bucket {
 
 /// The buckets and a validator for the full list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BucketList {
+pub struct BucketList {
     /// Non-empty months, newest first.
     pub buckets: Vec<Bucket>,
     /// Strong validator for the ordered bucket list.
     pub etag: String,
 }
 
+/// A kind filter accepted by the timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    /// Still image.
+    Photo,
+    /// Video.
+    Video,
+}
+
 /// Lists the caller's buckets. The authorization set is deliberately resolved on every
 /// call so a Files share change is reflected without requiring a Photos event.
-pub(crate) async fn bucket_list(
-    _tx: &mut HouseholdTx,
-    _authz: &dyn Authz,
-    _principal: &Principal,
-    _view: TimelineView,
-    _kind: Option<&str>,
-    _max_library_set: u32,
+///
+/// # Errors
+///
+/// Returns a problem when authorization listing or the database query fails, or when
+/// the caller's visible library exceeds `max_library_set`.
+pub async fn bucket_list(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    view: TimelineView,
+    kind: Option<AssetKind>,
+    max_library_set: u32,
 ) -> Result<BucketList, Problem> {
-    Ok(BucketList {
-        buckets: Vec::new(),
-        etag: "\"empty\"".to_owned(),
-    })
+    let ids = library_ids(tx, authz, principal, max_library_set).await?;
+    let account_id = principal.account_id().map(|id| id.uuid());
+    let view_name = match view {
+        TimelineView::Timeline => "timeline",
+        TimelineView::Favourites => "favourites",
+        TimelineView::Archive => "archive",
+        TimelineView::Hidden => "hidden",
+    };
+    let kind_name = kind.map(|kind| match kind {
+        AssetKind::Photo => "photo",
+        AssetKind::Video => "video",
+    });
+    let grouped: Vec<(String, i64, String)> = if ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, (String, i64, String)>(
+            "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
+             string_agg(concat(a.id::text, ':', a.revision::text, ':', \
+               COALESCE(s.version, 1)::text), ';' ORDER BY a.id) \
+             FROM unnest($1::uuid[]) AS visible(id) \
+             JOIN m_photos.assets a ON a.id = visible.id \
+             LEFT JOIN m_photos.asset_account_state s \
+               ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
+             WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
+               AND ($3::text IS NULL OR a.kind = $3) \
+               AND CASE $4::text \
+                 WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
+                 WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
+                 WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
+                 WHEN 'hidden' THEN COALESCE(s.hidden, false) \
+                 ELSE false END \
+             GROUP BY to_char(a.taken_local, 'YYYY-MM') \
+             ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",
+        )
+        .bind(&ids)
+        .bind(account_id)
+        .bind(kind_name)
+        .bind(view_name)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?
+    };
+    let cache_key = fingerprint(
+        tx.household().uuid(),
+        account_id,
+        view_name,
+        kind_name,
+        &grouped,
+    );
+    if let Some(result) = cache_get(&cache_key) {
+        return Ok(result);
+    }
+    let buckets: Vec<Bucket> = grouped
+        .iter()
+        .map(|(key, count, members)| Bucket {
+            key: key.clone(),
+            count: u64::try_from(*count).unwrap_or(u64::MAX),
+            etag: blake3::hash(members.as_bytes()).to_hex()[..16].to_owned(),
+        })
+        .collect();
+    let mut hasher = blake3::Hasher::new();
+    for bucket in &buckets {
+        hasher.update(bucket.key.as_bytes());
+        hasher.update(bucket.etag.as_bytes());
+    }
+    let result = BucketList {
+        buckets,
+        etag: strong_etag(&hasher.finalize().to_hex()[..]),
+    };
+    cache_put(cache_key, result.clone());
+    Ok(result)
+}
+
+async fn library_ids(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    max: u32,
+) -> Result<Vec<Uuid>, Problem> {
+    let mut cursor = None;
+    let mut ids = Vec::new();
+    loop {
+        let page: ListedObjects = authz
+            .list_objects(
+                tx,
+                principal,
+                "library",
+                "photos/asset",
+                cursor.as_deref(),
+                AUTHZ_PAGE_SIZE,
+            )
+            .await
+            .map_err(Problem::from)?;
+        if page.all_objects {
+            let ids: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM m_photos.assets ORDER BY id LIMIT $1")
+                    .bind(i64::from(max) + 1)
+                    .fetch_all(tx.conn())
+                    .await
+                    .map_err(|error| Problem::internal(&error))?;
+            ensure_library_size(ids.len(), max)?;
+            return Ok(ids);
+        }
+        ids.extend(page.items);
+        ensure_library_size(ids.len(), max)?;
+        let Some(next) = page.next_cursor else {
+            return Ok(ids);
+        };
+        cursor = Some(next);
+    }
+}
+
+fn ensure_library_size(len: usize, max: u32) -> Result<(), Problem> {
+    if len > usize::try_from(max).unwrap_or(usize::MAX) {
+        return Err(Problem::module(
+            "photos",
+            "library-too-large",
+            http::StatusCode::SERVICE_UNAVAILABLE,
+            "Library too large",
+        ));
+    }
+    Ok(())
+}
+
+fn strong_etag(hex: &str) -> String {
+    format!("\"{hex}\"")
+}
+
+fn fingerprint(
+    household: Uuid,
+    account: Option<Uuid>,
+    view: &str,
+    kind: Option<&str>,
+    buckets: &[(String, i64, String)],
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(household.as_bytes());
+    if let Some(account) = account {
+        hasher.update(account.as_bytes());
+    }
+    hasher.update(view.as_bytes());
+    hasher.update(kind.unwrap_or_default().as_bytes());
+    for (month, count, members) in buckets {
+        hasher.update(month.as_bytes());
+        hasher.update(&count.to_be_bytes());
+        hasher.update(members.as_bytes());
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+fn cache_get(key: &str) -> Option<BucketList> {
+    let cache = BUCKET_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut entries = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (created, value) = entries.get(key)?;
+    if created.elapsed() <= CACHE_TTL {
+        return Some(value.clone());
+    }
+    entries.remove(key);
+    None
+}
+
+fn cache_put(key: String, value: BucketList) {
+    let cache = BUCKET_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut entries = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if entries.len() >= CACHE_CAPACITY {
+        entries.clear();
+    }
+    entries.insert(key, (Instant::now(), value));
 }
 
 #[cfg(test)]
 mod tests {
-    use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::scope::HouseholdTx;
-    use stube_sdk::{Problem, Principal};
+    use stube_sdk::{Principal, Problem};
     use uuid::Uuid;
 
-    use super::{BucketList, TimelineView, bucket_list};
+    use super::{AssetKind, BucketList, TimelineView, bucket_list};
     use crate::test_support::{begin, engine, household, member, migrated};
 
     fn account(principal: &Principal) -> SubjectRef {
@@ -117,22 +309,26 @@ mod tests {
         view: TimelineView,
         max: u32,
     ) -> Result<BucketList, Problem> {
-        bucket_list(tx, &engine(), principal, view, None, max).await
+        bucket_list(tx, &engine(), principal, view, None::<AssetKind>, max).await
     }
 
     #[tokio::test]
     async fn shared_folder_in_both_timelines() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let bob = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let file = Uuid::now_v7();
         let asset_id = asset(&mut tx, &alice, file, "2026-07-04 10:15:00").await;
         share_file(&mut tx, &alice, file, &bob).await;
 
-        let alice_list = buckets(&mut tx, &alice, TimelineView::Timeline, 1000).await.unwrap();
-        let bob_list = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let alice_list = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        let bob_list = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
 
         assert_eq!(alice_list.buckets.len(), 1);
         assert_eq!(alice_list.buckets[0].key, "2026-07");
@@ -144,7 +340,7 @@ mod tests {
     async fn album_only_not_in_timeline() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let bob = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let album_asset = asset(&mut tx, &alice, Uuid::now_v7(), "2026-06-01 10:00:00").await;
@@ -154,36 +350,57 @@ mod tests {
         let album = Uuid::now_v7();
         let add = [
             TupleWrite::permanent(TupleKey::new(
-                ObjectRef::new("photos/album", album), "owner", account(&alice),
+                ObjectRef::new("photos/album", album),
+                "owner",
+                account(&alice),
             )),
             TupleWrite::permanent(TupleKey::new(
-                ObjectRef::new("photos/album", album), "viewer", account(&bob),
+                ObjectRef::new("photos/album", album),
+                "viewer",
+                account(&bob),
             )),
             TupleWrite::permanent(TupleKey::new(
-                ObjectRef::new("photos/asset", album_asset), "in_album", SubjectRef::new("photos/album", album),
+                ObjectRef::new("photos/asset", album_asset),
+                "in_album",
+                SubjectRef::new("photos/album", album),
             )),
         ];
         engine().write(&mut tx, &alice, &add, &[]).await.unwrap();
 
-        let list = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let list = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
 
-        assert_eq!(list.buckets.iter().map(|b| b.key.as_str()).collect::<Vec<_>>(), ["2026-07"]);
-        assert_eq!(list.buckets[0].count, 1, "visible file asset {shared_asset}");
+        assert_eq!(
+            list.buckets
+                .iter()
+                .map(|b| b.key.as_str())
+                .collect::<Vec<_>>(),
+            ["2026-07"]
+        );
+        assert_eq!(
+            list.buckets[0].count, 1,
+            "visible file asset {shared_asset}"
+        );
     }
 
     #[tokio::test]
     async fn private_photo_never_counted() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let bob = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let shared_file = Uuid::now_v7();
         asset(&mut tx, &alice, shared_file, "2026-07-01 10:00:00").await;
         share_file(&mut tx, &alice, shared_file, &bob).await;
-        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
         asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-02 10:00:00").await;
-        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
 
         assert_eq!(before, after);
         assert_eq!(after.buckets[0].count, 1);
@@ -193,21 +410,27 @@ mod tests {
     async fn unshare_changes_etags_without_event() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let bob = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let file = Uuid::now_v7();
         asset(&mut tx, &alice, file, "2026-07-01 10:00:00").await;
         share_file(&mut tx, &alice, file, &bob).await;
-        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
         let remove = [TupleKey::new(
-            ObjectRef::new("files/file", file), "viewer", account(&bob),
+            ObjectRef::new("files/file", file),
+            "viewer",
+            account(&bob),
         )];
         engine().write(&mut tx, &alice, &[], &remove).await.unwrap();
-        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
 
         assert_eq!(before.buckets[0].count, 1);
-        assert!(after.buckets.is_empty());
+        assert_eq!(after.buckets, Vec::new());
         assert_ne!(before.etag, after.etag);
     }
 
@@ -215,35 +438,58 @@ mod tests {
     async fn other_members_state_does_not_change_etag() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let bob = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let file = Uuid::now_v7();
         let asset_id = asset(&mut tx, &alice, file, "2026-07-01 10:00:00").await;
         share_file(&mut tx, &alice, file, &bob).await;
-        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, favourite) VALUES (core.current_household(), $1, $2, true)")
             .bind(asset_id)
             .bind(alice.account_id().unwrap().uuid())
             .execute(tx.conn()).await.unwrap();
-        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000).await.unwrap();
+        let after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
 
         assert_eq!(before, after);
+        let favourites = buckets(&mut tx, &alice, TimelineView::Favourites, 1000)
+            .await
+            .unwrap();
+        assert_eq!(favourites.buckets[0].count, 1);
+        let bob_favourites = buckets(&mut tx, &bob, TimelineView::Favourites, 1000)
+            .await
+            .unwrap();
+        assert_eq!(bob_favourites.buckets, Vec::new());
     }
 
     #[tokio::test]
     async fn over_limit_is_library_too_large_problem() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
-        let alice = member(db.db(), home, "member").await;
+        let alice = member(db.db(), home, "owner").await;
         let mut tx = begin(db.db(), home).await;
         for day in 1..=3 {
-            asset(&mut tx, &alice, Uuid::now_v7(), &format!("2026-07-0{day} 10:00:00")).await;
+            asset(
+                &mut tx,
+                &alice,
+                Uuid::now_v7(),
+                &format!("2026-07-0{day} 10:00:00"),
+            )
+            .await;
         }
 
-        let problem = buckets(&mut tx, &alice, TimelineView::Timeline, 2).await.unwrap_err();
+        let problem = buckets(&mut tx, &alice, TimelineView::Timeline, 2)
+            .await
+            .unwrap_err();
 
         assert_eq!(problem.status().as_u16(), 503);
-        assert_eq!(problem.type_uri(), "urn:stube:problem:photos:library-too-large");
+        assert_eq!(
+            problem.type_uri(),
+            "urn:stube:problem:photos:library-too-large"
+        );
     }
 }

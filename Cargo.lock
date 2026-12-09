@@ -5113,8 +5113,10 @@ dependencies = [
 name = "stube-photos"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bytes",
  "chrono",
+ "http",
  "nom-exif",
  "serde",
  "serde_json",
