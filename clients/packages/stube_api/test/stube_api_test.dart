@@ -13,6 +13,22 @@ StubeClient _client(
   httpClient: MockClient(handler),
 );
 
+class _FailingResponseStreamClient extends http.BaseClient {
+  final idempotencyKeys = <String?>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    idempotencyKeys.add(request.headers['idempotency-key']);
+    if (idempotencyKeys.length == 1) {
+      return http.StreamedResponse(
+        Stream<List<int>>.error(http.ClientException('connection dropped')),
+        200,
+      );
+    }
+    return http.StreamedResponse(const Stream<List<int>>.empty(), 200);
+  }
+}
+
 http.Response _problem(int status, Map<String, Object?> body) => http.Response(
   jsonEncode(body),
   status,
@@ -49,6 +65,34 @@ void main() {
             ),
       ),
     );
+  });
+
+  test('get_stream_returns_binary_bytes_without_json_decoding', () async {
+    final bytes = [0x00, 0xff, 0x7b, 0x01];
+    final client = _client(
+      (_) async => http.Response.bytes(
+        bytes,
+        200,
+        headers: {'content-type': 'application/zip'},
+      ),
+    );
+
+    final stream = await client.getStream('/api/archive');
+
+    expect(await stream.expand((chunk) => chunk).toList(), bytes);
+  });
+
+  test('retry_after_dropped_response_stream_reuses_key', () async {
+    final httpClient = _FailingResponseStreamClient();
+    final client = StubeClient(
+      baseUrl: Uri.parse('https://home.example.org'),
+      httpClient: httpClient,
+    );
+
+    await client.post<void>('/api/mutation');
+
+    expect(httpClient.idempotencyKeys, hasLength(2));
+    expect(httpClient.idempotencyKeys.first, httpClient.idempotencyKeys.last);
   });
 
   test('non_problem_error_becomes_about_blank', () async {

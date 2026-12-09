@@ -96,11 +96,17 @@ class _Body {
 }
 
 class _Response {
-  const _Response({this.type, this.decode, this.isVoid = false});
+  const _Response({
+    this.type,
+    this.decode,
+    this.isVoid = false,
+    this.isBinary = false,
+  });
 
   final String? type;
   final String? decode;
   final bool isVoid;
+  final bool isBinary;
 }
 
 _Operation _parse(
@@ -277,6 +283,14 @@ _Response _response(
     }
     final response = _map(responses[status], '$pointer/responses/$status');
     final content = objectAt(response, 'content');
+    for (final media in content.values) {
+      if (media is Map) {
+        final schema = media['schema'];
+        if (schema is Map && schema['format'] == 'binary') {
+          return const _Response(type: 'Stream<List<int>>', isBinary: true);
+        }
+      }
+    }
     final media = objectAt(content, 'application/json');
     final schema = media['schema'];
     if (schema == null) return const _Response(isVoid: true);
@@ -388,13 +402,15 @@ String _emitFile(String tag, List<_Operation> operations) {
         operation.pageItem != null ||
         (operation.response.decode?.contains('.fromJson') ?? false),
   );
+  final usesBinary = operations.any((operation) => operation.response.isBinary);
   final body = StringBuffer()
     ..writeln('// GENERATED CODE - DO NOT MODIFY BY HAND.')
     ..writeln('// Generated from server/openapi.json by stube_api_gen.')
     ..writeln()
     ..writeln('// ignore_for_file: type=lint')
-    ..writeln()
-    ..writeln("import '../runtime/stube_client.dart';");
+    ..writeln();
+  if (usesBinary) body.writeln("import 'dart:async';");
+  body.writeln("import '../runtime/stube_client.dart';");
   if (usesModels) body.writeln("import 'models.dart';");
   body
     ..writeln()
@@ -474,6 +490,9 @@ String _call(_Operation operation) {
   final decode = operation.response.decode;
   final decodePart = decode == null ? '' : ',\n        decode: $decode';
   final method = operation.method.toUpperCase();
+  if (operation.response.isBinary) {
+    return "_client.getStream('$path'$queryPart)";
+  }
   final name = method == 'GET'
       ? 'get'
       : method == 'POST'

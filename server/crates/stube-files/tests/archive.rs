@@ -180,6 +180,80 @@ async fn archive_uses_zip64_for_large_entries() {
 }
 
 #[tokio::test]
+async fn archive_report_avoids_existing_managed_name() {
+    let (db, alice, _, mut tx, space_id, root) = base().await;
+    let blobs = Arc::new(FakeBlobs::default());
+    let managed_hash = blobs.store([4; 32], b"original bytes", Some("text/plain"));
+    let managed = file_with_content(
+        &mut tx,
+        space_id,
+        root,
+        "_stube-skipped.txt",
+        &managed_hash,
+        Some("text/plain"),
+        14,
+    )
+    .await;
+    let external = Uuid::now_v7();
+    let mount = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (
+            household_id, id, kind, space_id, parent_id, name, name_key, origin, mount_id, ext_path
+         ) VALUES (core.current_household(), $1, 'file', $2, $3, 'external.bin', 'external.bin',
+                  'external', $4, 'external.bin')",
+    )
+    .bind(external)
+    .bind(space_id)
+    .bind(root)
+    .bind(mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    grant(
+        &mut tx,
+        &alice,
+        vec![
+            (
+                ObjectRef::new("files/folder", root),
+                "owner",
+                account_of(&alice),
+            ),
+            (
+                ObjectRef::new("files/file", managed),
+                "parent",
+                SubjectRef::new("files/folder", root),
+            ),
+            (
+                ObjectRef::new("files/file", external),
+                "parent",
+                SubjectRef::new("files/folder", root),
+            ),
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let app = archive_app(&db, &blobs, &alice);
+    let (status, _, body) = request(app, Method::GET, &archive_path(root), TOKEN, &[]).await;
+
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let entries = zip_entries(body.to_vec()).await;
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|(name, _)| name == "_stube-skipped.txt")
+            .count(),
+        1
+    );
+    assert!(entries.iter().any(|(name, bytes)| {
+        name == "_stube-skipped.txt" && bytes.as_slice() == b"original bytes"
+    }));
+    assert!(entries.iter().any(|(name, bytes)| {
+        name == "_stube-skipped-1.txt" && bytes.as_slice() == b"external.bin\n"
+    }));
+}
+
+#[tokio::test]
 async fn archive_of_invisible_folder_is_not_found() {
     let (db, _, bob, mut tx, space_id, root) = base().await;
     let private = folder(&mut tx, space_id, root, "private").await;

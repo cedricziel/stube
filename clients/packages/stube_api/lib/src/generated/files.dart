@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -12,8 +14,8 @@ class FilesApi {
   final StubeClient _client;
 
   /// archiveFolder
-  Future<void> archiveFolder({required String id}) =>
-      _client.get<void>('/api/files/v1/folders/${id}/archive');
+  Future<Stream<List<int>>> archiveFolder({required String id}) =>
+      _client.getStream('/api/files/v1/folders/${id}/archive');
 
   /// attachMount
   Future<void> attachMount() => _client.post<void>('/api/files/v1/mounts');

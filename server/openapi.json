@@ -1647,6 +1647,17 @@
       "get": {
         "operationId": "archiveFolder",
         "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A streamed ZIP archive"
+          },
           "401": {
             "content": {
               "application/problem+json": {

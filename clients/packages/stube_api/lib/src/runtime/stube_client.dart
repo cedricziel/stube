@@ -59,6 +59,12 @@ class StubeClient {
     T Function(Object? json)? decode,
   }) => _request('GET', path, query: query, decode: decode);
 
+  /// `GET` with a successful response body exposed as bytes.
+  Future<Stream<List<int>>> getStream(
+    String path, {
+    Map<String, String?>? query,
+  }) => _request('GET', path, query: query, streamResponse: true);
+
   /// `POST` with [body], retrying once with the same key.
   Future<T> post<T>(
     String path, {
@@ -187,6 +193,7 @@ class StubeClient {
     String? ifMatch,
     String? idempotencyKey,
     T Function(Object? json)? decode,
+    bool streamResponse = false,
   }) async {
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
@@ -213,9 +220,62 @@ class StubeClient {
         request.headers['content-type'] = 'application/json';
         request.body = encodedBody;
       }
-      http.Response response;
       try {
-        response = await http.Response.fromStream(await _http.send(request));
+        final response = await _http.send(request);
+        if (response.statusCode == 409 && unsafe && !transportRetried) {
+          await response.stream.drain<void>();
+          transportRetried = true;
+          continue;
+        }
+        if (response.statusCode == 401 && auth != null) {
+          final buffered = await http.Response.fromStream(response);
+          final problem = StubeProblem.fromResponse(buffered);
+          if (problem.type == 'urn:stube:problem:step-up-required') {
+            await auth!.startStepUp();
+            throw problem;
+          }
+          if (problem.type == 'urn:stube:problem:unauthenticated') {
+            if (refreshed) {
+              await auth!.signOut();
+              throw problem;
+            }
+            final fresh = await auth!.refresh();
+            if (fresh == null) {
+              throw problem;
+            }
+            // Repeat the same request, with the same Idempotency-Key.
+            token = fresh;
+            refreshed = true;
+            continue;
+          }
+          throw problem;
+        }
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw StubeProblem.fromResponse(
+            await http.Response.fromStream(response),
+          );
+        }
+        if (streamResponse) {
+          return response.stream as T;
+        }
+        final buffered = await http.Response.fromStream(response);
+        final etag = buffered.headers['etag'];
+        Object? decoded;
+        if (buffered.bodyBytes.isNotEmpty) {
+          decoded = jsonDecode(utf8.decode(buffered.bodyBytes));
+          if (etag != null &&
+              decoded is Map<String, dynamic> &&
+              _acceptsEtag(decoded)) {
+            decoded['etag'] = etag;
+          }
+        }
+        if (decode != null) {
+          return decode(decoded);
+        }
+        if (decoded == null) {
+          return null as T;
+        }
+        return decoded as T;
       } on http.ClientException {
         if (unsafe && !transportRetried) {
           transportRetried = true;
@@ -223,51 +283,6 @@ class StubeClient {
         }
         rethrow;
       }
-      if (response.statusCode == 409 && unsafe && !transportRetried) {
-        transportRetried = true;
-        continue;
-      }
-      if (response.statusCode == 401 && auth != null) {
-        final problem = StubeProblem.fromResponse(response);
-        if (problem.type == 'urn:stube:problem:step-up-required') {
-          await auth!.startStepUp();
-          throw problem;
-        }
-        if (problem.type == 'urn:stube:problem:unauthenticated') {
-          if (refreshed) {
-            await auth!.signOut();
-            throw problem;
-          }
-          final fresh = await auth!.refresh();
-          if (fresh == null) {
-            throw problem;
-          }
-          // Repeat the same request, with the same Idempotency-Key.
-          token = fresh;
-          refreshed = true;
-          continue;
-        }
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw StubeProblem.fromResponse(response);
-      }
-      final etag = response.headers['etag'];
-      Object? decoded;
-      if (response.bodyBytes.isNotEmpty) {
-        decoded = jsonDecode(utf8.decode(response.bodyBytes));
-        if (etag != null &&
-            decoded is Map<String, dynamic> &&
-            _acceptsEtag(decoded)) {
-          decoded['etag'] = etag;
-        }
-      }
-      if (decode != null) {
-        return decode(decoded);
-      }
-      if (decoded == null) {
-        return null as T;
-      }
-      return decoded as T;
     }
   }
 

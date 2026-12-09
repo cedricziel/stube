@@ -66,6 +66,46 @@ void main() {
     expect(source, contains('Future<String> readStatus()'));
   });
 
+  test('binary_response_generates_streamed_bytes_method', () {
+    final files = emitOperations({
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/files/v1/folders/{id}/archive': {
+          'get': {
+            'operationId': 'archiveFolder',
+            'tags': ['files'],
+            'parameters': [
+              {
+                'name': 'id',
+                'in': 'path',
+                'required': true,
+                'schema': {'type': 'string'},
+              },
+            ],
+            'responses': {
+              '200': {
+                'description': 'A ZIP archive',
+                'content': {
+                  'application/zip': {
+                    'schema': {'type': 'string', 'format': 'binary'},
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    final source = files['files.dart']!;
+
+    expect(source, contains('Future<Stream<List<int>>> archiveFolder'));
+    expect(
+      source,
+      contains("_client.getStream('/api/files/v1/folders/\${id}/archive')"),
+    );
+  });
+
   test('rejects_unsupported_construct_with_json_pointer', () {
     expect(
       () => emitModels(unsupportedAllOf),

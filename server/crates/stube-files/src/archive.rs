@@ -1,6 +1,6 @@
 //! Streamed folder archives (Files design D7).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io;
 
 use async_zip::base::write::ZipFileWriter as BaseZipFileWriter;
@@ -18,6 +18,9 @@ use percent_encoding::{AsciiSet, CONTROLS, percent_encode};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::{
+    Content, ObjectBuilder, Response as ApiResponse, ResponsesBuilder, Schema, SchemaFormat, Type,
+};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
     BlobHash, ByteRange, CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
@@ -29,13 +32,14 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::download::{content_disposition, owner_of, safety};
+use crate::names::Name;
 use crate::tree::{Chain, Kind};
 
 type ArchiveWriter = async_zip::tokio::write::ZipFileWriter<tokio::io::DuplexStream>;
 
 const PAGE_SIZE: i64 = 500;
 const VIEW: &str = "view";
-const ZIP_NAME_ESCAPE: &AsciiSet = &CONTROLS.add(b'/').add(b'\\').add(b'%');
+const ZIP_NAME_ESCAPE: &AsciiSet = &CONTROLS.add(b'/').add(b'\\');
 
 type ArchiveRow = (
     Uuid,
@@ -189,6 +193,7 @@ async fn write_archive(
     let scope = TxScope::from_principal(principal)?;
     let mut zip = BaseZipFileWriter::with_tokio(output);
     let mut skipped = Vec::new();
+    let mut archive_entries = HashSet::new();
     let mut folders = vec![FolderPage::new(root, String::new())];
     while !folders.is_empty() {
         let index = folders.len() - 1;
@@ -223,9 +228,13 @@ async fn write_archive(
         match node.kind {
             Kind::Folder => {
                 let path = if pending.visible {
-                    if let Some(path) = child_path(&parent_path, &node.name) {
-                        write_empty_entry(&mut zip, &format!("{path}/"), node.modified_at).await?;
+                    if let Some(path) = child_path(&parent_path, &node.name, &node.origin) {
+                        let entry_path = format!("{path}/");
+                        write_empty_entry(&mut zip, &entry_path, node.modified_at).await?;
+                        archive_entries.insert(entry_path);
                         path
+                    } else if node.origin == "managed" {
+                        return Err(internal("managed folder has an invalid archive name"));
                     } else {
                         parent_path
                     }
@@ -235,7 +244,7 @@ async fn write_archive(
                 folders.push(FolderPage::new(node.id, path));
             }
             Kind::File if pending.visible => {
-                let Some(path) = child_path(&parent_path, &node.name) else {
+                let Some(path) = child_path(&parent_path, &node.name, &node.origin) else {
                     if node.origin == "external" {
                         skipped.push(skipped_path(&parent_path, &node.name));
                         continue;
@@ -246,6 +255,7 @@ async fn write_archive(
                     skipped.push(path);
                     continue;
                 }
+                archive_entries.insert(path.clone());
                 write_file(&mut zip, ctx, &scope, node, &path).await?;
             }
             Kind::File => {}
@@ -254,8 +264,10 @@ async fn write_archive(
 
     if !skipped.is_empty() {
         let content = format!("{}\n", skipped.join("\n"));
+        let report_path = skipped_report_path(&archive_entries)
+            .ok_or_else(|| internal("archive has no available skipped-report name"))?;
         let mut entry = zip
-            .write_entry_stream(zip_entry("_stube-skipped.txt", OffsetDateTime::now_utc()))
+            .write_entry_stream(zip_entry(&report_path, OffsetDateTime::now_utc()))
             .await
             .map_err(|error| Problem::internal(&error))?;
         entry
@@ -407,7 +419,7 @@ fn zip_entry(path: &str, modified_at: OffsetDateTime) -> ZipEntryBuilder {
     ZipEntryBuilder::new(path.to_owned().into(), Compression::Stored).last_modification_date(date)
 }
 
-fn child_path(parent: &str, name: &str) -> Option<String> {
+fn child_path(parent: &str, name: &str, origin: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
@@ -415,6 +427,9 @@ fn child_path(parent: &str, name: &str) -> Option<String> {
         "%2E".to_owned()
     } else if name == ".." {
         "%2E%2E".to_owned()
+    } else if origin == "managed" {
+        Name::parse(name, "/name").ok()?;
+        name.to_owned()
     } else {
         percent_encode(name.as_bytes(), ZIP_NAME_ESCAPE).to_string()
     };
@@ -423,6 +438,21 @@ fn child_path(parent: &str, name: &str) -> Option<String> {
     } else {
         format!("{parent}/{component}")
     })
+}
+
+fn skipped_report_path(existing: &HashSet<String>) -> Option<String> {
+    const BASE: &str = "_stube-skipped.txt";
+    if !existing.contains(BASE) && !existing.contains(&format!("{BASE}/")) {
+        return Some(BASE.to_owned());
+    }
+    let mut suffix = 1_u64;
+    loop {
+        let candidate = format!("_stube-skipped-{suffix}.txt");
+        if !existing.contains(&candidate) && !existing.contains(&format!("{candidate}/")) {
+            return Some(candidate);
+        }
+        suffix = suffix.checked_add(1)?;
+    }
 }
 
 fn skipped_path(parent: &str, name: &str) -> String {
@@ -448,6 +478,23 @@ pub fn routes() -> Vec<RouteSpec> {
     let operation = OperationBuilder::new()
         .operation_id(Some("archiveFolder"))
         .tag("files")
+        .responses(
+            ResponsesBuilder::new().response(
+                "200",
+                ApiResponse::builder()
+                    .description("A streamed ZIP archive")
+                    .content(
+                        "application/zip",
+                        Content::new(Some(Schema::Object(
+                            ObjectBuilder::new()
+                                .schema_type(Type::String)
+                                .format(Some(SchemaFormat::Custom("binary".to_owned())))
+                                .build(),
+                        ))),
+                    )
+                    .build(),
+            ),
+        )
         .build();
     let meta = RouteMeta::rest(&Method::GET).streaming();
     vec![
@@ -464,8 +511,6 @@ pub fn routes() -> Vec<RouteSpec> {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "small ZIP byte fixtures are infallible")]
-
     use super::*;
 
     #[tokio::test]
@@ -497,6 +542,31 @@ mod tests {
         assert_eq!(
             u64::from_le_bytes(bytes[data_end + 16..data_end + 24].try_into().unwrap()),
             13
+        );
+    }
+
+    #[test]
+    fn archive_preserves_utf8_and_percent_in_managed_names() {
+        assert_eq!(
+            child_path("parent", "café 100%.txt", "managed"),
+            Some("parent/café 100%.txt".to_owned())
+        );
+    }
+
+    #[test]
+    fn archive_escapes_external_path_separators() {
+        assert_eq!(
+            child_path("parent", "external/name", "external"),
+            Some("parent/external%2Fname".to_owned())
+        );
+    }
+
+    #[test]
+    fn archive_report_avoids_existing_directory_name() {
+        let existing = HashSet::from(["_stube-skipped.txt/".to_owned()]);
+        assert_eq!(
+            skipped_report_path(&existing),
+            Some("_stube-skipped-1.txt".to_owned())
         );
     }
 }
