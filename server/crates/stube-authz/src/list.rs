@@ -10,6 +10,9 @@ use stube_sdk::authz::{AuthzError, ListedObjects, ObjectRef, SubjectRef, Subject
 use stube_sdk::{Cursors, FieldError, HouseholdId, HouseholdTx, Principal};
 use uuid::Uuid;
 
+#[cfg(test)]
+use std::sync::{Mutex, OnceLock};
+
 use crate::consistency::{CACHE_TTL, Snapshot, TxAuthz};
 use crate::engine::{Engine, MAX_DEPTH, SubjectSet, role_relation};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
@@ -26,6 +29,8 @@ const MAX_CACHED_SET: usize = 100_000;
 
 /// The byte budget of the listed-set cache.
 const SET_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+#[cfg(test)]
+static REVERSE_WALKS: OnceLock<Mutex<HashMap<Uuid, usize>>> = OnceLock::new();
 
 /// The gateway's cursor service, sealing a listing's position to the principal and
 /// query (R30).
@@ -257,6 +262,15 @@ impl Engine {
             .schema()
             .get(type_name)
             .is_some_and(|ty| ty.permission(permission).is_some());
+        let schema_key = Arc::as_ptr(&self.schema) as usize;
+        let local_key_allowed = !dirty && !subjects.truncated() && is_permission;
+        if local_key_allowed
+            && let Some(set) = tx
+                .state::<TxAuthz>()
+                .listed_set(schema_key, subjects, type_name, permission)
+        {
+            return Ok(Some(set));
+        }
         // Uncommitted tuples never reach the shared cache; nor do truncated sets.
         let cached = match self
             .sets
@@ -293,8 +307,19 @@ impl Engine {
         if let Some((cache, key)) = &cached
             && let Some(set) = cache.0.get(key)
         {
+            if local_key_allowed {
+                tx.state::<TxAuthz>().cache_listed_set(
+                    schema_key,
+                    Arc::clone(subjects),
+                    type_name,
+                    permission,
+                    Arc::clone(&set),
+                );
+            }
             return Ok(Some(set));
         }
+        #[cfg(test)]
+        record_reverse_walk(household.uuid());
         let mut walk = ReverseWalk::new(self.schema(), household, subjects);
         let target = (type_name.to_owned(), permission.to_owned());
         let holders = walk.run(tx.conn(), &target).await?;
@@ -302,12 +327,42 @@ impl Engine {
             return Ok(None);
         }
         let set: Arc<[Uuid]> = holders.ids.into_iter().collect();
+        if local_key_allowed {
+            tx.state::<TxAuthz>().cache_listed_set(
+                schema_key,
+                Arc::clone(subjects),
+                type_name,
+                permission,
+                Arc::clone(&set),
+            );
+        }
         if let Some((cache, key)) = cached
             && set.len() <= MAX_CACHED_SET
         {
             cache.0.insert(key, Arc::clone(&set));
         }
         Ok(Some(set))
+    }
+
+    #[cfg(test)]
+    fn record_reverse_walk(household: Uuid) {
+        *REVERSE_WALKS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .entry(household)
+            .or_default() += 1;
+    }
+
+    #[cfg(test)]
+    fn reverse_walks(household: Uuid) -> usize {
+        REVERSE_WALKS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .get(&household)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The accounts and links holding `permission` on `object`, each once, sorted:
@@ -754,6 +809,7 @@ mod tests {
     use stube_sdk::{HouseholdId, HouseholdTx, Principal, Problem};
     use uuid::Uuid;
 
+    use crate::consistency::TxAuthz;
     use crate::engine::Engine;
     use crate::test_support::{Fixture, TestCursors, link_principal, test_schema, user};
 
@@ -1010,6 +1066,65 @@ mod tests {
             assert_eq!(problem.status(), 400);
             assert_eq!(problem.type_uri(), "urn:stube:problem:validation");
         }
+    }
+
+    #[tokio::test]
+    async fn candidate_set_is_reused_and_revocation_still_denies_next_page() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut folders: Vec<_> = (0..3).map(|_| folder()).collect();
+        folders.sort_by_key(|folder| folder.id);
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            folders
+                .iter()
+                .map(|folder| TupleKey::new(folder.clone(), "viewer", account_of(&x)))
+                .collect(),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let engine =
+            Engine::without_cache(Arc::new(test_schema())).with_cursors(Arc::new(TestCursors));
+        let mut tx = fx.tx(h).await;
+        let first = engine
+            .list_objects(&mut tx, &x, "view", "files/folder", None, 1)
+            .await
+            .unwrap();
+        let cursor = first.next_cursor.unwrap();
+        assert_eq!(Engine::reverse_walks(h.uuid()), 1);
+
+        let second = engine
+            .list_objects(&mut tx, &x, "view", "files/folder", Some(&cursor), 1)
+            .await
+            .unwrap();
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(Engine::reverse_walks(h.uuid()), 1);
+        let cursor = second.next_cursor.unwrap();
+
+        let mut revoke = fx.tx(h).await;
+        crate::write::write(
+            &mut revoke,
+            &test_schema(),
+            &user(h, "admin"),
+            &[],
+            &[TupleKey::new(folders[2].clone(), "viewer", account_of(&x))],
+        )
+        .await
+        .unwrap();
+        revoke.commit().await.unwrap();
+
+        let final_page = engine
+            .list_objects(&mut tx, &x, "view", "files/folder", Some(&cursor), 1)
+            .await
+            .unwrap();
+        assert!(final_page.items.is_empty());
+        assert!(final_page.next_cursor.is_none());
+        assert_eq!(Engine::reverse_walks(h.uuid()), 2);
+        let state = tx.state::<TxAuthz>();
+        assert!(state.listed_set_bytes <= crate::consistency::MAX_LISTED_SET_BYTES);
     }
 
     #[tokio::test]

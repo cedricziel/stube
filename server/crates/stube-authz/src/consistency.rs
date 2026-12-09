@@ -45,6 +45,68 @@ pub(crate) struct TxAuthz {
     pub(crate) dirty: bool,
     pub(crate) subjects: HashMap<PrincipalKey, Arc<SubjectSet>>,
     pub(crate) memo: HashMap<Arc<SubjectSet>, Memo>,
+    /// Candidate IDs retained only for this transaction's paginated listings.
+    listed_sets: HashMap<(usize, Arc<SubjectSet>, String, String), Arc<[Uuid]>>,
+    /// Approximate retained bytes, capped so unusually broad listings cannot pin an
+    /// unbounded candidate set for the lifetime of a long transaction.
+    pub(crate) listed_set_bytes: usize,
+}
+
+/// Maximum candidate memory retained by one transaction's paginated listings.
+pub(crate) const MAX_LISTED_SET_BYTES: usize = 4 * 1024 * 1024;
+
+impl TxAuthz {
+    pub(crate) fn listed_set(
+        &self,
+        schema: usize,
+        subjects: &Arc<SubjectSet>,
+        type_name: &str,
+        permission: &str,
+    ) -> Option<Arc<[Uuid]>> {
+        self.listed_sets
+            .get(&(
+                schema,
+                Arc::clone(subjects),
+                type_name.to_owned(),
+                permission.to_owned(),
+            ))
+            .cloned()
+    }
+
+    pub(crate) fn cache_listed_set(
+        &mut self,
+        schema: usize,
+        subjects: Arc<SubjectSet>,
+        type_name: &str,
+        permission: &str,
+        set: Arc<[Uuid]>,
+    ) {
+        let key_bytes = type_name.len() + permission.len() + 128;
+        let bytes = set.len().saturating_mul(std::mem::size_of::<Uuid>()) + key_bytes;
+        if bytes > MAX_LISTED_SET_BYTES {
+            return;
+        }
+        let key = (
+            schema,
+            subjects,
+            type_name.to_owned(),
+            permission.to_owned(),
+        );
+        if self.listed_sets.contains_key(&key) {
+            return;
+        }
+        if self.listed_set_bytes.saturating_add(bytes) > MAX_LISTED_SET_BYTES {
+            self.listed_sets.clear();
+            self.listed_set_bytes = 0;
+        }
+        self.listed_set_bytes += bytes;
+        self.listed_sets.insert(key, set);
+    }
+
+    fn clear_listed_sets(&mut self) {
+        self.listed_sets.clear();
+        self.listed_set_bytes = 0;
+    }
 }
 
 /// One subject set's results in a transaction: whether it holds, and the earliest
@@ -70,6 +132,7 @@ impl TxAuthz {
         if self.revision != Some(revision) || memoised > MEMO_CAPACITY {
             self.subjects.clear();
             self.memo.clear();
+            self.clear_listed_sets();
             self.revision = Some(revision);
         }
     }
@@ -79,6 +142,7 @@ impl TxAuthz {
         self.dirty = true;
         self.subjects.clear();
         self.memo.clear();
+        self.clear_listed_sets();
         self.revision = None;
     }
 }
@@ -193,6 +257,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::engine::Engine;
+    use crate::engine::SubjectSet;
     use crate::test_support::{Fixture, test_schema, user};
 
     fn engine() -> Engine {
@@ -532,5 +597,41 @@ mod tests {
 
     fn cached(engine: &Engine) -> u64 {
         engine.cached_entries()
+    }
+
+    #[test]
+    fn request_candidate_cache_holds_large_sets_within_its_byte_budget() {
+        let subjects = Arc::new(SubjectSet::default());
+        let ids: Arc<[Uuid]> = (0..100_001).map(Uuid::from_u128).collect();
+        let mut state = super::TxAuthz::default();
+
+        state.cache_listed_set(
+            1,
+            Arc::clone(&subjects),
+            "files/folder",
+            "view",
+            Arc::clone(&ids),
+        );
+
+        assert_eq!(
+            state
+                .listed_set(1, &subjects, "files/folder", "view")
+                .unwrap()
+                .len(),
+            100_001
+        );
+        assert!(state.listed_set_bytes <= super::MAX_LISTED_SET_BYTES);
+
+        let too_large: Arc<[Uuid]> = (0..(super::MAX_LISTED_SET_BYTES / 16 + 1) as u128)
+            .map(Uuid::from_u128)
+            .collect();
+        state.cache_listed_set(1, Arc::clone(&subjects), "files/note", "view", too_large);
+
+        assert!(
+            state
+                .listed_set(1, &subjects, "files/note", "view")
+                .is_none()
+        );
+        assert!(state.listed_set_bytes <= super::MAX_LISTED_SET_BYTES);
     }
 }
