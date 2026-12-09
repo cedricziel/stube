@@ -520,7 +520,7 @@ mod tests {
         let household = common::household(db.db(), "Album browsing").await;
         let owner = common::member(db.db(), household, "owner").await;
         let caller = common::member(db.db(), household, "member").await;
-        let world = common::world(db.db(), &stube_files::Files::default());
+        let world = common::world(db.db(), &common::Files::default());
         Fixture {
             db,
             household,
