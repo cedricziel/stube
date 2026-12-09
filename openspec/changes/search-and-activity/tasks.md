@@ -51,10 +51,10 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 10. Search REST, MCP and discovery
 
-- [ ] 10.1 Register `GET /api/v1/search` and the settings routes as `RouteSpec`s (D8 meta) with OpenAPI; prove with `http::tests::search_returns_visible_items`, `search_unauthenticated_is_401_problem`, `link_principal_settings_is_403_problem`, `put_settings_member_is_403_problem`, `put_settings_replays_same_idempotency_key`.
-- [ ] 10.2 Register `core_search` as a `ToolSpec` of the `core` pseudo-module with a `ParityCase` and untrusted-output marking; prove with `parity::core_search_matches_rest`, `mcp::tests::core_search_invalid_limit_is_validation_problem`, `core_search_denied_returns_no_items`, `no_search_admin_tools_listed`.
-- [ ] 10.3 Add the top-level `search` discovery object; prove with `discovery::tests::lists_semantic_spaces_with_embedder` and `semantic_spaces_empty_without_embedder`.
-- [ ] 10.4 Regenerate the Dart client in `clients/` from the OpenAPI document and verify `make dart-check` passes (no app consumes search yet).
+- [x] 10.1 Register `GET /api/v1/search` and the settings routes as `RouteSpec`s (D8 meta) with OpenAPI; prove with `http::tests::search_returns_visible_items`, `search_unauthenticated_is_401_problem`, `link_principal_settings_is_403_problem`, `put_settings_member_is_403_problem`, `put_settings_replays_same_idempotency_key`.
+- [x] 10.2 Register `core_search` as a `ToolSpec` of the `core` pseudo-module with a `ParityCase` and untrusted-output marking; prove with `parity::core_search_matches_rest`, `mcp::tests::core_search_invalid_limit_is_validation_problem`, `core_search_denied_returns_no_items`, `no_search_admin_tools_listed`.
+- [x] 10.3 Add the top-level `search` discovery object; prove with `discovery::tests::lists_semantic_spaces_with_embedder` and `semantic_spaces_empty_without_embedder`.
+- [x] 10.4 Regenerate the Dart client in `clients/` from the OpenAPI document and verify `make dart-check` passes (no app consumes search yet).
 
 ## 11. Reindex
 

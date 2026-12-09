@@ -89,6 +89,8 @@ pub struct Loaded {
     kinds: Arc<stube_jobs::KindRegistry>,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
+    /// The spaces with an actual query embedder, as discovery advertises.
+    query_spaces: Vec<stube_sdk::search::EmbeddingSpace>,
     /// The search service's handle, filled once the core started.
     search: stube_search::ApiHandle,
     /// Every contributed MCP tool, by its full name.
@@ -308,6 +310,11 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     ));
     let search_spaces = stube_search::Spaces::from_contributions(&collected.contributions)
         .map_err(LoadError::Search)?;
+    let query_spaces = collected
+        .contributions
+        .get::<Box<dyn stube_sdk::search::QueryEmbedder>>()
+        .map(|(_, embedder)| embedder.space())
+        .collect();
     Ok(Loaded {
         core,
         secrets,
@@ -334,6 +341,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         subscriptions,
         kinds,
         search_spaces,
+        query_spaces,
         search,
         mcp_catalog,
         openapi,
@@ -656,10 +664,12 @@ pub(crate) fn core_module(
         .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("search", stube_search::contribute(search))
+        .with_part("search-rest", crate::search::contribute(search, objects))
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
             identity_api.clone(),
             objects.clone(),
+            search.clone(),
         ))
 }
 
@@ -778,6 +788,7 @@ pub async fn serve(
         subscriptions,
         kinds,
         search_spaces,
+        query_spaces,
         search,
         mcp_catalog,
         schemas,
@@ -785,7 +796,7 @@ pub async fn serve(
     } = loaded;
     let order = registry.resolve(&modules_config)?;
     let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
-    let discovery = discovery(&core, &order, &mcp)?;
+    let discovery = discovery(&core, &order, &mcp, &query_spaces)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
     let readiness = Readiness::new();
@@ -1229,6 +1240,7 @@ fn discovery(
     core: &CoreConfig,
     order: &stube_sdk::StartupOrder<'_>,
     mcp: &stube_mcp::config::McpConfig,
+    query_spaces: &[stube_sdk::search::EmbeddingSpace],
 ) -> Result<Discovery, ServeError> {
     let mut builder = Discovery::builder(core.public_url.clone(), order);
     for (name, url) in stube_identity::oauth::metadata::discovery_links(&core.public_url) {
@@ -1237,6 +1249,16 @@ fn discovery(
     if mcp.enabled {
         builder = builder.capability("mcp", serde_json::json!({"endpoint": "/mcp"}))?;
     }
+    builder = builder.capability(
+        "search",
+        serde_json::json!({
+            "full_text": true,
+            "languages": stube_search::language::LANGUAGES,
+            "semantic_spaces": query_spaces.iter().map(|space| {
+                serde_json::json!({"name": space.name, "dimension": space.dimension})
+            }).collect::<Vec<_>>(),
+        }),
+    )?;
     Ok(builder.build()?)
 }
 

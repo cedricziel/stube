@@ -1053,6 +1053,141 @@ class RotatedSecret {
   };
 }
 
+/// Counts for a requested facet key.
+class SearchFacet {
+  const SearchFacet({required this.key, required this.values});
+
+  factory SearchFacet.fromJson(Map<String, dynamic> json) => SearchFacet(
+    key: json['key'] as String,
+    values: (json['values'] as List<dynamic>)
+        .map((item) => SearchFacetCount.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final String key;
+  final List<SearchFacetCount> values;
+  Map<String, dynamic> toJson() => {
+    'key': key,
+    'values': values.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// One requested facet and its visible counts.
+class SearchFacetCount {
+  const SearchFacetCount({required this.count, required this.value});
+
+  factory SearchFacetCount.fromJson(Map<String, dynamic> json) =>
+      SearchFacetCount(
+        count: json['count'] as int,
+        value: json['value'] as String,
+      );
+
+  final int count;
+  final String value;
+  Map<String, dynamic> toJson() => {'count': count, 'value': value};
+}
+
+/// A search item combines the current object summary with the indexed snippet and rank.
+class SearchItem {
+  const SearchItem({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    required this.score,
+    required this.snippet,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory SearchItem.fromJson(Map<String, dynamic> json) => SearchItem(
+    deepLink: json['deep_link'] as String,
+    icon: json['icon'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] == null ? null : json['mime'] as String,
+    score: json['score'] as double,
+    snippet: json['snippet'] as String,
+    subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+    title: json['title'] as String,
+    type_: json['type'] as String,
+    updatedAt: json['updated_at'] as String,
+    webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+  );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final double score;
+  final String snippet;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    'score': score,
+    'snippet': snippet,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// One visible search page.
+class SearchResponse {
+  const SearchResponse({
+    required this.facets,
+    required this.facetsExact,
+    required this.items,
+    this.nextCursor,
+  });
+
+  factory SearchResponse.fromJson(Map<String, dynamic> json) => SearchResponse(
+    facets: (json['facets'] as List<dynamic>)
+        .map((item) => SearchFacet.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    facetsExact: json['facets_exact'] as bool,
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SearchItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<SearchFacet> facets;
+  final bool facetsExact;
+  final List<SearchItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'facets': facets.map((item) => item.toJson()).toList(),
+    'facets_exact': facetsExact,
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The body of search settings routes.
+class SearchSettings {
+  const SearchSettings({required this.language});
+
+  factory SearchSettings.fromJson(Map<String, dynamic> json) =>
+      SearchSettings(language: json['language'] as String);
+
+  final String language;
+  Map<String, dynamic> toJson() => {'language': language};
+}
+
 class ServiceAccountRequest {
   const ServiceAccountRequest({required this.role});
 

@@ -161,6 +161,12 @@ class CoreApi {
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
 
+  /// getSearchSettings
+  Future<SearchSettings> getSearchSettings() => _client.get<SearchSettings>(
+    '/api/v1/search/settings',
+    decode: (json) => SearchSettings.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getSettings
   Future<SettingsDocument> getSettings({required String module}) =>
       _client.get<SettingsDocument>(
@@ -346,6 +352,14 @@ class CoreApi {
     decode: (json) => SettingsDocument.fromJson(json as Map<String, dynamic>),
   );
 
+  /// putSearchSettings
+  Future<SearchSettings> putSearchSettings({required SearchSettings body}) =>
+      _client.put<SearchSettings>(
+        '/api/v1/search/settings',
+        body: body.toJson(),
+        decode: (json) => SearchSettings.fromJson(json as Map<String, dynamic>),
+      );
+
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
 
@@ -395,6 +409,64 @@ class CoreApi {
         '/api/v1/household/service-accounts/${id}/secret',
         decode: (json) => RotatedSecret.fromJson(json as Map<String, dynamic>),
       );
+
+  /// search
+  Future<SearchResponse> search({
+    String? query,
+    String? type,
+    String? facetKey,
+    String? facets,
+    String? mode,
+    String? space,
+    String? updatedAfter,
+    String? updatedBefore,
+    String? limit,
+    String? cursor,
+  }) => _client.get<SearchResponse>(
+    '/api/v1/search',
+    query: {
+      'query': query?.toString(),
+      'type': type?.toString(),
+      'facet.<key>': facetKey?.toString(),
+      'facets': facets?.toString(),
+      'mode': mode?.toString(),
+      'space': space?.toString(),
+      'updated_after': updatedAfter?.toString(),
+      'updated_before': updatedBefore?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) => SearchResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// search, all pages.
+  Stream<SearchItem> searchAll({
+    String? query,
+    String? type,
+    String? facetKey,
+    String? facets,
+    String? mode,
+    String? space,
+    String? updatedAfter,
+    String? updatedBefore,
+    String? limit,
+    String? cursor,
+  }) => _client.pages(
+    '/api/v1/search',
+    query: {
+      'query': query?.toString(),
+      'type': type?.toString(),
+      'facet.<key>': facetKey?.toString(),
+      'facets': facets?.toString(),
+      'mode': mode?.toString(),
+      'space': space?.toString(),
+      'updated_after': updatedAfter?.toString(),
+      'updated_before': updatedBefore?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => SearchItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setAccountQuota
   Future<void> setAccountQuota({required String accountId}) =>

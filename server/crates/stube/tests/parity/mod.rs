@@ -58,13 +58,18 @@ pub struct Fixture {
 impl Fixture {
     /// A migrated database and a started server with MCP on.
     pub async fn new() -> Self {
+        Self::with_modules(vec![Box::new(Demo::new())]).await
+    }
+
+    /// A fixture with caller-supplied modules, for parity tests of core services.
+    pub async fn with_modules(modules: Vec<Box<dyn stube_sdk::Module>>) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
         let mut env = base_env(&db, &addr);
         env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
         env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
-        let loaded = server::load(&sources(&env, &dir), vec![Box::new(Demo::new())]).unwrap();
+        let loaded = server::load(&sources(&env, &dir), modules).unwrap();
         let running = serve(loaded, Router::new());
         wait_ready(&addr).await;
 
@@ -114,6 +119,46 @@ impl Fixture {
         fixture
     }
 
+    /// Inserts one searchable note and grants the fixture account `view` on it.
+    pub async fn seed_search_note(&self, title: &str, body: &str) -> GlobalId {
+        let id = Uuid::now_v7();
+        let global_id = GlobalId::from_parts("notes", "note", id).unwrap();
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "search.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.search_documents \
+               (household_id, object_id, kind, revision, title, body, lang, facets, \
+                created_at, updated_at, generation, tsv) \
+             VALUES ($1, $2, 'notes/note', 1, $3, $4, 'simple', '{}'::jsonb, now(), now(), 1, \
+               setweight(to_tsvector('simple', $3), 'A') || \
+               setweight(to_tsvector('simple', $4), 'C'))",
+        )
+        .bind(self.home)
+        .bind(id)
+        .bind(title)
+        .bind(body)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.authz_tuples \
+               (id, household_id, object_type, object_id, relation, subject_type, \
+                subject_id, created_at) \
+             VALUES ($1, $2, 'notes/note', $3, 'viewer', 'core/account', $4, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.home)
+        .bind(id)
+        .bind(self.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        global_id
+    }
+
     /// Stops the server.
     pub async fn stop(mut self) {
         if let Some(running) = self.running.take() {
@@ -152,8 +197,10 @@ impl Fixture {
         .bind(vec![
             "core:read".to_owned(),
             "core:write".to_owned(),
+            "core:admin".to_owned(),
             "demo:read".to_owned(),
             "demo:write".to_owned(),
+            "notes:read".to_owned(),
         ])
         .bind(tool_names())
         .execute(tx.conn())
@@ -208,12 +255,54 @@ impl Fixture {
         )
     }
 
+    /// A signed access token for a persisted share-link fixture.
+    pub fn link_token(&self, id: &GlobalId) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr),
+            "sub": id.to_string(),
+            "aud": format!("http://{}/api", self.addr),
+            "exp": now + 600,
+            "iat": now,
+            "jti": Uuid::now_v7(),
+            "client_id": "share-link",
+            "scope": "notes:read",
+            "kind": "link",
+            "sid": Uuid::now_v7(),
+            "hh": self.home.to_string(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
     /// A REST call with `token`.
     pub fn rest(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> Reply {
         let body = body.map(|body| body.to_string());
         let mut headers = vec![
             ("Authorization".to_owned(), format!("Bearer {token}")),
             ("Content-Type".to_owned(), "application/json".to_owned()),
+        ];
+        if let Some(length) = body.as_ref().map(String::len) {
+            headers.push(("Content-Length".to_owned(), length.to_string()));
+        }
+        request(&self.addr, method, path, &headers, body.as_deref())
+    }
+
+    /// A REST call with an additional idempotency key.
+    pub fn rest_with_idempotency(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        key: &str,
+    ) -> Reply {
+        let body = body.map(|body| body.to_string());
+        let mut headers = vec![
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+            ("Idempotency-Key".to_owned(), format!("\"{key}\"")),
         ];
         if let Some(length) = body.as_ref().map(String::len) {
             headers.push(("Content-Length".to_owned(), length.to_string()));
@@ -278,6 +367,116 @@ impl Fixture {
             ("Content-Length".to_owned(), body.len().to_string()),
         ];
         request(&self.addr, "POST", "/mcp", &headers, Some(&body))
+    }
+}
+
+/// A search-capable fixture module with one resolvable `notes/note` type.
+pub struct SearchNotes;
+
+impl stube_sdk::Module for SearchNotes {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        stube_sdk::Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .capabilities(&[stube_sdk::Capability::Authz, stube_sdk::Capability::Search])
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        use std::sync::Arc;
+        use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+        use stube_sdk::search::SearchSource;
+
+        contributions.add(
+            AuthzTypeDef::new("note")
+                .relation("viewer", [SubjectType::ACCOUNT])
+                .permission("view", ["viewer"])
+                .visibility("view"),
+        );
+        contributions.add(SearchSource::new("notes/note", Arc::new(EmptyNotes)));
+        let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
+        contributions.add(resolver);
+        Ok(())
+    }
+}
+
+/// A search-capable fixture module with a registered `clip-vit-b32` query embedder.
+pub struct SearchNotesWithEmbedder;
+
+impl stube_sdk::Module for SearchNotesWithEmbedder {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        use stube_sdk::search::QueryEmbedder;
+
+        <SearchNotes as stube_sdk::Module>::contribute(&SearchNotes, contributions)?;
+        let embedder: Box<dyn QueryEmbedder> = Box::new(ClipEmbedder);
+        contributions.add(embedder);
+        Ok(())
+    }
+}
+
+struct ClipEmbedder;
+
+impl stube_sdk::search::QueryEmbedder for ClipEmbedder {
+    fn space(&self) -> stube_sdk::search::EmbeddingSpace {
+        stube_sdk::search::EmbeddingSpace::new("clip-vit-b32", 768, 0.3)
+    }
+
+    fn embed_query<'a>(
+        &'a self,
+        _text: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<f32>, stube_sdk::search::SearchError>> {
+        Box::pin(async { Ok(vec![0.0; 768]) })
+    }
+}
+
+struct EmptyNotes;
+
+impl stube_sdk::search::DocumentSource for EmptyNotes {
+    fn page<'a>(
+        &'a self,
+        _scope: &'a TxScope,
+        _cursor: Option<String>,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::search::DocumentPage, stube_sdk::Problem>> {
+        Box::pin(async { Ok(stube_sdk::search::DocumentPage::new(Vec::new(), None)) })
+    }
+}
+
+struct NoteResolver;
+
+impl stube_sdk::ObjectResolver for NoteResolver {
+    fn object_type(&self) -> &'static str {
+        "notes/note"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        _ctx: &'a stube_sdk::ModuleCtx,
+        _scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        Box::pin(async move {
+            Ok(ids
+                .iter()
+                .map(|id| {
+                    stube_sdk::ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        "Search note",
+                        "note",
+                        stube_sdk::time::OffsetDateTime::now_utc(),
+                        format!("/notes/note/{}", id.uuid()),
+                    )
+                })
+                .collect())
+        })
     }
 }
 

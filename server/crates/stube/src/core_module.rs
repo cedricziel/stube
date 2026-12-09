@@ -28,6 +28,7 @@ pub struct CoreModule {
 pub(crate) struct CoreTools {
     identity: stube_identity::api::ApiHandle,
     objects: crate::objects::ApiHandle,
+    search: stube_search::ApiHandle,
 }
 
 impl fmt::Debug for CoreTools {
@@ -41,8 +42,13 @@ impl CoreTools {
     pub(crate) fn new(
         identity: stube_identity::api::ApiHandle,
         objects: crate::objects::ApiHandle,
+        search: stube_search::ApiHandle,
     ) -> Self {
-        Self { identity, objects }
+        Self {
+            identity,
+            objects,
+            search,
+        }
     }
 
     /// Answers one core tool call.
@@ -111,6 +117,13 @@ impl CoreTools {
                     not_found.sort_by_key(|id| order.iter().position(|asked| asked == id));
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
+                }
+                stube_mcp::core_tools::SEARCH => {
+                    let query = crate::search::parse_json(args)?;
+                    let response =
+                        crate::search::execute(&self.search, &self.objects, principal, query)
+                            .await?;
+                    serde_json::to_value(response).map_err(|error| Problem::internal(&error))
                 }
                 _ => Err(Problem::core(CoreProblem::NotFound)),
             }
