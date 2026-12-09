@@ -46,12 +46,18 @@ pub(crate) async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
 }
 
 /// An event delivery transaction for `event` in `household`.
-pub(crate) async fn begin_event(db: &Db, household: HouseholdId, event: &str) -> HouseholdTx {
-    ModuleTxSource::new(db.clone(), crate::MODULE_ID)
+pub(crate) async fn begin_event(
+    db: &Db,
+    household: HouseholdId,
+    event: &str,
+) -> (HouseholdTx, TxScope) {
+    let scope = TxScope::for_event(household, event);
+    let tx = ModuleTxSource::new(db.clone(), crate::MODULE_ID)
         .unwrap()
-        .begin(&TxScope::for_event(household, event))
+        .begin(&scope)
         .await
-        .unwrap()
+        .unwrap();
+    (tx, scope)
 }
 
 /// The authorization engine over the core built-ins, the fake `files/file` type and

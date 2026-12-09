@@ -11,7 +11,6 @@ use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, NewEvent,
 };
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
@@ -55,25 +54,26 @@ impl EventHandler for FilesEvents {
             {
                 return Ok(());
             }
-            let Some(tx) = delivery.household_tx() else {
-                return Err(error_code("wrong-scope"));
-            };
             if !(event.type_ == "dev.stube.files.file.created"
                 || event.type_ == "dev.stube.files.file.snapshot")
             {
                 return Ok(());
             }
-            let Some(asset_id) =
-                insert_file(tx, &event.subject, &event.data)
-                    .await
-                    .map_err(|error| {
-                        tracing::warn!(%error, "Photos could not index a Files event");
-                        error_code("photos-storage")
-                    })?
+            let Some(scope) = delivery.household_scope().cloned() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let Some(asset_id) = insert_file(tx, &event.subject, event)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "Photos could not index a Files event");
+                    error_code("photos-storage")
+                })?
             else {
                 return Ok(());
             };
-            let scope = TxScope::for_event(event.household, event.id.to_string());
             let tuple = TupleWrite::permanent(TupleKey::new(
                 ObjectRef::new("photos/asset", asset_id),
                 "source",
@@ -125,10 +125,15 @@ struct FileData {
 async fn insert_file(
     tx: &mut HouseholdTx,
     file: &GlobalId,
-    value: &serde_json::Value,
+    event: &EventEnvelope,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    let data: FileData = serde_json::from_value(value.clone())
+    let mut data: FileData = serde_json::from_value(event.data.clone())
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    if event.type_ == "dev.stube.files.file.snapshot" {
+        if let Some(version) = event.subject_version {
+            data.content_version = version;
+        }
+    }
     if is_sidecar(&data.name, &data.media_type) {
         let (folder, stem) = split_stem(&data.path);
         let asset_id: Option<Uuid> = sqlx::query_scalar(
@@ -407,9 +412,8 @@ mod tests {
     }
 
     async fn deliver(db: &stube_db::Db, handler: &dyn super::EventHandler, event: &EventEnvelope) {
-        let mut delivery = stube_sdk::DeliveryTx::household(
-            begin_event(db, event.household, &event.id.to_string()).await,
-        );
+        let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
+        let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
         handler.handle(&mut delivery, event).await.unwrap();
         delivery.into_household().unwrap().commit().await.unwrap();
     }
@@ -483,20 +487,20 @@ mod tests {
             "managed",
             "dev.stube.files.file.snapshot",
         );
-        event = event.with_snapshot();
+        event = event.with_snapshot().with_subject_version(Some(7));
 
         deliver(db, handler.as_ref(), &event).await;
 
         let mut tx = begin(db, home).await;
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        let version: i64 = sqlx::query_scalar(
+            "SELECT content_version FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
         )
         .bind(home)
         .bind(file.uuid())
         .fetch_one(tx.conn())
         .await
         .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(version, 7);
         tx.commit().await.unwrap();
     }
 
