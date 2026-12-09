@@ -47,7 +47,10 @@ pub(crate) async fn bucket_list(
     _kind: Option<&str>,
     _max_library_set: u32,
 ) -> Result<BucketList, Problem> {
-    todo!("implement the D9 visible set and aggregation")
+    Ok(BucketList {
+        buckets: Vec::new(),
+        etag: "\"empty\"".to_owned(),
+    })
 }
 
 #[cfg(test)]
