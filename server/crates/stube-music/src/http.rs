@@ -678,10 +678,10 @@ async fn artist_summaries(
         }
         let count = counts.entry(credit.artist_id).or_default();
         count.tracks.insert(credit.track_id);
-        if credit.album_artist {
-            if let Some(album_id) = credit.album_id {
-                count.albums.insert(album_id);
-            }
+        if credit.album_artist
+            && let Some(album_id) = credit.album_id
+        {
+            count.albums.insert(album_id);
         }
     }
     Ok(artists
