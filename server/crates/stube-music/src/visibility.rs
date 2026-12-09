@@ -186,9 +186,6 @@ impl From<CachedSet> for VisibleTrackSet {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "test fixtures fail by panicking")]
-    #![expect(clippy::missing_panics_doc, reason = "tests fail by panicking")]
-
     use std::collections::HashSet;
 
     use stube_db::testing::TestDb;
