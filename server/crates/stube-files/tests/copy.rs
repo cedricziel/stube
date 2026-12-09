@@ -828,6 +828,8 @@ async fn copy_tree_job_resumes_after_crash() {
     let jobs = world.jobs.of_kind("files.copy-tree");
     let payload: stube_files::copy::CopyPayload = serde_json::from_str(&jobs[0].payload).unwrap();
     let scope = TxScope::for_job(world.household, "files.copy-tree");
+    world.blob_calls.puts.store(0, Ordering::Relaxed);
+    world.blob_calls.reads.store(0, Ordering::Relaxed);
 
     assert!(
         !stube_files::copy::step(&world.ctx, &scope, &payload)
@@ -835,6 +837,8 @@ async fn copy_tree_job_resumes_after_crash() {
             .unwrap()
     );
     assert_eq!(world.child_count(payload.target).await, 500);
+    assert_eq!(world.blob_calls.puts.load(Ordering::Relaxed), 1);
+    assert_eq!(world.blob_calls.reads.load(Ordering::Relaxed), 1);
     assert!(
         stube_files::copy::step(&world.ctx, &scope, &payload)
             .await
