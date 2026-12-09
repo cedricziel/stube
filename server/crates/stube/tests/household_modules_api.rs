@@ -737,6 +737,34 @@ async fn admin_lists_only_own_household_dead_jobs_without_payload() {
 }
 
 #[tokio::test]
+async fn household_job_listing_indexes_match_filter_and_order() {
+    let fx = fixture().await;
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let definitions: Vec<String> = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes \
+         WHERE schemaname = 'core' AND tablename = 'jobs' \
+           AND indexname IN ('jobs_admin_list', 'jobs_admin_state_list') \
+         ORDER BY indexname",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(definitions.len(), 2);
+    assert!(
+        definitions
+            .iter()
+            .any(|definition| { definition.contains("(household_id, id DESC)") })
+    );
+    assert!(
+        definitions
+            .iter()
+            .any(|definition| { definition.contains("(household_id, state, id DESC)") })
+    );
+}
+
+#[tokio::test]
 async fn member_list_is_403_forbidden() {
     let fx = fixture().await;
 
@@ -1024,6 +1052,46 @@ async fn cancel_running_job_sets_request_without_changing_state() {
     tx.commit().await.unwrap();
     assert_eq!(state, "running");
     assert!(cancel_requested);
+}
+
+#[tokio::test]
+async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "pending").await;
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET run_at = '10000-01-01 00:00:00+00' WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/cancel"),
+        "alice",
+        &[("idempotency-key", "\"cancel-invalid-run-at\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        answer.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        answer.body
+    );
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let (state, cancel_requested): (String, bool) =
+        sqlx::query_as("SELECT state::text, cancel_requested FROM core.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "pending");
+    assert!(!cancel_requested);
 }
 
 #[tokio::test]
