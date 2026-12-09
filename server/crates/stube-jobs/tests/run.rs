@@ -360,6 +360,75 @@ async fn newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled(
 }
 
 #[tokio::test]
+async fn newer_retry_requests_cancellation_of_older_running_duplicate() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut tx = fx.tx("files", household).await;
+    let older = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let older_job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.tx("files", household).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let newer_job = fx.claim("default", 1).await.remove(0);
+    assert_eq!(newer_job.id, newer);
+    assert!(newer > older);
+
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("exif-unreadable").unwrap(),
+    };
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert_eq!(
+        finish_to(tx.conn(), &newer_job, &retry)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("scheduled")
+    );
+    tx.commit().await.unwrap();
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let older_cancel_requested: bool =
+        sqlx::query_scalar("SELECT cancel_requested FROM core.jobs WHERE id = $1")
+            .bind(older)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(older_cancel_requested);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert_eq!(
+        finish_to(tx.conn(), &older_job, &retry)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("cancelled")
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(fx.job(older).await.0, "cancelled");
+    assert_eq!(fx.job(newer).await.0, "scheduled");
+}
+
+#[tokio::test]
 async fn huge_retry_delay_is_capped() {
     let fx = Fixture::from_registry(5, registry(vec![])).await;
     let a = fx.household("A").await;
