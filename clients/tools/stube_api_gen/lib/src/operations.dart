@@ -179,6 +179,12 @@ _Operation _parse(
     );
   }
   final response = _response(document, operation, pointer);
+  if (response.isBinary && method.toUpperCase() != 'GET') {
+    throw UnsupportedSchema(
+      '$pointer/responses',
+      'binary responses are supported only for GET operations',
+    );
+  }
   final body = _body(document, operation, pointer);
   final page = _pageItem(document, operation);
   final hasEtag = _hasEtagHeader(operation);

@@ -66,37 +66,48 @@ void main() {
     expect(source, contains('Future<String> readStatus()'));
   });
 
-  test('binary_response_generates_streamed_bytes_method', () {
-    final files = emitOperations({
-      'openapi': '3.1.0',
-      'info': {'title': 'test', 'version': '0.0.0'},
-      'paths': {
-        '/api/files/v1/folders/{id}/archive': {
-          'get': {
-            'operationId': 'archiveFolder',
-            'tags': ['files'],
-            'parameters': [
-              {
-                'name': 'id',
-                'in': 'path',
-                'required': true,
-                'schema': {'type': 'string'},
-              },
-            ],
-            'responses': {
-              '200': {
-                'description': 'A ZIP archive',
-                'content': {
-                  'application/zip': {
-                    'schema': {'type': 'string', 'format': 'binary'},
-                  },
+  Map<String, Object?> archiveDocument(String method) => {
+    'openapi': '3.1.0',
+    'info': {'title': 'test', 'version': '0.0.0'},
+    'paths': {
+      '/api/files/v1/folders/{id}/archive': {
+        method: {
+          'operationId': 'archiveFolder',
+          'tags': ['files'],
+          'parameters': [
+            {
+              'name': 'id',
+              'in': 'path',
+              'required': true,
+              'schema': {'type': 'string'},
+            },
+          ],
+          'responses': {
+            '200': {
+              'description': 'A ZIP archive',
+              'content': {
+                'application/zip': {
+                  'schema': {'type': 'string', 'format': 'binary'},
                 },
               },
             },
           },
         },
       },
-    });
+    },
+  };
+
+  test('rejects_binary_response_for_non_get_operations', () {
+    for (final method in ['post', 'put', 'patch', 'delete']) {
+      expect(
+        () => emitOperations(archiveDocument(method)),
+        throwsA(isA<UnsupportedSchema>()),
+      );
+    }
+  });
+
+  test('binary_response_generates_streamed_bytes_method', () {
+    final files = emitOperations(archiveDocument('get'));
     final source = files['files.dart']!;
 
     expect(source, contains('Future<Stream<List<int>>> archiveFolder'));
