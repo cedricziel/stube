@@ -35,9 +35,9 @@ The alternative is one Fastlane directory per app. That duplicates Ruby dependen
 
 ### Separate read-only builds from signing setup
 
-Each build lane calls `match(type: "appstore", readonly: true)` before building. It fails if the required profile is missing. A separate, explicit signing-setup lane handles only the two Stube identifiers and writes new profile files to the existing match repository. It must not call `match nuke`, replace current files, or upload an IPA.
+Each signed lane generates Flutter's iOS configuration with `--no-codesign`, then calls `match(type: "appstore", readonly: true)` before the signed archive. This avoids requiring a development certificate before match installs the existing distribution identity. The lane fails if the required App Store profile is missing. A separate, explicit signing-setup lane handles only the two Stube identifiers and writes new profile files to the existing match repository. It must not call `match nuke`, replace current files, or upload an IPA.
 
-Before writing match storage, require the existing team-ID-named `.cer` and `.p12` distribution files, then run match in read-only mode with that certificate ID. If the team certificate is absent, stop and request a secure certificate import or other user-approved signing path instead of generating or revoking a certificate implicitly.
+Before writing match storage, require the existing certificate-ID-named `.cer` and `.p12` distribution files, then run match in read-only mode with that certificate ID. If the team certificate is absent, stop and request a secure certificate import or other user-approved signing path instead of generating or revoking a certificate implicitly.
 
 The alternative is automatic Xcode signing. It hides profile selection and can create portal assets during a build, so it does not meet the repeatability and preservation constraints.
 

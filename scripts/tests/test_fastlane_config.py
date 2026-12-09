@@ -45,6 +45,14 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertIn('Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}"))', fastfile)
         self.assertIn("CODE_SIGN_IDENTITY='Apple Distribution'", fastfile)
 
+    def test_ios_config_only_generation_does_not_require_a_development_certificate(
+        self,
+    ):
+        fastfile = FASTFILE.read_text()
+        config_only = fastfile.split('"--config-only"', 1)[1].split(')', 1)[0]
+
+        self.assertIn('"--no-codesign"', config_only)
+
     def test_release_lanes_are_readonly(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
         fastfile = FASTFILE.read_text()

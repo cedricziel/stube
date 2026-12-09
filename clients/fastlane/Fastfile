@@ -102,6 +102,7 @@ platform :ios do
         "ios",
         "--release",
         "--config-only",
+        "--no-codesign",
       )
     end
   end
