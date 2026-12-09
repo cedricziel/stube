@@ -65,12 +65,6 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::missing_panics_doc,
-        clippy::unwrap_used,
-        reason = "database fixtures panic on setup failures"
-    )]
-
     use serde_json::json;
     use stube_db::testing::TestDb;
     use stube_sdk::db::sqlx;
@@ -356,7 +350,7 @@ mod tests {
 
         refresh(&fixture).await;
 
-        assert!(album_rows(&fixture).await.is_empty());
+        assert_eq!(album_rows(&fixture).await.len(), 0);
         assert!(artist_id(&fixture, "Artist").await.is_none());
         assert_ne!(artist, Uuid::nil());
     }
