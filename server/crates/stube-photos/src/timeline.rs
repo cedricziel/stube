@@ -104,7 +104,7 @@ pub async fn bucket_list(
         AssetKind::Photo => "photo",
         AssetKind::Video => "video",
     });
-    let cache_key = fingerprint(CacheFingerprint {
+    let cache_key = fingerprint(&CacheFingerprint {
         household: tx.household().uuid(),
         account: account_id,
         view: view_name,
@@ -123,38 +123,7 @@ pub async fn bucket_list(
     if let Some(result) = cached {
         return Ok(result);
     }
-    let grouped: Vec<(String, i64, String)> = if ids.is_empty() {
-        Vec::new()
-    } else {
-        #[cfg(test)]
-        record_aggregate(tx.household().uuid());
-        sqlx::query_as::<_, (String, i64, String)>(
-            "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
-             string_agg(concat(a.id::text, ':', a.revision::text, ':', \
-               COALESCE(s.version, 0)::text), ';' ORDER BY a.id) \
-             FROM unnest($1::uuid[]) AS visible(id) \
-             JOIN m_photos.assets a ON a.id = visible.id \
-             LEFT JOIN m_photos.asset_account_state s \
-               ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-             WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
-               AND ($3::text IS NULL OR a.kind = $3) \
-               AND CASE $4::text \
-                 WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
-                 WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
-                 WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
-                 WHEN 'hidden' THEN COALESCE(s.hidden, false) \
-                 ELSE false END \
-             GROUP BY to_char(a.taken_local, 'YYYY-MM') \
-             ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",
-        )
-        .bind(&ids)
-        .bind(account_id)
-        .bind(kind_name)
-        .bind(view_name)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?
-    };
+    let grouped = aggregate_buckets(tx, &ids, account_id, kind_name, view_name).await?;
     let buckets: Vec<Bucket> = grouped
         .iter()
         .map(|(key, count, members)| Bucket {
@@ -176,6 +145,46 @@ pub async fn bucket_list(
         cache_put(cache_key, result.clone());
     }
     Ok(result)
+}
+
+async fn aggregate_buckets(
+    tx: &mut HouseholdTx,
+    ids: &[Uuid],
+    account_id: Option<Uuid>,
+    kind_name: Option<&str>,
+    view_name: &str,
+) -> Result<Vec<(String, i64, String)>, Problem> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    #[cfg(test)]
+    record_aggregate(tx.household().uuid());
+    sqlx::query_as::<_, (String, i64, String)>(
+        "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
+         string_agg(concat(a.id::text, ':', a.revision::text, ':', \
+           COALESCE(s.version, 0)::text), ';' ORDER BY a.id) \
+         FROM unnest($1::uuid[]) AS visible(id) \
+         JOIN m_photos.assets a ON a.id = visible.id \
+         LEFT JOIN m_photos.asset_account_state s \
+           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
+         WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
+           AND ($3::text IS NULL OR a.kind = $3) \
+           AND CASE $4::text \
+             WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
+             WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
+             WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
+             WHEN 'hidden' THEN COALESCE(s.hidden, false) \
+             ELSE false END \
+         GROUP BY to_char(a.taken_local, 'YYYY-MM') \
+         ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",
+    )
+    .bind(ids)
+    .bind(account_id)
+    .bind(kind_name)
+    .bind(view_name)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
 }
 
 async fn library_ids(
@@ -244,7 +253,7 @@ struct CacheFingerprint<'a> {
     visible_ids: &'a [Uuid],
 }
 
-fn fingerprint(input: CacheFingerprint<'_>) -> String {
+fn fingerprint(input: &CacheFingerprint<'_>) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(input.household.as_bytes());
     if let Some(account) = input.account {
