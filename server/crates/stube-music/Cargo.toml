@@ -11,6 +11,10 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "module"
 
+# `utoipa` is used by the SDK's OpenAPI derive expansion.
+[package.metadata.cargo-machete]
+ignored = ["utoipa"]
+
 [dependencies]
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
 bytes = { workspace = true }
@@ -24,6 +28,7 @@ serde_path_to_error = { workspace = true }
 stube-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
 unicode-normalization = { workspace = true }
 uuid.workspace = true
 

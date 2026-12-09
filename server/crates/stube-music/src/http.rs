@@ -361,7 +361,7 @@ fn album_components() -> Components {
 async fn visible_summaries(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
-    principal: &stube_sdk::Principal,
+    principal: &Principal,
     albums: &[AlbumRow],
 ) -> Result<Vec<AlbumSummary>, Problem> {
     let ids: Vec<_> = albums.iter().map(|album| album.id).collect();
