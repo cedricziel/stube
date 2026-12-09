@@ -23,6 +23,7 @@ use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
@@ -402,7 +403,8 @@ pub fn world(db: &Db, files: &Files) -> World {
     );
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
-    register_files_content(&content, &household_modules, &metrics, &sealer);
+    let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
+    register_files_content(&content, files_modules, &metrics, &sealer);
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -448,7 +450,7 @@ pub fn world(db: &Db, files: &Files) -> World {
 
 fn register_files_content(
     content: &ContentService,
-    household_modules: &Arc<HouseholdModulesStore>,
+    household_modules: Arc<dyn HouseholdModules>,
     metrics: &Arc<SharedMetrics>,
     sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
 ) {
@@ -460,7 +462,7 @@ fn register_files_content(
         ModuleMetrics::new("files", Arc::clone(metrics)),
     )
     .sealer(Arc::clone(sealer))
-    .household_modules(Arc::clone(household_modules))
+    .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
     .build()
     .unwrap();
