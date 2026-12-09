@@ -1120,7 +1120,7 @@ mod tests {
             .list_objects(&mut tx, &x, "view", "files/folder", Some(&cursor), 1)
             .await
             .unwrap();
-        assert!(final_page.items.is_empty());
+        assert_eq!(final_page.items, Vec::new());
         assert!(final_page.next_cursor.is_none());
         assert_eq!(Engine::reverse_walks(h.uuid()), 2);
         let state = tx.state::<TxAuthz>();
