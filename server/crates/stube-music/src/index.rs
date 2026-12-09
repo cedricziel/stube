@@ -1134,7 +1134,9 @@ mod tests {
             matches!(outcome, JobOutcome::Done),
             "a local parser seek must not become a content retry: {outcome:?}"
         );
-        assert_eq!(track_state(db.db(), &scope, file_id).await.0, "indexed");
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "failed");
+        assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
     }
 
     #[tokio::test]
