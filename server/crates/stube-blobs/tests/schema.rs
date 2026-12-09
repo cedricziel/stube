@@ -214,6 +214,11 @@ async fn deleting_referenced_blob_row_is_rejected_by_fk() {
 
     // Only the reference is left pointing at the blob.
     let mut tx = db.instance_tx().await.unwrap();
+    let server_version_num: i32 =
+        sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
     for table in ["core.blob_claims", "core.blob_charges"] {
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
             .execute(tx.conn())
@@ -226,7 +231,13 @@ async fn deleting_referenced_blob_row_is_rejected_by_fk() {
         .unwrap_err();
 
     let error = error.as_database_error().unwrap();
-    assert_eq!(error.code().unwrap(), "23503", "{error}");
+    // PostgreSQL 18+ reports ON DELETE RESTRICT as 23001; older versions use 23503.
+    let expected_code = if server_version_num >= 180_000 {
+        "23001"
+    } else {
+        "23503"
+    };
+    assert_eq!(error.code().as_deref(), Some(expected_code), "{error}");
     assert_eq!(
         error.constraint(),
         Some("blob_refs_household_id_hash_fkey"),

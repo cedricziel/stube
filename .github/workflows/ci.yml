@@ -14,10 +14,19 @@ concurrency:
 
 jobs:
   rust:
+    name: rust (PostgreSQL ${{ matrix.postgres.major }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres:
+          - major: 16
+            image: pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b700f3f1b5eec14082b31ad6e7c8a566d14386323609c615315e7c0ffc8
+          - major: 19
+            image: pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ${{ matrix.postgres.image }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -34,6 +43,27 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: make rust-check
+
+  postgres-restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: make postgres-compatibility-check
+      - name: Verify restore failure cleanup
+        run: |
+          compat_output=$(mktemp)
+          trap 'rm -f "$compat_output"' EXIT
+          if STUBE_POSTGRES_COMPATIBILITY_FAIL_AFTER_SEED=1 make postgres-compatibility-check >"$compat_output" 2>&1; then
+            cat "$compat_output"
+            echo "expected the injected restore failure" >&2
+            exit 1
+          fi
+          cat "$compat_output"
+          grep -Fq 'postgres compatibility cleanup: ok' "$compat_output"
 
   architecture:
     runs-on: ubuntu-latest
@@ -143,7 +173,7 @@ jobs:
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [rust, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [rust, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
