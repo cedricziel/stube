@@ -178,8 +178,10 @@ mod tests {
         event.id = EventId::new();
         event.type_ = type_.into();
         event.subject_version = Some(version);
-        for (key, value) in changes.as_object().into_iter().flatten() {
-            event.data[key] = value.clone();
+        if let serde_json::Value::Object(changes) = changes {
+            for (key, value) in changes {
+                event.data[&key] = value;
+            }
         }
         event
     }
