@@ -28,7 +28,7 @@ pub struct App {
     /// The configured models.
     pub models: ModelSet,
     /// Loaded image-text inference sessions.
-    pub inference: Option<InferenceSet>,
+    pub inference: Option<Arc<InferenceSet>>,
     /// The bearer token.
     pub token: Token,
     /// The metrics.
@@ -91,7 +91,10 @@ async fn models(State(app): State<Arc<App>>) -> Json<Models> {
 }
 
 async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
-    let form = match parse_image_form(multipart).await {
+    let Some(inference) = &app.inference else {
+        return model_unavailable();
+    };
+    let form = match parse_image_form(multipart, inference.max_batch()).await {
         Ok(form) => form,
         Err(response) => return response,
     };
@@ -110,48 +113,52 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
     else {
         return model_unavailable();
     };
+    if inference.memory_limited(&key) {
+        return memory_limit_problem();
+    }
     if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_unavailable();
+        return model_state_problem(app.models.state(&entry.key));
     }
-    let Some(inference) = &app.inference else {
-        return model_unavailable();
-    };
-    let mut results = Vec::with_capacity(images.len());
+    let mut indexed = Vec::with_capacity(images.len());
+    let mut valid = Vec::new();
     for bytes in images {
-        let Some(bytes) = bytes else {
-            results.push(ImageResult::Failed {
+        if let Some(bytes) = bytes {
+            indexed.push(None);
+            valid.push(bytes);
+        } else {
+            indexed.push(Some(ImageResult::Failed {
                 error: WireImageError::TooLarge,
-            });
-            continue;
-        };
-        let result = match inference.image(&key, &bytes) {
-            Ok(embedding) => ImageResult::Embedding { embedding },
-            Err(InferenceError::Image(
-                crate::preprocess::ImageError::TooLarge
-                | crate::preprocess::ImageError::TooManyBytes,
-            )) => ImageResult::Failed {
-                error: WireImageError::TooLarge,
-            },
-            Err(InferenceError::Image(crate::preprocess::ImageError::Invalid)) => {
-                ImageResult::Failed {
-                    error: WireImageError::Invalid,
-                }
-            }
-            Err(InferenceError::Image(
-                crate::preprocess::ImageError::InvalidConfig
-                | crate::preprocess::ImageError::Unsupported,
-            )) => ImageResult::Failed {
-                error: WireImageError::Unsupported,
-            },
-            Err(_) => {
-                return problem_response(
-                    problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                );
-            }
-        };
-        results.push(result);
+            }));
+        }
     }
+    if !valid.is_empty() {
+        let outputs = match inference.images(&key, valid).await {
+            Ok(outputs) => outputs,
+            Err(crate::batch::BatchError::Overloaded) => return overloaded_problem(),
+            Err(crate::batch::BatchError::BatchTooLarge) => {
+                let mut body = problem(WorkerProblem::BatchTooLarge, StatusCode::PAYLOAD_TOO_LARGE);
+                body.max_batch = Some(inference.max_batch());
+                return problem_response(body, StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            Err(crate::batch::BatchError::Closed) => return model_unavailable(),
+        };
+        let mut outputs = outputs.into_iter();
+        for result in indexed.iter_mut().filter(|result| result.is_none()) {
+            let Some(output) = outputs.next() else {
+                return internal_problem_response();
+            };
+            let Some(mapped) = map_image_result(output) else {
+                return internal_problem_response();
+            };
+            *result = Some(mapped);
+        }
+        if outputs.next().is_some() {
+            return internal_problem_response();
+        }
+    }
+    let Some(results) = indexed.into_iter().collect::<Option<Vec<_>>>() else {
+        return internal_problem_response();
+    };
     Json(ImageEmbeddings {
         model: key,
         results,
@@ -159,12 +166,45 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
     .into_response()
 }
 
+fn map_image_result(output: Result<Vec<f32>, InferenceError>) -> Option<ImageResult> {
+    match output {
+        Ok(embedding) => Some(ImageResult::Embedding { embedding }),
+        Err(InferenceError::Image(
+            crate::preprocess::ImageError::TooLarge | crate::preprocess::ImageError::TooManyBytes,
+        )) => Some(ImageResult::Failed {
+            error: WireImageError::TooLarge,
+        }),
+        Err(InferenceError::Image(crate::preprocess::ImageError::Invalid)) => {
+            Some(ImageResult::Failed {
+                error: WireImageError::Invalid,
+            })
+        }
+        Err(InferenceError::Image(
+            crate::preprocess::ImageError::InvalidConfig
+            | crate::preprocess::ImageError::Unsupported,
+        )) => Some(ImageResult::Failed {
+            error: WireImageError::Unsupported,
+        }),
+        Err(_) => None,
+    }
+}
+
+fn internal_problem_response() -> Response {
+    problem_response(
+        problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+}
+
 struct ImageForm {
     model: Option<String>,
     images: Vec<Option<axum::body::Bytes>>,
 }
 
-async fn parse_image_form(mut multipart: Multipart) -> Result<ImageForm, Response> {
+async fn parse_image_form(
+    mut multipart: Multipart,
+    max_batch: usize,
+) -> Result<ImageForm, Response> {
     let mut model = None;
     let mut images = Vec::new();
     loop {
@@ -180,10 +220,10 @@ async fn parse_image_form(mut multipart: Multipart) -> Result<ImageForm, Respons
                 model = Some(read_model_field(&mut field).await?);
             }
             Some("image") => {
-                if images.len() == MAX_BATCH {
+                if images.len() == max_batch {
                     let mut body =
                         problem(WorkerProblem::BatchTooLarge, StatusCode::PAYLOAD_TOO_LARGE);
-                    body.max_batch = Some(MAX_BATCH);
+                    body.max_batch = Some(max_batch);
                     return Err(problem_response(body, StatusCode::PAYLOAD_TOO_LARGE));
                 }
                 images.push(read_image_field(&mut field).await?);
@@ -269,28 +309,40 @@ async fn text_embeddings(
     else {
         return model_unavailable();
     };
-    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_unavailable();
-    }
     let Some(inference) = &app.inference else {
         return model_unavailable();
     };
-    match inference.texts(&request.model, &request.texts) {
-        Ok(embeddings) => Json(TextEmbeddings {
-            model: request.model,
-            embeddings,
-        })
-        .into_response(),
-        Err(InferenceError::Unavailable) => model_unavailable(),
-        Err(_) => problem_response(
-            problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
-            StatusCode::INTERNAL_SERVER_ERROR,
-        ),
+    if inference.memory_limited(&request.model) {
+        return memory_limit_problem();
+    }
+    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
+        return model_state_problem(app.models.state(&entry.key));
+    }
+    match inference.texts(&request.model, &request.texts).await {
+        Ok(results) => match results.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(embeddings) => Json(TextEmbeddings {
+                model: request.model,
+                embeddings,
+            })
+            .into_response(),
+            Err(_) => problem_response(
+                problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        },
+        Err(crate::batch::BatchError::Overloaded) => overloaded_problem(),
+        Err(crate::batch::BatchError::BatchTooLarge) => {
+            validation_problem("/texts", "texts must contain 1 to 32 entries")
+        }
+        Err(crate::batch::BatchError::Closed) => model_unavailable(),
     }
 }
 
 async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
-    let form = match parse_image_form(multipart).await {
+    let Some(inference) = &app.inference else {
+        return model_unavailable();
+    };
+    let form = match parse_image_form(multipart, inference.max_batch()).await {
         Ok(form) => form,
         Err(response) => return response,
     };
@@ -308,12 +360,12 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
     else {
         return model_unavailable();
     };
-    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_unavailable();
+    if inference.memory_limited(&key) {
+        return memory_limit_problem();
     }
-    let Some(inference) = &app.inference else {
-        return model_unavailable();
-    };
+    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
+        return model_state_problem(app.models.state(&entry.key));
+    }
     let mut results = Vec::with_capacity(form.images.len());
     for bytes in form.images {
         let Some(bytes) = bytes else {
@@ -362,7 +414,6 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
     .into_response()
 }
 
-const MAX_BATCH: usize = 16;
 const MAX_MODEL_FIELD_BYTES: usize = 256;
 
 fn validation_problem(pointer: &str, detail: &str) -> Response {
@@ -389,6 +440,41 @@ fn model_unavailable() -> Response {
         problem(WorkerProblem::ModelUnavailable, StatusCode::NOT_FOUND),
         StatusCode::NOT_FOUND,
     )
+}
+
+fn memory_limit_problem() -> Response {
+    problem_response(
+        problem(WorkerProblem::MemoryLimit, StatusCode::SERVICE_UNAVAILABLE),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+}
+
+fn model_state_problem(state: stube_ml_proto::wire::ModelState) -> Response {
+    let kind = match state {
+        stube_ml_proto::wire::ModelState::ChecksumMismatch => WorkerProblem::ChecksumMismatch,
+        stube_ml_proto::wire::ModelState::Loading => WorkerProblem::ModelsLoading,
+        stube_ml_proto::wire::ModelState::Missing | stube_ml_proto::wire::ModelState::Ready => {
+            WorkerProblem::ModelUnavailable
+        }
+    };
+    let status = if kind == WorkerProblem::ModelUnavailable {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    problem_response(problem(kind, status), status)
+}
+
+fn overloaded_problem() -> Response {
+    let mut response = problem_response(
+        problem(WorkerProblem::Overloaded, StatusCode::SERVICE_UNAVAILABLE),
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    response.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        HeaderValue::from_static("5"),
+    );
+    response
 }
 
 /// `GET /metrics`.
