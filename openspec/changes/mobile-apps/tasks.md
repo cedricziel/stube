@@ -195,3 +195,39 @@ Requires: client-architecture group 21 ("Desktop persistence, deep links and upd
 
 - [ ] 29.1 Update `.claude/skills/stube-ui/SKILL.md` (packages `stube_module`, `stube_photos`, apps under `clients/apps/`, native module packages, `stube_tokens`, the visuals check) and `.claude/skills/verify` (how the device suites start the throwaway server); update `CLAUDE.md` Layout and Commands.
 - [ ] 29.2 Run `make check` and the project `verify` skill; both pass.
+
+## 30. Shared iPad layout and input (scope `ui`)
+
+Requires: mobile-apps group 4 ("stube_ui: layout and list components (scope `ui`)").
+
+- [ ] 30.1 Keep the content and navigation state stable as `StubeScaffold` changes the bar or rail based on available width. Prove with `same_ipad_window_crossing_breakpoint_keeps_route_focus_and_back_stack` and `compact_iphone_keeps_more_navigation`.
+- [ ] 30.2 Use shared focus, keyboard, and pointer handling across layouts. Prove with `escape_restores_focus_after_resize`, `primary_actions_work_without_hover`, and `adaptive_layout_at_200_percent_text_keeps_visible_controls`.
+
+## 31. iPad Files browser and operations (scope `ui`)
+
+Requires: mobile-apps group 24 ("stube_module: webview host, handoff and bridge (scope `sdk`)"); mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
+Requires: files group 28 ("Web UI: bundle, views and live updates"); files group 29 ("Web UI: upload, drag and drop, keyboard"); files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
+
+- [ ] 31.1 Reflow the existing Files browser and details without remounting its webview. Prove with `files_resize_keeps_folder_selection_and_scroll` and `files_compact_details_returns_to_same_folder`.
+- [ ] 31.2 Exercise the browser's existing file actions with touch, keyboard, and pointer access. Prove with `files_resize_preserves_upload_and_move_retry_key` and `files_read_only_selection_cannot_move`.
+
+## 32. iPad Photos grid and viewer (scope `app-photos`)
+
+Requires: mobile-apps group 19 ("stube_photos: timeline and search (scope `app-photos`)"); mobile-apps group 20 ("stube_photos: viewer and share (scope `app-photos`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
+
+- [ ] 32.1 Adapt the shared Photos grid and viewer in both hosts. Prove with `photos_resize_keeps_selection_asset_zoom_and_video_position`, `photos_voiceover_announces_selection_count`, and `photos_resize_drops_asset_after_access_loss`.
+
+## 33. iPad Music library and Now Playing (scope `music`)
+
+Requires: mobile-apps group 24 ("stube_module: webview host, handoff and bridge (scope `sdk`)"); mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
+Requires: music group 26 ("Web UI: bundle and library views"); music group 27 ("Web UI: player, queue and mini-player background surface").
+
+- [ ] 33.1 Reflow the hosted library, Now Playing, and queue on the existing background player. Prove with `music_resize_and_switch_to_files_keep_one_player_and_queue` and `music_resize_never_restores_denied_track`.
+
+## 34. Unsigned iPad and iPhone acceptance (scope `ci`)
+
+Requires: mobile-apps group 28 ("Device integration suites, CI and build artifacts (scope `ci`)"); mobile-apps group 31 ("iPad Files browser and operations (scope `ui`)"); mobile-apps group 32 ("iPad Photos grid and viewer (scope `app-photos`)"); mobile-apps group 33 ("iPad Music library and Now Playing (scope `music`)").
+
+- [ ] 34.1 Extend the macOS simulator suite with General and Photos against the disposable server. On iPad, verify `ipad_wide_files_details_photos_viewer_and_music_controls`, `ipad_compact_actions_and_back_navigation`, and `ipad_resize_retains_selection_and_playback`. Cover the compact workflows on iPhone with `iphone_compact_mobile_workflows_regression`. Run the resize scenarios in Split View or resizable windows on supported iPadOS. Record manual VoiceOver and pointer checks where CI cannot automate them.
+- [ ] 34.2 Agree the unsigned target and runtime matrix with the mobile CI, Music, and Fastlane owners. Verify `ios_simulator_matrix_runs_without_signing_credentials` for General and Photos. The Music owner adds dedicated-target coverage when that target exists, using the same unsigned setup and a shared-session check for its library and Now Playing. Keep signed archives with the Fastlane owner.
+- [ ] 34.3 Update the project `ui-components`, `stube-ui`, and `verify` skills with the shared layout and simulator checks. Run `make check` and the project `verify` skill and record the iPad and iPhone evidence from 34.1.

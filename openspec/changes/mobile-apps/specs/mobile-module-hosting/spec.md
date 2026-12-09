@@ -172,3 +172,55 @@ A module that starts a background surface through `ctx.background.start` SHALL g
 
 - **WHEN** the music bundle starts its mini-player surface and the person switches to Files with the app in the foreground
 - **THEN** playback continues and the mini-player bar stays visible above the navigation
+
+### Requirement: Hosted Files preserves its browser and operations across resize
+
+The Files bundle SHALL show space navigation, breadcrumbs, folder contents, and authorized details. Compact windows SHALL show one pane at a time and use an action sheet. Wide windows SHALL show folder contents and selected item details together when they fit. Resizing SHALL keep folder history, scroll anchor, selection, and in-progress uploads.
+
+#### Scenario: Inspect and move a file on iPad
+
+- **WHEN** a person opens a folder, selects a file, and resizes from a wide window with details to a compact window and back
+- **THEN** the same folder and selection are present, details follow the layout, and the person can move the selected file once without restarting an active upload
+
+### Requirement: Hosted Files offers its operations in either layout
+
+Both layouts SHALL expose the same authorized Files operations and use the existing bundle actions.
+
+#### Scenario: File actions are available at either width
+
+- **WHEN** a person who has permission to manage files opens a folder or selects an item in either layout
+- **THEN** they can create folders, upload, download, rename, move, or trash as applicable, and can preview or open supported files from their details
+
+#### Scenario: File operation retried across resize
+
+- **WHEN** the response to a move is lost and the app retries with the same `Idempotency-Key` after resizing
+- **THEN** Files shows one completed move and the request has one effect
+
+#### Scenario: Selected file cannot be moved
+
+- **WHEN** a read-only viewer reaches the move action or a move request receives 403 `urn:stube:problem:forbidden`
+- **THEN** the action is unavailable or shows the existing problem, and the file stays in place
+
+### Requirement: Hosted Music keeps one playback session across layouts
+
+Music SHALL use one foreground playback session in General. Compact windows SHALL open Now Playing from the mini-player. Wide windows SHALL place Now Playing alongside the library when both fit. Resizing SHALL preserve the library route, current track, playback position and state, and queue order.
+
+#### Scenario: Resize while listening
+
+- **WHEN** a person plays a track, adds another to the queue, resizes General through compact and wide widths, and switches to Files with General still active
+- **THEN** the same session plays on without seeking or restarting, the queue keeps its order, and the mini-player still controls that session
+
+### Requirement: Hosted Music offers library and playback controls in either layout
+
+Both layouts SHALL provide the same album and track browsing, Now Playing information, playback controls, and queue actions.
+
+#### Scenario: Browse, play, and manage the queue
+
+- **WHEN** a person browses their library in either layout and opens Now Playing
+- **THEN** they can browse albums and tracks, play or queue a track, view artwork, title, artist, and elapsed time, and use play/pause, skip, and seeking where supported
+- **AND** they can view queue order and use the existing reorder and remove actions
+
+#### Scenario: An item in the queue loses access
+
+- **WHEN** the stream for a queued item returns 404 `urn:stube:problem:not-found` or the Music scope returns 403 `urn:stube:problem:forbidden`
+- **THEN** the player follows the existing authorization error handling, and resizing does not restore denied audio or metadata

@@ -62,6 +62,20 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 - **WHEN** the system text scale is 200%
 - **THEN** settings tiles wrap their text and nothing is clipped, as verified by golden tests
 
+### Requirement: Primary workflows support touch, keyboard, and pointer
+
+Primary workflows SHALL expose visible action controls for touch, keyboard, and pointer input. Across resize, keyboard focus SHALL stay visible on the same control or move to the corresponding visible control. Screen readers SHALL announce selection changes and relevant playback state.
+
+#### Scenario: Keyboard and pointer in a resized window
+
+- **WHEN** the person traverses the app with Tab, navigates a collection with arrows, activates a control with Enter or Space, and dismisses a sheet with Escape after resizing
+- **THEN** focus remains visible or returns to the control that opened the sheet, and the same actions are available from pointer clicks and visible touch controls
+
+#### Scenario: Screen reader reports selection and track changes
+
+- **WHEN** a person changes a Files or Photos selection or advances the track in Music
+- **THEN** the screen reader announces the updated selection count or the new track title and artist
+
 ### Requirement: Navigation icons come from the shared icon set
 
 `StubeIcon` SHALL render every name in `stube_tokens`' generated icon set from its SVG source, and a module's `NavEntry.icon` SHALL be rendered through it, falling back to a generic module icon for unknown names.
