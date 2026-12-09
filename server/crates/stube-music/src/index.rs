@@ -127,7 +127,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             };
         }
     };
-    let indexed = prepare_index(track, parsed, &config);
+    let indexed = prepare_index(&track, parsed, &config);
     persist_index(ctx, scope, indexed).await
 }
 
@@ -224,7 +224,7 @@ async fn read_tags(
     Ok(ParsedTags { etag, result })
 }
 
-fn prepare_index(track: IndexTrack, parsed: ParsedTags, config: &MusicConfig) -> IndexedTrack {
+fn prepare_index(track: &IndexTrack, parsed: ParsedTags, config: &MusicConfig) -> IndexedTrack {
     let (mut tags, audio, unreadable) = match parsed.result {
         Ok((tags, audio)) => (
             crate::normalise::normalize(tags, config),
@@ -369,8 +369,15 @@ async fn write_indexed_track(
         title_key,
         tag_metadata,
     } = indexed;
-    let (duration_ms, bitrate, sample_rate, bit_depth, channels, container, seekable) =
-        audio_columns(audio);
+    let AudioColumns {
+        duration_ms,
+        bitrate_kbps,
+        sample_rate,
+        bit_depth,
+        channels,
+        container,
+        seekable_input_required,
+    } = audio_columns(audio);
     sqlx::query(
         "UPDATE m_music.tracks SET content_etag = $1, state = $2, error_code = $3, \
          tag_status = $4, container = $5, codec = NULL, duration_ms = $6, bitrate_kbps = $7, \
@@ -389,11 +396,11 @@ async fn write_indexed_track(
     .bind(tag_status)
     .bind(container)
     .bind(duration_ms)
-    .bind(bitrate)
+    .bind(bitrate_kbps)
     .bind(sample_rate)
     .bind(bit_depth)
     .bind(channels)
-    .bind(seekable)
+    .bind(seekable_input_required)
     .bind(title)
     .bind(sort_title)
     .bind(title_key)
@@ -443,32 +450,41 @@ async fn write_indexed_track(
     .map(|result| result.rows_affected())
 }
 
-fn audio_columns(
-    audio: Option<crate::tags::AudioProps>,
-) -> (
-    Option<i32>,
-    Option<i32>,
-    Option<i32>,
-    Option<i16>,
-    Option<i16>,
-    Option<String>,
-    bool,
-) {
-    audio.map_or((None, None, None, None, None, None, false), |audio| {
-        (
-            i32::try_from(audio.duration_ms.unwrap_or_default()).ok(),
-            audio
+struct AudioColumns {
+    duration_ms: Option<i32>,
+    bitrate_kbps: Option<i32>,
+    sample_rate: Option<i32>,
+    bit_depth: Option<i16>,
+    channels: Option<i16>,
+    container: Option<String>,
+    seekable_input_required: bool,
+}
+
+fn audio_columns(audio: Option<crate::tags::AudioProps>) -> AudioColumns {
+    audio.map_or_else(
+        || AudioColumns {
+            duration_ms: None,
+            bitrate_kbps: None,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            container: None,
+            seekable_input_required: false,
+        },
+        |audio| AudioColumns {
+            duration_ms: i32::try_from(audio.duration_ms.unwrap_or_default()).ok(),
+            bitrate_kbps: audio
                 .bitrate_kbps
                 .and_then(|value| i32::try_from(value).ok()),
-            audio
+            sample_rate: audio
                 .sample_rate
                 .and_then(|value| i32::try_from(value).ok()),
-            audio.bit_depth.map(i16::from),
-            audio.channels.map(i16::from),
-            audio.container,
-            audio.seekable_input_required,
-        )
-    })
+            bit_depth: audio.bit_depth.map(i16::from),
+            channels: audio.channels.map(i16::from),
+            container: audio.container,
+            seekable_input_required: audio.seekable_input_required,
+        },
+    )
 }
 
 async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
