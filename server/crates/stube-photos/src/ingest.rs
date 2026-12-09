@@ -1036,6 +1036,21 @@ pub(crate) mod tests {
         assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
         assert_eq!(live_subscriber.name, "photos.files.live");
         assert!(!live_subscriber.backfill);
-        assert_eq!(live_subscriber.patterns, ["dev.stube.files.file.created"]);
+        assert_eq!(
+            live_subscriber.patterns,
+            [
+                "dev.stube.files.file.created",
+                FILE_UPDATED,
+                FILE_MOVED,
+                FILE_TRASHED,
+                FILE_RESTORED,
+                FILE_DELETED,
+                FOLDER_UPDATED,
+                FOLDER_MOVED,
+                FOLDER_TRASHED,
+                FOLDER_RESTORED,
+                FOLDER_DELETED,
+            ]
+        );
     }
 }
