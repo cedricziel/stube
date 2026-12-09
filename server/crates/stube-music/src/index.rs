@@ -81,7 +81,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
     let mut initial_tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
         Err(problem) => {
-            tracing::warn!(%problem, %file_id, "could not open Music index read transaction");
+            tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
             return retry("database-unavailable");
         }
     };
@@ -96,12 +96,12 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(Some(row)) => row,
         Ok(None) => return JobOutcome::Done,
         Err(problem) => {
-            tracing::warn!(%problem, %file_id, "could not read Music track for indexing");
+            tracing::warn!(?problem, %file_id, "could not read Music track for indexing");
             return retry("database-unavailable");
         }
     };
     if let Err(problem) = initial_tx.commit().await {
-        tracing::warn!(%problem, %file_id, "could not close Music index read transaction");
+        tracing::warn!(?problem, %file_id, "could not close Music index read transaction");
         return retry("database-unavailable");
     }
     let (version, file_name, folder_path, trashed) = row;
@@ -265,7 +265,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
         Err(problem) => {
-            tracing::warn!(%problem, %file_id, "could not open Music index transaction");
+            tracing::warn!(?problem, %file_id, "could not open Music index transaction");
             return retry("database-unavailable");
         }
     };
@@ -367,7 +367,7 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         Ok(result) if result.rows_affected() == 1 => match tx.commit().await {
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
-                tracing::warn!(%problem, %file_id, "could not commit Music index update");
+                tracing::warn!(?problem, %file_id, "could not commit Music index update");
                 retry("database-unavailable")
             }
         },
@@ -383,7 +383,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
         Err(problem) => {
-            tracing::warn!(%problem, %file_id, "could not open Music fallback refresh transaction");
+            tracing::warn!(?problem, %file_id, "could not open Music fallback refresh transaction");
             return retry("database-unavailable");
         }
     };
@@ -461,7 +461,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(_) => match tx.commit().await {
             Ok(()) => JobOutcome::Done,
             Err(problem) => {
-                tracing::warn!(%problem, %file_id, "could not commit Music fallback refresh");
+                tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
                 retry("database-unavailable")
             }
         },
