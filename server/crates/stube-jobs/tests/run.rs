@@ -15,6 +15,7 @@ use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
 use tokio::sync::{Notify, watch};
+use uuid::Uuid;
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
     let mut registry = KindRegistry::default();
