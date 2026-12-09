@@ -189,12 +189,13 @@ impl World {
         name: &str,
         key: &str,
     ) -> (StatusCode, Value) {
+        let key = format!("\"{key}\"");
         call(
             self.app(principal),
             Method::POST,
             &format!("/api/files/v1/nodes/{source}/copy"),
             "test",
-            Some(key),
+            Some(&key),
             Some(
                 &serde_json::json!({
                     "parent": folder_gid(parent),
@@ -213,7 +214,7 @@ impl World {
             Method::POST,
             "/api/files/v1/folders",
             "test",
-            Some("copy-large-folder"),
+            Some("\"copy-large-folder\""),
             Some(&body),
         )
         .await;
@@ -221,7 +222,7 @@ impl World {
         node_id(&response)
     }
 
-    async fn create_2000_file_folder(&self, parent: Uuid) -> Uuid {
+    async fn create_file_folder(&self, parent: Uuid, total: usize) -> Uuid {
         let folder = self.create_folder(parent, "large-source").await;
         let seed = self
             .create_file(&self.alice, folder, "file-0000.txt", b"copy source")
@@ -244,8 +245,8 @@ impl World {
         let account = self.alice.account_id().unwrap().uuid();
         let space = self.alice_space;
         let blobs = self.ctx.blobs().unwrap();
-        for start in (1..2000).step_by(500) {
-            let end = (start + 500).min(2000);
+        for start in (1..total).step_by(500) {
+            let end = (start + 500).min(total);
             let ids: Vec<_> = (start..end).map(|_| Uuid::now_v7()).collect();
             let names: Vec<_> = (start..end)
                 .map(|index| format!("file-{index:04}.txt"))
@@ -738,7 +739,7 @@ async fn copy_folder_with_external_descendant_is_read_only() {
 #[tokio::test]
 async fn copy_of_2000_files_returns_202_and_completes() {
     let world = World::new().await;
-    let source = world.create_2000_file_folder(world.alice_root).await;
+    let source = world.create_file_folder(world.alice_root, 2000).await;
 
     let (status, response) = world
         .copy(
@@ -752,5 +753,36 @@ async fn copy_of_2000_files_returns_202_and_completes() {
 
     assert_eq!(status, StatusCode::ACCEPTED, "{response}");
     assert!(response["job"].is_string(), "{response}");
+    assert_eq!(world.jobs.of_kind("files.copy-tree").len(), 1);
+}
+
+#[tokio::test]
+async fn copy_retry_with_same_key_returns_same_job() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+
+    let (first_status, first) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "large-retry",
+            "copy-large-retry",
+        )
+        .await;
+    let (replay_status, replay) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "large-retry",
+            "copy-large-retry",
+        )
+        .await;
+
+    assert_eq!(first_status, StatusCode::ACCEPTED, "{first}");
+    assert_eq!(replay_status, StatusCode::ACCEPTED, "{replay}");
+    assert_eq!(first["job"], replay["job"]);
+    assert_eq!(first["folder"]["id"], replay["folder"]["id"]);
     assert_eq!(world.jobs.of_kind("files.copy-tree").len(), 1);
 }
