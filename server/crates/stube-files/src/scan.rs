@@ -383,13 +383,13 @@ pub async fn rescan(
         "SELECT state, held_removals, root_dev, root_ino, config_id, held_scope, \
                 root_accepted \
            FROM m_files.mounts \
-          WHERE household_id = core.current_household() AND id = $1",
+          WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((state, held, _, _, _config_id, held_scope, root_accepted)) = row else {
+    let Some((state, held, _, _, config_id, held_scope, root_accepted)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     if let Some(removals) = request.confirm_removals {
@@ -439,6 +439,18 @@ pub async fn rescan(
     match state.as_str() {
         "detaching" => return Err(Problem::core(CoreProblem::NotFound)),
         "unavailable" if request.accept_new_root == Some(true) => {
+            // A household removed from the allow list cannot accept its way back in.
+            let config: FilesConfig = ctx.config().map_err(|error| Problem::internal(&error))?;
+            let admin = crate::mounts::scan_admin_households(ctx).await?;
+            let Some(spec) = config.external_mounts.get(&config_id) else {
+                return Err(Problem::core(CoreProblem::NotFound));
+            };
+            if !crate::mounts::allows(
+                scope.household(),
+                &crate::mounts::effective_households(spec, admin.get(&config_id)),
+            ) {
+                return Err(Problem::core(CoreProblem::NotFound));
+            }
             let Some((dev, ino)) = crate::mounts::root_identity_of(ctx, &mut tx, mount).await?
             else {
                 return Err(not_ready());
@@ -533,6 +545,10 @@ pub fn routes() -> Vec<RouteSpec> {
         .tag("files")
         .request_body(Some(request))
         .response("202", accepted)
+        .response(
+            "400",
+            problem_response("The body is not a valid rescan request"),
+        )
         .response(
             "409",
             problem_response(
@@ -1139,12 +1155,15 @@ async fn root_usable(
     {
         return Ok(false);
     }
+    let Ok(mut entries) = std::fs::read_dir(&config.path) else {
+        // There but unreadable: the dataset is not usable.
+        return Ok(false);
+    };
     if accepted {
         // The admin accepted the root they found, empty or not.
         return Ok(true);
     }
-    let empty =
-        std::fs::read_dir(&config.path).map_or(true, |mut entries| entries.next().is_none());
+    let empty = entries.next().is_none();
     Ok(!(rows > 0 && empty))
 }
 

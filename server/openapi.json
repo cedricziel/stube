@@ -2020,6 +2020,16 @@
             },
             "description": "The scan job the attachment will run"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not a valid rescan request"
+          },
           "401": {
             "content": {
               "application/problem+json": {

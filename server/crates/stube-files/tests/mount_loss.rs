@@ -434,6 +434,13 @@ async fn confirm_with_wrong_count_is_removal_count_changed() {
     let (status, body) = world.rescan(r#"{"confirm_removals": 130}"#).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(world.state().await, "ready");
+    let queued = world.jobs.of_kind(SCAN_JOB);
+    let payload: Value = serde_json::from_str(&queued.last().unwrap().payload).unwrap();
+    assert_eq!(
+        payload["confirm_removals"],
+        serde_json::json!(130),
+        "the confirmed count reaches the queued scan"
+    );
 
     // The confirmed run deletes the held removals.
     let report = stube_files::scan::scan_confirmed(&world.ctx, &world.scope(), world.mount, 130)
@@ -527,6 +534,7 @@ async fn detach_requires_an_idempotency_key() {
     .await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:validation");
     assert_eq!(world.state().await, "scanning");
 }
 
