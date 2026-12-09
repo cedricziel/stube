@@ -8,6 +8,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("authz", include_str!("../wit/authz.wit")),
     ("blobs", include_str!("../wit/blobs.wit")),
     ("content", include_str!("../wit/content.wit")),
+    ("events", include_str!("../wit/events.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
@@ -83,6 +84,20 @@ mod tests {
                 "`scratch` lacks `{interface}`: {interfaces:?}"
             );
         }
+    }
+
+    #[test]
+    fn event_handler_wit_carries_opaque_delivery_scope() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "events")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("events", source);
+        let interfaces = interfaces(&resolve, package);
+        assert!(interfaces.iter().any(|name| name == "event-handler"));
+        assert!(source.contains("resource tx-scope;"));
+        assert!(source.contains("tx-scope: borrow<tx-scope>"));
     }
 
     #[test]

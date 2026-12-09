@@ -2,7 +2,7 @@
 // other data, discarded on restart. The calling module is implicit in the host call
 // context, so a WASM module always reaches its own directory. A guest may instead
 // receive that directory as a `wasi:filesystem` preopen.
-package stube:core@1.1.0;
+package stube:core@1.2.0;
 
 interface scratch-types {
   // Bytes stored in the module's directory and the limit it may not exceed.

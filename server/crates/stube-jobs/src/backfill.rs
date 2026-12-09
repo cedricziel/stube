@@ -237,7 +237,7 @@ impl BackfillWorker {
                 tracing::warn!(problem = %problem.type_uri(), "reading snapshot page failed");
                 stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
             })?;
-        let mut delivery = DeliveryTx::household(tx);
+        let mut delivery = DeliveryTx::household(tx, scope);
         for record in &page.records {
             let id = Uuid::new_v5(
                 &Uuid::NAMESPACE_URL,
@@ -258,7 +258,8 @@ impl BackfillWorker {
                 record.data.clone(),
                 record.time,
             )
-            .with_snapshot();
+            .with_snapshot()
+            .with_subject_version(record.subject_version);
             subscriber
                 .subscriber
                 .handler

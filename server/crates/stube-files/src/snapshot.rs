@@ -161,5 +161,6 @@ fn record(row: SnapshotRow) -> Result<SnapshotRecord, Problem> {
     };
     let subject: GlobalId = GlobalId::from_parts(crate::MODULE_ID, Kind::File.segment(), id)
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
-    Ok(SnapshotRecord::new(subject, data.data(&[]), modified_at))
+    Ok(SnapshotRecord::new(subject, data.data(&[]), modified_at)
+        .with_subject_version(Some(version)))
 }

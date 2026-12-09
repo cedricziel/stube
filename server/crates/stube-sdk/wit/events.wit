@@ -1,0 +1,24 @@
+package stube:core@1.2.0;
+
+interface event-types {
+  resource household-tx;
+  resource tx-scope;
+  record event-envelope {
+    id: string,
+    household: string,
+    module: string,
+    %type: string,
+    subject: string,
+    data: string,
+    time: string,
+    subject-version: option<s64>,
+    snapshot: bool,
+  }
+  type error-code = string;
+}
+
+interface event-handler {
+  use event-types.{household-tx, tx-scope, event-envelope, error-code};
+  handle: func(tx: borrow<household-tx>, tx-scope: borrow<tx-scope>, subscriber: string,
+               ev: event-envelope) -> result<_, error-code>;
+}

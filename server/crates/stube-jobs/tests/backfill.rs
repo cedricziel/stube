@@ -15,7 +15,7 @@ use stube_jobs::subscriptions::Subscriptions;
 use stube_jobs::subscriptions::register_subscriptions;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::JobKind;
-use stube_sdk::{BoxFuture, CORE_ID, GlobalId, SnapshotPage, SnapshotRecord};
+use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId, SnapshotPage, SnapshotRecord};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -35,7 +35,7 @@ impl EventHandler for Ignore {
     }
 }
 
-struct OnePage(GlobalId);
+struct OnePage(Vec<GlobalId>);
 
 impl SnapshotPager for OnePage {
     fn page<'a>(
@@ -48,13 +48,45 @@ impl SnapshotPager for OnePage {
     ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>> {
         Box::pin(async move {
             Ok(SnapshotPage::new(
-                vec![SnapshotRecord::new(
-                    self.0.clone(),
-                    serde_json::json!({"name":"snapshot"}),
-                    OffsetDateTime::now_utc(),
-                )],
+                self.0
+                    .iter()
+                    .cloned()
+                    .map(|subject| {
+                        SnapshotRecord::new(
+                            subject,
+                            serde_json::json!({"name":"snapshot"}),
+                            OffsetDateTime::now_utc(),
+                        )
+                        .with_subject_version(Some(9))
+                    })
+                    .collect(),
                 None,
             ))
+        })
+    }
+}
+
+type RecordedSnapshot = (EventEnvelope, Option<(String, HouseholdId)>);
+
+#[derive(Clone, Default)]
+struct ScopeRecorder(Arc<Mutex<Vec<RecordedSnapshot>>>);
+
+impl EventHandler for ScopeRecorder {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::ErrorCode>> {
+        Box::pin(async move {
+            let scope = tx.household_scope().map(|scope| {
+                let event = match scope.actor() {
+                    Actor::Event(event) => event.as_str().to_owned(),
+                    _ => "wrong-actor".to_owned(),
+                };
+                (event, scope.household())
+            });
+            self.0.lock().unwrap().push((event.clone(), scope));
+            Ok(())
         })
     }
 }
@@ -240,10 +272,10 @@ async fn concurrent_backfill_deduplicated() {
 }
 
 #[tokio::test]
-async fn snapshot_records_delivered_before_live_events() {
+async fn snapshot_delivery_exposes_the_page_transaction_scope() {
     let fx = Fixture::from_registry(5, registry()).await;
     let household = fx.household("a").await;
-    let recorder = Arc::new(Ignore::default());
+    let recorder = Arc::new(ScopeRecorder::default());
     let mut backfill_subscriptions = Subscriptions::new();
     backfill_subscriptions
         .register(
@@ -278,20 +310,41 @@ async fn snapshot_records_delivered_before_live_events() {
         [("files".to_owned(), "dev.stube.files.file".to_owned())],
         [],
         Arc::new(OnePage(
-            format!("stube:files:file:{}", Uuid::now_v7())
-                .parse::<GlobalId>()
-                .unwrap(),
+            [Uuid::now_v7(), Uuid::now_v7()]
+                .into_iter()
+                .map(|id| {
+                    format!("stube:files:file:{id}")
+                        .parse::<GlobalId>()
+                        .unwrap()
+                })
+                .collect(),
         )),
     );
     worker.run("files.indexer", household).await.unwrap();
 
-    let (event_count, is_snapshot, event_type) = {
-        let events = recorder.0.lock().unwrap();
-        (events.len(), events[0].snapshot, events[0].type_.clone())
-    };
-    assert_eq!(event_count, 1);
-    assert!(is_snapshot);
-    assert_eq!(event_type, "dev.stube.files.file.snapshot");
+    {
+        let records = recorder.0.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|(event, _)| event.snapshot));
+        assert!(
+            records
+                .iter()
+                .all(|(event, _)| event.subject_version == Some(9))
+        );
+        assert!(
+            records
+                .iter()
+                .all(|(event, _)| event.data.get("subject_version").is_none())
+        );
+        assert!(
+            records
+                .iter()
+                .all(|(event, _)| event.type_ == "dev.stube.files.file.snapshot")
+        );
+        assert!(records.iter().all(|(_, scope)| scope.as_ref().is_some_and(
+            |(event, tenant)| event == "snapshot:dev.stube.files.file" && *tenant == household
+        )));
+    }
     let mut tx = fx.db().instance_tx().await.unwrap();
     let state: String = sqlx::query_scalar(
         "SELECT backfill_state FROM core.event_lanes \
@@ -344,11 +397,11 @@ async fn module_disabled_mid_backfill_stops_job() {
         [subscriber],
         [("files".to_owned(), "dev.stube.files.file".to_owned())],
         [],
-        Arc::new(OnePage(
+        Arc::new(OnePage(vec![
             format!("stube:files:file:{}", Uuid::now_v7())
                 .parse::<GlobalId>()
                 .unwrap(),
-        )),
+        ])),
     );
     let _status = worker.run("files.indexer", household).await.unwrap();
 

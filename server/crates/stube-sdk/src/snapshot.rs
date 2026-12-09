@@ -69,6 +69,8 @@ pub struct SnapshotRecord {
     pub data: serde_json::Value,
     /// When the object last changed.
     pub time: OffsetDateTime,
+    /// The object's version at the time of the snapshot, when the source provides it.
+    pub subject_version: Option<i64>,
 }
 
 impl SnapshotRecord {
@@ -79,7 +81,15 @@ impl SnapshotRecord {
             subject,
             data,
             time,
+            subject_version: None,
         }
+    }
+
+    /// Sets the object's version at the time of the snapshot.
+    #[must_use]
+    pub const fn with_subject_version(mut self, subject_version: Option<i64>) -> Self {
+        self.subject_version = subject_version;
+        self
     }
 }
 
