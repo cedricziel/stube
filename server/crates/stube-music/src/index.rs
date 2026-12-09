@@ -745,7 +745,7 @@ mod tests {
         ));
         ModuleCtxBuilder::new(
             &manifest,
-            serde_json::Value::Null,
+            serde_json::json!({}),
             ModuleMetrics::new(crate::MODULE_ID, Arc::new(SharedMetrics::default())),
         )
         .tx_source(Arc::new(
@@ -869,7 +869,10 @@ mod tests {
             IndexPayload::new(file_id, true),
         )
         .await;
-        assert!(matches!(outcome, JobOutcome::Done));
+        assert!(
+            matches!(outcome, JobOutcome::Done),
+            "index job should finish successfully, got {outcome:?}"
+        );
         let state = track_state(db.db(), &scope, file_id).await;
         assert_eq!(state.0, "indexed");
         assert_eq!(state.2, "Demo 3");
