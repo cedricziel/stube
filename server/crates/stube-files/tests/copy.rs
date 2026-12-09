@@ -1,4 +1,4 @@
-//! Managed node copies (files task 10.3, design D8).
+//! Copy behavior for managed Files nodes.
 
 #![expect(clippy::unwrap_used, reason = "fixtures fail the test by panicking")]
 

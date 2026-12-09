@@ -5,6 +5,7 @@ pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod copy;
 pub mod dav;
 pub mod download;
 pub mod events;
@@ -93,6 +94,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in nodes::routes() {
+            contributions.add(route);
+        }
+        for route in copy::routes() {
             contributions.add(route);
         }
         for route in download::routes() {

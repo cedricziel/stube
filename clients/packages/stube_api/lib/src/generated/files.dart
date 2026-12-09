@@ -24,6 +24,16 @@ class FilesApi {
   Future<void> batchStatNodes() =>
       _client.post<void>('/api/files/v1/nodes/stat');
 
+  /// copyNode
+  Future<FilesNode> copyNode({
+    required String id,
+    required FilesCopyRequest body,
+  }) => _client.post<FilesNode>(
+    '/api/files/v1/nodes/${id}/copy',
+    body: body.toJson(),
+    decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createFile
   Future<void> createFile() => _client.post<void>('/api/files/v1/files');
 
