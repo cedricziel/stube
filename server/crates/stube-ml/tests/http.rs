@@ -420,12 +420,19 @@ async fn unloaded_model_reloads_on_next_request() {
         .unwrap()
         .unload_idle(std::time::Instant::now() + std::time::Duration::from_secs(16 * 60));
     assert_eq!(unloaded, vec![key]);
+    app.models
+        .set_state(&key, stube_ml_proto::wire::ModelState::Unloaded);
+    assert!(app.models.ready().is_ok());
 
     let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
-    let (status, _, body) = post(router(app), "/v1/faces", &content_type, body).await;
+    let (status, _, body) = post(router(Arc::clone(&app)), "/v1/faces", &content_type, body).await;
 
     assert_eq!(status, StatusCode::OK);
     assert!(json(&body)["results"][0]["faces"].is_array());
+    assert_eq!(
+        app.models.state(&key),
+        stube_ml_proto::wire::ModelState::Ready
+    );
 }
 
 #[tokio::test]

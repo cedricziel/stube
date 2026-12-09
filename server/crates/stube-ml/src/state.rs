@@ -164,7 +164,7 @@ impl ModelSet {
                 .copied()
                 .unwrap_or(ModelState::Missing)
             {
-                ModelState::Ready => {}
+                ModelState::Ready | ModelState::Unloaded => {}
                 ModelState::Missing => missing.push(entry.key.clone()),
                 ModelState::ChecksumMismatch => mismatched.push(entry.key.clone()),
                 ModelState::Loading => loading.push(entry.key.clone()),

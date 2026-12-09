@@ -70,14 +70,36 @@ impl InferenceSet {
             if entry.task != stube_ml_proto::catalog::Task::Face {
                 continue;
             }
-            match load_model(entry, model_dir) {
-                Ok(model) => {
-                    models.insert(entry.key.clone(), model);
-                }
-                Err(error) => errors.push((entry.key.clone(), error)),
+            if let Err(error) = Self::load_entry(&mut models, entry, model_dir) {
+                errors.push((entry.key.clone(), error));
             }
         }
         (Self { models }, errors)
+    }
+
+    /// Loads one face model into this set.
+    pub(crate) fn load_entry(
+        models: &mut BTreeMap<ModelKey, Model>,
+        entry: &CatalogEntry,
+        model_dir: &Path,
+    ) -> Result<(), String> {
+        let model = load_model(entry, model_dir)?;
+        models.insert(entry.key.clone(), model);
+        Ok(())
+    }
+
+    /// Loads one face model when memory policy allows it.
+    pub(crate) fn load_one(
+        &mut self,
+        entry: &CatalogEntry,
+        model_dir: &Path,
+    ) -> Result<(), String> {
+        Self::load_entry(&mut self.models, entry, model_dir)
+    }
+
+    /// Whether this set currently holds `key`'s sessions.
+    pub(crate) fn contains(&self, key: &ModelKey) -> bool {
+        self.models.contains_key(key)
     }
 
     /// Drops an idle model's ONNX sessions.
@@ -658,6 +680,9 @@ pub enum FaceError {
     /// Model is not loaded.
     #[error("face model is not loaded")]
     Unavailable,
+    /// Model cannot be loaded within the configured memory budget.
+    #[error("face model exceeds the configured memory limit")]
+    MemoryLimit,
     /// Image could not be decoded or prepared.
     #[error(transparent)]
     Image(#[from] ImageError),

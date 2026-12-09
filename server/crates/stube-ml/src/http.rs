@@ -113,11 +113,12 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
     else {
         return model_unavailable();
     };
-    if inference.memory_limited(&key) {
-        return memory_limit_problem();
-    }
-    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_state_problem(app.models.state(&entry.key));
+    let state = app.models.state(&entry.key);
+    if !matches!(
+        state,
+        stube_ml_proto::wire::ModelState::Ready | stube_ml_proto::wire::ModelState::Unloaded
+    ) {
+        return model_state_problem(state);
     }
     let mut indexed = Vec::with_capacity(images.len());
     let mut valid = Vec::new();
@@ -132,7 +133,9 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
         }
     }
     if !valid.is_empty() {
-        let outputs = match inference.images(&key, valid).await {
+        let output = inference.images(&key, valid).await;
+        sync_model_states(&app);
+        let outputs = match output {
             Ok(outputs) => outputs,
             Err(crate::batch::BatchError::Overloaded) => return overloaded_problem(),
             Err(crate::batch::BatchError::BatchTooLarge) => {
@@ -140,6 +143,7 @@ async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> 
                 body.max_batch = Some(inference.max_batch());
                 return problem_response(body, StatusCode::PAYLOAD_TOO_LARGE);
             }
+            Err(crate::batch::BatchError::MemoryLimit) => return memory_limit_problem(),
             Err(crate::batch::BatchError::Closed) => return model_unavailable(),
         };
         let mut outputs = outputs.into_iter();
@@ -312,13 +316,16 @@ async fn text_embeddings(
     let Some(inference) = &app.inference else {
         return model_unavailable();
     };
-    if inference.memory_limited(&request.model) {
-        return memory_limit_problem();
+    let state = app.models.state(&entry.key);
+    if !matches!(
+        state,
+        stube_ml_proto::wire::ModelState::Ready | stube_ml_proto::wire::ModelState::Unloaded
+    ) {
+        return model_state_problem(state);
     }
-    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_state_problem(app.models.state(&entry.key));
-    }
-    match inference.texts(&request.model, &request.texts).await {
+    let result = inference.texts(&request.model, &request.texts).await;
+    sync_model_states(&app);
+    match result {
         Ok(results) => match results.into_iter().collect::<Result<Vec<_>, _>>() {
             Ok(embeddings) => Json(TextEmbeddings {
                 model: request.model,
@@ -334,6 +341,7 @@ async fn text_embeddings(
         Err(crate::batch::BatchError::BatchTooLarge) => {
             validation_problem("/texts", "texts must contain 1 to 32 entries")
         }
+        Err(crate::batch::BatchError::MemoryLimit) => memory_limit_problem(),
         Err(crate::batch::BatchError::Closed) => model_unavailable(),
     }
 }
@@ -360,11 +368,12 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
     else {
         return model_unavailable();
     };
-    if inference.memory_limited(&key) {
-        return memory_limit_problem();
-    }
-    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
-        return model_state_problem(app.models.state(&entry.key));
+    let state = app.models.state(&entry.key);
+    if !matches!(
+        state,
+        stube_ml_proto::wire::ModelState::Ready | stube_ml_proto::wire::ModelState::Unloaded
+    ) {
+        return model_state_problem(state);
     }
     let mut results = Vec::with_capacity(form.images.len());
     for bytes in form.images {
@@ -374,7 +383,9 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
             });
             continue;
         };
-        let result = match inference.faces(&key, &bytes) {
+        let inference_result = inference.faces(&key, &bytes);
+        sync_model_states(&app);
+        let result = match inference_result {
             Ok((width, height, faces)) => FaceResult::Faces {
                 width,
                 height,
@@ -398,6 +409,7 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
                 error: WireImageError::Unsupported,
             },
             Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
+            Err(crate::faces::FaceError::MemoryLimit) => return memory_limit_problem(),
             Err(crate::faces::FaceError::Runtime(_)) => {
                 return problem_response(
                     problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
@@ -453,9 +465,9 @@ fn model_state_problem(state: stube_ml_proto::wire::ModelState) -> Response {
     let kind = match state {
         stube_ml_proto::wire::ModelState::ChecksumMismatch => WorkerProblem::ChecksumMismatch,
         stube_ml_proto::wire::ModelState::Loading => WorkerProblem::ModelsLoading,
-        stube_ml_proto::wire::ModelState::Missing | stube_ml_proto::wire::ModelState::Ready => {
-            WorkerProblem::ModelUnavailable
-        }
+        stube_ml_proto::wire::ModelState::Missing
+        | stube_ml_proto::wire::ModelState::Ready
+        | stube_ml_proto::wire::ModelState::Unloaded => WorkerProblem::ModelUnavailable,
     };
     let status = if kind == WorkerProblem::ModelUnavailable {
         StatusCode::NOT_FOUND
@@ -463,6 +475,27 @@ fn model_state_problem(state: stube_ml_proto::wire::ModelState) -> Response {
         StatusCode::SERVICE_UNAVAILABLE
     };
     problem_response(problem(kind, status), status)
+}
+
+fn sync_model_states(app: &App) {
+    let Some(inference) = &app.inference else {
+        return;
+    };
+    for entry in app.models.entries() {
+        let loaded = inference.is_loaded(&entry.key);
+        let state = app.models.state(&entry.key);
+        if loaded {
+            app.models
+                .set_state(&entry.key, stube_ml_proto::wire::ModelState::Ready);
+        } else if matches!(
+            state,
+            stube_ml_proto::wire::ModelState::Ready | stube_ml_proto::wire::ModelState::Unloaded
+        ) {
+            app.models
+                .set_state(&entry.key, stube_ml_proto::wire::ModelState::Unloaded);
+        }
+        app.metrics.loaded(entry.key.id(), loaded);
+    }
 }
 
 fn overloaded_problem() -> Response {

@@ -122,15 +122,14 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         .collect();
     let (inference, load_errors) =
         InferenceSet::load_with_config(&ready, &config.model_dir, &config);
-    for entry in ready
-        .iter()
-        .filter(|entry| entry.task == stube_ml_proto::catalog::Task::Face)
-    {
-        models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Loading);
-    }
     for (key, error) in load_errors {
         tracing::error!(model = %key, %error, "model could not be loaded");
-        models.set_state(&key, stube_ml_proto::wire::ModelState::Loading);
+        let state = if error == "memory-limit" {
+            stube_ml_proto::wire::ModelState::Unloaded
+        } else {
+            stube_ml_proto::wire::ModelState::Loading
+        };
+        models.set_state(&key, state);
     }
     let metrics = Metrics::new();
     for entry in models.entries() {
@@ -157,7 +156,8 @@ async fn serve(allow_test_models: bool) -> ExitCode {
                 for key in inference.unload_idle(std::time::Instant::now()) {
                     idle_app
                         .models
-                        .set_state(&key, stube_ml_proto::wire::ModelState::Loading);
+                        .set_state(&key, stube_ml_proto::wire::ModelState::Unloaded);
+                    idle_app.metrics.loaded(key.id(), false);
                 }
             }
         }

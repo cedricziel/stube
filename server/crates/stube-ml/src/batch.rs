@@ -127,6 +127,8 @@ pub enum BatchError {
     Overloaded,
     /// The request contains more inputs than the model's maximum batch size.
     BatchTooLarge,
+    /// The selected model cannot be loaded within the configured memory budget.
+    MemoryLimit,
     /// The worker stopped before returning a result.
     Closed,
 }

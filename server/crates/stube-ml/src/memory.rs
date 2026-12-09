@@ -9,6 +9,7 @@ struct LoadedModel {
     task: Task,
     estimate_mib: u64,
     last_used: Instant,
+    active_requests: usize,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +72,7 @@ impl MemoryManager {
             .iter()
             .filter(|(candidate, model)| {
                 now.saturating_duration_since(model.last_used) >= self.idle_unload
+                    && model.active_requests == 0
                     && !(self.keep_text_warm
                         && state.active_text.as_ref() == Some(*candidate)
                         && model.task == Task::ImageText)
@@ -109,13 +111,25 @@ impl MemoryManager {
                 task,
                 estimate_mib,
                 last_used: now,
+                active_requests: 0,
             },
         );
         Ok(evicted)
     }
 
-    /// Updates a model's idle timestamp after an inference request.
-    pub fn touch(&self, key: &ModelKey, now: Instant) {
+    /// Marks a loaded model as in use so idle unloading cannot free its memory.
+    pub fn begin_use(&self, key: &ModelKey, now: Instant) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(model) = state.loaded.get_mut(key) else {
+            return false;
+        };
+        model.last_used = now;
+        model.active_requests = model.active_requests.saturating_add(1);
+        true
+    }
+
+    /// Releases an in-flight model use and refreshes its idle timestamp.
+    pub fn end_use(&self, key: &ModelKey, now: Instant) {
         if let Some(model) = self
             .state
             .lock()
@@ -123,6 +137,7 @@ impl MemoryManager {
             .loaded
             .get_mut(key)
         {
+            model.active_requests = model.active_requests.saturating_sub(1);
             model.last_used = now;
         }
     }
@@ -145,6 +160,7 @@ impl MemoryManager {
             .iter()
             .filter(|(key, model)| {
                 now.saturating_duration_since(model.last_used) >= self.idle_unload
+                    && model.active_requests == 0
                     && !(self.keep_text_warm
                         && state.active_text.as_ref() == Some(*key)
                         && model.task == Task::ImageText)
@@ -227,5 +243,26 @@ mod tests {
 
         assert_eq!(removed, vec![face]);
         assert_eq!(manager.loaded_keys(), vec![clip]);
+    }
+
+    #[test]
+    fn active_model_is_not_unloaded() {
+        let manager = MemoryManager::new(4, Duration::from_secs(15), false);
+        let now = Instant::now();
+        let key: ModelKey = "test-face@1".parse().unwrap();
+        manager.load(key.clone(), Task::Face, 2, now).unwrap();
+        assert!(manager.begin_use(&key, now));
+
+        assert!(
+            manager
+                .unload_idle(now + Duration::from_secs(16))
+                .is_empty()
+        );
+
+        manager.end_use(&key, now + Duration::from_secs(16));
+        assert_eq!(
+            manager.unload_idle(now + Duration::from_secs(32)),
+            vec![key]
+        );
     }
 }

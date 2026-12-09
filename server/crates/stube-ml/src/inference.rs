@@ -1,7 +1,7 @@
 //! ONNX Runtime image and text towers for image-text catalog entries.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -54,8 +54,11 @@ pub struct InferenceSet {
     text_queues: RwLock<BTreeMap<ModelKey, TextQueue>>,
     max_batch: usize,
     memory: crate::memory::MemoryManager,
-    memory_limited: BTreeSet<ModelKey>,
     faces: RwLock<crate::faces::InferenceSet>,
+    entries: BTreeMap<ModelKey, CatalogEntry>,
+    model_dir: PathBuf,
+    policy: InferencePolicy,
+    lifecycle: Mutex<()>,
 }
 
 impl std::fmt::Debug for InferenceSet {
@@ -141,7 +144,6 @@ impl InferenceSet {
         let now = Instant::now();
         let mut models = BTreeMap::new();
         let mut errors = Vec::new();
-        let mut memory_limited = BTreeSet::new();
         let mut eligible = Vec::new();
         for entry in entries {
             match memory.load(
@@ -150,10 +152,14 @@ impl InferenceSet {
                 entry.memory_estimate_mib,
                 now,
             ) {
-                Ok(evicted) if evicted.is_empty() => eligible.push(*entry),
-                Ok(_) => eligible.push(*entry),
+                Ok(evicted) => {
+                    for evicted_key in evicted {
+                        eligible.retain(|loaded| loaded.key != evicted_key);
+                        errors.push((evicted_key, "memory-limit".to_owned()));
+                    }
+                    eligible.push(*entry);
+                }
                 Err(crate::memory::MemoryError::MemoryLimit) => {
-                    memory_limited.insert(entry.key.clone());
                     errors.push((entry.key.clone(), "memory-limit".to_owned()));
                 }
             }
@@ -175,35 +181,11 @@ impl InferenceSet {
         }
         let image_queues: BTreeMap<_, _> = models
             .iter()
-            .map(|(key, model)| {
-                let model = Arc::clone(model);
-                let queue = BatchQueue::new(
-                    policy.max_batch,
-                    policy.max_queue,
-                    policy.batch_wait,
-                    move |images: Vec<Bytes>| {
-                        let model = Arc::clone(&model);
-                        async move { infer_image_batch(&model, &images) }
-                    },
-                );
-                (key.clone(), queue)
-            })
+            .map(|(key, model)| (key.clone(), make_image_queue(model, policy)))
             .collect();
         let text_queues: BTreeMap<_, _> = models
             .iter()
-            .map(|(key, model)| {
-                let model = Arc::clone(model);
-                let queue = BatchQueue::new(
-                    32,
-                    policy.max_queue,
-                    Duration::from_millis(5),
-                    move |texts: Vec<String>| {
-                        let model = Arc::clone(&model);
-                        async move { infer_text_batch(&model, &texts) }
-                    },
-                );
-                (key.clone(), queue)
-            })
+            .map(|(key, model)| (key.clone(), make_text_queue(model, policy)))
             .collect();
         let (faces, face_errors) = crate::faces::InferenceSet::load(&eligible, model_dir);
         for (key, _) in &face_errors {
@@ -217,8 +199,14 @@ impl InferenceSet {
                 text_queues: RwLock::new(text_queues),
                 max_batch: policy.max_batch,
                 memory,
-                memory_limited,
                 faces: RwLock::new(faces),
+                entries: entries
+                    .iter()
+                    .map(|entry| (entry.key.clone(), (*entry).clone()))
+                    .collect(),
+                model_dir: model_dir.to_owned(),
+                policy,
+                lifecycle: Mutex::new(()),
             },
             errors,
         )
@@ -236,6 +224,10 @@ impl InferenceSet {
     ///
     /// Returns an image error or an ONNX/model output error.
     pub fn image(&self, key: &ModelKey, bytes: &[u8]) -> Result<Vec<f32>, InferenceError> {
+        let _model_use = self.ensure_loaded(key).map_err(|error| match error {
+            EnsureLoadedError::MemoryLimit => InferenceError::MemoryLimit,
+            EnsureLoadedError::Unavailable => InferenceError::Unavailable,
+        })?;
         let models = self.models.read().unwrap_or_else(PoisonError::into_inner);
         let model = models.get(key).ok_or(InferenceError::Unavailable)?;
         let image = decode_and_preprocess(bytes, &model.preprocess)?;
@@ -253,7 +245,6 @@ impl InferenceSet {
             .try_extract_tensor::<f32>()
             .map_err(|_| InferenceError::Runtime)?;
         let embedding = normalize(values, model.dimension);
-        self.memory.touch(key, Instant::now());
         embedding
     }
 
@@ -269,6 +260,10 @@ impl InferenceSet {
         key: &ModelKey,
         images: Vec<Bytes>,
     ) -> Result<Vec<Result<Vec<f32>, InferenceError>>, BatchError> {
+        let _model_use = self.ensure_loaded(key).map_err(|error| match error {
+            EnsureLoadedError::MemoryLimit => BatchError::MemoryLimit,
+            EnsureLoadedError::Unavailable => BatchError::Closed,
+        })?;
         let queue = self
             .image_queues
             .read()
@@ -276,37 +271,24 @@ impl InferenceSet {
             .get(key)
             .cloned()
             .ok_or(BatchError::Closed)?;
-        self.memory.touch(key, Instant::now());
         let result = queue.submit(images).await;
-        self.memory.touch(key, Instant::now());
         result
     }
 
-    /// Whether startup refused this model because of the configured memory budget.
+    /// Whether the model currently has resident sessions.
     #[must_use]
-    pub fn memory_limited(&self, key: &ModelKey) -> bool {
-        self.memory_limited.contains(key)
+    pub fn is_loaded(&self, key: &ModelKey) -> bool {
+        self.memory.loaded_keys().contains(key)
     }
 
     /// Drops sessions for idle models and returns the unloaded keys.
     pub fn unload_idle(&self, now: Instant) -> Vec<ModelKey> {
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let unloaded = self.memory.unload_idle(now);
-        let mut queues = self
-            .image_queues
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut text_queues = self
-            .text_queues
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut models = self.models.write().unwrap_or_else(PoisonError::into_inner);
-        let mut faces = self.faces.write().unwrap_or_else(PoisonError::into_inner);
-        for key in &unloaded {
-            queues.remove(key);
-            text_queues.remove(key);
-            models.remove(key);
-            faces.unload(key);
-        }
+        self.unload_sessions(&unloaded);
         unloaded
     }
 
@@ -322,6 +304,10 @@ impl InferenceSet {
         key: &ModelKey,
         texts: &[String],
     ) -> Result<Vec<Result<Vec<f32>, InferenceError>>, BatchError> {
+        let _model_use = self.ensure_loaded(key).map_err(|error| match error {
+            EnsureLoadedError::MemoryLimit => BatchError::MemoryLimit,
+            EnsureLoadedError::Unavailable => BatchError::Closed,
+        })?;
         let queue = self
             .text_queues
             .read()
@@ -329,9 +315,7 @@ impl InferenceSet {
             .get(key)
             .cloned()
             .ok_or(BatchError::Closed)?;
-        self.memory.touch(key, Instant::now());
         let result = queue.submit(texts.to_vec()).await;
-        self.memory.touch(key, Instant::now());
         result
     }
 
@@ -345,14 +329,126 @@ impl InferenceSet {
         key: &ModelKey,
         bytes: &[u8],
     ) -> Result<(u32, u32, Vec<stube_ml_proto::wire::Face>), crate::faces::FaceError> {
-        self.memory.touch(key, Instant::now());
+        let _model_use = self.ensure_loaded(key).map_err(|error| match error {
+            EnsureLoadedError::MemoryLimit => crate::faces::FaceError::MemoryLimit,
+            EnsureLoadedError::Unavailable => crate::faces::FaceError::Unavailable,
+        })?;
         let result = self
             .faces
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .faces(key, bytes);
-        self.memory.touch(key, Instant::now());
         result
+    }
+
+    fn ensure_loaded(&self, key: &ModelKey) -> Result<ModelUse<'_>, EnsureLoadedError> {
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = self
+            .entries
+            .get(key)
+            .ok_or(EnsureLoadedError::Unavailable)?;
+        let loaded = match entry.task {
+            Task::ImageText => self
+                .models
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(key),
+            Task::Face => self
+                .faces
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(key),
+        };
+        if loaded {
+            if self.memory.begin_use(key, Instant::now()) {
+                return Ok(ModelUse {
+                    memory: &self.memory,
+                    key: key.clone(),
+                });
+            }
+        }
+
+        let now = Instant::now();
+        let evicted = self
+            .memory
+            .load(key.clone(), entry.task, entry.memory_estimate_mib, now)
+            .map_err(|_| EnsureLoadedError::MemoryLimit)?;
+        self.unload_sessions(&evicted);
+
+        let result = match entry.task {
+            Task::ImageText => load_model(entry, &self.model_dir).map(|model| {
+                let model = Arc::new(model);
+                self.image_queues
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key.clone(), make_image_queue(&model, self.policy));
+                self.text_queues
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key.clone(), make_text_queue(&model, self.policy));
+                self.models
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key.clone(), model);
+            }),
+            Task::Face => self
+                .faces
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .load_one(entry, &self.model_dir)
+                .map_err(|_| InferenceError::Runtime),
+        };
+        if result.is_err() {
+            self.memory.unload(key);
+            return Err(EnsureLoadedError::Unavailable);
+        }
+        if !self.memory.begin_use(key, Instant::now()) {
+            self.memory.unload(key);
+            return Err(EnsureLoadedError::Unavailable);
+        }
+        Ok(ModelUse {
+            memory: &self.memory,
+            key: key.clone(),
+        })
+    }
+
+    fn unload_sessions(&self, keys: &[ModelKey]) {
+        let mut image_queues = self
+            .image_queues
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut text_queues = self
+            .text_queues
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut models = self.models.write().unwrap_or_else(PoisonError::into_inner);
+        let mut faces = self.faces.write().unwrap_or_else(PoisonError::into_inner);
+        for key in keys {
+            image_queues.remove(key);
+            text_queues.remove(key);
+            models.remove(key);
+            faces.unload(key);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EnsureLoadedError {
+    MemoryLimit,
+    Unavailable,
+}
+
+struct ModelUse<'a> {
+    memory: &'a crate::memory::MemoryManager,
+    key: ModelKey,
+}
+
+impl Drop for ModelUse<'_> {
+    fn drop(&mut self) {
+        self.memory.end_use(&self.key, Instant::now());
     }
 }
 
@@ -430,6 +526,32 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
         text_inputs,
         text_output,
     })
+}
+
+fn make_image_queue(model: &Arc<ImageTextModel>, policy: InferencePolicy) -> ImageQueue {
+    let model = Arc::clone(model);
+    BatchQueue::new(
+        policy.max_batch,
+        policy.max_queue,
+        policy.batch_wait,
+        move |images: Vec<Bytes>| {
+            let model = Arc::clone(&model);
+            async move { infer_image_batch(&model, &images) }
+        },
+    )
+}
+
+fn make_text_queue(model: &Arc<ImageTextModel>, policy: InferencePolicy) -> TextQueue {
+    let model = Arc::clone(model);
+    BatchQueue::new(
+        32,
+        policy.max_queue,
+        Duration::from_millis(5),
+        move |texts: Vec<String>| {
+            let model = Arc::clone(&model);
+            async move { infer_text_batch(&model, &texts) }
+        },
+    )
 }
 
 fn infer_text_batch(
@@ -583,6 +705,9 @@ pub enum InferenceError {
     /// Model is not loaded.
     #[error("model is not loaded")]
     Unavailable,
+    /// Model cannot be loaded within the configured memory budget.
+    #[error("model exceeds the configured memory limit")]
+    MemoryLimit,
     /// Image could not be decoded or prepared.
     #[error(transparent)]
     Image(#[from] ImageError),

@@ -152,8 +152,10 @@ pub enum ModelState {
     Missing,
     /// Installed, still loading.
     Loading,
-    /// Verified and loaded.
+    /// Verified and available for inference.
     Ready,
+    /// Verified, but its runtime sessions are not resident.
+    Unloaded,
     /// Installed but its digest does not match.
     ChecksumMismatch,
 }
