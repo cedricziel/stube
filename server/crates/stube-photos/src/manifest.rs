@@ -123,8 +123,15 @@ mod tests {
             .expect("Photos has no client surface");
         assert_eq!(surface.nav.as_ref().map(|nav| nav.name), Some("Photos"));
 
-        let bundles: Vec<_> = collected.contributions.get::<stube_sdk::web::WebBundle>().collect();
-        assert_eq!(bundles.len(), 1, "Photos contributes exactly one web bundle");
+        let bundles: Vec<_> = collected
+            .contributions
+            .get::<stube_sdk::web::WebBundle>()
+            .collect();
+        assert_eq!(
+            bundles.len(),
+            1,
+            "Photos contributes exactly one web bundle"
+        );
         let (module, bundle) = bundles[0];
         assert_eq!(module, MODULE_ID);
         if bundle.meta.built {
