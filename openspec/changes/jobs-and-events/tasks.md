@@ -243,10 +243,11 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 ## 21. Snapshot backfill
 
 - [x] 21.1 Add the backfill columns on `core.event_lanes` in a new forward-only migration `0004_event_backfill.sql`, plus the startup validation that every `backfill: true` subscriber has a `SnapshotSource` for each matched type (D12). Prove with failing tests `backfill_subscriber_without_snapshot_source_rejected` and `lane_loop_skips_lanes_in_backfill`.
-- [x] 21.2 Add triggers: eager lane creation at registration, `module.enabled` and own-module `module.purged`, each starting a backfill fenced on the lane. Prove with failing tests `new_backfill_subscriber_creates_lanes_for_enabled_households`, `module_reenabled_starts_backfill` and `own_module_purged_starts_backfill`.
+- [x] 21.2 Add triggers: eager lane creation at registration, `module.enabled` and own-module `module.purged`, each starting a backfill fenced on the lane. Prove with failing tests `new_backfill_subscriber_creates_lanes_for_enabled_households`, `router_schedules_initial_backfill_for_subscriber_registered_at_head`, `module_reenabled_starts_backfill` and `own_module_purged_starts_backfill`.
 - [x] 21.3 Add the `core.event-backfill` job: paging in a `HouseholdTx`, the stored cursor, and resuming live delivery from `backfill_from`. Prove with failing tests:
   - `snapshot_records_delivered_before_live_events`
   - `backfill_resumes_after_crash_at_stored_page`
   - `concurrent_backfill_deduplicated`
   - `rename_during_backfill_delivered_after_snapshot`
   - `module_disabled_mid_backfill_stops_job`
+- [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.

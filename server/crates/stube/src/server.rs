@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::{Future, IntoFuture as _};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -38,6 +38,8 @@ pub struct Loaded {
     modules_config: ModulesConfig,
     /// The core and every compiled-in module, checked to fit together.
     registry: Registry,
+    /// Validated module contributions used by started modules and snapshot sources.
+    contributions: Arc<AllContributions>,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
     /// The `[identity]` section.
@@ -413,12 +415,29 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     };
     let subscriptions = subscriptions(&collected.contributions, &registry)?;
     let kinds = Arc::new(kind_registry(&collected.contributions, &registry));
-    jobs.validate_queues(kinds.queues())
-        .map_err(|error| ConfigError::Invalid {
-            origin: config.origin(&error.key, None),
-            key: error.key,
-            reason: error.reason.to_owned(),
-        })?;
+    let has_backfill = subscriptions.iter().any(|info| info.subscriber.backfill);
+    jobs.validate_queues(
+        kinds
+            .queues()
+            .chain(has_backfill.then_some(stube_jobs::backfill::QUEUE)),
+    )
+    .map_err(|error| ConfigError::Invalid {
+        origin: config.origin(&error.key, None),
+        key: error.key,
+        reason: error.reason.to_owned(),
+    })?;
+    if has_backfill
+        && jobs.queue(stube_jobs::backfill::QUEUE).run_in != stube_jobs::config::RunIn::Serve
+    {
+        let key = format!("jobs.queues.{}.run_in", stube_jobs::backfill::QUEUE);
+        return Err(ConfigError::Invalid {
+            origin: config.origin(&key, None),
+            key,
+            reason: "snapshot backfill needs server module contexts and must run in the server"
+                .into(),
+        }
+        .into());
+    }
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
@@ -442,6 +461,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         secrets,
         modules_config,
         registry,
+        contributions: Arc::new(collected.contributions),
         sections: module_sections,
         identity,
         identity_api,
@@ -888,6 +908,7 @@ pub async fn serve(
         core,
         modules_config,
         registry,
+        contributions,
         sections,
         identity: identity_config,
         identity_api,
@@ -1016,6 +1037,7 @@ pub async fn serve(
     search.set(Arc::clone(&services.search));
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
+    let snapshot_contexts = Arc::new(OnceLock::new());
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let mcp_late_ref = mcp
         .enabled
@@ -1027,7 +1049,10 @@ pub async fn serve(
         identity,
         (&table, &gateway, &limits),
         mcp_late_ref,
-        &mut started,
+        ModuleStartupState {
+            snapshot_contexts: Arc::clone(&snapshot_contexts),
+            started: &mut started,
+        },
     );
     let start_result = tokio::select! {
         result = starting => result,
@@ -1056,10 +1081,26 @@ pub async fn serve(
         );
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
+    let snapshot_pager = Arc::new(ContributionSnapshotPager {
+        contributions: Arc::clone(&contributions),
+        contexts: snapshot_contexts,
+    });
+    let backfill = stube_jobs::backfill::BackfillWorker::new(
+        services.db.clone(),
+        subscriptions.iter().cloned(),
+        contributions
+            .get::<Box<dyn stube_sdk::SnapshotSource>>()
+            .map(|(module, source)| (module.to_owned(), source.event_type_prefix().to_owned())),
+        subscriptions.default_off_modules().map(str::to_owned),
+        snapshot_pager,
+    );
+    let mut runtime_kinds = (*services.kind_registry).clone();
+    runtime_kinds.register(stube_sdk::CORE_ID, backfill.kind());
+    let runtime_kinds = Arc::new(runtime_kinds);
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(
         services.db.clone(),
-        &services.kind_registry,
+        &runtime_kinds,
         subscriptions,
         &services.metrics,
         &jobs_config,
@@ -1095,6 +1136,37 @@ impl stube_authz::shares::ShareObjects for ShareCatalog {
         Box::pin(async move {
             let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
             Ok(summaries)
+        })
+    }
+}
+
+struct ContributionSnapshotPager {
+    contributions: Arc<AllContributions>,
+    contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
+}
+
+impl stube_jobs::backfill::SnapshotPager for ContributionSnapshotPager {
+    fn page<'a>(
+        &'a self,
+        module: &'a str,
+        prefix: &'a str,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        after: Option<&'a str>,
+        limit: u32,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::SnapshotPage, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let source = self
+                .contributions
+                .get::<Box<dyn stube_sdk::SnapshotSource>>()
+                .find(|(owner, source)| *owner == module && source.event_type_prefix() == prefix)
+                .map(|(_, source)| source)
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady))?;
+            let context = self
+                .contexts
+                .get()
+                .and_then(|contexts| contexts.get(module))
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady))?;
+            source.page(context, tx, after, limit).await
         })
     }
 }
@@ -1153,6 +1225,11 @@ fn spawn_server(
     )
 }
 
+struct ModuleStartupState<'module, 'run> {
+    snapshot_contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
+    started: &'run mut Vec<(&'static str, &'module dyn Module)>,
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1177,7 +1254,7 @@ async fn start_identity_and_modules<'a>(
         &[&'static str],
         &McpCatalog,
     )>,
-    started: &mut Vec<(&'static str, &'a dyn Module)>,
+    startup_state: ModuleStartupState<'a, '_>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
         .ids()
@@ -1188,7 +1265,10 @@ async fn start_identity_and_modules<'a>(
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
-    let contexts = start_modules(order, sections, services, started).await?;
+    let contexts = start_modules(order, sections, services, startup_state.started).await?;
+    startup_state
+        .snapshot_contexts
+        .get_or_init(|| contexts.clone());
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
     let verifiers = crate::verifiers::verifiers(
@@ -1451,7 +1531,7 @@ async fn start_identity(
 /// first).
 #[derive(Clone)]
 struct LateRouter {
-    router: Arc<std::sync::OnceLock<axum::Router>>,
+    router: Arc<OnceLock<axum::Router>>,
     unset: stube_sdk::problem::CoreProblem,
 }
 

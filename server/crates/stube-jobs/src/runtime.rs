@@ -129,6 +129,7 @@ impl Runtime {
             tasks.push(tokio::spawn(run_router(
                 db.clone(),
                 Arc::clone(&subscriptions),
+                Arc::clone(registry),
                 POLL,
                 REFRESH,
                 stopped.clone(),
