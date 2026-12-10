@@ -513,7 +513,7 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
     .await;
     tx.commit().await.unwrap();
 
-    let (status, _, _) = common::send(
+    let (status, _, response) = common::send(
         world.app(),
         Method::from_bytes(b"COPY").unwrap(),
         "/dav/files/home/large/",
@@ -527,6 +527,7 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
     .await;
 
     assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&response).contains("copy-too-large"));
     assert!(
         world
             .children(world.root)

@@ -100,7 +100,7 @@ impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyBatchRow {
     }
 }
 
-struct CopyPlan {
+pub(crate) struct CopyPlan {
     root_source: Uuid,
     destination_parent: Uuid,
     destination_space: Uuid,
@@ -139,14 +139,14 @@ enum CopyOutcome {
     Accepted(CopyAccepted),
 }
 
-pub(crate) async fn copy_dav_in(
+pub(crate) async fn prepare_dav_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     source: Uuid,
     parent: Uuid,
     name: &str,
-) -> Result<(), Problem> {
+) -> Result<CopyPlan, Problem> {
     let request = CopyRequest {
         parent: crate::tree::global_id(Kind::Folder, parent),
         name: Some(name.to_owned()),
@@ -156,16 +156,66 @@ pub(crate) async fn copy_dav_in(
     if plan.rows.len() > 500 {
         plan.rows = subtree_with_limit(tx, source, 10_001).await?;
         if plan.rows.len() > 10_000 {
-            return Err(Problem::module(
-                "files",
-                "copy-too-large",
-                StatusCode::FORBIDDEN,
-                "This folder is too large to copy over WebDAV",
-            ));
+            return Err(dav_copy_too_large());
         }
     }
-    copy_rows(ctx, tx, principal, plan).await?;
+    Ok(plan)
+}
+
+pub(crate) async fn check_dav_limit(tx: &mut HouseholdTx, source: Uuid) -> Result<(), Problem> {
+    if subtree_with_limit(tx, source, 10_001).await?.len() > 10_000 {
+        return Err(dav_copy_too_large());
+    }
     Ok(())
+}
+
+fn dav_copy_too_large() -> Problem {
+    Problem::module(
+        "files",
+        "copy-too-large",
+        StatusCode::FORBIDDEN,
+        "This folder is too large to copy over WebDAV",
+    )
+}
+
+pub(crate) async fn copy_dav_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    plan: CopyPlan,
+) -> Result<Option<CopyPayload>, Problem> {
+    if plan.rows.len() <= COPY_BATCH {
+        copy_rows(ctx, tx, principal, plan).await?;
+        return Ok(None);
+    }
+    let CopyPlan {
+        root_source,
+        destination_parent,
+        destination_space,
+        root_name,
+        rows,
+    } = plan;
+    let Some(root) = rows.first() else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    let target = copy_node(
+        ctx,
+        tx,
+        principal,
+        destination_space,
+        destination_parent,
+        root,
+        &root_name,
+    )
+    .await?;
+    record_copy_node(tx, target, root_source, target).await?;
+    accept_sources(ctx, tx, principal, root_source, target).await?;
+    let requester = principal.account_id().ok_or_else(forbidden)?;
+    Ok(Some(CopyPayload {
+        requester,
+        source: root_source,
+        target,
+    }))
 }
 
 /// Copies a visible managed file or a folder of at most 500 nodes.

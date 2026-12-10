@@ -225,6 +225,7 @@ async fn transfer(
         principal,
         source_segments,
         &destination_segments,
+        destination.path(),
         TransferOptions {
             if_match,
             moving,
@@ -240,6 +241,7 @@ async fn transfer_in(
     principal: &Principal,
     source_segments: &[String],
     destination_segments: &[String],
+    destination_href: &str,
     options: TransferOptions<'_>,
 ) -> Response {
     let TransferOptions {
@@ -247,30 +249,21 @@ async fn transfer_in(
         moving,
         overwrite,
     } = options;
-    let Some((name, parent_segments)) = destination_segments.split_last() else {
+    let Some((name, _)) = destination_segments.split_last() else {
         return raw(StatusCode::CONFLICT);
     };
-    let source = match layout::resolve(ctx, &mut tx, principal, source_segments, false).await {
-        Ok(Some(resource)) => resource,
-        Ok(None) => return raw(StatusCode::NOT_FOUND),
-        Err(problem) => return raw_problem(&problem),
-    };
-    let Some(source_node) = source.node else {
-        return raw(StatusCode::CONFLICT);
-    };
-    let source_id = match nodes::node_id(&source_node.id) {
-        Ok(id) => id,
-        Err(problem) => return raw_problem(&problem),
-    };
-    let parent = match resolve_folder(ctx, &mut tx, principal, parent_segments).await {
-        Ok(parent) => parent,
+    let (source_id, parent, destination_resource) = match resolve_transfer(
+        ctx,
+        &mut tx,
+        principal,
+        source_segments,
+        destination_segments,
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
         Err(response) => return response,
     };
-    let destination_resource =
-        match layout::resolve(ctx, &mut tx, principal, destination_segments, false).await {
-            Ok(resource) => resource,
-            Err(problem) => return raw_problem(&problem),
-        };
     let replacing = destination_resource
         .as_ref()
         .and_then(|r| r.node.as_ref())
@@ -278,6 +271,13 @@ async fn transfer_in(
         .is_some_and(|id| id != source_id);
     if replacing && overwrite == stube_dav::Overwrite::No {
         return raw(StatusCode::PRECONDITION_FAILED);
+    }
+    if !moving && let Err(problem) = copy::check_dav_limit(&mut tx, source_id).await {
+        return if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
+            copy_too_large()
+        } else {
+            raw_problem(&problem)
+        };
     }
     if let Some(target) = destination_resource.and_then(|r| r.node) {
         let target_id = match nodes::node_id(&target.id) {
@@ -290,11 +290,11 @@ async fn transfer_in(
             return raw_problem(&problem);
         }
     }
-    let result = if moving {
+    let copy_payload = if moving {
         let Some(if_match) = if_match else {
             return raw(StatusCode::INTERNAL_SERVER_ERROR);
         };
-        nodes::patch_in(
+        if let Err(problem) = nodes::patch_in(
             ctx,
             &mut tx,
             principal,
@@ -307,21 +307,96 @@ async fn transfer_in(
             },
         )
         .await
-        .map(|_| ())
+        {
+            return raw_problem(&problem);
+        }
+        None
     } else {
-        copy::copy_dav_in(ctx, &mut tx, principal, source_id, parent, name).await
+        let plan =
+            match copy::prepare_dav_in(ctx, &mut tx, principal, source_id, parent, name).await {
+                Ok(plan) => plan,
+                Err(problem) => {
+                    return if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
+                        copy_too_large()
+                    } else {
+                        raw_problem(&problem)
+                    };
+                }
+            };
+        match copy::copy_dav_in(ctx, &mut tx, principal, plan).await {
+            Ok(payload) => payload,
+            Err(problem) => return raw_problem(&problem),
+        }
     };
-    if let Err(problem) = result {
+    if let Err(problem) = tx.commit().await {
         return raw_problem(&problem);
     }
-    match tx.commit().await {
-        Ok(()) => raw(if replacing {
-            StatusCode::NO_CONTENT
-        } else {
-            StatusCode::CREATED
-        }),
-        Err(problem) => raw_problem(&problem),
+    if let Some(payload) = copy_payload
+        && let Err(response) = run_dav_copy(ctx, principal, &payload, destination_href).await
+    {
+        return response;
     }
+    raw(if replacing {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CREATED
+    })
+}
+
+async fn run_dav_copy(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    payload: &copy::CopyPayload,
+    href: &str,
+) -> Result<(), Response> {
+    let scope = TxScope::from_principal(principal)
+        .map_err(|problem| copy_partial_failure(href, problem.status()))?;
+    loop {
+        match copy::step(ctx, &scope, payload).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(problem) => return Err(copy_partial_failure(href, problem.status())),
+        }
+    }
+}
+
+async fn resolve_transfer(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source_segments: &[String],
+    destination_segments: &[String],
+) -> Result<(Uuid, Uuid, Option<layout::Resource>), Response> {
+    let source = layout::resolve(ctx, tx, principal, source_segments, false)
+        .await
+        .map_err(|problem| raw_problem(&problem))?
+        .ok_or_else(|| raw(StatusCode::NOT_FOUND))?;
+    let Some(source_node) = source.node else {
+        return Err(raw(StatusCode::CONFLICT));
+    };
+    let source_id = nodes::node_id(&source_node.id).map_err(|problem| raw_problem(&problem))?;
+    let Some((_, parent_segments)) = destination_segments.split_last() else {
+        return Err(raw(StatusCode::CONFLICT));
+    };
+    let parent = resolve_folder(ctx, tx, principal, parent_segments).await?;
+    let destination_resource = layout::resolve(ctx, tx, principal, destination_segments, false)
+        .await
+        .map_err(|problem| raw_problem(&problem))?;
+    Ok((source_id, parent, destination_resource))
+}
+
+fn copy_too_large() -> Response {
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" xmlns:S=\"{}\"><S:copy-too-large/></D:error>",
+        super::STUBE_NS
+    );
+    xml(StatusCode::FORBIDDEN, body)
+}
+
+fn copy_partial_failure(href: &str, status: StatusCode) -> Response {
+    let mut document = Multistatus::new();
+    document.push(DavResponse::status(href, status));
+    xml(StatusCode::MULTI_STATUS, document.render())
 }
 
 async fn resolve_folder(
