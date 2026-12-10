@@ -5125,6 +5125,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "http",
+ "image",
  "nom-exif",
  "serde",
  "serde_json",
