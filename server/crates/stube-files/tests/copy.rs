@@ -1062,3 +1062,118 @@ async fn copy_tree_job_runs_after_worker_context_ready() {
     assert_eq!(outcome, JobOutcome::Done);
     assert_eq!(world.child_count(node_id(&response["folder"])).await, 501);
 }
+
+async fn accept_shared_copy(world: &World) -> (Uuid, stube_files::copy::CopyPayload) {
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let mut tx = begin(world.db.db(), world.household).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(
+            ObjectRef::new("files/folder", source),
+            "viewer",
+            account_of(&world.bob),
+        )],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let (status, response) = world
+        .copy(
+            &world.bob,
+            source,
+            world.bob_root,
+            "accepted",
+            "queued-scope",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let payload = serde_json::from_str(&world.jobs.of_kind("files.copy-tree")[0].payload).unwrap();
+    (source, payload)
+}
+
+#[tokio::test]
+async fn queued_copy_excludes_later_children() {
+    let world = World::new().await;
+    let (source, payload) = accept_shared_copy(&world).await;
+    world
+        .create_file(&world.alice, source, "later.txt", b"after acceptance")
+        .await;
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+    assert_eq!(world.child_count(payload.target).await, 501);
+}
+
+async fn assert_revocation_stops_copy(
+    world: &World,
+    payload: &stube_files::copy::CopyPayload,
+    object: Uuid,
+    relation: &str,
+) {
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+    assert!(
+        !stube_files::copy::step(&world.ctx, &scope, payload)
+            .await
+            .unwrap()
+    );
+    let mut tx = begin(world.db.db(), world.household).await;
+    common::revoke(
+        &mut tx,
+        &world.alice,
+        vec![(
+            ObjectRef::new("files/folder", object),
+            relation,
+            account_of(&world.bob),
+        )],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let problem = stube_files::copy::step(&world.ctx, &scope, payload)
+        .await
+        .unwrap_err();
+    assert_eq!(problem.status(), StatusCode::FORBIDDEN);
+    assert_eq!(world.child_count(payload.target).await, 500);
+}
+
+#[tokio::test]
+async fn queued_copy_stops_after_view_revocation() {
+    let world = World::new().await;
+    let (source, payload) = accept_shared_copy(&world).await;
+    assert_revocation_stops_copy(&world, &payload, source, "viewer").await;
+}
+
+#[tokio::test]
+async fn queued_copy_stops_after_edit_revocation() {
+    let world = World::new().await;
+    let (_, payload) = accept_shared_copy(&world).await;
+    assert_revocation_stops_copy(&world, &payload, world.bob_root, "owner").await;
+}
+
+#[tokio::test]
+async fn queued_copy_rejects_legacy_payload() {
+    let world = World::new().await;
+    let (source, payload) = accept_shared_copy(&world).await;
+    let job = serde_json::json!({"source": source, "target": payload.target}).to_string();
+    let result = stube_files::copy::job_kind()
+        .handler
+        .run(
+            JobCtx::new(
+                JobId::new(),
+                "files.copy-tree",
+                Some(world.household),
+                1,
+                Arc::new(NeverCancelled),
+            ),
+            job,
+        )
+        .await;
+    assert_eq!(
+        result,
+        JobOutcome::Permanent {
+            code: stube_sdk::jobs::ErrorCode::PAYLOAD_INVALID
+        }
+    );
+    assert_eq!(world.child_count(payload.target).await, 0);
+}
