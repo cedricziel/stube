@@ -93,7 +93,7 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
                     year: album.year,
                     release_date: album.release_date.clone(),
                     space_ids: album.space_ids.clone(),
-                    artwork: selected.as_ref().map(|value| value.image.clone()),
+                    artwork: selected.as_ref().map(|value| value.image().clone()),
                 });
         }
         album_results.push((album.clone(), selected));
@@ -443,7 +443,6 @@ async fn read_folder_image(
     if read.meta.size > MAX_IMAGE_BYTES {
         return Ok(None);
     }
-    let mime = read.meta.media_type.clone().unwrap_or_default();
     let bytes = read_bounded(read.body, MAX_IMAGE_BYTES)
         .await
         .map_err(|_| retry("source-read-failed"))?;
@@ -1031,7 +1030,7 @@ fn candidate_key(candidate: &Candidate) -> (u8, i16, i16, u8, Uuid) {
             2,
             i16::MAX,
             i16::MAX,
-            i16::from(folder_image_priority(name).unwrap_or(u8::MAX)),
+            folder_image_priority(name).unwrap_or(u8::MAX),
             *file_id,
         ),
     }
@@ -1131,7 +1130,7 @@ fn process_image(bytes: &[u8]) -> Result<ProcessedImage, ImageError> {
     let mut image =
         image::DynamicImage::from_decoder(decoder).map_err(|_| ImageError::Unreadable)?;
     image.apply_orientation(orientation);
-    let (width, height) = image.dimensions();
+    let (width, height) = (image.width(), image.height());
     let mut variants = Vec::with_capacity(4);
     for size in [128, 300, 600, 1200] {
         let edge = image.width().max(image.height());
