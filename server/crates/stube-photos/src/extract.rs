@@ -567,6 +567,8 @@ fn to_f32(value: f64) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::path::Path;
     use std::sync::{Arc, Mutex, OnceLock};
 
     use bytes::Bytes;
@@ -579,7 +581,7 @@ mod tests {
     };
     use stube_sdk::content::{Content, ContentMeta, ContentRead};
     use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, collect,
+        AllContributions, ContributionError, ContributionValidator, Contributions, collect,
     };
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::db::sqlx;
@@ -589,6 +591,7 @@ mod tests {
         ScheduleRequest,
     };
     use stube_sdk::scope::{HouseholdTx, TxScope};
+    use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
     use stube_sdk::{BoxFuture, Capability, GlobalId, Manifest, ModuleCtx, Problem, TxSource};
     use time::{OffsetDateTime, PrimitiveDateTime};
     use uuid::Uuid;
@@ -645,6 +648,105 @@ mod tests {
                 .contributions
                 .get::<JobKind>()
                 .any(|(_, kind)| kind.kind == "photos.derive")
+        );
+    }
+
+    #[tokio::test]
+    async fn derive_worker_persists_decodable_thumbnail_for_pending_photo() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let original = include_bytes!("../testdata/derive-worker.jpg").to_vec();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("source-v1"),
+            "image/jpeg",
+            "IMG_1.jpg",
+            original.len(),
+        )
+        .await;
+        let ctx = context_with_blobs(
+            db,
+            original,
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let module_context = Arc::new(OnceLock::new());
+        module_context.set(ctx.clone()).unwrap();
+        let mut contributions = Contributions::new("photos");
+        super::contribute(&mut contributions, module_context);
+        let derive = contributions
+            .get::<JobKind>()
+            .find(|kind| kind.kind == "photos.derive")
+            .expect("Photos contributes the derivative worker");
+
+        let outcome = derive
+            .handler
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            outcome,
+            JobOutcome::Done,
+            "pending photo derivation must finish"
+        );
+
+        let scope = TxScope::for_job(home, "photos.test");
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let thumbnail: (String, i32, i32, i64, String) = sqlx::query_as(
+            "SELECT format, width, height, bytes, blob_hash FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2 AND variant = 'thumb'",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
+        assert_eq!(thumbnail.0, "webp");
+        assert!(thumbnail.1 > 0 && thumbnail.2 > 0);
+        assert!(thumbnail.3 > 0);
+
+        let owner = GlobalId::from_parts("photos", "asset", asset).unwrap();
+        let hash = thumbnail.4.parse::<BlobHash>().unwrap();
+        let read = ctx
+            .blobs()
+            .unwrap()
+            .read(&scope, &owner, &hash, ByteRange::Full)
+            .await
+            .unwrap();
+        let mut body = Vec::new();
+        let mut stream = read.body;
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        let decoded = image::load_from_memory(&body).expect("stored thumbnail decodes");
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (thumbnail.1 as u32, thumbnail.2 as u32)
         );
     }
 
@@ -720,6 +822,168 @@ mod tests {
 
     #[derive(Debug)]
     struct UnusedBlobs;
+
+    #[derive(Debug, Default)]
+    struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
+
+    #[derive(Debug)]
+    struct TestScratch(tempfile::TempDir);
+
+    impl TestScratch {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+    }
+
+    impl Scratch for TestScratch {
+        fn dir(&self) -> &Path {
+            self.0.path()
+        }
+
+        fn create<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+            Box::pin(async move {
+                stube_sdk::scratch::validate_rel_path(rel)?;
+                let path = self.0.path().join(rel);
+                if let Some(parent) = path.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                let file = tokio::fs::File::create(path).await?;
+                Ok(ScratchFile::new(
+                    file,
+                    Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    1 << 30,
+                ))
+            })
+        }
+
+        fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+            Box::pin(async move {
+                stube_sdk::scratch::validate_rel_path(rel)?;
+                match tokio::fs::remove_file(self.0.path().join(rel)).await {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(ScratchError::Io(error)),
+                }
+            })
+        }
+
+        fn usage(&self) -> ScratchUsage {
+            ScratchUsage::new(0, 1 << 30)
+        }
+    }
+
+    impl Blobs for MemoryBlobs {
+        fn put<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            mut body: ByteStream,
+            expect: Option<BlobHash>,
+            media_type: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+            Box::pin(async move {
+                let mut collected = Vec::new();
+                while let Some(chunk) = body.next().await {
+                    let chunk = chunk.map_err(|error| BlobError::Backend(error.to_string()))?;
+                    collected.extend_from_slice(&chunk);
+                }
+                let bytes = Bytes::from(collected);
+                let hash = BlobHash::from_bytes(*blake3::hash(&bytes).as_bytes());
+                if expect.is_some_and(|expected| expected != hash) {
+                    return Err(BlobError::DigestMismatch);
+                }
+                let meta = BlobMeta::new(
+                    hash,
+                    bytes.len() as u64,
+                    [0; 32],
+                    media_type.map(str::to_owned),
+                    OffsetDateTime::now_utc(),
+                );
+                self.0.lock().unwrap().insert(hash, bytes);
+                let receipt = PutReceipt::mint(hash, scope.household(), "photos");
+                Ok((meta, receipt))
+            })
+        }
+
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            hash: &'a BlobHash,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            Box::pin(async move {
+                let bytes = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .get(hash)
+                    .cloned()
+                    .ok_or(BlobError::NotFound)?;
+                let size = u64::try_from(bytes.len()).map_err(|_| BlobError::Corrupted)?;
+                let selected = range
+                    .resolve(size)
+                    .ok_or(BlobError::RangeNotSatisfiable { size })?;
+                let start = usize::try_from(selected.start).map_err(|_| BlobError::Corrupted)?;
+                let end = usize::try_from(selected.end).map_err(|_| BlobError::Corrupted)?;
+                let body = bytes.slice(start..end);
+                let stream: ByteStream =
+                    futures_util::stream::once(async move { Ok(body) }).boxed();
+                Ok(BlobRead::new(
+                    BlobMeta::new(
+                        *hash,
+                        bytes.len() as u64,
+                        [0; 32],
+                        Some("image/webp".to_owned()),
+                        OffsetDateTime::UNIX_EPOCH,
+                    ),
+                    selected,
+                    stream,
+                ))
+            })
+        }
+
+        fn reference<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a Principal,
+            _: &'a BlobHash,
+            _: &'a GlobalId,
+            _: Grant<'a>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn release<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a GlobalId,
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn reference_scoped<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            scope: &'a TxScope,
+            hash: &'a BlobHash,
+            _: &'a GlobalId,
+            receipt: &'a PutReceipt,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async move {
+                if receipt.hash() == hash
+                    && receipt.household() == scope.household()
+                    && receipt.module() == "photos"
+                {
+                    Ok(())
+                } else {
+                    Err(BlobError::NotFound)
+                }
+            })
+        }
+    }
 
     impl Blobs for UnusedBlobs {
         fn put<'a>(
@@ -847,6 +1111,16 @@ mod tests {
         jobs: Arc<JobsRecorder>,
         events: Arc<EventRecorder>,
     ) -> ModuleCtx {
+        context_with_blobs(db, content, jobs, events, Arc::new(UnusedBlobs))
+    }
+
+    fn context_with_blobs(
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
+    ) -> ModuleCtx {
         context_with_content(
             db,
             FixtureContent {
@@ -856,6 +1130,7 @@ mod tests {
             },
             jobs,
             events,
+            blobs,
         )
     }
 
@@ -864,12 +1139,14 @@ mod tests {
         content: FixtureContent,
         jobs: Arc<JobsRecorder>,
         events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Blobs,
             Capability::Jobs,
             Capability::Events,
+            Capability::Scratch,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
@@ -877,9 +1154,10 @@ mod tests {
         let content_service: Arc<dyn Content> = Arc::new(content);
         ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
-            .service(Capability::Blobs, Arc::new(UnusedBlobs))
+            .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
+            .service(Capability::Scratch, Arc::new(TestScratch::new()))
             .content(content_service)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
@@ -970,7 +1248,13 @@ mod tests {
         content: FixtureContent,
         jobs: Arc<JobsRecorder>,
     ) -> JobOutcome {
-        let ctx = context_with_content(db, content, jobs, Arc::new(EventRecorder::default()));
+        let ctx = context_with_content(
+            db,
+            content,
+            jobs,
+            Arc::new(EventRecorder::default()),
+            Arc::new(UnusedBlobs),
+        );
         let module_context = Arc::new(OnceLock::new());
         module_context.set(ctx).unwrap();
         ExtractJob::new(module_context)

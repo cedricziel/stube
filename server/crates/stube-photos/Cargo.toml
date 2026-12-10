@@ -37,6 +37,7 @@ uuid.workspace = true
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true
