@@ -31,6 +31,7 @@ use stube_sdk::time;
 use stube_sdk::{AccountId, GlobalId, HouseholdId, RouteSpec};
 use stube_testkit::demo::Demo;
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::inprocess::{self, base_env, serve, sources, wait_ready};
@@ -384,21 +385,84 @@ impl stube_sdk::Module for SearchNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        use std::sync::Arc;
-        use stube_sdk::authz::{AuthzTypeDef, SubjectType};
-        use stube_sdk::search::SearchSource;
-
-        contributions.add(
-            AuthzTypeDef::new("note")
-                .relation("viewer", [SubjectType::ACCOUNT])
-                .permission("view", ["viewer"])
-                .visibility("view"),
-        );
-        contributions.add(SearchSource::new("notes/note", Arc::new(EmptyNotes)));
-        let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
-        contributions.add(resolver);
+        contribute_search_notes(contributions, Arc::new(EmptyNotes));
         Ok(())
     }
+}
+
+/// A test-only source whose first page stays active until the test releases it.
+pub struct SearchNotesWithGate {
+    gate: Arc<ReindexGate>,
+}
+
+impl SearchNotesWithGate {
+    /// A gated `SearchSource` module and its synchronization gate.
+    #[must_use]
+    pub fn new() -> (Self, Arc<ReindexGate>) {
+        let gate = Arc::new(ReindexGate::default());
+        (
+            Self {
+                gate: Arc::clone(&gate),
+            },
+            gate,
+        )
+    }
+}
+
+impl stube_sdk::Module for SearchNotesWithGate {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        contribute_search_notes(
+            contributions,
+            Arc::new(BlockingNotes {
+                gate: Arc::clone(&self.gate),
+            }),
+        );
+        Ok(())
+    }
+}
+
+/// Coordinates a test with a reindex worker blocked inside its source.
+#[derive(Default)]
+pub struct ReindexGate {
+    started: Notify,
+    release: Notify,
+}
+
+impl ReindexGate {
+    /// Waits until the worker reaches the blocked source page.
+    pub async fn wait_until_running(&self) {
+        self.started.notified().await;
+    }
+
+    /// Lets the blocked source page finish.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+}
+
+fn contribute_search_notes(
+    contributions: &mut stube_sdk::Contributions,
+    source: Arc<dyn stube_sdk::search::DocumentSource>,
+) {
+    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+    use stube_sdk::search::SearchSource;
+
+    contributions.add(
+        AuthzTypeDef::new("note")
+            .relation("viewer", [SubjectType::ACCOUNT])
+            .permission("view", ["viewer"])
+            .visibility("view"),
+    );
+    contributions.add(SearchSource::new("notes/note", source));
+    let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
+    contributions.add(resolver);
 }
 
 /// A search-capable fixture module with a registered `clip-vit-b32` query embedder.
@@ -446,6 +510,25 @@ impl stube_sdk::search::DocumentSource for EmptyNotes {
         _cursor: Option<String>,
     ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::search::DocumentPage, stube_sdk::Problem>> {
         Box::pin(async { Ok(stube_sdk::search::DocumentPage::new(Vec::new(), None)) })
+    }
+}
+
+struct BlockingNotes {
+    gate: Arc<ReindexGate>,
+}
+
+impl stube_sdk::search::DocumentSource for BlockingNotes {
+    fn page<'a>(
+        &'a self,
+        _scope: &'a TxScope,
+        _cursor: Option<String>,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::search::DocumentPage, stube_sdk::Problem>> {
+        let gate = Arc::clone(&self.gate);
+        Box::pin(async move {
+            gate.started.notify_one();
+            gate.release.notified().await;
+            Ok(stube_sdk::search::DocumentPage::new(Vec::new(), None))
+        })
     }
 }
 
