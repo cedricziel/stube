@@ -142,8 +142,7 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         Ok(keys) => keys,
         Err(code) => return code,
     };
-    let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
-        keys.iter().filter_map(|key| catalog.get(key)).collect();
+    let selected: Vec<&CatalogEntry> = keys.iter().filter_map(|key| catalog.get(key)).collect();
     let models = models::verify(&config.model_dir, &selected);
     let inference = load_verified_models(&config, &selected, &models);
     let metrics = Metrics::new();
@@ -213,8 +212,7 @@ async fn fetch_models(allow_test_models: bool) -> ExitCode {
         Ok(keys) => keys,
         Err(code) => return code,
     };
-    let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
-        keys.iter().filter_map(|key| catalog.get(key)).collect();
+    let selected: Vec<&CatalogEntry> = keys.iter().filter_map(|key| catalog.get(key)).collect();
     match fetch::fetch(&selected, &config.model_dir).await {
         Ok(installed) => {
             println!("stube-ml: installed {} model(s)", installed.models.len());
