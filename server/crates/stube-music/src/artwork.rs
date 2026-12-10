@@ -19,6 +19,7 @@ use uuid::Uuid;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_IMAGE_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DERIVED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+#[cfg(test)]
 const MAX_RETAINED_IMAGE_PAYLOAD_BYTES: usize =
     crate::tags::MAX_METADATA_BYTES + MAX_DERIVED_IMAGE_BYTES;
 const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
@@ -328,12 +329,7 @@ async fn select_album_image(
     scope: &TxScope,
     album: &AlbumSnapshot,
 ) -> Result<Option<SelectedImage>, JobOutcome> {
-    let mut selection = Some(
-        IMAGE_SELECTION
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| retry("image-worker-unavailable"))?,
-    );
+    let mut selection = Some(image_selection_permit()?);
     let mut fallback = None;
     for track in &album.tracks {
         let (etag, pictures) =
@@ -350,7 +346,7 @@ async fn select_album_image(
             if !front && fallback.is_some() {
                 continue;
             }
-            if u64::try_from(picture.data.len()).unwrap_or(u64::MAX) > MAX_IMAGE_BYTES {
+            if picture.data.len() > MAX_IMAGE_SOURCE_BYTES {
                 continue;
             }
             let candidate = Candidate::Embedded {
@@ -551,6 +547,13 @@ async fn read_folder_image(
     }))
 }
 
+fn image_selection_permit() -> Result<tokio::sync::OwnedSemaphorePermit, JobOutcome> {
+    IMAGE_SELECTION
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| retry("image-worker-unavailable"))
+}
+
 fn folder_name(priority: i16) -> String {
     let stem = match priority {
         0 => "cover",
@@ -596,12 +599,7 @@ async fn select_artist_images(
                 .iter()
                 .find(|folder| folder.file_id == file_id)
             {
-                let mut selection = Some(
-                    IMAGE_SELECTION
-                        .clone()
-                        .try_acquire_owned()
-                        .map_err(|_| retry("image-worker-unavailable"))?,
-                );
+                let mut selection = Some(image_selection_permit()?);
                 if let Some(image) = read_folder_image(ctx, scope, folder, &mut selection).await? {
                     selected_folder = Some(stage_image(ctx, scope, image).await?);
                     break;
@@ -1193,12 +1191,14 @@ enum Candidate {
     },
 }
 
+#[cfg(test)]
 fn select_album_candidate(candidates: &[Candidate]) -> Option<&Candidate> {
     candidates
         .iter()
         .min_by_key(|candidate| candidate_key(candidate))
 }
 
+#[cfg(test)]
 fn candidate_key(candidate: &Candidate) -> (u8, i16, i16, u8, Uuid) {
     match candidate {
         Candidate::Embedded {
