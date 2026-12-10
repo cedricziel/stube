@@ -98,6 +98,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled`
   - `newer_retry_requests_cancellation_of_older_running_duplicate`
   - `concurrent_same_key_retry_finalizers_do_not_deadlock`
+  - `rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key`
   - `cancel_does_not_commit_when_job_response_cannot_be_formatted`
 
 ## 9. Instance job admin REST and client

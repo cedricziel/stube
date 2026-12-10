@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_db::ModuleTxSource;
-use stube_jobs::runner::{Running, finish, finish_to, heartbeat, run_claimed, run_queue};
+use stube_jobs::runner::{
+    Running, finish, finish_to, heartbeat, lock_retry_dedup, run_claimed, run_queue,
+};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
@@ -523,13 +525,15 @@ async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
         .fetch_one(rest.conn())
         .await
         .unwrap();
-    let state: String = sqlx::query_scalar(
-        "SELECT state::text FROM core.jobs WHERE id = $1 FOR UPDATE",
-    )
-    .bind(newer)
-    .fetch_one(rest.conn())
-    .await
-    .unwrap();
+    lock_retry_dedup(rest.conn(), Some(household), "files.thumbnail", "photo:1")
+        .await
+        .unwrap();
+    let state: String =
+        sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1 FOR UPDATE")
+            .bind(newer)
+            .fetch_one(rest.conn())
+            .await
+            .unwrap();
     assert_eq!(state, "dead");
     let newer_active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.jobs WHERE household_id = $1 \
@@ -592,10 +596,7 @@ async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
     }
     rest.commit().await.unwrap();
 
-    assert_eq!(
-        runner.await.unwrap().unwrap().as_deref(),
-        Some("cancelled")
-    );
+    assert_eq!(runner.await.unwrap().unwrap().as_deref(), Some("cancelled"));
     assert_eq!(fx.job(older).await.0, "cancelled");
     assert_eq!(fx.job(newer).await.0, "scheduled");
 }
