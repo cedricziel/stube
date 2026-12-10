@@ -104,6 +104,7 @@ impl Module for Files {
         for route in copy::routes() {
             contributions.add(route);
         }
+        contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
             contributions.add(route);
         }

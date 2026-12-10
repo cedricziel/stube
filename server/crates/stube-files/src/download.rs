@@ -155,11 +155,7 @@ pub async fn download(
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let node = node(&mut tx, id).await?;
-    let live = node.is_some() && Chain::load(&mut tx, id).await?.is_some_and(|c| c.is_live());
-    let (Some(node), true) = (node, live) else {
-        return Err(not_found());
-    };
+    let node = live_node(&mut tx, id).await?;
     let object = node_object(id);
     let allowed = ctx
         .authz()?
@@ -169,36 +165,8 @@ pub async fn download(
         tx.rollback().await?;
         return Err(not_found());
     }
-    // An external file of a mount that is `unavailable` (or being detached) answers
-    // `503` with a retry hint instead of pretending it is gone (D14).
-    let mount_state: Option<String> = if node.origin == "external" {
-        sqlx::query_scalar(
-            "SELECT m.state FROM m_files.mounts m JOIN m_files.nodes n \
-               ON n.household_id = m.household_id AND n.mount_id = m.id \
-             WHERE m.household_id = core.current_household() AND n.id = $1",
-        )
-        .bind(id)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?
-    } else {
-        None
-    };
+    let hash = managed_hash(&mut tx, id, &node).await?;
     tx.rollback().await?;
-    if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
-        return Err(Problem::module(
-            "files",
-            "mount-unavailable",
-            StatusCode::SERVICE_UNAVAILABLE,
-            "This mount is unavailable",
-        )
-        .with_header(RETRY_AFTER, HeaderValue::from_static("300")));
-    }
-    // A folder has no content, and an available external file's bytes are read through
-    // the mount opener (files task 24.3), which this route does not have yet.
-    let Some(hash) = node.hash().filter(|_| node.kind == Kind::File) else {
-        return Err(not_found());
-    };
 
     // The query is validated after the permission check, like the conditions below: a
     // caller who cannot see the file gets `404`, never `400`.
@@ -261,6 +229,88 @@ pub async fn download(
     );
     safety(target);
     Ok(answer)
+}
+
+pub(crate) struct FileContent;
+
+impl stube_sdk::ContentSource for FileContent {
+    fn object_type(&self) -> &'static str {
+        "files/file"
+    }
+
+    fn open<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        id: &'a GlobalId,
+        range: ByteRange,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::ContentRead, Problem>> {
+        Box::pin(async move {
+            let mut tx = ctx.begin(scope).await?;
+            let node = live_node(&mut tx, id.uuid()).await?;
+            let hash = managed_hash(&mut tx, id.uuid(), &node).await?;
+            tx.rollback().await?;
+
+            let read = ctx
+                .blobs()
+                .map_err(|error| Problem::internal(&error))?
+                .read(scope, id, &hash, range)
+                .await
+                .map_err(Problem::from)?;
+            let etag = format!("\"c{}-{hash:.16}\"", node.content_version);
+            let meta = stube_sdk::ContentMeta::new(
+                read.meta.size,
+                node.media_type,
+                etag,
+                node.modified_at,
+            );
+            Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
+        })
+    }
+}
+
+async fn live_node(tx: &mut HouseholdTx, id: Uuid) -> Result<Node, Problem> {
+    let node = node(tx, id).await?.ok_or_else(not_found)?;
+    if Chain::load(tx, id)
+        .await?
+        .is_some_and(|chain| chain.is_live())
+    {
+        Ok(node)
+    } else {
+        Err(not_found())
+    }
+}
+
+async fn managed_hash(tx: &mut HouseholdTx, id: Uuid, node: &Node) -> Result<BlobHash, Problem> {
+    // An external file of a mount that is `unavailable` (or being detached) answers
+    // `503` with a retry hint instead of pretending it is gone (D14).
+    let mount_state: Option<String> = if node.origin == "external" {
+        sqlx::query_scalar(
+            "SELECT m.state FROM m_files.mounts m JOIN m_files.nodes n \
+               ON n.household_id = m.household_id AND n.mount_id = m.id \
+             WHERE m.household_id = core.current_household() AND n.id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?
+    } else {
+        None
+    };
+    if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
+        return Err(Problem::module(
+            "files",
+            "mount-unavailable",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This mount is unavailable",
+        )
+        .with_header(RETRY_AFTER, HeaderValue::from_static("300")));
+    }
+    // A folder has no content, and an available external file's bytes are read through
+    // the mount opener (files task 24.3), which this route does not have yet.
+    node.hash()
+        .filter(|_| node.kind == Kind::File)
+        .ok_or_else(not_found)
 }
 
 /// The content columns of node `id`, if it exists in the transaction's household.

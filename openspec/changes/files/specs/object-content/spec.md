@@ -29,6 +29,12 @@ The SDK SHALL define a `ContentSource` contribution keyed by object type and a `
 
 `Content::read(scope, object, range)` SHALL return the object's bytes for the range only when the owning module is enabled for the scope's household and either the actor is a principal holding `view` on the object, or the actor is a job or event of a module that declares an `EventSubscriber` matching the object type's events (`dev.stube.<module>.<type>.*`); a job or event actor of any other module SHALL get problem type `urn:stube:problem:forbidden`.
 
+#### Scenario: A queue-only worker reads a managed file
+
+- **WHEN** a worker runs an authorized reader’s queue and opens a live managed `files/file` through the core
+- **THEN** the host supplies the Files context and the source streams the requested range from that file’s referenced blob
+- **AND** the quoted validator contains `c`, the decimal Files `content_version`, a hyphen, and the first 16 lowercase hex digits of that blob’s BLAKE3 hash
+
 #### Scenario: Photos job reads an external file
 
 - **WHEN** a Photos job, whose module subscribes to `dev.stube.files.file.*`, reads `stube:files:file:F` of its own household where F lives on an external mount

@@ -1,7 +1,7 @@
 //! The server's life (design D11): load and validate the configuration of the core and
 //! every compiled-in module, then bind, start, serve and stop.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::{Future, IntoFuture as _};
 use std::sync::Arc;
@@ -166,10 +166,24 @@ impl Loaded {
         } = self;
         let order = registry.resolve(&modules_config)?;
         let selected = kinds.modules_on_queues(queues.iter().map(String::as_str));
+        let (_, engines, _, _) = route_table_and_authz(&order, web.shell());
+        let reads: BTreeSet<_> = order
+            .iter()
+            .filter(|(manifest, _)| selected.contains(manifest.id))
+            .flat_map(|(manifest, _)| manifest.content_reads.iter().copied())
+            .collect();
+        let mut context_modules = selected.clone();
+        context_modules.extend(
+            engines
+                .contributions
+                .get::<Box<dyn stube_sdk::ContentSource>>()
+                .filter(|(_, source)| reads.contains(source.object_type()))
+                .map(|(owner, _)| owner),
+        );
         let scratch_modules = order
             .iter()
             .filter(|(manifest, _)| {
-                selected.contains(manifest.id)
+                context_modules.contains(manifest.id)
                     && manifest
                         .capabilities
                         .iter()
@@ -181,7 +195,6 @@ impl Loaded {
             ScratchRoot::prepare_worker(&scratch_config, &core.server.data_dir, scratch_modules)
                 .await?,
         );
-        let (_, engines, _, _) = route_table_and_authz(&order, web.shell());
         let started =
             startup::start_current(&core, health, module_migrations(&order), &blobs).await?;
         let services = shared_services(
@@ -196,17 +209,18 @@ impl Loaded {
             &search_config,
         );
 
-        for (manifest, module) in order.iter() {
+        let mut handlers = Vec::new();
+        for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
+            let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
+            let context = crate::ctx::module_ctx(manifest, section, &services)?;
             if selected.contains(manifest.id) {
-                let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
-                let context = crate::ctx::module_ctx(manifest, section, &services)?;
-                module.worker_context_ready(context).map_err(|source| {
-                    WorkerContextError::Module {
-                        module: manifest.id,
-                        source,
-                    }
-                })?;
+                handlers.push((manifest.id, module, context));
             }
+        }
+        for (id, module, context) in handlers {
+            module
+                .worker_context_ready(context)
+                .map_err(|source| WorkerContextError::Module { module: id, source })?;
         }
 
         Ok(WorkerServices {
