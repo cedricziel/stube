@@ -169,15 +169,19 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
         .map(|(index, _)| index)
         .collect();
-    let ranked = actual_images
+    let mut ranked_images: Vec<_> = actual_images
         .iter()
         .enumerate()
         .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
-        .min_by(|left, right| left.1.total_cmp(&right.1))
-        .unwrap();
+        .collect();
+    ranked_images.sort_by(|left, right| left.1.total_cmp(&right.1));
     assert!(
-        dog_images.contains(&ranked.0),
-        "the dog prompt must retrieve a dog fixture for {key}"
+        dog_images.contains(&ranked_images[0].0),
+        "the dog prompt must retrieve a dog fixture for {key}; ranking: {:?}",
+        ranked_images
+            .iter()
+            .map(|(index, distance)| (&data.images[*index].file, distance))
+            .collect::<Vec<_>>()
     );
 }
 
