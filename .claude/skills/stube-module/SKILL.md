@@ -7,6 +7,10 @@ description: Build a new Stube feature module (Files, Photos, Calendar, Contacts
 
 A module is a Rust crate that implements `Module` from `stube-sdk` and reaches the core only through `ModuleCtx`. First-party modules get no more access than third-party ones, so if the SDK lacks something you need, stop and use the `stube-core-extension` skill instead of reaching into a core crate.
 
+Module web UIs use the shared `@stube/sdk` and `@stube/ui` contracts. They must
+not import another module's source; `make architecture` checks package and
+source import boundaries across the web workspace.
+
 The contract lives in the core-foundation change (`openspec/changes/core-foundation/`, or `openspec/specs/` once archived): `design.md` D1 to D18 for the types, and the "Module walkthroughs" appendix for worked examples of Files, Photos, Calendar, Contacts, Notes and Music. Read the walkthrough closest to your module first.
 
 ## Steps

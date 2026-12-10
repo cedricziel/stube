@@ -1,0 +1,96 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+SPEC = importlib.util.spec_from_file_location(
+    "check_client_boundaries", Path(__file__).parents[1] / "check-client-boundaries.py"
+)
+CHECKER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CHECKER)
+
+
+class ClientBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.dart_core = self.root / "dart" / "core"
+        self.dart_api = self.root / "dart" / "api"
+        self.dart_photos = self.root / "dart" / "photos"
+        self.dart_core.mkdir(parents=True)
+        self.dart_api.mkdir(parents=True)
+        self.dart_photos.mkdir()
+        (self.dart_core / "lib").mkdir()
+        (self.dart_core / "test").mkdir()
+        (self.dart_api / "lib").mkdir()
+        (self.dart_photos / "lib").mkdir()
+        (self.dart_core / "pubspec.yaml").write_text(
+            'name: "stube_core"\ndependencies: # runtime deps\n  stube_api: ^0.1.0\n'
+        )
+        (self.dart_api / "pubspec.yaml").write_text("name: stube_api\n")
+        (self.dart_photos / "pubspec.yaml").write_text("name: photos\n")
+        self.dart_packages = {
+            "stube_core": self.dart_core,
+            "stube_api": self.dart_api,
+            "photos": self.dart_photos,
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_allowed_dart_import_and_manifest_dependency_pass(self):
+        (self.dart_core / "lib" / "core.dart").write_text(
+            "import 'package:stube_api/api.dart';\n"
+        )
+        self.assertEqual(CHECKER.dart_errors(self.dart_packages), [])
+
+    def test_forbidden_dart_import_is_reported(self):
+        (self.dart_core / "lib" / "core.dart").write_text(
+            "import 'package:photos/photos.dart';\n"
+        )
+        self.assertTrue(CHECKER.dart_errors(self.dart_packages))
+
+    def test_dart_test_import_does_not_apply_production_allowlist(self):
+        (self.dart_core / "test" / "core_test.dart").write_text(
+            "import 'package:photos/photos.dart';\n"
+        )
+        self.assertEqual(CHECKER.dart_errors(self.dart_packages), [])
+
+    def test_allowed_web_dependency_and_import_pass(self):
+        packages = self.web_fixture()
+        (packages["@stube/photos-web"] / "src").mkdir()
+        (packages["@stube/photos-web"] / "src" / "view.ts").write_text(
+            'import { Button } from "@stube/ui";\n'
+        )
+        self.assertEqual(CHECKER.web_errors(packages), [])
+
+    def test_forbidden_dynamic_and_relative_web_imports_are_reported(self):
+        packages = self.web_fixture()
+        photos_src = packages["@stube/photos-web"] / "src"
+        photos_src.mkdir()
+        (photos_src / "view.ts").write_text(
+            'const moduleUi = import("@stube/files-web");\n'
+            'import { Formats } from "../../../files/web/src/format.ts";\n'
+        )
+        self.assertEqual(len(CHECKER.web_errors(packages)), 2)
+
+    @staticmethod
+    def web_fixture():
+        temp_root = Path(tempfile.gettempdir()) / f"stube-boundary-{next(tempfile._get_candidate_names())}"
+        files = temp_root / "files" / "web"
+        photos = temp_root / "photos" / "web"
+        ui = temp_root / "ui"
+        files.mkdir(parents=True)
+        photos.mkdir(parents=True)
+        ui.mkdir(parents=True)
+        (files / "package.json").write_text(json.dumps({"name": "@stube/files-web", "dependencies": {}}))
+        (photos / "package.json").write_text(
+            json.dumps({"name": "@stube/photos-web", "dependencies": {"@stube/ui": "workspace:*"}})
+        )
+        (ui / "package.json").write_text(json.dumps({"name": "@stube/ui", "dependencies": {}}))
+        return {"@stube/files-web": files, "@stube/photos-web": photos, "@stube/ui": ui}
+
+
+if __name__ == "__main__":
+    unittest.main()
