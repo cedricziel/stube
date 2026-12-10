@@ -281,6 +281,26 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
+## Verify Flutter iOS builds
+
+Copy `clients/` into a temporary directory before building. FVM selects the Flutter version in `.fvmrc`. The lanes use Flutter's `--no-codesign` option to build unsigned `.app` products without creating or uploading IPAs.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R clients "$work/clients"
+cd "$work/clients"
+export BUNDLE_PATH="$work/bundle"
+export BUNDLE_APP_CONFIG="$work/bundle-config"
+export FVM_CACHE_PATH="$work/fvm-cache"
+bundle install
+fvm install
+bundle exec fastlane lanes
+bundle exec fastlane ios photos_unsigned
+bundle exec fastlane ios general_unsigned
+```
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

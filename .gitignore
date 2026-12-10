@@ -2,6 +2,7 @@
 .DS_Store
 .dart_tool/
 build/
+.fvm/
 __pycache__/
 node_modules/
 dist/

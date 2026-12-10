@@ -1,0 +1,73 @@
+## Context
+
+See proposal.md for the motivation and scope.
+
+Photos and General each have one iOS `Runner` target and a shared `Runner` scheme. Their bundle IDs are `dev.stube.photos` and `dev.stube.general`. Both entitlements declare Associated Domains for `stube.58lab.org`, using `applinks` and `webcredentials`.
+
+The Apple Developer team is `WPW3QSLZ2F`. App Store Connect has records for `dev.stube.photos` (`Stube Photos`, Apple ID `6844763827`) and `dev.stube.general` (`Stube Personal Cloud`, Apple ID `6844764430`). The match repository already held the team's Apple Distribution certificate under certificate ID `7ZC3Y58BX8`. The signing setup added App Store profiles for both bundle IDs and encrypted them in the existing repository. A repository-scoped deploy key is stored in the Fastlane 1Password vault.
+
+The Mac has Xcode 27.2 and Homebrew Ruby 4.0.10. The project pins Flutter 3.50.1 in `clients/.fvmrc`; the Fastlane lanes call that SDK through `clients/.fvm/flutter_sdk`. macOS system Ruby is 2.6.10 and is too old for current Fastlane guidance.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Make local Photos and General IPA builds repeatable with a locked Fastlane bundle and explicit workspace, scheme, team, and bundle IDs.
+- Keep normal build lanes read-only against match storage.
+- Keep the registered App IDs and matching App Store Connect records under the confirmed team.
+- Add only missing signing profiles. Keep every existing certificate and profile intact.
+- Keep credentials out of Git, command output, and build logs.
+- Build both iOS apps when Release Please creates a new repository release and upload them for internal TestFlight testing.
+
+**Non-Goals:**
+
+- Change app behavior, bundle IDs, or the configured app-link domain.
+- Add App Groups, Keychain Sharing, push notifications, extensions, or other unused capabilities.
+- Change Android signing, distribute builds to external TestFlight groups, or submit builds for App Store review.
+- Publish an app or accept new Apple agreements.
+
+## Decisions
+
+### Keep one Fastlane bundle for both apps
+
+Put the `Gemfile` and lockfile in `clients/`. Put the shared `Fastfile`, `Appfile`, and `Matchfile` under `clients/fastlane/`. Define one local build lane per app so each command selects the existing workspace, scheme, and bundle ID explicitly. Use Flutter 3.50.1, the version already pinned by CI, as the build toolchain source of truth. Do not copy release settings into each app.
+
+The alternative is one Fastlane directory per app. That duplicates Ruby dependencies and signing configuration without separating any app-specific release behavior.
+
+### Publish TestFlight builds from Release Please
+
+Expose Release Please's `release_created`, `tag_name`, and `version` outputs as job outputs. Run a macOS job only when Release Please created a release. Check out the release tag and build both apps with the release version.
+
+Use the latest TestFlight build number for each app and version, then increment it. This keeps uploads valid when a release workflow is retried after one app has uploaded. Upload each IPA with the App Store Connect API key. Wait for processing so the builds are available to internal testers. Disable external distribution and beta review. Keep the existing branch archive workflow as signing validation; it does not upload.
+
+The alternative is a separate workflow triggered by a GitHub release event. GitHub does not start workflows from events created with `GITHUB_TOKEN`, and a separate workflow would add another trigger path. A dependent job in the existing workflow can use Release Please's outputs directly.
+
+### Separate read-only builds from signing setup
+
+Each signed lane generates Flutter's iOS configuration with `--no-codesign`, then calls `match(type: "appstore", readonly: true)` before the signed archive. This avoids requiring a development certificate before match installs the existing distribution identity. The lane fails if the required App Store profile is missing. A separate, explicit signing-setup lane handles only the two Stube identifiers and writes new profile files to the existing match repository. It must not call `match nuke`, replace current files, or upload an IPA.
+
+Before writing match storage, require the existing certificate-ID-named `.cer` and `.p12` distribution files, then run match in read-only mode with that certificate ID. If the team certificate is absent, stop and request a secure certificate import or other user-approved signing path instead of generating or revoking a certificate implicitly.
+
+The alternative is automatic Xcode signing. It hides profile selection and can create portal assets during a build, so it does not meet the repeatability and preservation constraints.
+
+### Use only capabilities already present in the apps
+
+Register App IDs `dev.stube.photos` and `dev.stube.general` with Associated Domains enabled. Create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`; keep the on-device display names `Photos` and `General`. Use stable internal SKUs `stube-photos` and `stube-general`, with English (U.S.) as the initial locale.
+
+Do not create an App Group for Keychain credentials. `stube_core` stores refresh tokens in the iOS Keychain with `AfterFirstUnlockThisDeviceOnly`; each app keeps its own credentials. If cross-app credential sharing becomes a requirement, add a Keychain access group and update the secure-storage configuration as a separate security change. An App Group would provide shared files or preferences, not Keychain access.
+
+### Keep credentials external
+
+Read `MATCH_PASSWORD`, the repository-scoped SSH key, and the App Store Connect API key from the existing 1Password items. Store them as repository Actions secrets named `MATCH_PASSWORD`, `MATCH_GIT_PRIVATE_KEY_B64`, and `ASC_API_KEY_JSON`. Materialize the decoded SSH key and API JSON into mode-0600 temporary files at runtime. Do not reuse another app's deploy key or print a credential.
+
+Use the authenticated App Store Connect browser session to confirm the app records. Use the existing API key for profile management and TestFlight uploads at runtime; do not add it to the repository. The release lane uploads for internal testing and does not submit builds to App Store review.
+
+No database, tables, CloudEvents, REST routes, MCP tools, or app data formats change. Build products stay under ignored local `build/` directories. No migration is needed. Roll back by removing the Fastlane files and any newly added Stube-only profile files; do not delete or revoke existing certificates or profiles.
+
+## Risks / Trade-offs
+
+- [The host Flutter or Ruby version may differ from the project pins] → Install Flutter 3.50.1 with FVM and use the pinned Ruby from `clients/.ruby-version`.
+- [A release could upload a build before signing is available] → Require the existing match password, repository-scoped key, API key, certificate, and profiles before the TestFlight lane runs.
+- [A retry could reuse an App Store Connect build number] → Query the latest build number for each app and release version before building.
+- [A release could be sent to external testers] → Disable external distribution and beta review in the TestFlight action.
+- [An Apple bundle ID may be unavailable outside this team] → Let the Developer portal report the collision. Do not rename a bundle ID automatically.

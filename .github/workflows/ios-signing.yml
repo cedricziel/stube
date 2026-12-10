@@ -1,0 +1,81 @@
+name: iOS signed archives
+
+on:
+  push:
+    branches: [ci/fastlane-apps]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App to archive
+        required: true
+        type: choice
+        options: [photos, general, both]
+
+permissions:
+  contents: read
+
+jobs:
+  archives:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+      APP: ${{ inputs.app || 'both' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Link the pinned Flutter SDK
+        run: |
+          mkdir -p clients/.fvm
+          ln -s "$FLUTTER_ROOT" clients/.fvm/flutter_sdk
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version-file: clients/.ruby-version
+          bundler-cache: true
+          working-directory: clients
+
+      - name: Prepare signing credentials
+        env:
+          MATCH_GIT_PRIVATE_KEY_B64: ${{ secrets.MATCH_GIT_PRIVATE_KEY_B64 }}
+          MATCH_SSH_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          ASC_API_KEY_JSON_DATA: ${{ secrets.ASC_API_KEY_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$MATCH_PASSWORD"
+          test -n "$ASC_API_KEY_JSON_DATA"
+          umask 077
+          key_file="$RUNNER_TEMP/match_ssh_key"
+          api_file="$RUNNER_TEMP/asc_api_key.json"
+          if [[ -n "$MATCH_GIT_PRIVATE_KEY_B64" ]]; then
+            ruby -rbase64 -e 'File.binwrite(ARGV.fetch(0), Base64.strict_decode64(ENV.fetch("MATCH_GIT_PRIVATE_KEY_B64")))' "$key_file"
+          else
+            test -n "$MATCH_SSH_KEY"
+            printf '%s\n' "$MATCH_SSH_KEY" | tr -d '\r' > "$key_file"
+          fi
+          ssh-keygen -y -P '' -f "$key_file" >/dev/null
+          printf '%s' "$ASC_API_KEY_JSON_DATA" > "$api_file"
+          printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file" >> "$GITHUB_ENV"
+          printf 'ASC_API_KEY_PATH=%s\n' "$api_file" >> "$GITHUB_ENV"
+          printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
+
+      - name: Build signed archives
+        working-directory: clients
+        run: |
+          set -euo pipefail
+          case "$APP" in
+            photos) bundle exec fastlane ios photos ;;
+            general) bundle exec fastlane ios general ;;
+            both)
+              bundle exec fastlane ios photos
+              bundle exec fastlane ios general
+              ;;
+            *) echo "Unsupported app selection" >&2; exit 2 ;;
+          esac

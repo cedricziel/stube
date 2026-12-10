@@ -1,0 +1,193 @@
+require "tmpdir"
+
+default_platform(:ios)
+
+TEAM_ID = "WPW3QSLZ2F"
+MATCH_CERTIFICATE_ID = "7ZC3Y58BX8"
+MATCH_REPO_URL = "git@github.com:cedricziel/certificates.git"
+CLIENTS_DIR = File.expand_path("..", __dir__)
+FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")
+APPS = {
+  photos: {
+    bundle_id: "dev.stube.photos",
+    workspace: File.join(CLIENTS_DIR, "apps/photos/ios/Runner.xcworkspace"),
+  },
+  general: {
+    bundle_id: "dev.stube.general",
+    workspace: File.join(CLIENTS_DIR, "apps/general/ios/Runner.xcworkspace"),
+  },
+}.freeze
+
+platform :ios do
+  lane :photos do
+    build_signed_app(app: :photos)
+  end
+
+  lane :general do
+    build_signed_app(app: :general)
+  end
+
+  lane :photos_unsigned do
+    build_unsigned_app(app: :photos)
+  end
+
+  lane :general_unsigned do
+    build_unsigned_app(app: :general)
+  end
+
+  lane :testflight do |options|
+    version = options.fetch(:version)
+    unless version.match?(/\A\d+\.\d+\.\d+\z/)
+      UI.user_error!("Release version must use MAJOR.MINOR.PATCH")
+    end
+
+    APPS.each do |name, app|
+      build_number = latest_testflight_build_number(
+        api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
+        app_identifier: app[:bundle_id],
+        version: version,
+        initial_build_number: 0,
+      ) + 1
+
+      ipa_path = build_signed_app(
+        app: name,
+        version: version,
+        build_number: build_number,
+      )
+
+      upload_to_testflight(
+        api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
+        app_identifier: app[:bundle_id],
+        app_platform: "ios",
+        ipa: ipa_path,
+        app_version: version,
+        build_number: build_number.to_s,
+        distribute_external: false,
+        skip_submission: false,
+        skip_waiting_for_build_processing: false,
+        submit_beta_review: false,
+      )
+    end
+  end
+
+  private_lane :build_signed_app do |options|
+    name = options.fetch(:app).to_s
+    app = APPS.fetch(name.to_sym)
+
+    prepare_flutter_project(
+      app: name,
+      configure_ios: true,
+      version: options[:version],
+      build_number: options[:build_number],
+    )
+
+    setup_ci if ENV["CI"]
+    match(
+      type: "appstore",
+      readonly: true,
+      certificate_id: MATCH_CERTIFICATE_ID,
+      app_identifier: app[:bundle_id],
+    )
+
+    build_app(
+      workspace: app[:workspace],
+      scheme: "Runner",
+      configuration: "Release",
+      output_directory: File.join(CLIENTS_DIR, "build/#{name}"),
+      output_name: "#{name}.ipa",
+      export_method: "app-store",
+      export_options: {
+        signingStyle: "manual",
+        teamID: TEAM_ID,
+        provisioningProfiles: {
+          app[:bundle_id] => "match AppStore #{app[:bundle_id]}",
+        },
+      },
+    )
+  end
+
+  private_lane :build_unsigned_app do |options|
+    name = options.fetch(:app).to_s
+    prepare_flutter_project(app: name)
+
+    Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}")) do
+      sh(
+        FLUTTER_BIN,
+        "build",
+        "ios",
+        "--release",
+        "--no-codesign",
+        "--no-pub",
+      )
+    end
+  end
+
+  private_lane :prepare_flutter_project do |options|
+    name = options.fetch(:app).to_s
+    app_directory = File.join(CLIENTS_DIR, "apps/#{name}")
+
+    Dir.chdir(app_directory) do
+      sh(FLUTTER_BIN, "pub", "get", "--enforce-lockfile")
+      next unless options[:configure_ios]
+
+      command = [
+        FLUTTER_BIN,
+        "build",
+        "ios",
+        "--release",
+        "--config-only",
+        "--no-codesign",
+      ]
+      command.concat(["--build-name", options[:version]]) if options[:version]
+      command.concat(["--build-number", options[:build_number].to_s]) if options[:build_number]
+      sh(*command)
+    end
+  end
+
+  private_lane :verify_existing_distribution_identity do
+    Dir.mktmpdir("stube-match-check") do |directory|
+      sh(
+        "git",
+        "clone",
+        "--quiet",
+        "--depth",
+        "1",
+        "--branch",
+        "master",
+        MATCH_REPO_URL,
+        directory,
+        log: false,
+      )
+
+      certificate = File.join(directory, "certs/distribution/#{MATCH_CERTIFICATE_ID}")
+      unless [".cer", ".p12"].all? { |extension| File.file?("#{certificate}#{extension}") }
+        UI.user_error!("The match repository lacks Apple Distribution certificate #{MATCH_CERTIFICATE_ID} for team #{TEAM_ID}.")
+      end
+    end
+
+    match(
+      type: "appstore",
+      readonly: true,
+      certificate_id: MATCH_CERTIFICATE_ID,
+      app_identifier: APPS.values.map { |app| app[:bundle_id] },
+      skip_provisioning_profiles: true,
+    )
+  end
+
+  lane :check_signing do
+    verify_existing_distribution_identity
+  end
+
+  lane :setup_signing do
+    verify_existing_distribution_identity
+
+    APPS.each_value do |app|
+      match(
+        type: "appstore",
+        app_identifier: app[:bundle_id],
+        readonly: false,
+        certificate_id: MATCH_CERTIFICATE_ID,
+      )
+    end
+  end
+end
