@@ -140,10 +140,6 @@ async fn download_route(
 /// object the caller cannot see is `404`), `412 precondition-failed` for a stale
 /// `If-Match`, `416 blobs:range-not-satisfiable` for a range outside the content,
 /// `validation` for an unknown `disposition`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the download's phases read in one place: authorization, conditions, range, headers"
-)]
 pub async fn download(
     ctx: &ModuleCtx,
     principal: &Principal,
