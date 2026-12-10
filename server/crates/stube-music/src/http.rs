@@ -1914,6 +1914,24 @@ mod tests {
         assert_eq!(lines[1].text, "Line");
     }
 
+    #[test]
+    fn synced_lyrics_preserve_newlines_in_entry_text() {
+        let lines = super::parse_synced_lyrics("[00:00.00]Hello\nworld\n[00:01.00]\nLofty");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Hello\nworld");
+        assert_eq!(lines[1].text, "\nLofty");
+    }
+
+    #[test]
+    fn synced_lyrics_bound_expanded_output_bytes() {
+        const MAX_OUTPUT_BYTES: usize = 65_536;
+        let text = "x".repeat(MAX_OUTPUT_BYTES / 2 + 1);
+        let value = format!("[00:00.00][00:01.00]{text}");
+        let lines = super::parse_synced_lyrics(&value);
+        let output_bytes = lines.iter().map(|line| line.text.len()).sum::<usize>();
+        assert!(output_bytes <= MAX_OUTPUT_BYTES);
+    }
+
     struct Fixture {
         db: TestDb,
         household: HouseholdId,
