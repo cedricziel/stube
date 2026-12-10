@@ -264,6 +264,11 @@ pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u
 
 /// Routes one pass while starting snapshots for new lanes and handling module lifecycle
 /// events in the same instance transaction that advances the scan watermark.
+///
+/// # Errors
+///
+/// Returns an error if routing queries fail, the backfill job kind is not registered, or a
+/// household transaction fails while starting a backfill.
 pub async fn route_with_backfill(
     tx: &mut InstanceTx,
     registry: &KindRegistry,
