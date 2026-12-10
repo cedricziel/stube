@@ -1076,6 +1076,7 @@ async fn retained_original_artwork(
     Ok(has_untouched_consumer.then_some(artwork_id))
 }
 
+#[cfg(test)]
 async fn persist_artwork(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -1097,12 +1098,8 @@ async fn prepare_artwork(
     let Ok(mut tx) = ctx.begin(scope).await else {
         return Err(retry("database-unavailable"));
     };
-    if let Err(outcome) = validate_album_snapshots(&mut tx, &albums).await {
-        return Err(outcome);
-    }
-    if let Err(outcome) = validate_artist_snapshots(&mut tx, &artists).await {
-        return Err(outcome);
-    }
+    validate_album_snapshots(&mut tx, &albums).await?;
+    validate_artist_snapshots(&mut tx, &artists).await?;
     for (_, selected, _) in &albums {
         if let Some(image) = selected
             && !source_is_current(&mut tx, &image.source, image.version, image.space_id).await
@@ -1184,9 +1181,7 @@ async fn prepare_artwork(
             return Err(retry("database-unavailable"));
         }
     }
-    if let Err(outcome) = cleanup_unused_artwork(ctx, &mut tx).await {
-        return Err(outcome);
-    }
+    cleanup_unused_artwork(ctx, &mut tx).await?;
     Ok(tx)
 }
 
