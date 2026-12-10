@@ -10,12 +10,13 @@ use stube_sdk::events::NewEvent;
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdId, Principal, TxScope, TxSource};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::index::{ApiHandle, Progress, SearchService, apply_row, claim, error_code};
 
 /// A durable reindex run's public status.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub struct ReindexRun {
     /// The run ID.
     pub id: String,
@@ -468,7 +469,7 @@ fn reindex_write_problem(error: &sqlx::Error) -> Problem {
             "A reindex run is already active for this scope",
         )
     } else {
-        Problem::internal(&error)
+        Problem::internal(error)
     }
 }
 
