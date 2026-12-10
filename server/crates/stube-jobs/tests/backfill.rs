@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Done, Fixture};
+use serde_json::Value;
 use stube_jobs::KindRegistry;
 use stube_jobs::backfill::{
     BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
 };
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::sequencer::sequence;
-use stube_jobs::subscriptions::{Subscriptions, register_subscriptions, run_router};
+use stube_jobs::subscriptions::{
+    Subscriptions, register_subscriptions, route_with_backfill, run_router,
+};
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, Events, NewEvent,
 };
@@ -185,19 +188,18 @@ async fn wait_for_pending_backfill(
     fx: &Fixture,
     subscriptions: Arc<Subscriptions>,
     household: HouseholdId,
-) -> bool {
+) -> Result<(), String> {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let router = tokio::spawn(run_router(
         fx.db().clone(),
-        subscriptions,
+        Arc::clone(&subscriptions),
         Arc::clone(&fx.registry),
         Duration::from_millis(10),
         Duration::from_secs(60),
         stopped,
     ));
-    let mut scheduled = false;
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let scheduled = loop {
         let mut tx = fx.db().instance_tx().await.unwrap();
         let state: Option<String> = sqlx::query_scalar(
             "SELECT backfill_state FROM core.event_lanes \
@@ -209,17 +211,81 @@ async fn wait_for_pending_backfill(
         .unwrap();
         tx.commit().await.unwrap();
         if state.as_deref() == Some("pending") {
-            scheduled = true;
-            break;
+            break true;
         }
         if Instant::now() >= deadline {
-            break;
+            break false;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    };
     stop.send_replace(true);
     let _ = router.await;
-    scheduled
+    if scheduled {
+        return Ok(());
+    }
+    Err(backfill_route_diagnostics(fx, &subscriptions, household).await)
+}
+
+async fn backfill_route_diagnostics(
+    fx: &Fixture,
+    subscriptions: &Subscriptions,
+    household: HouseholdId,
+) -> String {
+    let before = backfill_diagnostic_snapshot(fx, household).await;
+    let subscriber = subscriptions
+        .get("files.indexer")
+        .expect("backfill subscriber is registered");
+    let mut route_tx = fx.db().instance_tx().await.unwrap();
+    let route_result = route_with_backfill(&mut route_tx, &fx.registry, subscriber, &[]).await;
+    let rollback_result = route_tx.rollback().await;
+    let after = backfill_diagnostic_snapshot(fx, household).await;
+    format!(
+        "one-shot route_with_backfill result={route_result:?}; explicit rollback={rollback_result:?}; before=({before}); after=({after})"
+    )
+}
+
+async fn backfill_diagnostic_snapshot(fx: &Fixture, household: HouseholdId) -> String {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let scanned: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('subscriber', subscriber, 'scanned', scanned) \
+         FROM core.event_subscriptions WHERE subscriber = 'files.indexer'",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('position', position, \
+           'household_position', household_position, 'household_id', household_id, \
+           'type', type, 'data', envelope -> 'data') \
+         FROM core.events WHERE household_id = $1 \
+           AND type = 'dev.stube.core.module.enabled' ORDER BY position",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    let lane: Option<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('position', position, 'target', target, \
+           'backfill_state', backfill_state, 'backfill_generation', backfill_generation, \
+           'backfill_from', backfill_from, 'backfill_cursor', backfill_cursor) \
+         FROM core.event_lanes WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_optional(tx.conn())
+    .await
+    .unwrap();
+    let jobs: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('kind', kind, 'state', state::text, 'payload', payload) \
+         FROM core.jobs WHERE kind = 'core.event-backfill' \
+           AND payload ->> 'subscriber' = 'files.indexer' \
+           AND payload ->> 'household' = $1 ORDER BY created_at, id",
+    )
+    .bind(household.to_string())
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    format!("subscriptions={scanned:?}; enable_events={events:?}; lane={lane:?}; jobs={jobs:?}")
 }
 
 async fn wait_for_blocked_backfill_completion(fx: &Fixture, blocker_pid: i32) {
@@ -323,8 +389,9 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
     let subscriptions = Arc::new(backfill_subscriptions());
     let scheduled = wait_for_pending_backfill(&fx, subscriptions, household).await;
     assert!(
-        scheduled,
-        "router did not schedule the initial snapshot backfill"
+        scheduled.is_ok(),
+        "router did not schedule the initial snapshot backfill: {}",
+        scheduled.unwrap_err()
     );
     let mut tx = fx.db().instance_tx().await.unwrap();
     let (position, scanned): (i64, i64) = sqlx::query_as(
@@ -432,8 +499,9 @@ async fn router_schedules_backfill_when_it_scans_module_enabled() {
 
     let scheduled = wait_for_pending_backfill(&fx, subscriptions, household).await;
     assert!(
-        scheduled,
-        "router did not schedule backfill for module.enabled"
+        scheduled.is_ok(),
+        "router did not schedule backfill for module.enabled: {}",
+        scheduled.unwrap_err()
     );
 }
 
