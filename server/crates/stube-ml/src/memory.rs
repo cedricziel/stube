@@ -10,6 +10,7 @@ struct LoadedModel {
     estimate_mib: u64,
     last_used: Instant,
     active_requests: usize,
+    visual_unloaded: bool,
 }
 
 #[derive(Debug, Default)]
@@ -112,6 +113,7 @@ impl MemoryManager {
                 estimate_mib,
                 last_used: now,
                 active_requests: 0,
+                visual_unloaded: false,
             },
         );
         Ok(evicted)
@@ -171,6 +173,40 @@ impl MemoryManager {
             state.loaded.remove(key);
         }
         idle
+    }
+
+    /// Marks the idle active image-text model's visual tower for unloading.
+    ///
+    /// The catalog estimate remains charged while its text tower stays resident.
+    pub fn unload_idle_visual(&self, now: Instant) -> Option<ModelKey> {
+        if !self.keep_text_warm {
+            return None;
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = state.active_text.clone()?;
+        let model = state.loaded.get_mut(&key)?;
+        if model.task != Task::ImageText
+            || model.visual_unloaded
+            || model.active_requests != 0
+            || now.saturating_duration_since(model.last_used) < self.idle_unload
+        {
+            return None;
+        }
+        model.visual_unloaded = true;
+        Some(key)
+    }
+
+    /// Records that an image request has loaded the active model's visual tower again.
+    pub fn visual_loaded(&self, key: &ModelKey) {
+        if let Some(model) = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .loaded
+            .get_mut(key)
+        {
+            model.visual_unloaded = false;
+        }
     }
 
     /// Estimated memory of the models still tracked as loaded.
@@ -243,6 +279,27 @@ mod tests {
 
         assert_eq!(removed, vec![face]);
         assert_eq!(manager.loaded_keys(), vec![clip]);
+    }
+
+    #[test]
+    fn idle_visual_unload_keeps_text_model_accounted_and_can_reload() {
+        let manager = MemoryManager::new(4, Duration::from_secs(15), true);
+        let now = Instant::now();
+        let key: ModelKey = "clip-xlmr-b32@1".parse().unwrap();
+        manager.load(key.clone(), Task::ImageText, 2, now).unwrap();
+
+        let idle = now + Duration::from_secs(16);
+        assert_eq!(manager.unload_idle_visual(idle), Some(key.clone()));
+        assert_eq!(manager.unload_idle_visual(idle), None);
+        assert_eq!(manager.loaded_keys(), vec![key.clone()]);
+        assert_eq!(manager.loaded_memory_mib(), 2);
+        assert_eq!(manager.unload_idle(idle), Vec::<ModelKey>::new());
+
+        manager.visual_loaded(&key);
+        assert_eq!(
+            manager.unload_idle_visual(now + Duration::from_secs(32)),
+            Some(key)
+        );
     }
 
     #[test]

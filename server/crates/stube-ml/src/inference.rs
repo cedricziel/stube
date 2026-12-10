@@ -36,7 +36,8 @@ struct InferencePolicy {
 
 /// A loaded image-text model.
 struct ImageTextModel {
-    visual: Mutex<Session>,
+    visual: Mutex<Option<Session>>,
+    visual_path: PathBuf,
     textual: Mutex<Session>,
     tokenizer: Tokenizer,
     input: u32,
@@ -251,13 +252,15 @@ impl InferenceSet {
         })?;
         let models = self.models.read().unwrap_or_else(PoisonError::into_inner);
         let model = models.get(key).ok_or(InferenceError::Unavailable)?;
+        self.ensure_visual_session(key, model)?;
         let image = decode_and_preprocess(bytes, &model.preprocess)?;
         let input = Tensor::from_array((
             [1usize, 3, model.input as usize, model.input as usize],
             image.data,
         ))
         .map_err(|_| InferenceError::Runtime)?;
-        let mut session = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut visual = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
+        let session = visual.as_mut().ok_or(InferenceError::Runtime)?;
         let inputs = vec![(model.image_input.as_str(), input)];
         let outputs = session.run(inputs).map_err(|_| InferenceError::Runtime)?;
         let (_, values) = outputs
@@ -280,10 +283,25 @@ impl InferenceSet {
         key: &ModelKey,
         images: Vec<Bytes>,
     ) -> Result<Vec<Result<Vec<f32>, InferenceError>>, BatchError> {
+        if images.len() > self.max_batch {
+            return Err(BatchError::BatchTooLarge);
+        }
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
         let _model_use = self.ensure_loaded(key).map_err(|error| match error {
             EnsureLoadedError::MemoryLimit => BatchError::MemoryLimit,
             EnsureLoadedError::Unavailable => BatchError::Closed,
         })?;
+        let model = self
+            .models
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+            .ok_or(BatchError::Closed)?;
+        self.ensure_visual_session(key, &model)
+            .map_err(|_| BatchError::Closed)?;
         let queue = self
             .image_queues
             .read()
@@ -292,6 +310,23 @@ impl InferenceSet {
             .cloned()
             .ok_or(BatchError::Closed)?;
         queue.submit(images).await
+    }
+
+    fn ensure_visual_session(
+        &self,
+        key: &ModelKey,
+        model: &ImageTextModel,
+    ) -> Result<(), InferenceError> {
+        let mut visual = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
+        if visual.is_none() {
+            let (session, input, output) = load_visual(&model.visual_path)?;
+            if input != model.image_input || output != model.image_output {
+                return Err(InferenceError::Runtime);
+            }
+            *visual = Some(session);
+            self.memory.visual_loaded(key);
+        }
+        Ok(())
     }
 
     /// Whether the model currently has resident sessions.
@@ -306,9 +341,29 @@ impl InferenceSet {
             .lifecycle
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let unloaded = self.memory.unload_idle(now);
-        self.unload_sessions(&unloaded);
-        unloaded
+        let mut unloaded_sessions = Vec::new();
+        if let Some(key) = self.memory.unload_idle_visual(now) {
+            if let Some(model) = self
+                .models
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+            {
+                let was_loaded = model
+                    .visual
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                    .is_some();
+                if was_loaded {
+                    unloaded_sessions.push(key);
+                }
+            }
+        }
+        let fully_unloaded = self.memory.unload_idle(now);
+        self.unload_sessions(&fully_unloaded);
+        unloaded_sessions.extend(fully_unloaded);
+        unloaded_sessions
     }
 
     /// Batches text requests through a queue separate from image inference.
@@ -497,27 +552,12 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
     let visual_path = ModelSet::model_file(model_dir, &entry.key, "visual.onnx");
     let text_path = ModelSet::model_file(model_dir, &entry.key, "textual.onnx");
     let tokenizer_path = ModelSet::model_file(model_dir, &entry.key, "tokenizer.json");
-    let visual = Session::builder()
-        .map_err(|_| InferenceError::Runtime)?
-        .commit_from_file(visual_path)
-        .map_err(|_| InferenceError::Runtime)?;
+    let (visual, image_input, image_output) = load_visual(&visual_path)?;
     let textual = Session::builder()
         .map_err(|_| InferenceError::Runtime)?
         .commit_from_file(text_path)
         .map_err(|_| InferenceError::Runtime)?;
     let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(|_| InferenceError::Tokenizer)?;
-    let image_input = visual
-        .inputs()
-        .first()
-        .ok_or(InferenceError::Runtime)?
-        .name()
-        .to_owned();
-    let image_output = visual
-        .outputs()
-        .first()
-        .ok_or(InferenceError::Runtime)?
-        .name()
-        .to_owned();
     let text_inputs: Vec<String> = textual
         .inputs()
         .iter()
@@ -549,7 +589,8 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
     let mean = entry.mean.ok_or(InferenceError::Catalog)?;
     let std = entry.std.ok_or(InferenceError::Catalog)?;
     Ok(ImageTextModel {
-        visual: Mutex::new(visual),
+        visual: Mutex::new(Some(visual)),
+        visual_path,
         textual: Mutex::new(textual),
         tokenizer,
         input: entry.input,
@@ -567,6 +608,26 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
         text_inputs,
         text_output,
     })
+}
+
+fn load_visual(path: &Path) -> Result<(Session, String, String), InferenceError> {
+    let visual = Session::builder()
+        .map_err(|_| InferenceError::Runtime)?
+        .commit_from_file(path)
+        .map_err(|_| InferenceError::Runtime)?;
+    let input = visual
+        .inputs()
+        .first()
+        .ok_or(InferenceError::Runtime)?
+        .name()
+        .to_owned();
+    let output = visual
+        .outputs()
+        .first()
+        .ok_or(InferenceError::Runtime)?
+        .name()
+        .to_owned();
+    Ok((visual, input, output))
 }
 
 fn make_image_queue(model: &Arc<ImageTextModel>, policy: InferencePolicy) -> ImageQueue {
@@ -732,16 +793,18 @@ fn infer_image_batch(
     ));
     let values = match input {
         Ok(input) => {
-            let mut session = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
-            session
-                .run(vec![(model.image_input.as_str(), input)])
-                .ok()
-                .and_then(|output| {
-                    output
-                        .get(model.image_output.as_str())
-                        .and_then(|value| value.try_extract_tensor::<f32>().ok())
-                        .map(|(_, values)| values.to_vec())
-                })
+            let mut visual = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
+            visual.as_mut().and_then(|session| {
+                session
+                    .run(vec![(model.image_input.as_str(), input)])
+                    .ok()
+                    .and_then(|output| {
+                        output
+                            .get(model.image_output.as_str())
+                            .and_then(|value| value.try_extract_tensor::<f32>().ok())
+                            .map(|(_, values)| values.to_vec())
+                    })
+            })
         }
         Err(_) => None,
     };
@@ -829,8 +892,12 @@ mod tests {
         let (inference, errors) = InferenceSet::load(&entries, directory.path());
         assert!(errors.is_empty(), "{errors:?}");
 
-        inference.unload_idle(Instant::now() + Duration::from_secs(16 * 60));
+        assert_eq!(
+            inference.unload_idle(Instant::now() + Duration::from_secs(16 * 60)),
+            vec![key.clone()]
+        );
         std::fs::remove_file(ModelSet::model_file(directory.path(), &key, "visual.onnx")).unwrap();
+        std::fs::remove_file(ModelSet::model_file(directory.path(), &key, "textual.onnx")).unwrap();
 
         assert!(
             inference
@@ -845,9 +912,19 @@ mod tests {
             .write_image(&pixels, 32, 32, image::ExtendedColorType::Rgb8)
             .unwrap();
         assert!(matches!(
-            inference.images(&key, vec![Bytes::from(bytes)]).await,
+            inference
+                .images(&key, vec![Bytes::from(bytes.clone())])
+                .await,
             Err(BatchError::Closed)
         ));
+        copy_model_file(&source, directory.path(), &key, "visual.onnx");
+        assert!(
+            inference
+                .images(&key, vec![Bytes::from(bytes)])
+                .await
+                .unwrap()[0]
+                .is_ok()
+        );
     }
 
     #[test]
