@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use stube_sdk::authz::AuthzTypeDef;
-use stube_sdk::contributions::collect;
+use stube_sdk::contributions::{Collected, collect};
 use stube_sdk::jobs::JobKind;
 use stube_sdk::settings::SettingsSchema;
 use stube_sdk::surface::ClientSurface;
@@ -115,6 +115,34 @@ fn contributions_pass_startup_validation() {
         .collect();
     assert_eq!(schemas.len(), 1, "Music contributes one settings schema");
 
+    assert_music_jobs(&collected);
+
+    let subscribers: Vec<_> = collected
+        .contributions
+        .get::<stube_sdk::events::EventSubscriber>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, subscriber)| subscriber)
+        .collect();
+    assert_eq!(subscribers.len(), 3);
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.files" && subscriber.backfill })
+    );
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.files-live" && !subscriber.backfill })
+    );
+    assert!(
+        subscribers
+            .iter()
+            .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
+    );
+    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
+}
+
+fn assert_music_jobs(collected: &Collected) {
     let jobs: Vec<_> = collected
         .contributions
         .get::<JobKind>()
@@ -154,28 +182,4 @@ fn contributions_pass_startup_validation() {
                 .any(|job| job.kind == kind && job.lease == lease)
         );
     }
-
-    let subscribers: Vec<_> = collected
-        .contributions
-        .get::<stube_sdk::events::EventSubscriber>()
-        .filter(|(module, _)| *module == stube_music::MODULE_ID)
-        .map(|(_, subscriber)| subscriber)
-        .collect();
-    assert_eq!(subscribers.len(), 3);
-    assert!(
-        subscribers
-            .iter()
-            .any(|subscriber| { subscriber.name == "music.files" && subscriber.backfill })
-    );
-    assert!(
-        subscribers
-            .iter()
-            .any(|subscriber| { subscriber.name == "music.files-live" && !subscriber.backfill })
-    );
-    assert!(
-        subscribers
-            .iter()
-            .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
-    );
-    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
 }
