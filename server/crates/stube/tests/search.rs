@@ -134,6 +134,204 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn reindex_member_is_403_problem() {
+            let f = Fixture::new().await;
+            let token = f.token("user", "core:write core:admin", "/api", f.home);
+
+            let response = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "member-reindex-request",
+            );
+
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:forbidden");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn reindex_replays_same_idempotency_key() {
+            let f = Fixture::new().await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:write core:admin", "/api", f.home);
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "same-reindex-request",
+            );
+            let second = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "same-reindex-request",
+            );
+
+            assert_eq!(first.status, 202, "{}", first.text);
+            assert_eq!(second.status, 202, "{}", second.text);
+            assert_eq!(second.body["id"], first.body["id"]);
+            assert_eq!(search_run_count(&f, f.home).await, 1);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn concurrent_reindex_is_reindex_in_progress_problem() {
+            let f = Fixture::new().await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:write core:admin", "/api", f.home);
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "first-reindex-request",
+            );
+            let second = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "second-reindex-request",
+            );
+
+            assert_eq!(first.status, 202, "{}", first.text);
+            assert_eq!(second.status, 409, "{}", second.text);
+            assert_eq!(
+                second.problem(),
+                "urn:stube:problem:search:reindex-in-progress"
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn get_run_member_is_403_problem() {
+            let f = Fixture::new().await;
+            promote_admin(&f, f.home).await;
+            let admin = f.token("user", "core:write core:admin", "/api", f.home);
+            let started = f.rest_with_idempotency(
+                &admin,
+                "POST",
+                "/api/v1/search/reindex",
+                Some(json!({})),
+                "get-run-member-request",
+            );
+            assert_eq!(started.status, 202, "{}", started.text);
+            let id = started.body["id"].as_str().unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "UPDATE core.memberships SET role = 'member' \
+                 WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let member = f.token("user", "core:read core:admin", "/api", f.home);
+
+            let response = f.rest(
+                &member,
+                "GET",
+                &format!("/api/v1/search/reindex/{id}"),
+                None,
+            );
+
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:forbidden");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn run_of_other_household_is_404_problem() {
+            use stube_sdk::AccountId;
+            use stube_sdk::scope::{TxScope, TxSource as _};
+
+            let f = Fixture::new().await;
+            promote_admin(&f, f.home).await;
+            let foreign_id = uuid::Uuid::now_v7();
+            let local_id = uuid::Uuid::now_v7();
+            for (household, id) in [(f.home, local_id), (f.other, foreign_id)] {
+                let mut tx = stube_db::ModuleTxSource::core(f.db().clone())
+                    .begin(&TxScope::for_job(household, "test"))
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO core.search_settings (household_id) VALUES ($1) \
+                     ON CONFLICT (household_id) DO NOTHING",
+                )
+                .bind(household)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO core.search_reindex_runs \
+                     (id, household_id, generation, state, requested_by) \
+                     VALUES ($1, $2, 1, 'queued', $3)",
+                )
+                .bind(id)
+                .bind(household)
+                .bind(AccountId::new().uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+            }
+            let admin = f.token("user", "core:read core:admin", "/api", f.home);
+
+            let local = f.rest(
+                &admin,
+                "GET",
+                &format!("/api/v1/search/reindex/{local_id}"),
+                None,
+            );
+            assert_eq!(local.status, 200, "{}", local.text);
+
+            let response = f.rest(
+                &admin,
+                "GET",
+                &format!("/api/v1/search/reindex/{foreign_id}"),
+                None,
+            );
+
+            assert_eq!(response.status, 404, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:not-found");
+            f.stop().await;
+        }
+
+        async fn promote_admin(fixture: &Fixture, household: stube_sdk::HouseholdId) {
+            let mut tx = fixture.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "UPDATE core.memberships SET role = 'admin' \
+                 WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(household)
+            .bind(fixture.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn search_run_count(fixture: &Fixture, household: stube_sdk::HouseholdId) -> i64 {
+            let mut tx = fixture.db().instance_tx().await.unwrap();
+            let count = sqlx::query_scalar(
+                "SELECT count(*) FROM core.search_reindex_runs WHERE household_id = $1",
+            )
+            .bind(household)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            count
+        }
+
         async fn search_generation(fixture: &Fixture) -> i64 {
             let mut tx = fixture.db().instance_tx().await.unwrap();
             let generation = sqlx::query_scalar(

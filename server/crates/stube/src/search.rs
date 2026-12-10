@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use axum::Extension;
 use axum::Json;
-use axum::extract::RawQuery;
-use axum::http::Method;
-use axum::routing::{get, put};
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery};
+use axum::http::{Method, StatusCode};
+use axum::routing::{get, post, put};
 use serde::{Deserialize, Serialize};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -21,12 +22,14 @@ use stube_sdk::{
     Contributions, FieldError, IdempotencyMode, ModuleError, Problem, RouteMeta, RouteSpec,
     ScopeLevel,
 };
+use uuid::Uuid;
 
 use crate::objects::{self, ResolveRequest, SummaryDto};
 use stube_search::ApiHandle;
 
 const SEARCH_PATH: &str = "/search";
 const SETTINGS_PATH: &str = "/search/settings";
+const REINDEX_PATH: &str = "/search/reindex";
 
 #[derive(Clone)]
 struct Handles {
@@ -120,6 +123,15 @@ pub struct SearchResponse {
 pub struct SearchSettings {
     /// A PostgreSQL text-search configuration Stube advertises.
     pub language: String,
+}
+
+/// Optional filter for a reindex run.
+#[derive(Debug, Default, Deserialize, Serialize, stube_sdk::openapi::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchReindexRequest {
+    /// One declared `<module>/<type>` to refresh; omitted to refresh all enabled sources.
+    #[serde(rename = "type")]
+    pub type_name: Option<String>,
 }
 
 /// Arguments accepted by both REST and `core_search`.
@@ -336,7 +348,7 @@ async fn get_settings_route(
 async fn put_settings_route(
     Extension(handles): Extension<Handles>,
     principal: HouseholdPrincipal,
-    body: axum::body::Bytes,
+    body: Bytes,
 ) -> Result<Json<SearchSettings>, Problem> {
     let request: SearchSettings = serde_json::from_slice(&body)
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
@@ -347,6 +359,37 @@ async fn put_settings_route(
     Ok(Json(SearchSettings {
         language: settings.language,
     }))
+}
+
+/// `POST /search/reindex`.
+async fn start_reindex_route(
+    Extension(handles): Extension<Handles>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<(StatusCode, Json<stube_search::ReindexRun>), Problem> {
+    let request = if body.is_empty() {
+        SearchReindexRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?
+    };
+    let run = handles
+        .search
+        .start_reindex(&principal, request.type_name.as_deref())
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(run)))
+}
+
+/// `GET /search/reindex/{id}`.
+async fn reindex_run_route(
+    Extension(handles): Extension<Handles>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+) -> Result<Json<stube_search::ReindexRun>, Problem> {
+    let id = id
+        .parse::<Uuid>()
+        .map_err(|_| Problem::core(stube_sdk::CoreProblem::NotFound))?;
+    Ok(Json(handles.search.reindex_run(&principal, id).await?))
 }
 
 /// Adds search and household-language REST routes to the core contributions.
@@ -370,7 +413,73 @@ fn routes(handles: &Handles) -> Vec<RouteSpec> {
     let components = components();
     let mut routes = vec![search_route_spec(handles, components.clone())];
     routes.extend(settings_route_specs(handles, components));
+    routes.extend(reindex_route_specs(handles));
     routes
+}
+
+fn reindex_route_specs(handles: &Handles) -> Vec<RouteSpec> {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::False);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+            "SearchReindexRequest",
+        ))))
+        .into(),
+    );
+    let start = OperationBuilder::new()
+        .operation_id(Some("startSearchReindex"))
+        .tag("search")
+        .request_body(Some(body))
+        .response(
+            "202",
+            openapi_response("The queued reindex run", "ReindexRun"),
+        )
+        .build();
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The reindex run id".to_owned());
+    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    let status = OperationBuilder::new()
+        .operation_id(Some("getSearchReindex"))
+        .tag("search")
+        .parameter(id)
+        .response(
+            "200",
+            openapi_response("The reindex run status", "ReindexRun"),
+        )
+        .build();
+    let components = components();
+    vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            REINDEX_PATH,
+            post(start_reindex_route).layer(Extension(handles.clone())),
+            start,
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_scope(ScopeLevel::Write)
+                .with_extra_scope("core:admin")
+                .with_idempotency(IdempotencyMode::Replay),
+        )
+        .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/search/reindex/{id}",
+            get(reindex_run_route).layer(Extension(handles.clone())),
+            status,
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::GET)
+                .with_scope(ScopeLevel::Read)
+                .with_extra_scope("core:admin"),
+        )
+        .with_components(components),
+    ]
 }
 
 fn search_route_spec(handles: &Handles, components: Components) -> RouteSpec {
@@ -520,6 +629,8 @@ fn components() -> Components {
         ("SearchFacet", SearchFacet::schema()),
         ("SearchResponse", SearchResponse::schema()),
         ("SearchSettings", SearchSettings::schema()),
+        ("SearchReindexRequest", SearchReindexRequest::schema()),
+        ("ReindexRun", stube_search::ReindexRun::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }

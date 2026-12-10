@@ -1423,6 +1423,18 @@ class RedeemedToken {
   };
 }
 
+/// A durable reindex run's public status.
+class ReindexRun {
+  const ReindexRun({required this.id, required this.state});
+
+  factory ReindexRun.fromJson(Map<String, dynamic> json) =>
+      ReindexRun(id: json['id'] as String, state: json['state'] as String);
+
+  final String id;
+  final String state;
+  Map<String, dynamic> toJson() => {'id': id, 'state': state};
+}
+
 /// The answer of an accepted rescan.
 class RescanAccepted {
   const RescanAccepted({required this.job});
@@ -1592,6 +1604,19 @@ class SearchItem {
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
   };
+}
+
+/// Optional filter for a reindex run.
+class SearchReindexRequest {
+  const SearchReindexRequest({this.type_});
+
+  factory SearchReindexRequest.fromJson(Map<String, dynamic> json) =>
+      SearchReindexRequest(
+        type_: json['type'] == null ? null : json['type'] as String,
+      );
+
+  final String? type_;
+  Map<String, dynamic> toJson() => {if (type_ != null) 'type': type_!};
 }
 
 /// One visible search page.

@@ -24,7 +24,8 @@ thiserror = { workspace = true }
 time = { workspace = true, features = ["serde"] }
 tokio = { workspace = true, features = ["time"] }
 tracing = { workspace = true }
-uuid = { workspace = true, features = ["v7"] }
+utoipa.workspace = true
+uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }

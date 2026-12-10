@@ -161,6 +161,13 @@ class CoreApi {
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
 
+  /// getSearchReindex
+  Future<ReindexRun> getSearchReindex({required String id}) =>
+      _client.get<ReindexRun>(
+        '/api/v1/search/reindex/${id}',
+        decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getSearchSettings
   Future<SearchSettings> getSearchSettings() => _client.get<SearchSettings>(
     '/api/v1/search/settings',
@@ -492,6 +499,14 @@ class CoreApi {
   /// startPasskeyRegistration
   Future<void> startPasskeyRegistration() =>
       _client.post<void>('/api/v1/me/passkeys/registration');
+
+  /// startSearchReindex
+  Future<ReindexRun> startSearchReindex({SearchReindexRequest? body}) =>
+      _client.post<ReindexRun>(
+        '/api/v1/search/reindex',
+        body: body?.toJson(),
+        decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateHousehold
   Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');
