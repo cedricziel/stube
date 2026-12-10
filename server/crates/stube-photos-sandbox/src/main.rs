@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::convert::TryInto;
 use std::env;
 use std::ffi::OsStr;
@@ -147,7 +147,6 @@ fn close_inherited_descriptors() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    drop(descriptors);
     for descriptor in numbers {
         if let Err(error) = close(descriptor)
             && error != nix::errno::Errno::EBADF
@@ -163,23 +162,30 @@ fn apply_landlock(request: &Request) -> bool {
     let result = (|| -> Result<RestrictionStatus, Box<dyn std::error::Error>> {
         let handled = AccessFs::from_all(abi);
         let read_execute = AccessFs::from_read(abi) | AccessFs::Execute;
-        let ruleset = Ruleset::default()
+        let mut ruleset = Ruleset::default()
             .set_compatibility(CompatLevel::HardRequirement)
             .handle_access(handled)?
             .create()?
             .add_rule(PathBeneath::new(PathFd::new("/usr")?, read_execute))?
-            .add_rule(PathBeneath::new(PathFd::new("/lib")?, read_execute))?
-            .add_rules(optional_read_rules(
-                &[
-                    "/lib64",
-                    "/usr/local",
-                    "/etc/ld.so.cache",
-                    "/etc/fonts",
-                    "/dev/null",
-                    "/dev/urandom",
-                ],
-                read_execute,
-            ))?
+            .add_rule(PathBeneath::new(PathFd::new("/lib")?, read_execute))?;
+        for path in [
+            "/lib64",
+            "/usr/local",
+            "/etc/ld.so.cache",
+            "/etc/fonts",
+            "/dev/null",
+            "/dev/urandom",
+        ] {
+            if Path::new(path).exists() {
+                let access = if Path::new(path).is_dir() {
+                    read_execute
+                } else {
+                    AccessFs::from_read(abi)
+                };
+                ruleset = ruleset.add_rule(PathBeneath::new(PathFd::new(path)?, access))?;
+            }
+        }
+        ruleset = ruleset
             .add_rule(PathBeneath::new(
                 PathFd::new(&request.input)?,
                 AccessFs::from_read(abi),
@@ -200,22 +206,6 @@ fn apply_landlock(request: &Request) -> bool {
     matches!(result, Ok(status) if status.ruleset == RulesetStatus::FullyEnforced)
 }
 
-fn optional_read_rules<'a>(
-    paths: &'a [&'a str],
-    directory_access: AccessFs,
-) -> impl Iterator<Item = Result<PathBeneath<PathFd>, landlock::PathFdError>> + 'a {
-    paths.iter().filter_map(move |path| {
-        Path::new(path).exists().then(|| {
-            let access = if Path::new(path).is_dir() {
-                directory_access
-            } else {
-                AccessFs::from_read(ABI::V1)
-            };
-            PathFd::new(path).map(|fd| PathBeneath::new(fd, access))
-        })
-    })
-}
-
 fn toolchain_root(executable: &Path) -> Option<PathBuf> {
     let bin = executable.parent()?;
     if bin.file_name() == Some(OsStr::new("bin")) {
@@ -226,7 +216,7 @@ fn toolchain_root(executable: &Path) -> Option<PathBuf> {
 }
 
 fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
-    let mut syscalls = HashMap::new();
+    let mut syscalls = BTreeMap::new();
     let socket_rule = SeccompRule::new(vec![SeccompCondition::new(
         0,
         SeccompCmpArgLen::Dword,
