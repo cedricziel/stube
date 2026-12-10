@@ -1,4 +1,3 @@
-#[cfg(test)]
 fn target_dimensions(
     width: u32,
     height: u32,
@@ -8,10 +7,24 @@ fn target_dimensions(
     if width == 0 || height == 0 || max_side == 0 {
         return None;
     }
-    match orientation {
-        Some(5..=8) => Some((height, width)),
-        _ => Some((width, height)),
+    let (width, height) = match orientation {
+        Some(5..=8) => (height, width),
+        _ => (width, height),
+    };
+    let longest = width.max(height);
+    if longest <= max_side {
+        return Some((width, height));
     }
+    let shortest = width.min(height);
+    let scaled_shortest = u64::from(shortest)
+        .saturating_mul(u64::from(max_side))
+        .checked_div(u64::from(longest))
+        .and_then(|value| u32::try_from(value.max(1)).ok())?;
+    Some(if width >= height {
+        (max_side, scaled_shortest)
+    } else {
+        (scaled_shortest, max_side)
+    })
 }
 
 #[cfg(test)]
