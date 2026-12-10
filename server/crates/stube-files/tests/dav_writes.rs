@@ -482,9 +482,9 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
     let mut tx = common::begin(world.db.db(), household).await;
     let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
     let children: Vec<(Uuid,)> = sqlx::query_as(
-        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key) \
-         SELECT gen_random_uuid(), core.current_household(), 'file', space_id, $1, \
-                'child-' || n::text, 'child-' || n::text \
+        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key, origin) \
+         SELECT gen_random_uuid(), core.current_household(), 'folder', space_id, $1, \
+                'child-' || n::text, 'child-' || n::text, 'managed' \
          FROM m_files.nodes, generate_series(1, 10001) n WHERE id = $1 RETURNING id",
     )
     .bind(source)
@@ -498,7 +498,7 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
             .into_iter()
             .map(|(id,)| {
                 (
-                    ObjectRef::new("files/file", id),
+                    ObjectRef::new("files/folder", id),
                     "parent",
                     SubjectRef::new("files/folder", source),
                 )
