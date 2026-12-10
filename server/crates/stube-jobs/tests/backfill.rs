@@ -49,7 +49,7 @@ impl SnapshotPager for OnePage {
         &'a self,
         _module: &'a str,
         _prefix: &'a str,
-        _tx: &'a mut stube_sdk::HouseholdTx,
+        _tx: &'a mut HouseholdTx,
         _after: Option<&'a str>,
         _limit: u32,
     ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>> {
@@ -105,7 +105,7 @@ impl SnapshotPager for ResumePage {
         &'a self,
         _module: &'a str,
         _prefix: &'a str,
-        _tx: &'a mut stube_sdk::HouseholdTx,
+        _tx: &'a mut HouseholdTx,
         after: Option<&'a str>,
         _limit: u32,
     ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>> {
