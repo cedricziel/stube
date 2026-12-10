@@ -15,8 +15,9 @@ use stube_ml::config::Config;
 use stube_ml::http::{self, App};
 use stube_ml::metrics::Metrics;
 use stube_ml::models;
+use stube_ml::state::ModelSet;
 use stube_ml::{VERSION, fetch, healthcheck, inference::InferenceSet};
-use stube_ml_proto::catalog::Catalog;
+use stube_ml_proto::catalog::{Catalog, CatalogEntry};
 
 const USAGE: &str =
     "usage: stube-ml <serve [--allow-test-models] | healthcheck | fetch-models | bench>";
@@ -85,6 +86,35 @@ fn selected_keys(
         })
 }
 
+fn load_verified_models(
+    config: &Config,
+    selected: &[&CatalogEntry],
+    states: &ModelSet,
+) -> InferenceSet {
+    let ready: Vec<_> = selected
+        .iter()
+        .copied()
+        .filter(|entry| states.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready)
+        .collect();
+    let (inference, load_errors) =
+        InferenceSet::load_with_config(&ready, &config.model_dir, config);
+    for (key, error) in load_errors {
+        tracing::error!(model = %key, %error, "model could not be loaded");
+        let state = if error == "memory-limit" {
+            stube_ml_proto::wire::ModelState::Unloaded
+        } else {
+            stube_ml_proto::wire::ModelState::Loading
+        };
+        states.set_state(&key, state);
+    }
+    for entry in &ready {
+        if inference.is_loaded(&entry.key) {
+            states.set_state(&entry.key, stube_ml_proto::wire::ModelState::Ready);
+        }
+    }
+    inference
+}
+
 /// `stube-ml serve`.
 async fn serve(allow_test_models: bool) -> ExitCode {
     tracing_subscriber::fmt()
@@ -115,27 +145,7 @@ async fn serve(allow_test_models: bool) -> ExitCode {
     let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
         keys.iter().filter_map(|key| catalog.get(key)).collect();
     let models = models::verify(&config.model_dir, &selected);
-    let ready: Vec<_> = selected
-        .iter()
-        .copied()
-        .filter(|entry| models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready)
-        .collect();
-    let (inference, load_errors) =
-        InferenceSet::load_with_config(&ready, &config.model_dir, &config);
-    for (key, error) in load_errors {
-        tracing::error!(model = %key, %error, "model could not be loaded");
-        let state = if error == "memory-limit" {
-            stube_ml_proto::wire::ModelState::Unloaded
-        } else {
-            stube_ml_proto::wire::ModelState::Loading
-        };
-        models.set_state(&key, state);
-    }
-    for entry in &ready {
-        if inference.is_loaded(&entry.key) {
-            models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Ready);
-        }
-    }
+    let inference = load_verified_models(&config, &selected, &models);
     let metrics = Metrics::new();
     for entry in models.entries() {
         metrics.loaded(
