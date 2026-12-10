@@ -4,6 +4,8 @@
 pub mod auth;
 /// Bounded batching for model inference requests.
 pub mod batch;
+/// JSON reporting and measurements for the opt-in worker benchmark.
+pub mod bench;
 pub mod config;
 pub mod faces;
 pub mod fetch;
