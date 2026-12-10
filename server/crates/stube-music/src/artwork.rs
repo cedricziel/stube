@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::io::Cursor;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -282,28 +282,34 @@ struct ArtworkTemplate {
 #[derive(Default)]
 struct ArtworkTemplateCache {
     entries: HashMap<String, Arc<ArtworkTemplate>>,
+    known: HashMap<String, Weak<ArtworkTemplate>>,
     recency: VecDeque<String>,
 }
 
 impl ArtworkTemplateCache {
     fn get(&mut self, content_hash: &str) -> Option<Arc<ArtworkTemplate>> {
-        let template = self.entries.get(content_hash)?.clone();
-        self.touch(content_hash);
+        let template = if let Some(template) = self.entries.get(content_hash).cloned() {
+            template
+        } else {
+            self.known.get(content_hash)?.upgrade()?
+        };
+        self.insert(Arc::clone(&template));
         Some(template)
     }
 
     fn insert(&mut self, template: Arc<ArtworkTemplate>) {
         let content_hash = template.content_hash.clone();
-        if self.entries.contains_key(&content_hash) {
-            self.touch(&content_hash);
-        } else {
-            if self.entries.len() == MAX_CACHED_ARTWORK_TEMPLATES
+        if !self.entries.contains_key(&content_hash) {
+            if self.entries.len() >= MAX_CACHED_ARTWORK_TEMPLATES
                 && let Some(oldest) = self.recency.pop_front()
             {
-                self.entries.remove(&oldest);
+                drop(self.entries.remove(&oldest));
             }
-            self.recency.push_back(content_hash.clone());
         }
+        self.touch(&content_hash);
+        self.known.retain(|_, template| template.strong_count() > 0);
+        self.known
+            .insert(content_hash.clone(), Arc::downgrade(&template));
         self.entries.insert(content_hash, template);
     }
 
@@ -847,15 +853,13 @@ async fn select_artist_images(
             .iter()
             .flat_map(|album| album.track_locations.iter().map(|(_, path)| path.as_str()))
             .collect::<Vec<_>>();
-        let selected_folder =
-            match select_artist_folder(&folder_candidates, &album_paths, ctx, scope, cache).await {
-                Ok(image) => image,
-                Err(_) => {
-                    failed.insert(*artist_id);
-                    retry_pending = true;
-                    continue;
-                }
-            };
+        let Ok(selected_folder) =
+            select_artist_folder(&folder_candidates, &album_paths, ctx, scope, cache).await
+        else {
+            failed.insert(*artist_id);
+            retry_pending = true;
+            continue;
+        };
         if selected_folder.is_some() {
             results.push(ArtistArtworkSnapshot {
                 artist_id: *artist_id,
@@ -1889,6 +1893,34 @@ mod tests {
 
         assert_eq!(cache.entries.len(), MAX_CACHED_ARTWORK_TEMPLATES);
         assert!(discarded_ref.upgrade().is_none());
+    }
+
+    #[test]
+    fn artwork_template_cache_reuses_selected_cover_after_distinct_evictions() {
+        let mut cache = ArtworkTemplateCache::default();
+        let selected = test_template("cover-a");
+        cache.insert(Arc::clone(&selected));
+
+        let discarded = test_template("distinct-0");
+        let discarded_ref = Arc::downgrade(&discarded);
+        cache.insert(discarded);
+        for index in 1..=MAX_CACHED_ARTWORK_TEMPLATES {
+            cache.insert(test_template(&format!("distinct-{index}")));
+        }
+
+        assert_eq!(cache.entries.len(), MAX_CACHED_ARTWORK_TEMPLATES);
+        assert!(discarded_ref.upgrade().is_none());
+        let mut decoder_calls = 0;
+        let repeated = match cache.get("cover-a") {
+            Some(template) => template,
+            None => {
+                decoder_calls += 1;
+                Arc::clone(&selected)
+            }
+        };
+
+        assert_eq!(decoder_calls, 0);
+        assert!(Arc::ptr_eq(&selected, &repeated));
     }
 
     fn test_template(content_hash: &str) -> Arc<ArtworkTemplate> {
