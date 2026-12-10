@@ -169,16 +169,44 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
         .map(|(index, _)| index)
         .collect();
-    let mut ranked_images: Vec<_> = actual_images
+    let dog_prompt = &data.texts[dog_text].text;
+    let reference_text = expected
+        .texts
+        .get(dog_prompt)
+        .unwrap_or_else(|| panic!("no reference text vector for {key}/{dog_prompt:?}"));
+    let actual_scores: Vec<_> = actual_images
         .iter()
         .enumerate()
         .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
         .collect();
+    let reference_scores: Vec<_> = data
+        .images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| {
+            let vector = expected.images.get(&image.file).unwrap_or_else(|| {
+                panic!("no reference image vector for {key}/{}", image.file);
+            });
+            (index, cosine_distance(vector, reference_text))
+        })
+        .collect();
+    let max_score_delta = actual_scores
+        .iter()
+        .zip(&reference_scores)
+        .map(|((_, actual), (_, reference))| (actual - reference).abs())
+        .fold(0.0_f32, f32::max);
+    let mut ranked_images = actual_scores;
     ranked_images.sort_by(|left, right| left.1.total_cmp(&right.1));
+    let mut reference_ranking = reference_scores;
+    reference_ranking.sort_by(|left, right| left.1.total_cmp(&right.1));
     assert!(
         dog_images.contains(&ranked_images[0].0),
-        "the dog prompt must retrieve a dog fixture for {key}; ranking: {:?}",
+        "the dog prompt must retrieve a dog fixture for {key}; Rust ranking: {:?}; reference ranking: {:?}; max score delta: {max_score_delta:.6}",
         ranked_images
+            .iter()
+            .map(|(index, distance)| (&data.images[*index].file, distance))
+            .collect::<Vec<_>>(),
+        reference_ranking
             .iter()
             .map(|(index, distance)| (&data.images[*index].file, distance))
             .collect::<Vec<_>>()
