@@ -1033,6 +1033,39 @@ async fn retry_conflicts_with_older_scheduled_same_key_and_keeps_jobs_unchanged(
 }
 
 #[tokio::test]
+async fn retry_conflicts_with_older_pending_same_key_and_keeps_jobs_unchanged() {
+    let fx = fixture().await;
+    let pending = insert_job_with_dedup(&fx.db, fx.household, "pending", Some("retry-key")).await;
+    let dead = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
+    assert!(pending < dead);
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{dead}/retry"),
+        "alice",
+        &[("idempotency-key", "\"older-pending-key-conflict\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:conflict");
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let states: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, state::text FROM core.jobs WHERE id = ANY($1) ORDER BY id")
+            .bind(vec![pending, dead])
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        states,
+        [(pending, "pending".to_owned()), (dead, "dead".to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn retry_conflicts_when_newer_same_key_is_running() {
     let fx = fixture().await;
     let older = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("retry-key")).await;
