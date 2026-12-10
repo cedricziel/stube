@@ -112,7 +112,7 @@ async fn run_model(
                 let results = inference
                     .texts(&entry.key, &[text.to_owned()])
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| format!("text inference failed: {error:?}"))?;
                 results
                     .into_iter()
                     .next()
@@ -141,7 +141,7 @@ async fn run_model(
                 let result = inference
                     .face_images(&entry.key, vec![bytes])
                     .await
-                    .map_err(|error| error.to_string())?
+                    .map_err(|error| format!("face inference failed: {error:?}"))?
                     .into_iter()
                     .next()
                     .ok_or_else(|| "face route returned no result".to_owned())?;
@@ -188,8 +188,6 @@ fn resident_set_bytes() -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn report_contains_every_configured_model() {
         let catalog = stube_ml_proto::catalog::Catalog::embedded().unwrap();
