@@ -82,8 +82,8 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
     let mut albums_to_persist = Vec::with_capacity(albums.len());
     let mut failed_artist_ids = std::collections::BTreeSet::new();
     let mut retry_pending = false;
-    for album in &albums {
-        let selected = match select_album_image(ctx, scope, album).await {
+    for album in albums {
+        let selected = match select_album_image(ctx, scope, &album).await {
             Ok(selected) => selected,
             Err(_) => {
                 retry_pending = true;
@@ -104,23 +104,26 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
         } else {
             None
         };
+        let track_locations = Arc::new(
+            album
+                .tracks
+                .iter()
+                .map(|track| (track.space_id, track.folder_path.clone()))
+                .collect::<Vec<_>>(),
+        );
         for artist_id in &album.artist_ids {
             artist_albums
                 .entry(*artist_id)
                 .or_default()
                 .push(ArtistAlbum {
                     album_id: album.id,
-                    track_locations: album
-                        .tracks
-                        .iter()
-                        .map(|track| (track.space_id, track.folder_path.clone()))
-                        .collect(),
+                    track_locations: Arc::clone(&track_locations),
                     year: album.year,
                     release_date: album.release_date.clone(),
                     has_artwork,
                 });
         }
-        albums_to_persist.push((album.clone(), staged));
+        albums_to_persist.push((album, staged));
     }
     artist_albums.retain(|artist_id, _| !failed_artist_ids.contains(artist_id));
     let artist_results =
@@ -137,7 +140,6 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
     }
 }
 
-#[derive(Clone)]
 struct AlbumSnapshot {
     id: Uuid,
     revision: i64,
@@ -173,7 +175,7 @@ struct FolderSnapshot {
 
 struct ArtistAlbum {
     album_id: Uuid,
-    track_locations: Vec<(Uuid, String)>,
+    track_locations: Arc<Vec<(Uuid, String)>>,
     year: Option<i16>,
     release_date: Option<String>,
     has_artwork: bool,
@@ -1531,7 +1533,7 @@ mod tests {
         }];
         let artist = ArtistAlbum {
             album_id: Uuid::from_u128(3),
-            track_locations: vec![(Uuid::from_u128(10), "Music/Band/Album".to_owned())],
+            track_locations: Arc::new(vec![(Uuid::from_u128(10), "Music/Band/Album".to_owned())]),
             year: None,
             release_date: None,
             has_artwork: false,
