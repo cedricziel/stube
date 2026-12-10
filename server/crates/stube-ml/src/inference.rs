@@ -719,6 +719,45 @@ pub enum InferenceError {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn idle_unload_keeps_text_session_and_reloads_visual_lazily() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
+        let directory = tempfile::tempdir().unwrap();
+        let key: ModelKey = "test-tiny-clip@1".parse().unwrap();
+        for name in ["visual.onnx", "textual.onnx", "tokenizer.json"] {
+            let source = ModelSet::model_file(&source, &key, name);
+            let target = ModelSet::model_file(directory.path(), &key, name);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(source, target).unwrap();
+        }
+        let catalog = stube_ml_proto::catalog::Catalog::parse(include_str!(
+            "../tests/models/test-models.lock"
+        ))
+        .unwrap();
+        let entries = catalog.profile("test");
+        let entries: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| entry.task == Task::ImageText)
+            .collect();
+        let (inference, errors) = InferenceSet::load(&entries, directory.path());
+        assert!(errors.is_empty(), "{errors:?}");
+
+        inference.unload_idle(Instant::now() + Duration::from_secs(16 * 60));
+        std::fs::remove_file(ModelSet::model_file(directory.path(), &key, "visual.onnx")).unwrap();
+
+        assert!(
+            inference
+                .texts(&key, &["warm text query".to_owned()])
+                .await
+                .unwrap()[0]
+                .is_ok()
+        );
+        assert!(matches!(
+            inference.images(&key, vec![Bytes::from_static(b"not an image")]).await,
+            Ok(results) if results.iter().any(Result::is_err)
+        ));
+    }
+
     #[test]
     fn normalize_rejects_non_finite_or_zero_outputs() {
         assert!(normalize(&[0.0, 0.0], 2).is_err());
