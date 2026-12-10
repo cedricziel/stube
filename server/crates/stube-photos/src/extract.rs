@@ -1327,12 +1327,13 @@ mod tests {
         let jobs_service: Arc<dyn Jobs> = jobs;
         let events_service: Arc<dyn Events> = events;
         let content_service: Arc<dyn Content> = Arc::new(content);
+        let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
         ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
-            .service(Capability::Scratch, Arc::new(TestScratch::new()))
+            .service::<dyn Scratch>(Capability::Scratch, scratch_service)
             .content(content_service)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
