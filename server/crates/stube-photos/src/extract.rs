@@ -581,7 +581,7 @@ mod tests {
     };
     use stube_sdk::content::{Content, ContentMeta, ContentRead};
     use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, Contributions, collect,
+        AllContributions, ContributionError, ContributionValidator, collect,
     };
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::db::sqlx;
@@ -675,9 +675,48 @@ mod tests {
         );
         let module_context = Arc::new(OnceLock::new());
         module_context.set(ctx.clone()).unwrap();
-        let mut contributions = Contributions::new("photos");
-        super::contribute(&mut contributions, module_context);
+        struct AuthzTypes;
+        impl ContributionValidator for AuthzTypes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct RestRoutes;
+        impl ContributionValidator for RestRoutes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct WebBundles;
+        impl ContributionValidator for WebBundles {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        let manifest = crate::manifest::manifest();
+        let mut registry = stube_sdk::Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(crate::Photos(module_context)))
+            .unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let mut validators = stube_sdk::Validators::new();
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .unwrap();
+        let contributions = collect(&order, &validators).unwrap();
         let derive = contributions
+            .contributions
             .get::<JobKind>()
             .find(|kind| kind.kind == "photos.derive")
             .expect("Photos contributes the derivative worker");
