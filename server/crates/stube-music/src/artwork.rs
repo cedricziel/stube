@@ -2339,10 +2339,11 @@ mod tests {
             priority: 0,
             ..prior.clone()
         };
+        let current = [prior.clone(), preferred];
 
         assert!(!same_folder_candidate_set(
             std::slice::from_ref(&prior),
-            &[prior, preferred]
+            &current
         ));
     }
 
