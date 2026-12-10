@@ -1910,12 +1910,11 @@ mod tests {
         assert_eq!(cache.entries.len(), MAX_CACHED_ARTWORK_TEMPLATES);
         assert!(discarded_ref.upgrade().is_none());
         let mut decoder_calls = 0;
-        let repeated = match cache.get("cover-a") {
-            Some(template) => template,
-            None => {
-                decoder_calls += 1;
-                Arc::clone(&selected)
-            }
+        let repeated = if let Some(template) = cache.get("cover-a") {
+            template
+        } else {
+            decoder_calls += 1;
+            Arc::clone(&selected)
         };
 
         assert_eq!(decoder_calls, 0);
@@ -2215,7 +2214,7 @@ mod tests {
         assert!(failed.is_empty());
         assert!(!retry_pending);
         assert_eq!(staged.len(), 1);
-        assert!(staged[0].folder_candidates.is_empty());
+        assert_eq!(staged[0].folder_candidates, [] as [FolderSnapshot; 0]);
         assert!(matches!(
             &staged[0].artwork,
             Some(ArtistArtwork::Album(id)) if *id == album_id
