@@ -1968,6 +1968,89 @@ mod tests {
     use super::*;
     use crate::music_test_common as common;
     use image::GenericImageView as _;
+    use stube_sdk::blobs::{BlobError, BlobMeta, BlobRead};
+    use stube_sdk::scope::HouseholdTx;
+    use stube_sdk::{BlobHash, Blobs, BoxFuture, Grant, Principal};
+
+    #[derive(Debug)]
+    struct ArtworkSourceBlobs {
+        hash: BlobHash,
+        bytes: Bytes,
+        served: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Blobs for ArtworkSourceBlobs {
+        fn put<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: ByteStream,
+            _: Option<BlobHash>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(BlobMeta, stube_sdk::PutReceipt), BlobError>> {
+            Box::pin(async { Err(BlobError::Backend("read-only artwork fixture".into())) })
+        }
+
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            hash: &'a BlobHash,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            let expected_hash = self.hash;
+            let bytes = self.bytes.clone();
+            let served = Arc::clone(&self.served);
+            Box::pin(async move {
+                if *hash != expected_hash {
+                    return Err(BlobError::NotFound);
+                }
+                let size = u64::try_from(bytes.len())
+                    .map_err(|_| BlobError::Backend("invalid fixture size".into()))?;
+                let selected = range
+                    .resolve(size)
+                    .ok_or(BlobError::RangeNotSatisfiable { size })?;
+                let start = usize::try_from(selected.start)
+                    .map_err(|_| BlobError::Backend("invalid fixture range".into()))?;
+                let end = usize::try_from(selected.end)
+                    .map_err(|_| BlobError::Backend("invalid fixture range".into()))?;
+                let chunk = bytes.slice(start..end);
+                served.fetch_add(chunk.len(), std::sync::atomic::Ordering::SeqCst);
+                let meta = BlobMeta::new(
+                    expected_hash,
+                    size,
+                    [0; 32],
+                    Some("image/png".to_owned()),
+                    stube_sdk::time::OffsetDateTime::UNIX_EPOCH,
+                );
+                Ok(BlobRead::new(
+                    meta,
+                    selected,
+                    Box::pin(futures_util::stream::iter([Ok(chunk)])),
+                ))
+            })
+        }
+
+        fn reference<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a Principal,
+            _: &'a BlobHash,
+            _: &'a GlobalId,
+            _: Grant<'a>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::Backend("read-only artwork fixture".into())) })
+        }
+
+        fn release<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a GlobalId,
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
 
     #[tokio::test]
     async fn image_selection_retries_immediately_when_gate_is_held() {
@@ -2336,6 +2419,102 @@ mod tests {
         assert_eq!(image.bytes, bytes);
         assert_eq!(image.version, 7);
         assert_eq!(files.served(), u64::try_from(bytes.len() + 1).unwrap());
+    }
+
+    #[tokio::test]
+    async fn folder_artwork_reads_through_production_files_content_source() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let db = common::migrated().await;
+        let household = common::household(db.db(), "Production Files artwork source").await;
+        let bytes = png(8, 4);
+        let raw_hash = *blake3::hash(&bytes).as_bytes();
+        let blob_hash = stube_sdk::BlobHash::from_bytes(raw_hash);
+        let content_hash = blake3::Hash::from_bytes(raw_hash).to_hex().to_string();
+        let etag = format!("\"c7-{}\"", &content_hash[..16]);
+        let space_id = Uuid::now_v7();
+        let root_id = Uuid::now_v7();
+        let music_id = Uuid::now_v7();
+        let album_id = Uuid::now_v7();
+        let file_id = Uuid::now_v7();
+        let mut tx = common::begin_files(db.db(), household).await;
+        sqlx::query(
+            "INSERT INTO m_files.spaces \
+             (household_id,id,kind,account_id,name,name_key,root_id) \
+             VALUES (core.current_household(),$1,'shared',NULL,'Artwork','artwork',$2)",
+        )
+        .bind(space_id)
+        .bind(root_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for (id, parent, name) in [
+            (root_id, None, "root"),
+            (music_id, Some(root_id), "Music"),
+            (album_id, Some(music_id), "Album"),
+        ] {
+            sqlx::query(
+                "INSERT INTO m_files.nodes \
+                 (household_id,id,kind,space_id,parent_id,name,name_key,origin) \
+                 VALUES (core.current_household(),$1,'folder',$2,$3,$4,$4,'managed')",
+            )
+            .bind(id)
+            .bind(space_id)
+            .bind(parent)
+            .bind(name)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO m_files.nodes \
+             (household_id,id,kind,space_id,parent_id,name,name_key,origin,blob_hash,size,media_type,version,content_version) \
+             VALUES (core.current_household(),$1,'file',$2,$3,'cover.png','cover.png','managed',$4,$5,'image/png',3,7)",
+        )
+        .bind(file_id)
+        .bind(space_id)
+        .bind(album_id)
+        .bind(blob_hash.as_bytes().as_slice())
+        .bind(i64::try_from(bytes.len()).unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let blobs = Arc::new(ArtworkSourceBlobs {
+            hash: blob_hash,
+            bytes: Bytes::from(bytes.clone()),
+            served: Arc::clone(&served),
+        });
+        let world = common::world_with_production_files(db.db(), blobs);
+        let folder = FolderSnapshot {
+            file_id,
+            version: 3,
+            space_id,
+            folder_path: "Music/Album".to_owned(),
+            priority: 0,
+            size: i64::try_from(bytes.len()).unwrap(),
+            role: "album".to_owned(),
+            content_etag: Some(etag),
+        };
+        let mut selection = Some(IMAGE_SELECTION.clone().acquire_owned().await.unwrap());
+
+        let image = read_folder_image(
+            &world.music,
+            &TxScope::for_job(household, ARTWORK_JOB),
+            &folder,
+            &mut selection,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(image.bytes, bytes);
+        assert_eq!(image.version, 3);
+        assert_eq!(
+            served.load(std::sync::atomic::Ordering::SeqCst),
+            bytes.len() + 1
+        );
     }
 
     #[tokio::test]
