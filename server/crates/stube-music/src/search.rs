@@ -469,6 +469,7 @@ mod tests {
     use serde_json::json;
     use stube_db::ModuleTxSource;
     use stube_db::testing::TestDb;
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;
     use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId};
     use stube_sdk::scope::TxScope;
@@ -563,6 +564,56 @@ mod tests {
             file,
             folder,
         }
+    }
+
+    async fn set_label(fixture: &Fixture, track: Uuid, label: &str) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET tag_metadata=jsonb_set(tag_metadata, '{labels}', $2) \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track)
+        .bind(json!([label]))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn mark_trashed(fixture: &Fixture, track: Uuid) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET trashed_at=now() \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn add_track_sources(
+        fixture: &Fixture,
+        caller: &stube_sdk::Principal,
+        tracks: &[&Seeded],
+    ) {
+        let tuples = tracks
+            .iter()
+            .map(|seeded| {
+                TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("music/track", seeded.track),
+                    "source",
+                    SubjectRef::new("files/file", seeded.file),
+                ))
+            })
+            .collect::<Vec<_>>();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        common::engine()
+            .write(&mut tx, caller, &tuples, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn refresh(fixture: &Fixture) {
@@ -862,6 +913,123 @@ mod tests {
                 !document.body.contains("Come Together"),
                 "{type_name} body quotes a track title: {}",
                 document.body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_and_trashed_sibling_labels_are_not_searchable_or_snippeted() {
+        let fixture = fixture().await;
+        let visible = seed(
+            &fixture,
+            "Visible Track",
+            "Shared Album",
+            "The Artist",
+            "Rock",
+            "2001",
+        )
+        .await;
+        let hidden = seed(
+            &fixture,
+            "Hidden Track",
+            "Shared Album",
+            "The Artist",
+            "Rock",
+            "2001",
+        )
+        .await;
+        let trashed = seed(
+            &fixture,
+            "Trashed Track",
+            "Shared Album",
+            "The Artist",
+            "Rock",
+            "2001",
+        )
+        .await;
+        set_label(&fixture, visible.track, "Visible Label").await;
+        set_label(&fixture, hidden.track, "Hidden Sibling Label").await;
+        set_label(&fixture, trashed.track, "Trashed Sibling Label").await;
+        mark_trashed(&fixture, trashed.track).await;
+
+        let caller = common::member(fixture.db.db(), fixture.household, "member").await;
+        for track in [&visible, &trashed] {
+            let file = GlobalId::from_parts("files", "file", track.file).unwrap();
+            common::grant(fixture.db.db(), fixture.household, &caller, &file).await;
+        }
+        add_track_sources(&fixture, &caller, &[&visible, &hidden, &trashed]).await;
+        refresh(&fixture).await;
+
+        let album = album_id(&fixture, "Shared Album").await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let authz = common::engine();
+        assert!(
+            authz
+                .check(
+                    &mut tx,
+                    &caller,
+                    "view",
+                    &ObjectRef::new("music/album", album),
+                )
+                .await
+                .unwrap()
+        );
+        assert!(
+            authz
+                .check(
+                    &mut tx,
+                    &caller,
+                    "view",
+                    &ObjectRef::new("music/track", visible.track),
+                )
+                .await
+                .unwrap()
+        );
+        assert!(
+            !authz
+                .check(
+                    &mut tx,
+                    &caller,
+                    "view",
+                    &ObjectRef::new("music/track", hidden.track),
+                )
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+
+        let stored_labels = {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            let labels = sqlx::query_scalar::<_, Vec<String>>(
+                "SELECT record_labels FROM m_music.albums \
+                 WHERE household_id=core.current_household() AND id=$1",
+            )
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            labels
+        };
+        assert!(stored_labels.contains(&"Hidden Sibling Label".to_owned()));
+        assert!(stored_labels.contains(&"Trashed Sibling Label".to_owned()));
+
+        submit(&fixture, "album", album).await;
+        let document = document(&fixture, "album", album);
+        let searchable = std::iter::once(document.title.as_str())
+            .chain(std::iter::once(document.body.as_str()))
+            .chain(
+                document
+                    .facets
+                    .iter()
+                    .flat_map(|facet| facet.values.iter().map(String::as_str)),
+            )
+            .collect::<Vec<_>>()
+            .join(" ");
+        for private_label in ["Hidden Sibling Label", "Trashed Sibling Label"] {
+            assert!(
+                !searchable.contains(private_label),
+                "album search document exposes {private_label}: {searchable}"
             );
         }
     }

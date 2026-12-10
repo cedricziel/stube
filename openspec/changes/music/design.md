@@ -464,11 +464,13 @@ All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
 | type     | title         | body                                                              | facets                                             |
 | -------- | ------------- | ----------------------------------------------------------------- | -------------------------------------------------- |
 | track    | title         | artists, album, album artists, composer, genres, year, comment    | `kind=track`, `genre`, `year`, `artist`            |
-| album    | title         | album artists, year, label                                        | `kind=album`, `year`, `artist`                     |
+| album    | title         | album artists, year                                               | `kind=album`, `year`, `artist`                     |
 | artist   | name          | sort name                                                         | `kind=artist`                                      |
 | playlist | name          | comment                                                           | `kind=playlist`                                    |
 
 A document holds only fields that anyone with `view` on that object may read (security review of PR #25). Album and artist `view` is granted by any single track and playlist `view` by a share role, while their children may be hidden from the same caller, so no child title (track, album, or a file-name fallback) is copied into a parent's document and search snippets cannot quote it. A track is found through its own document, which carries its album and artist names.
+
+Album `record_labels` aggregate per-file tags, so they are omitted from the album search document. An album viewer may not view every sibling track, and labels must not become searchable or appear in snippets through the shared album document.
 
 `revision` = the row's `revision`. Documents are submitted in the transaction that changes the row; removals in the deleting transaction. `DocumentSource` pages each table by `(id)` for reindex. Results render through the resolvers (D7), so the global search window opens Music at the right object.
 
