@@ -19,7 +19,7 @@ use stube_jobs::subscriptions::{
     Subscriptions, register_subscriptions, route_with_backfill, run_router,
 };
 use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, Events, NewEvent,
+    DeliveryTx, EventEnvelope, EventHandler, EventId, EventSubscriber, EventType, Events, NewEvent,
 };
 use stube_sdk::jobs::{JobControl, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome};
 use stube_sdk::scope::HouseholdTx;
@@ -152,7 +152,7 @@ async fn publish_existing_file(fx: &Fixture, household: HouseholdId) {
         .parse()
         .unwrap();
     let mut tx = fx.tx("files", household).await;
-    events
+    let event_id = events
         .publish(
             &mut tx,
             NewEvent::new("dev.stube.files.file.created", subject, "{}"),
@@ -160,9 +160,7 @@ async fn publish_existing_file(fx: &Fixture, household: HouseholdId) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    sequence(&mut tx).await.unwrap();
-    tx.commit().await.unwrap();
+    sequence_until_positioned(fx, event_id).await;
 }
 
 async fn publish_module_enabled(fx: &Fixture, household: HouseholdId) {
@@ -171,7 +169,7 @@ async fn publish_module_enabled(fx: &Fixture, household: HouseholdId) {
         .parse()
         .unwrap();
     let mut tx = fx.tx(CORE_ID, household).await;
-    events
+    let event_id = events
         .publish(
             &mut tx,
             NewEvent::new(MODULE_ENABLED, subject, r#"{"module":"files"}"#),
@@ -179,9 +177,33 @@ async fn publish_module_enabled(fx: &Fixture, household: HouseholdId) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    sequence(&mut tx).await.unwrap();
-    tx.commit().await.unwrap();
+    sequence_until_positioned(fx, event_id).await;
+}
+
+async fn sequence_until_positioned(fx: &Fixture, event_id: EventId) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let mut sequencing = fx.db().instance_tx().await.unwrap();
+        sequence(&mut sequencing).await.unwrap();
+        sequencing.commit().await.unwrap();
+
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let positions: Option<(Option<i64>, Option<i64>)> =
+            sqlx::query_as("SELECT position, household_position FROM core.events WHERE id = $1")
+                .bind(event_id.clone())
+                .fetch_optional(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        if matches!(positions, Some((Some(_), Some(_)))) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "event {event_id} was not sequenced; last positions: {positions:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 async fn wait_for_pending_backfill(
