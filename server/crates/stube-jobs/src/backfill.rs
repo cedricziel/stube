@@ -113,7 +113,7 @@ impl BackfillWorker {
     /// Creates the core job kind.
     #[must_use]
     pub fn kind(self) -> JobKind {
-        JobKind::new(KIND, Arc::new(self))
+        JobKind::new(KIND, Arc::new(self)).queue(QUEUE)
     }
 
     /// Runs one subscriber-household backfill to completion.
@@ -340,6 +340,9 @@ impl Clone for BackfillWorker {
 /// The core job kind that runs one household's backfill.
 pub const KIND: &str = "core.event-backfill";
 
+/// The server-only queue that runs snapshot backfills with module contexts available.
+pub const QUEUE: &str = "core-events";
+
 /// The dedup key of one (subscriber, household) backfill run.
 #[must_use]
 pub fn dedup_key(subscriber: &str, household: HouseholdId) -> String {
@@ -416,6 +419,53 @@ pub async fn start(
     .bind(household)
     .execute(tx.conn())
     .await?;
+    enqueue(tx, registry, subscriber, household).await?;
+    Ok(true)
+}
+
+/// Creates a backfill lane only when one does not exist, so concurrent server startups
+/// cannot reset an in-progress or completed snapshot.
+///
+/// # Errors
+///
+/// The database failed, or the backfill kind is not registered.
+pub async fn start_if_missing(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+    subscriber: &SubscriberInfo,
+    household: HouseholdId,
+    default_off: &[&str],
+) -> Result<bool, BackfillError> {
+    if !module_enabled(tx.conn(), household, &subscriber.module, default_off).await? {
+        return Ok(false);
+    }
+    let inserted: Option<bool> = sqlx::query_scalar(
+        "WITH head AS ( \
+           SELECT coalesce(max(position), 0) AS position FROM core.events \
+           WHERE household_id = $2) \
+         INSERT INTO core.event_lanes \
+           (subscriber, household_id, position, target, backfill_state, backfill_from) \
+         SELECT $1, $2, head.position, head.position, 'pending', head.position FROM head \
+         ON CONFLICT (subscriber, household_id) DO NOTHING \
+         RETURNING true",
+    )
+    .bind(&subscriber.subscriber.name)
+    .bind(household)
+    .fetch_optional(tx.conn())
+    .await?;
+    if inserted.is_none() {
+        return Ok(false);
+    }
+    enqueue(tx, registry, subscriber, household).await?;
+    Ok(true)
+}
+
+async fn enqueue(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+    subscriber: &SubscriberInfo,
+    household: HouseholdId,
+) -> Result<(), BackfillError> {
     let payload = serde_json::json!({
         "subscriber": subscriber.subscriber.name,
         "household": household,
@@ -432,7 +482,7 @@ pub async fn start(
         tracing::warn!(%error, "enqueuing the backfill job failed");
         BackfillError::Unregistered
     })?;
-    Ok(true)
+    Ok(())
 }
 
 /// Creates a lane for every active household that has `subscriber`'s module enabled and
@@ -464,14 +514,14 @@ pub async fn start_for_new_lanes(
     .await?;
     let mut started = 0;
     for household in households {
-        if start(tx, registry, subscriber, household, default_off).await? {
+        if start_if_missing(tx, registry, subscriber, household, default_off).await? {
             started += 1;
         }
     }
     Ok(started)
 }
 
-/// Reacts to a lifecycle event a lane just delivered (D12, cases 2 and 3): the household
+/// Reacts to a lifecycle event the router scanned (D12, cases 2 and 3): the household
 /// enabled the subscriber's module, or purged that module's data while it stays enabled.
 ///
 /// # Errors
@@ -493,7 +543,39 @@ pub async fn on_lifecycle(
         return Ok(false);
     }
     let mut tx = db.instance_tx().await?;
-    let started = start(&mut tx, registry, subscriber, household, default_off).await?;
+    let started = on_lifecycle_in_tx(
+        &mut tx,
+        registry,
+        subscriber,
+        event_type,
+        event_module,
+        household,
+        default_off,
+    )
+    .await?;
     tx.commit().await?;
     Ok(started)
+}
+
+/// Schedules a lifecycle backfill in the transaction that advances the event router.
+///
+/// # Errors
+///
+/// The database failed, or the backfill kind is not registered.
+pub async fn on_lifecycle_in_tx(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+    subscriber: &SubscriberInfo,
+    event_type: &str,
+    event_module: Option<&str>,
+    household: HouseholdId,
+    default_off: &[&str],
+) -> Result<bool, BackfillError> {
+    let starts = matches!(event_type, ENABLED | PURGED)
+        && subscriber.subscriber.backfill
+        && event_module == Some(subscriber.module.as_str());
+    if !starts {
+        return Ok(false);
+    }
+    start(tx, registry, subscriber, household, default_off).await
 }

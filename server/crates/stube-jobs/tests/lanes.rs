@@ -378,6 +378,7 @@ async fn last_seen_refreshed_while_running() {
     let router = tokio::spawn(run_router(
         fx.db().clone(),
         Arc::clone(&subs),
+        Arc::clone(&fx.registry),
         Duration::from_millis(50),
         Duration::from_millis(100),
         stopped,
@@ -738,6 +739,7 @@ fn spawn_runtime(fx: &Fixture, subs: Arc<Subscriptions>) -> RuntimeHandles {
     let router = tokio::spawn(run_router(
         fx.db().clone(),
         Arc::clone(&subs),
+        Arc::clone(&fx.registry),
         Duration::from_millis(100),
         Duration::from_secs(60),
         stopped.clone(),

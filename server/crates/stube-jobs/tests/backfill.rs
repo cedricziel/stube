@@ -23,6 +23,8 @@ use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId, SnapshotPage, 
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+const MODULE_ENABLED: &str = "dev.stube.core.module.enabled";
+
 #[derive(Clone, Default)]
 struct Ignore(Arc<Mutex<Vec<EventEnvelope>>>);
 
@@ -136,6 +138,7 @@ fn backfill_subscriptions() -> Subscriptions {
 fn source_events() -> Arc<EventTypes> {
     let mut types = EventTypes::default();
     types.register("files", EventType::new("dev.stube.files.file.created"));
+    types.register(CORE_ID, EventType::new(MODULE_ENABLED));
     Arc::new(types)
 }
 
@@ -149,6 +152,25 @@ async fn publish_existing_file(fx: &Fixture, household: HouseholdId) {
         .publish(
             &mut tx,
             NewEvent::new("dev.stube.files.file.created", subject, "{}"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sequence(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn publish_module_enabled(fx: &Fixture, household: HouseholdId) {
+    let events = ModuleEvents::new(CORE_ID, source_events());
+    let subject = format!("stube:core:household:{}", household.uuid())
+        .parse()
+        .unwrap();
+    let mut tx = fx.tx(CORE_ID, household).await;
+    events
+        .publish(
+            &mut tx,
+            NewEvent::new(MODULE_ENABLED, subject, r#"{"module":"files"}"#),
         )
         .await
         .unwrap();
@@ -199,6 +221,7 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
     let router = tokio::spawn(run_router(
         fx.db().clone(),
         subscriptions,
+        Arc::clone(&fx.registry),
         Duration::from_millis(10),
         Duration::from_secs(60),
         stopped,
@@ -242,6 +265,117 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
         position, scanned,
         "subscriber was not registered at the current head"
     );
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.event_lanes SET backfill_state = 'none', backfill_from = NULL, \
+           backfill_cursor = NULL WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE core.event_subscriptions SET last_seen_at = now() - interval '2 hours' \
+         WHERE subscriber = 'files.indexer'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let subscriptions = Arc::new(backfill_subscriptions());
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let router = tokio::spawn(run_router(
+        fx.db().clone(),
+        subscriptions,
+        Arc::clone(&fx.registry),
+        Duration::from_millis(10),
+        Duration::from_secs(60),
+        stopped,
+    ));
+    let mut refreshed = false;
+    for _ in 0..100 {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let fresh: bool = sqlx::query_scalar(
+            "SELECT last_seen_at > now() - interval '1 minute' \
+             FROM core.event_subscriptions WHERE subscriber = 'files.indexer'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if fresh {
+            refreshed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.send_replace(true);
+    let _ = router.await;
+    assert!(refreshed, "restarted router did not refresh its subscription");
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT backfill_state FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "none", "router restart restarted a completed snapshot");
+}
+
+#[tokio::test]
+async fn router_schedules_backfill_when_it_scans_module_enabled() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let subscriptions = Arc::new(backfill_subscriptions());
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+           (subscriber, household_id, position, target, backfill_state) \
+         VALUES ('files.indexer', $1, 0, 0, 'none')",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    publish_module_enabled(&fx, household).await;
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let router = tokio::spawn(run_router(
+        fx.db().clone(),
+        subscriptions,
+        Arc::clone(&fx.registry),
+        Duration::from_millis(10),
+        Duration::from_secs(60),
+        stopped,
+    ));
+    let mut scheduled = false;
+    for _ in 0..100 {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT backfill_state FROM core.event_lanes \
+             WHERE subscriber = 'files.indexer' AND household_id = $1",
+        )
+        .bind(household)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if state == "pending" {
+            scheduled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.send_replace(true);
+    let _ = router.await;
+    assert!(scheduled, "router did not schedule backfill for module.enabled");
 }
 
 #[tokio::test]

@@ -569,6 +569,8 @@ The lane loop skips lanes whose `backfill_state <> 'none'`.
 
 A crash resumes from the stored cursor, and the dedup key prevents a second runner. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` and the lane resumes live delivery from `backfill_from`.
 
+The server registers the worker on the server-only `core-events` queue because snapshot sources need the module contexts created during server startup. The event router creates missing lanes and starts lifecycle-triggered backfills in the same instance transaction that advances its scan watermark.
+
 **Overlap.** Events committed during the backfill get positions above `backfill_from` and are delivered after the snapshot. A record may appear both in the snapshot and as a following event, which handlers already tolerate (at-least-once). If the module is disabled mid-backfill, the job stops with `module-disabled`; re-enabling starts a fresh backfill.
 
 ### Data portability

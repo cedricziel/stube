@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use serde_json::Value;
 use stube_db::{Db, InstanceTx};
 use stube_sdk::SnapshotSource;
 use stube_sdk::contributions::AllContributions;
@@ -14,6 +15,7 @@ use tokio::sync::watch;
 
 use crate::sequencer::NOTIFY;
 use crate::wakeup::{listen, wakeup};
+use crate::{backfill, registry::KindRegistry};
 
 /// Events one router pass reads per subscriber.
 pub const BATCH: i64 = 1000;
@@ -254,6 +256,57 @@ pub async fn touch_subscriptions(
 ///
 /// The database failed.
 pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u64, sqlx::Error> {
+    let Some(batch) = route_batch(tx, subscriber).await? else {
+        return Ok(0);
+    };
+    persist_route(tx, subscriber, batch).await
+}
+
+/// Routes one pass while starting snapshots for new lanes and handling module lifecycle
+/// events in the same instance transaction that advances the scan watermark.
+pub async fn route_with_backfill(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+    subscriber: &SubscriberInfo,
+    default_off: &[&str],
+) -> Result<u64, backfill::BackfillError> {
+    let Some(batch) = route_batch(tx, subscriber).await? else {
+        return Ok(0);
+    };
+    for (household, type_, data) in &batch.events {
+        let module = data
+            .as_ref()
+            .and_then(|data| data.get("module"))
+            .and_then(Value::as_str);
+        backfill::on_lifecycle_in_tx(
+            tx,
+            registry,
+            subscriber,
+            type_,
+            module,
+            *household,
+            default_off,
+        )
+        .await?;
+    }
+    if subscriber.subscriber.backfill {
+        for household in batch.lanes.keys() {
+            backfill::start_if_missing(tx, registry, subscriber, *household, default_off).await?;
+        }
+    }
+    Ok(persist_route(tx, subscriber, batch).await?)
+}
+
+struct RouteBatch {
+    last: i64,
+    events: Vec<(stube_sdk::HouseholdId, String, Option<Value>)>,
+    lanes: BTreeMap<stube_sdk::HouseholdId, (i64, i64)>,
+}
+
+async fn route_batch(
+    tx: &mut InstanceTx,
+    subscriber: &SubscriberInfo,
+) -> Result<Option<RouteBatch>, sqlx::Error> {
     let name = subscriber.subscriber.name.as_str();
     let Some(scanned): Option<i64> =
         sqlx::query_scalar("SELECT scanned FROM core.event_subscriptions WHERE subscriber = $1")
@@ -261,23 +314,26 @@ pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u
             .fetch_optional(tx.conn())
             .await?
     else {
-        return Ok(0);
+        return Ok(None);
     };
-    let events: Vec<(i64, stube_sdk::HouseholdId, String)> = sqlx::query_as(
-        "SELECT position, household_id, type FROM core.events \
+    let events: Vec<(i64, stube_sdk::HouseholdId, String, Option<Value>)> = sqlx::query_as(
+        "SELECT position, household_id, type, \
+           CASE WHEN type IN ('dev.stube.core.module.enabled', \
+                              'dev.stube.core.module.purged') THEN data END \
+         FROM core.events \
          WHERE position > $1 ORDER BY position LIMIT $2",
     )
     .bind(scanned)
     .bind(BATCH)
     .fetch_all(tx.conn())
     .await?;
-    let Some((last, _, _)) = events.last() else {
-        return Ok(0);
+    let Some((last, _, _, _)) = events.last() else {
+        return Ok(None);
     };
     // Per household: where its cursor starts (one before its first matching event) and
     // the highest matching position routed to it.
     let mut lanes: BTreeMap<stube_sdk::HouseholdId, (i64, i64)> = BTreeMap::new();
-    for (position, household, type_) in &events {
+    for (position, household, type_, _) in &events {
         if !subscriber.matches(type_) {
             continue;
         }
@@ -286,14 +342,29 @@ pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u
             .and_modify(|(_, target)| *target = (*target).max(*position))
             .or_insert((position - 1, *position));
     }
-    for (household, (position, target)) in &lanes {
+    Ok(Some(RouteBatch {
+        last: *last,
+        events: events
+            .into_iter()
+            .map(|(_, household, type_, data)| (household, type_, data))
+            .collect(),
+        lanes,
+    }))
+}
+
+async fn persist_route(
+    tx: &mut InstanceTx,
+    subscriber: &SubscriberInfo,
+    batch: RouteBatch,
+) -> Result<u64, sqlx::Error> {
+    for (household, (position, target)) in &batch.lanes {
         sqlx::query(
             "INSERT INTO core.event_lanes (subscriber, household_id, position, target) \
              VALUES ($1, $2, $3, $4) \
              ON CONFLICT (subscriber, household_id) DO UPDATE \
              SET target = greatest(core.event_lanes.target, EXCLUDED.target)",
         )
-        .bind(name)
+        .bind(&subscriber.subscriber.name)
         .bind(household)
         .bind(position)
         .bind(target)
@@ -301,11 +372,11 @@ pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u
         .await?;
     }
     sqlx::query("UPDATE core.event_subscriptions SET scanned = $2 WHERE subscriber = $1")
-        .bind(name)
-        .bind(last)
+        .bind(&subscriber.subscriber.name)
+        .bind(batch.last)
         .execute(tx.conn())
         .await?;
-    Ok(u64::try_from(lanes.len()).unwrap_or(u64::MAX))
+    Ok(u64::try_from(batch.lanes.len()).unwrap_or(u64::MAX))
 }
 
 /// Runs the router until `stop` turns true: registers the subscribers (and refreshes their
@@ -314,6 +385,7 @@ pub async fn route(tx: &mut InstanceTx, subscriber: &SubscriberInfo) -> Result<u
 pub async fn run_router(
     db: Db,
     subscriptions: std::sync::Arc<Subscriptions>,
+    registry: std::sync::Arc<KindRegistry>,
     poll: Duration,
     refresh: Duration,
     mut stop: watch::Receiver<bool>,
@@ -326,7 +398,7 @@ pub async fn run_router(
             return;
         }
         let refresh_now = touched.elapsed() >= refresh;
-        match pass(&db, &subscriptions, refresh_now).await {
+        match pass(&db, &subscriptions, &registry, refresh_now).await {
             Ok(()) => {}
             Err(error) => tracing::warn!(%error, "routing events failed"),
         }
@@ -350,10 +422,15 @@ pub async fn run_router(
 async fn pass(
     db: &Db,
     subscriptions: &Subscriptions,
+    registry: &KindRegistry,
     refresh: bool,
-) -> Result<(), stube_db::DbError> {
+) -> Result<(), backfill::BackfillError> {
     let mut tx = db.instance_tx().await?;
     register_subscriptions(&mut tx, subscriptions).await?;
+    let default_off: Vec<&str> = subscriptions.default_off_modules().collect();
+    for subscriber in subscriptions.iter().filter(|info| info.subscriber.backfill) {
+        backfill::start_for_new_lanes(&mut tx, registry, subscriber, &default_off).await?;
+    }
     if refresh {
         touch_subscriptions(&mut tx, subscriptions).await?;
     }
@@ -361,7 +438,7 @@ async fn pass(
     for subscriber in subscriptions.iter() {
         loop {
             let mut tx = db.instance_tx().await?;
-            let touched = route(&mut tx, subscriber).await?;
+            let touched = route_with_backfill(&mut tx, registry, subscriber, &default_off).await?;
             tx.commit().await?;
             if touched == 0 {
                 break;
