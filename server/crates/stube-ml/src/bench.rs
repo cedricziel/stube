@@ -211,6 +211,20 @@ mod tests {
 }
 
 fn build_report(configured: &[ModelKey], samples: &[ModelReport]) -> BenchmarkReport {
-    let _ = (configured, samples);
-    BenchmarkReport { models: Vec::new() }
+    let models = configured
+        .iter()
+        .map(|key| {
+            samples
+                .iter()
+                .find(|sample| sample.model == *key)
+                .cloned()
+                .unwrap_or_else(|| ModelReport {
+                    model: key.clone(),
+                    throughput_per_second: BTreeMap::new(),
+                    p95_text_latency_ms: 0.0,
+                    rss_bytes: 0,
+                })
+        })
+        .collect();
+    BenchmarkReport { models }
 }
