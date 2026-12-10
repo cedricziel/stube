@@ -1349,7 +1349,7 @@ async fn retry_rolls_back_when_replay_record_cannot_be_stored() {
          LANGUAGE plpgsql AS $$ BEGIN \
            IF NEW.state = 'completed' AND NEW.key_hash = decode(TG_ARGV[0], 'hex') THEN \
              RAISE EXCEPTION 'injected replay-record failure'; \
-           END IF; RETURN NEW; END $$",
+           END IF; RETURN NEW; END; $$",
     )
     .execute(tx.conn())
     .await
