@@ -1103,12 +1103,14 @@ async fn handle_file_event(
         upsert_folder_image(
             ctx,
             tx,
-            file.event,
-            file.data,
-            file.file_id,
-            file.folder_id,
-            file.version,
-            image,
+            FolderImageEvent {
+                event: file.event,
+                data: file.data,
+                file_id: file.file_id,
+                folder_id: file.folder_id,
+                version: file.version,
+                image,
+            },
         )
         .await?;
     } else {
@@ -1150,12 +1152,14 @@ async fn handle_file_visibility(
         upsert_folder_image(
             ctx,
             tx,
-            file.event,
-            file.data,
-            file.file_id,
-            file.folder_id,
-            file.version,
-            image,
+            FolderImageEvent {
+                event: file.event,
+                data: file.data,
+                file_id: file.file_id,
+                folder_id: file.folder_id,
+                version: file.version,
+                image,
+            },
         )
         .await?;
     } else {
@@ -1604,16 +1608,28 @@ async fn upsert_track(
     Ok(row)
 }
 
-async fn upsert_folder_image(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
+struct FolderImageEvent<'a> {
     event: &EventEnvelope,
     data: &FileData,
     file_id: Uuid,
     folder_id: Uuid,
     version: i64,
     image: FolderImage,
+}
+
+async fn upsert_folder_image(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file: FolderImageEvent<'_>,
 ) -> Result<(), ErrorCode> {
+    let FolderImageEvent {
+        event,
+        data,
+        file_id,
+        folder_id,
+        version,
+        image,
+    } = file;
     let folder_path = data.path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let written = sqlx::query(
         "INSERT INTO m_music.folder_images \
