@@ -13,11 +13,12 @@ use prometheus_client::metrics::counter::Counter;
 use stube_db::{Db, ModuleTxSource};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::contributions::AllContributions;
+use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
-    EmbeddingSpace, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
-    SearchPage, SearchQuery, SearchSource,
+    DocumentSource, EmbeddingSpace, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit,
+    SearchMode, SearchPage, SearchQuery, SearchSource,
 };
 use stube_sdk::{
     BoxFuture, CORE_ID, CoreProblem, Cursors, GlobalId, HouseholdId, ModuleCtx, ObjectResolver,
@@ -105,6 +106,40 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         service.put_settings(principal, language).await
     }
+
+    /// Starts a reindex run for every enabled source, or one declared type.
+    ///
+    /// # Errors
+    ///
+    /// `forbidden` when the principal cannot manage the household, `reindex-in-progress`
+    /// when a matching run is already active, and `internal` when storage fails.
+    pub async fn start_reindex(
+        &self,
+        principal: &Principal,
+        kind: Option<&str>,
+    ) -> Result<crate::ReindexRun, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        service.start_reindex(principal, kind).await
+    }
+
+    /// Reads a reindex run in the caller's household.
+    ///
+    /// # Errors
+    ///
+    /// `forbidden` when the principal cannot manage the household, `not-found` when the
+    /// run is outside that household, and `internal` when storage fails.
+    pub async fn reindex_run(
+        &self,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<crate::ReindexRun, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        service.reindex_run(principal, id).await
+    }
 }
 
 struct QueryRuntime {
@@ -171,15 +206,18 @@ pub struct SearchService {
     pub(crate) registry: Arc<KindRegistry>,
     /// The embedding spaces each `<module>/<type>` declares, by type.
     pub(crate) sources: BTreeMap<String, Vec<EmbeddingSpace>>,
+    /// The providers that reindex each declared `<module>/<type>`.
+    pub(crate) document_sources: BTreeMap<String, Arc<dyn DocumentSource>>,
     /// The permission each indexed object type requires for search visibility.
     source_permissions: BTreeMap<String, String>,
-    household_modules: Arc<dyn HouseholdModules>,
+    pub(crate) household_modules: Arc<dyn HouseholdModules>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
     config: SearchConfig,
     /// The authorization engine the settings checks read (D8).
     pub(crate) authz: Arc<dyn stube_sdk::authz::Authz>,
+    pub(crate) events: Option<Arc<dyn Events>>,
     query_runtime: OnceLock<Arc<QueryRuntime>>,
 }
 
@@ -208,6 +246,10 @@ impl SearchService {
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.spaces.clone()))
             .collect();
+        let document_sources = contributions
+            .get::<SearchSource>()
+            .map(|(_, source)| (source.type_name.clone(), Arc::clone(&source.documents)))
+            .collect();
         let source_permissions = contributions
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.permission.clone()))
@@ -224,14 +266,23 @@ impl SearchService {
             jobs: ModuleJobs::new(CORE_ID, registry.clone()),
             registry,
             sources,
+            document_sources,
             source_permissions,
             household_modules,
             failures,
             config: config.clone(),
             authz,
+            events: None,
             query_runtime: OnceLock::new(),
             db,
         }
+    }
+
+    /// Installs the core event publisher used when a reindex run completes.
+    #[must_use]
+    pub fn with_events(mut self, events: Arc<dyn Events>) -> Self {
+        self.events = Some(events);
+        self
     }
 
     /// Installs the contributions and sealed cursors used by the query endpoint.
@@ -1246,7 +1297,7 @@ impl SearchService {
     /// Never; a failure becomes a retry of the job.
     pub async fn drain(&self, ctx: JobCtx) -> JobOutcome {
         loop {
-            match self.drain_batch(&ctx).await {
+            match self.drain_batch(&ctx, true).await {
                 Ok(Progress::More) => {}
                 Ok(Progress::Done) => return JobOutcome::Done,
                 Ok(Progress::Failed) => {
@@ -1267,11 +1318,15 @@ impl SearchService {
     }
 
     /// One batch transaction: read the generation, claim rows, apply each in a savepoint,
-    /// and complete the job under the exclusive lock once nothing remains.
-    async fn drain_batch(&self, ctx: &JobCtx) -> Result<Progress, String> {
+    /// and optionally complete the job under the exclusive lock once nothing remains.
+    pub(crate) async fn drain_batch(
+        &self,
+        ctx: &JobCtx,
+        complete_job: bool,
+    ) -> Result<Progress, String> {
         let scope = ctx
             .scope()
-            .ok_or("the search drain is not an instance job")?;
+            .ok_or("the search drain is not a household job")?;
         let mut tx = self
             .tx_source
             .begin(&scope)
@@ -1299,9 +1354,11 @@ impl SearchService {
             .await
             .map_err(db_error)?;
             if remaining == 0 {
-                ctx.complete_in(&mut tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                if complete_job {
+                    ctx.complete_in(&mut tx)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
                 tx.commit().await.map_err(db_problem)?;
                 return Ok(Progress::Done);
             }
@@ -1337,7 +1394,7 @@ impl SearchService {
     /// The household's generation and language, created at their defaults on first use;
     /// `FOR SHARE` conflicts with a reindex's bump, so a batch commits before `G` exists
     /// or reads a `G` that already covers its writes.
-    async fn generation(
+    pub(crate) async fn generation(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
     ) -> Result<(i64, String), sqlx::Error> {
@@ -1360,7 +1417,7 @@ impl SearchService {
 
     /// The modules the household disabled: those off by default unless turned on, and
     /// those turned off.
-    async fn disabled_modules(
+    pub(crate) async fn disabled_modules(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
     ) -> Result<Vec<String>, sqlx::Error> {
@@ -1387,10 +1444,10 @@ impl SearchService {
 }
 
 /// What a drain batch did.
-enum Progress {
+pub(crate) enum Progress {
     /// Rows were applied, or others remain.
     More,
-    /// Nothing remains; the job completed.
+    /// Nothing remains; the caller may finish its job.
     Done,
     /// At least one row failed and stays queued for the next attempt.
     Failed,
@@ -1407,17 +1464,17 @@ struct Submission<'a> {
 }
 
 /// One claimed pending row.
-struct PendingRow {
-    object_id: Uuid,
-    kind: String,
-    revision: i64,
-    op: String,
-    refresh: bool,
-    doc: Option<serde_json::Value>,
+pub(crate) struct PendingRow {
+    pub(crate) object_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) revision: i64,
+    pub(crate) op: String,
+    pub(crate) refresh: bool,
+    pub(crate) doc: Option<serde_json::Value>,
 }
 
 /// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
-async fn claim(
+pub(crate) async fn claim(
     tx: &mut stube_sdk::HouseholdTx,
     household: HouseholdId,
     disabled: &[String],
@@ -1449,7 +1506,7 @@ async fn claim(
 /// Applies one row in a savepoint: a failed row leaves the batch's other writes and the
 /// row itself for the next attempt. A `tsvector` size error is retried with a truncated
 /// body.
-async fn apply_row(
+pub(crate) async fn apply_row(
     tx: &mut stube_sdk::HouseholdTx,
     row: &PendingRow,
     generation: i64,
@@ -1715,6 +1772,7 @@ pub fn contribute(
         );
         crate::delete::contribute(&handle, contributions);
         crate::purge::contribute(&handle, contributions);
+        crate::reindex::contribute(&handle, contributions);
         Ok(())
     }
 }
@@ -1743,7 +1801,7 @@ fn db_problem(problem: Problem) -> String {
     format!("{problem:?}")
 }
 
-fn error_code(code: &'static str) -> ErrorCode {
+pub(crate) fn error_code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
 
