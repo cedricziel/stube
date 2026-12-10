@@ -21,9 +21,9 @@ LOCK_ENTRIES = {
     model["key"]: model for model in tomllib.loads(MODEL_LOCK.read_text())["model"]
 }
 IMAGES = [
-    {"file": "golden/dog-bo.jpg", "labels": ["dog"]},
-    {"file": "golden/dog-fala.jpg", "labels": ["dog"]},
-    {"file": "golden/dog-barney.jpg", "labels": ["dog"]},
+    {"file": "golden/dog-resting.jpg", "labels": ["dog"]},
+    {"file": "golden/dog-puppy.jpg", "labels": ["dog"]},
+    {"file": "golden/dog-lying.jpg", "labels": ["dog"]},
     {"file": "golden/cat-socks.jpg", "labels": ["cat"]},
     {"file": "golden/cat-larry.jpg", "labels": ["cat"]},
     {"file": "golden/cat-domestic.jpg", "labels": ["cat"]},

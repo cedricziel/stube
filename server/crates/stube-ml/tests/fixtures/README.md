@@ -10,9 +10,9 @@ categories have one or two examples.
 
 | File | Source | Licence / rights basis |
 | --- | --- | --- |
-| `dog-bo.jpg` | [Bo official portrait](https://commons.wikimedia.org/wiki/File:Bo_official_portrait.jpg) | US federal government work, public domain |
-| `dog-fala.jpg` | [FDR and Fala](https://commons.wikimedia.org/wiki/File:FDR-Fala-White-House-1941.jpg) | US federal government work, public domain |
-| `dog-barney.jpg` | [Barney](https://commons.wikimedia.org/wiki/File:Barney-20040908.jpg) | US federal government work, public domain |
+| `dog-resting.jpg` | [Dog resting on the grass](https://commons.wikimedia.org/wiki/File:Dog_resting_on_the_grass.jpg), by Joselodos | CC0 1.0 |
+| `dog-puppy.jpg` | [Dog123454](https://commons.wikimedia.org/wiki/File:Dog123454.jpg), by Sina | CC0 1.0 (originally released by the creator on Pixabay) |
+| `dog-lying.jpg` | [Dog lying on grass](https://commons.wikimedia.org/wiki/File:Dog_lying_on_grass.JPG), by Editor abcdef | CC0 1.0 |
 | `cat-socks.jpg` | [Socks the Cat](https://commons.wikimedia.org/wiki/File:Socks_the_Cat.jpg) | White House photograph, public domain |
 | `cat-larry.jpg` | [Larry the Cat](https://commons.wikimedia.org/wiki/File:Larry_the_Cat_-_May_2011.jpg) | White House photograph, public domain |
 | `cat-domestic.jpg` | [Domestic Cat](https://commons.wikimedia.org/wiki/File:Domestic_Cat.jpg) | CC0 1.0 |
