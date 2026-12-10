@@ -1,0 +1,72 @@
+name: ML model quality
+
+on:
+  pull_request:
+    paths:
+      - "server/crates/stube-ml/**"
+      - "server/crates/stube-ml-proto/**"
+      - "tools/ml-reference/**"
+      - ".github/workflows/ml-models.yml"
+  schedule:
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ml-models:
+    runs-on: ubuntu-latest
+    env:
+      STUBE_ML_MODELS_DIR: ${{ runner.temp }}/stube-models
+      STUBE_ML_MODEL_DIR: ${{ runner.temp }}/stube-models
+      STUBE_ML_MODELS: clip-xlmr-b32@1,siglip2-b16@1,faces-yunet-sface@1,faces-yunet-auraface@1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-python@82c7e631bb3cdc910f68e0081d67478d79c6982d # v5.6.0
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/stube-models
+          key: ml-models-${{ hashFiles('server/crates/stube-ml-proto/models.lock') }}
+      - name: Fetch pinned production models
+        run: cargo run --locked -p stube-ml -- fetch-models
+      - name: Generate vectors with the pinned worker assets
+        run: |
+          python -m pip install --requirement tools/ml-reference/requirements.txt
+          python tools/ml-reference/generate.py
+      - name: Verify the golden vectors reject a corrupted reference
+        run: |
+          test_log="${RUNNER_TEMP}/golden-mutation.log"
+          fixture="server/crates/stube-ml/tests/fixtures/golden-vectors.json"
+          backup="${RUNNER_TEMP}/golden-vectors.json"
+          cp "$fixture" "$backup"
+          trap 'cp "$backup" "$fixture"' EXIT
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("server/crates/stube-ml/tests/fixtures/golden-vectors.json")
+          data = json.loads(path.read_text())
+          model = next(iter(data["models"].values()))
+          image = next(iter(model["images"].values()))
+          image[:] = [0.0 for _ in image]
+          path.write_text(json.dumps(data))
+          PY
+          if cargo test --locked -p stube-ml --test golden golden_vectors_match -- --ignored --exact >"$test_log" 2>&1; then
+            echo "golden-vector test accepted a deliberately corrupted vector" >&2
+            exit 1
+          fi
+          if ! grep -Fq 'cosine distance' "$test_log"; then
+            cat "$test_log"
+            echo "the corrupted golden vector did not fail the comparison assertion" >&2
+            exit 1
+          fi
+          cp "$backup" "$fixture"
+          trap - EXIT
+      - name: Run golden vectors and calibrated face thresholds
+        run: cargo test --locked -p stube-ml --test golden -- --ignored --nocapture
