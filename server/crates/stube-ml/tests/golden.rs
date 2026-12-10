@@ -26,6 +26,8 @@ use serde::Deserialize;
 use stube_ml::inference::InferenceSet;
 use stube_ml_proto::catalog::{Catalog, CatalogEntry, FaceThresholds, ModelKey, Task};
 
+const RETRIEVAL_LABELS: [&str; 6] = ["dog", "beach", "birthday-cake", "mountain", "cat", "car"];
+
 #[derive(Debug, Deserialize)]
 struct GoldenVectors {
     images: Vec<GoldenImage>,
@@ -90,28 +92,46 @@ fn assert_dog_top1_matches_reference(
         .iter()
         .position(|text| text.label == "dog")
         .unwrap();
-    let dog_images: Vec<_> = data
+    let retrieval_images: Vec<_> = data
         .images
         .iter()
         .enumerate()
-        .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
+        .filter(|(_, image)| {
+            image
+                .labels
+                .iter()
+                .any(|label| RETRIEVAL_LABELS.contains(&label.as_str()))
+        })
         .map(|(index, _)| index)
+        .collect();
+    let dog_images: Vec<_> = retrieval_images
+        .iter()
+        .copied()
+        .filter(|index| {
+            data.images[*index]
+                .labels
+                .iter()
+                .any(|label| label == "dog")
+        })
         .collect();
     let dog_prompt = &data.texts[dog_text].text;
     let reference_text = expected
         .texts
         .get(dog_prompt)
         .unwrap_or_else(|| panic!("no reference text vector for {key}/{dog_prompt:?}"));
-    let actual_scores: Vec<_> = actual_images
+    let actual_scores: Vec<_> = retrieval_images
         .iter()
-        .enumerate()
-        .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
+        .map(|&index| {
+            (
+                index,
+                cosine_distance(&actual_images[index], &actual_texts[dog_text]),
+            )
+        })
         .collect();
-    let reference_scores: Vec<_> = data
-        .images
+    let reference_scores: Vec<_> = retrieval_images
         .iter()
-        .enumerate()
-        .map(|(index, image)| {
+        .map(|&index| {
+            let image = &data.images[index];
             let vector = expected.images.get(&image.file).unwrap_or_else(|| {
                 panic!("no reference image vector for {key}/{}", image.file);
             });
@@ -264,6 +284,14 @@ fn golden_vectors_match() {
         6,
         "the fixture set must contain all 6 prompts"
     );
+    for label in RETRIEVAL_LABELS {
+        assert!(
+            data.images
+                .iter()
+                .any(|image| image.labels.iter().any(|image_label| image_label == label)),
+            "the fixture set must include the {label} retrieval category"
+        );
+    }
     for key in ["clip-xlmr-b32@1", "siglip2-b16@1"] {
         assert!(
             data.models.contains_key(key),

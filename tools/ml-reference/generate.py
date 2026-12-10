@@ -27,20 +27,20 @@ IMAGES = [
     {"file": "golden/cat-socks.jpg", "labels": ["cat"]},
     {"file": "golden/cat-larry.jpg", "labels": ["cat"]},
     {"file": "golden/cat-domestic.jpg", "labels": ["cat"]},
-    {"file": "golden/obama-senate.jpg", "labels": ["person", "obama"]},
-    {"file": "golden/obama-profile.jpg", "labels": ["person", "obama"]},
-    {"file": "golden/biden-2009.jpg", "labels": ["person", "biden"]},
-    {"file": "golden/biden-2021.jpg", "labels": ["person", "biden"]},
-    {"file": "golden/trump-2017.jpg", "labels": ["person", "trump"]},
-    {"file": "faces/two-people.jpg", "labels": ["person"]},
+    {"file": "golden/beach-uk.jpg", "labels": ["beach"]},
+    {"file": "golden/beach-india.jpg", "labels": ["beach"]},
+    {"file": "golden/birthday-cake.jpg", "labels": ["birthday-cake"]},
+    {"file": "golden/mountain-landscape.jpg", "labels": ["mountain"]},
+    {"file": "golden/car-arlington.jpg", "labels": ["car"]},
+    {"file": "golden/car-mercedes.jpg", "labels": ["car"]},
 ]
 TEXTS = [
     {"text": "ein Hund", "label": "dog"},
-    {"text": "a photograph of a cat", "label": "cat"},
-    {"text": "a portrait of Barack Obama", "label": "obama"},
-    {"text": "a portrait of Joe Biden", "label": "biden"},
-    {"text": "a portrait of Donald Trump", "label": "trump"},
-    {"text": "a portrait of a person", "label": "person"},
+    {"text": "a beach", "label": "beach"},
+    {"text": "a birthday cake", "label": "birthday-cake"},
+    {"text": "a mountain", "label": "mountain"},
+    {"text": "a cat", "label": "cat"},
+    {"text": "a car", "label": "car"},
 ]
 MODELS = {
     model["key"]: {
