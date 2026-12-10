@@ -65,7 +65,7 @@ pub struct DownloadQuery {
 }
 
 /// A `m_files.nodes` row as a download needs it: kind, name, origin, blob hash, media
-/// type, content version and modification time.
+/// type, content version, node mtime and content mtime.
 type NodeRow = (
     String,
     String,
@@ -73,6 +73,7 @@ type NodeRow = (
     Option<Vec<u8>>,
     Option<String>,
     i64,
+    OffsetDateTime,
     OffsetDateTime,
 );
 
@@ -87,6 +88,7 @@ struct Node {
     media_type: Option<String>,
     content_version: i64,
     modified_at: OffsetDateTime,
+    content_modified_at: OffsetDateTime,
 }
 
 impl Node {
@@ -258,7 +260,7 @@ impl stube_sdk::ContentSource for FileContent {
                 read.meta.size,
                 node.media_type,
                 etag,
-                node.modified_at,
+                node.content_modified_at,
             );
             Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
         })
@@ -312,7 +314,8 @@ async fn managed_hash(tx: &mut HouseholdTx, id: Uuid, node: &Node) -> Result<Blo
 /// The content columns of node `id`, if it exists in the transaction's household.
 async fn node(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Node>, Problem> {
     let row: Option<NodeRow> = sqlx::query_as(
-        "SELECT kind, name, origin, blob_hash, media_type, content_version, modified_at \
+        "SELECT kind, name, origin, blob_hash, media_type, content_version, modified_at, \
+                COALESCE(content_modified_at, modified_at) \
              FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(id)
@@ -320,7 +323,16 @@ async fn node(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Node>, Problem> {
     .await
     .map_err(|e| Problem::internal(&e))?;
     row.map(
-        |(kind, name, origin, blob_hash, media_type, content_version, modified_at)| {
+        |(
+            kind,
+            name,
+            origin,
+            blob_hash,
+            media_type,
+            content_version,
+            modified_at,
+            content_modified_at,
+        )| {
             Ok(Node {
                 kind: Kind::parse(&kind)?,
                 name,
@@ -329,6 +341,7 @@ async fn node(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Node>, Problem> {
                 media_type,
                 content_version,
                 modified_at,
+                content_modified_at,
             })
         },
     )

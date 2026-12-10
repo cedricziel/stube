@@ -349,7 +349,7 @@ async fn managed_content_reads_the_authorized_revision() {
     use stube_sdk::scope::TxScope;
     use stube_sdk::{ByteRange, Manifest};
 
-    let (db, alice, bob, blobs, _, id) = owned_file("cover.jpg", "image/jpeg", b"first").await;
+    let (db, alice, bob, blobs, app, id) = owned_file("cover.jpg", "image/jpeg", b"first").await;
     let service = stube_blobs::ContentService::new(
         Arc::new(common::contributions()),
         &[Manifest::new("reader", "0.1.0").content_reads(&["files/file"])],
@@ -380,6 +380,7 @@ async fn managed_content_reads_the_authorized_revision() {
     assert_eq!(read.range, 1..4);
     assert_eq!(read.meta.size, 5);
     assert_eq!(read.meta.media_type.as_deref(), Some("image/jpeg"));
+    let first_modified_at = read.meta.modified_at;
     let first_tag = read.meta.etag;
     assert_eq!(first_tag, "\"c1-0707070707070707\"");
     let bytes = axum::body::to_bytes(axum::body::Body::from_stream(read.body), 5)
@@ -387,19 +388,35 @@ async fn managed_content_reads_the_authorized_revision() {
         .unwrap();
     assert_eq!(&bytes[..], b"irs");
 
-    let mut tx = begin(db.db(), scope.household()).await;
-    sqlx::query("UPDATE m_files.nodes SET name = 'front.jpg', name_key = 'front.jpg', version = version + 1 WHERE id = $1")
-        .bind(id).execute(tx.conn()).await.unwrap();
-    tx.commit().await.unwrap();
+    let (status, _, body) = common::send(
+        app,
+        Method::PATCH,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(br#"{"name":"front.jpg"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let renamed = reader.read(&scope, &object, ByteRange::Full).await.unwrap();
     assert_eq!(renamed.meta.etag, first_tag);
+    assert_eq!(renamed.meta.modified_at, first_modified_at);
 
     let hash = blobs.store([8; 32], b"second", Some("image/png"));
     let mut tx = begin(db.db(), scope.household()).await;
-    sqlx::query("UPDATE m_files.nodes SET blob_hash = $2, size = 6, media_type = 'image/png', content_version = content_version + 1, version = version + 1 WHERE id = $1")
-        .bind(id).bind(hash).execute(tx.conn()).await.unwrap();
+    sqlx::query(
+        "UPDATE m_files.nodes SET blob_hash = $2, size = 6, media_type = 'image/png', \
+         modified_at = '2000-01-01 UTC', content_version = content_version + 1, \
+         version = version + 1 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(hash)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let replaced = reader.read(&scope, &object, ByteRange::Full).await.unwrap();
+    assert!(replaced.meta.modified_at > first_modified_at);
     assert_eq!(replaced.range, 0..6);
     assert_eq!(replaced.meta.media_type.as_deref(), Some("image/png"));
     assert_eq!(replaced.meta.etag, "\"c2-0808080808080808\"");

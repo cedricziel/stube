@@ -124,8 +124,10 @@ A module SHALL be able to read another module's content only for object types li
 
 - **WHEN** a file is renamed without changing its content
 - **THEN** `meta.etag` of a later read equals the previous one
+- **AND** for managed files, `meta.modified_at` retains its previous value
 
 #### Scenario: New content changes the etag
 
 - **WHEN** a file's content is replaced
 - **THEN** `meta.etag` of a later read differs from the previous one
+- **AND** replacing managed file bytes advances `meta.modified_at`
