@@ -243,6 +243,31 @@ async fn wait_for_blocked_backfill_completion(fx: &Fixture, blocker_pid: i32) {
     }
 }
 
+async fn wait_for_blocked_backfill_page(fx: &Fixture, blocker_pid: i32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a \
+             WHERE $1 = ANY(pg_blocking_pids(a.pid)) \
+               AND a.query LIKE '%SELECT backfill_state, backfill_generation FROM core.event_lanes%')",
+        )
+        .bind(blocker_pid)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if blocked {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "older backfill did not reach its page fence"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 struct NeverCancelled;
 
 impl JobControl for NeverCancelled {
@@ -577,6 +602,104 @@ async fn restart_fences_an_older_backfill_completion() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(state, "pending");
+}
+
+#[tokio::test]
+async fn restart_fences_an_older_backfill_page_before_delivery_or_progress() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let recorder = Arc::new(ScopeRecorder::default());
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new(
+                "files.indexer",
+                ["dev.stube.files.file.**"],
+                recorder.clone(),
+            )
+            .backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+
+    let mut setup = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut setup, &subscriptions)
+        .await
+        .unwrap();
+    start(&mut setup, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    let old_job: JobId = sqlx::query_scalar(
+        "SELECT id FROM core.jobs WHERE kind = 'core.event-backfill' AND dedup_key = $1",
+    )
+    .bind(stube_jobs::backfill::dedup_key("files.indexer", household))
+    .fetch_one(setup.conn())
+    .await
+    .unwrap();
+    setup.commit().await.unwrap();
+
+    let mut restart = fx.db().instance_tx().await.unwrap();
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(restart.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "SELECT 1 FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1 FOR UPDATE",
+    )
+    .bind(household)
+    .fetch_one(restart.conn())
+    .await
+    .unwrap();
+
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber.clone()],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(OnePage(vec![
+            format!("stube:files:file:{}", Uuid::now_v7())
+                .parse::<GlobalId>()
+                .unwrap(),
+        ])),
+    );
+    let payload = serde_json::json!({
+        "subscriber": "files.indexer",
+        "household": household,
+        "generation": 1,
+    })
+    .to_string();
+    let old_worker = tokio::spawn(async move {
+        JobHandler::run(
+            &worker,
+            JobCtx::new(old_job, KIND, Some(household), 1, Arc::new(NeverCancelled)),
+            payload,
+        )
+        .await
+    });
+    wait_for_blocked_backfill_page(&fx, blocker_pid).await;
+
+    start(&mut restart, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    restart.commit().await.unwrap();
+    assert!(matches!(old_worker.await.unwrap(), JobOutcome::Done));
+
+    assert!(recorder.0.lock().unwrap().is_empty());
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let (state, cursor, generation): (String, Option<String>, i64) = sqlx::query_as(
+        "SELECT backfill_state, backfill_cursor, backfill_generation \
+         FROM core.event_lanes WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "pending");
+    assert_eq!(cursor, None);
+    assert_eq!(generation, 2);
 }
 
 async fn running_backfill_at_terminal_cursor() -> (

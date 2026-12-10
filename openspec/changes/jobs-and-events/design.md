@@ -545,18 +545,19 @@ A subscriber that declares `backfill: true` (validated at startup: every type it
 2. **Module re-enabled.** `dev.stube.core.module.enabled` arrives for the subscriber's module and household.
 3. **Subscriber data purged.** `dev.stube.core.module.purged` arrives for the subscriber's own module and household while the module stays enabled.
 
-`core.event_lanes` gains `backfill_state text NOT NULL DEFAULT 'none' CHECK (backfill_state IN ('none','pending','running'))`, `backfill_from bigint` and `backfill_cursor text`.
+`core.event_lanes` gains `backfill_state text NOT NULL DEFAULT 'none' CHECK (backfill_state IN ('none','pending','running'))`, `backfill_from bigint`, `backfill_cursor text` and `backfill_generation bigint NOT NULL DEFAULT 0`.
 
 **Start**, in an `InstanceTx` fenced like any lane write:
 
 - set `backfill_state = 'pending'` and `backfill_from` = the database head;
 - set `position = backfill_from` and `target = greatest(target, backfill_from)`;
 - clear `backfill_cursor`;
-- enqueue the instance job `core.event-backfill` `{subscriber, household}` with dedup key `backfill:<subscriber>:<household>`.
+- increment `backfill_generation`;
+- enqueue the instance job `core.event-backfill` `{subscriber, household, generation}` with dedup key `backfill:<subscriber>:<household>`. If that deduplicates to a queued job, update its payload to the new generation; if an older job is already running, enqueue a new job for the new generation.
 
 The lane loop skips lanes whose `backfill_state <> 'none'`.
 
-**Job.** For each snapshot source the subscriber matches, in order, the job loops. Each iteration runs in one host-minted `HouseholdTx` for that household:
+**Job.** For each snapshot source the subscriber matches, in order, the job loops. Each iteration runs in one host-minted `HouseholdTx` for that household. Before reading a page, it locks the lane row and checks that the job payload's generation still matches and the lane remains in backfill. This lock is held through handlers and the cursor update, so a restart either waits for the current page to commit before resetting it or wins first and makes the old job exit without delivering or advancing progress:
 
 1. Read one page (500 records) from the `SnapshotSource` at `backfill_cursor`.
 2. Deliver each record to the subscriber's handler as an `EventEnvelope`:
@@ -567,7 +568,7 @@ The lane loop skips lanes whose `backfill_state <> 'none'`.
 3. Store the next `backfill_cursor` with `backfill_state = 'running'`.
 4. Commit.
 
-A crash resumes from the stored cursor, and the dedup key prevents a second runner. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` and the lane resumes live delivery from `backfill_from`.
+A crash resumes from the stored cursor, and the dedup key prevents a second runner. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` only if its generation still matches; the lane then resumes live delivery from `backfill_from`.
 
 The server registers the worker on the server-only `core-events` queue because snapshot sources need the module contexts created during server startup. The event router creates missing lanes and starts lifecycle-triggered backfills in the same instance transaction that advances its scan watermark.
 
