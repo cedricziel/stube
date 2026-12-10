@@ -329,10 +329,32 @@ impl InferenceSet {
         Ok(())
     }
 
-    /// Whether the model currently has resident sessions.
+    /// Whether the model currently has all sessions required for inference resident.
     #[must_use]
     pub fn is_loaded(&self, key: &ModelKey) -> bool {
-        self.memory.loaded_keys().contains(key)
+        if !self.memory.loaded_keys().contains(key) {
+            return false;
+        }
+        match self.entries.get(key).map(|entry| entry.task) {
+            Some(Task::ImageText) => self
+                .models
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(key)
+                .is_some_and(|model| {
+                    model
+                        .visual
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_some()
+                }),
+            Some(Task::Face) => self
+                .faces
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(key),
+            None => false,
+        }
     }
 
     /// Drops sessions for idle models and returns the unloaded keys.
