@@ -312,6 +312,18 @@ A folder copy of at most 500 nodes SHALL complete in the request with 201; a lar
 - **WHEN** a member copies a folder holding 2 000 files
 - **THEN** the response is 202 with the new folder and a job ID, and when the job is done the new folder holds 2 000 files
 
+#### Scenario: Authorization of a queued batch
+
+- **WHEN** a queued copy resumes after the source tree or sharing changes
+- **THEN** it copies only live managed descendants recorded and authorized in the acceptance transaction
+- **AND** the requesting household member must still have view on the source root and copied objects and edit on the destination root and actual destination parents for the batch to commit
+- **AND** loss of access stops the job and preserves its previously committed batches
+
+#### Scenario: Legacy queued copy
+
+- **WHEN** a worker receives an old payload lacking the requesting account and accepted source scope
+- **THEN** the job fails permanently before copying any more nodes
+
 ### Requirement: Skip identical uploads
 
 File creation SHALL accept `on_conflict: "skip_if_same"`: when the colliding sibling is a managed file with the same BLAKE3 hash as the new content, the server SHALL answer 200 with that file and change nothing; otherwise it SHALL answer as `fail` does.

@@ -1095,7 +1095,9 @@ async fn accept_shared_copy(world: &World) -> (Uuid, stube_files::copy::CopyPayl
 async fn queued_copy_excludes_later_children() {
     let world = World::new().await;
     let (source, payload) = accept_shared_copy(&world).await;
-    world.create_folder(source, "later").await;
+    world
+        .create_file(&world.alice, source, "later.txt", b"after acceptance")
+        .await;
     let scope = TxScope::for_job(world.household, "files.copy-tree");
     while !stube_files::copy::step(&world.ctx, &scope, &payload)
         .await

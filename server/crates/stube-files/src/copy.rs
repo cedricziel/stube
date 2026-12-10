@@ -1,6 +1,6 @@
 //! Copy managed Files nodes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -113,6 +113,8 @@ struct CopyPlan {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyPayload {
+    /// The account that authorized the copy. Older payloads lack an accepted scope.
+    pub requester: stube_sdk::AccountId,
     /// The live folder being copied.
     pub source: Uuid,
     /// The folder created by the request.
@@ -173,8 +175,27 @@ async fn copy(
             &root_name,
         )
         .await?;
+        let authz = ctx.authz()?;
+        crate::nodes::allow(
+            authz,
+            &mut tx,
+            principal,
+            "edit",
+            ObjectRef::new("files/folder", destination_parent),
+        )
+        .await?;
+        crate::nodes::allow(
+            authz,
+            &mut tx,
+            principal,
+            "view",
+            ObjectRef::new("files/folder", root_source),
+        )
+        .await?;
         record_copy_node(&mut tx, root_id, root_source, root_id).await?;
+        accept_sources(ctx, &mut tx, principal, root_source, root_id).await?;
         let payload = CopyPayload {
+            requester: principal.account_id().ok_or_else(forbidden)?,
             source: root_source,
             target: root_id,
         };
@@ -500,6 +521,68 @@ async fn subtree_depth(tx: &mut HouseholdTx, id: Uuid) -> Result<i32, Problem> {
     .map_err(|error| Problem::internal(&error))
 }
 
+fn forbidden() -> Problem {
+    Problem::core(CoreProblem::Forbidden)
+}
+
+async fn accept_sources(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source: Uuid,
+    target: Uuid,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "WITH RECURSIVE tree AS ( \
+           SELECT id, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 AND trashed_at IS NULL \
+           UNION ALL \
+           SELECT n.id, tree.depth + 1 FROM tree JOIN m_files.nodes n \
+             ON n.household_id = core.current_household() AND n.parent_id = tree.id \
+            WHERE n.trashed_at IS NULL AND tree.depth < 32) \
+         INSERT INTO m_files.copy_nodes (household_id, target_root, source_id) \
+         SELECT core.current_household(), $2, id FROM tree WHERE id <> $1",
+    )
+    .bind(source)
+    .bind(target)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+
+    let mut after = Uuid::nil();
+    loop {
+        let page: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT n.id, n.kind, n.origin FROM m_files.copy_nodes p JOIN m_files.nodes n \
+               ON (n.household_id, n.id) = (p.household_id, p.source_id) \
+              WHERE p.household_id = core.current_household() AND p.target_root = $1 \
+                AND p.target_id IS NULL AND p.source_id > $2 ORDER BY p.source_id LIMIT 500",
+        )
+        .bind(target)
+        .bind(after)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let Some((last, _, _)) = page.last() else {
+            return Ok(());
+        };
+        after = *last;
+        let mut objects = Vec::with_capacity(page.len());
+        for (id, kind, origin) in page {
+            if origin != "managed" {
+                return Err(crate::mounts::read_only());
+            }
+            objects.push(ObjectRef::new(Kind::parse(&kind)?.type_name(), id));
+        }
+        let allowed = ctx
+            .authz()?
+            .check_batch(tx, principal, "view", &objects)
+            .await?;
+        if allowed.len() != objects.len() || allowed.contains(&false) {
+            return Err(forbidden());
+        }
+    }
+}
+
 const COPY_BATCH: usize = 500;
 static COPY_CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
 
@@ -519,32 +602,33 @@ pub fn job_kind() -> JobKind {
 ///
 /// # Errors
 ///
-/// `internal` when a database, authorization, event, or blob operation fails.
+/// `forbidden` when the requester has lost access, or `internal` on a service failure.
 pub async fn step(
     ctx: &ModuleCtx,
     scope: &TxScope,
     request: &CopyPayload,
 ) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
+    let space: Uuid = sqlx::query_scalar(
+        "SELECT n.space_id FROM m_files.copy_nodes root JOIN m_files.nodes n \
+           ON (n.household_id, n.id) = (root.household_id, root.target_id) \
+          WHERE root.household_id = core.current_household() AND root.target_root = $1 \
+            AND root.target_id = $1 AND root.source_id = $2 AND n.created_by = $3 FOR UPDATE OF root",
+    )
+    .bind(request.target)
+    .bind(request.source)
+    .bind(request.requester.uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(forbidden)?;
     let rows = copy_batch(&mut tx, request).await?;
     if rows.is_empty() {
         tx.commit().await?;
         return Ok(true);
     }
-    let space: Option<Uuid> = sqlx::query_scalar(
-        "SELECT space_id FROM m_files.nodes \
-          WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(request.target)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(space) = space else {
-        tx.commit().await?;
-        return Ok(true);
-    };
     let mut batch = CopyBatchContext { scope, space };
-    for batch_row in rows {
+    for batch_row in &rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
         let id = copy_node_scoped(
             ctx,
@@ -555,7 +639,16 @@ pub async fn step(
             &name,
         )
         .await?;
-        record_copy_node(&mut tx, request.target, batch_row.source.id, id).await?;
+        sqlx::query(
+            "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
+             AND target_root = $1 AND source_id = $2 AND target_id IS NULL",
+        )
+        .bind(request.target)
+        .bind(batch_row.source.id)
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         let kind = Kind::parse(&batch_row.source.kind)?;
         crate::events::node(
             ctx,
@@ -568,8 +661,69 @@ pub async fn step(
         )
         .await?;
     }
+    // The parent tuple writes above serialize this transaction with ACL updates.
+    // Check while holding that lock so a denial rolls back the entire batch.
+    authorize_batch(ctx, &mut tx, request, &rows).await?;
     tx.commit().await?;
     Ok(false)
+}
+
+async fn authorize_batch(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    request: &CopyPayload,
+    rows: &[CopyBatchRow],
+) -> Result<(), Problem> {
+    let authz = ctx.authz()?;
+    let account = SubjectRef::new("core/account", request.requester.uuid());
+    let household = ObjectRef::new("core/household", tx.household().uuid());
+    if !authz
+        .list_subjects(tx, &household, "view")
+        .await?
+        .contains(&account)
+    {
+        return Err(forbidden());
+    }
+    let source = Chain::load(tx, request.source)
+        .await?
+        .filter(Chain::is_live)
+        .ok_or_else(forbidden)?;
+    let mut views = vec![source.node().object()];
+    for row in rows {
+        views.push(ObjectRef::new(
+            Kind::parse(&row.source.kind)?.type_name(),
+            row.source.id,
+        ));
+    }
+    for object in views {
+        if !authz
+            .list_subjects(tx, &object, "view")
+            .await?
+            .contains(&account)
+        {
+            return Err(forbidden());
+        }
+    }
+    let mut parents: BTreeSet<_> = rows.iter().map(|row| row.destination_parent).collect();
+    parents.insert(request.target);
+    for id in parents {
+        let chain = Chain::load(tx, id)
+            .await?
+            .filter(Chain::is_live)
+            .ok_or_else(forbidden)?;
+        if !chain
+            .nodes()
+            .iter()
+            .any(|ancestor| ancestor.id == request.target)
+            || !authz
+                .list_subjects(tx, &chain.node().object(), "edit")
+                .await?
+                .contains(&account)
+        {
+            return Err(forbidden());
+        }
+    }
+    Ok(())
 }
 
 async fn copy_batch(
@@ -588,6 +742,8 @@ async fn copy_batch(
              FROM source_tree JOIN m_files.nodes child \
                ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
               AND child.origin = 'managed' AND child.trashed_at IS NULL \
+             JOIN m_files.copy_nodes accepted ON accepted.household_id = child.household_id \
+              AND accepted.target_root = $2 AND accepted.source_id = child.id \
             WHERE source_tree.kind = 'folder' AND source_tree.depth < 32) \
          SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
                 source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
@@ -597,10 +753,12 @@ async fn copy_batch(
            JOIN m_files.copy_nodes parent_copy \
              ON parent_copy.household_id = core.current_household() \
             AND parent_copy.target_root = $2 AND parent_copy.source_id = source_tree.parent_id \
+            AND parent_copy.target_id IS NOT NULL \
           WHERE source_tree.id <> $1 AND NOT EXISTS ( \
               SELECT 1 FROM m_files.copy_nodes mapped \
                WHERE mapped.household_id = core.current_household() \
-                 AND mapped.target_root = $2 AND mapped.source_id = source_tree.id) \
+                 AND mapped.target_root = $2 AND mapped.source_id = source_tree.id \
+                 AND mapped.target_id IS NOT NULL) \
           ORDER BY source_tree.depth, source_tree.name, source_tree.id LIMIT $3",
     )
     .bind(request.source)
@@ -719,6 +877,9 @@ async fn copy_job(ctx: JobCtx, request: CopyPayload) -> JobOutcome {
             result = step(module, &scope, &request) => match result {
                 Ok(true) => return JobOutcome::Done,
                 Ok(false) => {}
+                Err(error) if error.status() == StatusCode::FORBIDDEN => {
+                    return JobOutcome::Permanent { code: ErrorCode::new("copy-access-revoked").unwrap_or(ErrorCode::PAYLOAD_INVALID) };
+                }
                 Err(error) => {
                     tracing::warn!(?error, job = %ctx.job_id(), "copy-tree batch failed");
                     return copy_retry("copy-tree-failed");
