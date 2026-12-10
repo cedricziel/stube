@@ -14,8 +14,9 @@ mod net;
 
 mod http {
     mod tests {
-        use super::super::fixture::{Fixture, SearchNotes};
+        use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
         use serde_json::json;
+        use std::sync::Arc;
         use stube_sdk::db::sqlx;
 
         #[tokio::test(flavor = "multi_thread")]
@@ -182,9 +183,11 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn concurrent_reindex_is_reindex_in_progress_problem() {
-            let f = Fixture::new().await;
+            let (module, gate) = SearchNotesWithGate::new();
+            let f = Fixture::with_modules(vec![Box::new(module)]).await;
             promote_admin(&f, f.home).await;
             let token = f.token("user", "core:write core:admin", "/api", f.home);
+            let release = ReleaseReindexOnDrop(Arc::clone(&gate));
             let first = f.rest_with_idempotency(
                 &token,
                 "POST",
@@ -192,6 +195,9 @@ mod http {
                 Some(json!({})),
                 "first-reindex-request",
             );
+            tokio::time::timeout(std::time::Duration::from_secs(5), gate.wait_until_running())
+                .await
+                .expect("first reindex should reach its blocked source");
             let second = f.rest_with_idempotency(
                 &token,
                 "POST",
@@ -199,6 +205,7 @@ mod http {
                 Some(json!({})),
                 "second-reindex-request",
             );
+            drop(release);
 
             assert_eq!(first.status, 202, "{}", first.text);
             assert_eq!(second.status, 409, "{}", second.text);
@@ -207,6 +214,14 @@ mod http {
                 "urn:stube:problem:search:reindex-in-progress"
             );
             f.stop().await;
+        }
+
+        struct ReleaseReindexOnDrop(Arc<ReindexGate>);
+
+        impl Drop for ReleaseReindexOnDrop {
+            fn drop(&mut self) {
+                self.0.release();
+            }
         }
 
         #[tokio::test(flavor = "multi_thread")]
