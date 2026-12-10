@@ -1,0 +1,120 @@
+import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { thumbHashToDataURL } from "thumbhash";
+
+export interface TimelineBucket {
+  readonly key: string;
+  readonly count: number;
+  readonly etag: string;
+}
+
+export interface TimelineAsset {
+  readonly id: string;
+  readonly taken_local: string;
+  readonly w: number | null;
+  readonly h: number | null;
+  readonly kind: "photo" | "video";
+  readonly duration_ms?: number | null;
+  readonly favourite: boolean;
+  readonly thumbhash: string | null;
+  readonly thumb_v: string;
+}
+
+export interface TimelineResponse<T> {
+  readonly unchanged: boolean;
+  readonly etag: string | null;
+  readonly value: T | null;
+}
+
+const BASE = "/api/photos/v1/timeline/buckets";
+
+const queryFor = (view: string, kind: string | null): string => {
+  const query = new URLSearchParams({ view });
+  if (kind) query.set("kind", kind);
+  return `?${query.toString()}`;
+};
+
+const throwProblem = async (response: Response): Promise<never> => {
+  const problem = await ProblemError.fromResponse(response);
+  if (problem) throw problem;
+  throw new ProblemError(
+    {
+      type: "about:blank",
+      title: "The timeline could not be loaded",
+      status: response.status,
+      detail: response.statusText || undefined,
+    },
+    response,
+  );
+};
+
+export async function fetchBuckets(
+  api: ApiAccess,
+  view: string,
+  kind: string | null,
+  etag: string | null,
+  signal: AbortSignal,
+): Promise<TimelineResponse<readonly TimelineBucket[]>> {
+  const headers = new Headers();
+  if (etag) headers.set("If-None-Match", etag);
+  const response = await api.fetch(`${BASE}${queryFor(view, kind)}`, {
+    headers,
+    signal,
+  });
+  if (response.status === 304)
+    return { unchanged: true, etag, value: null };
+  if (!response.ok) return throwProblem(response);
+  const body = (await response.json()) as { buckets: readonly TimelineBucket[] };
+  return {
+    unchanged: false,
+    etag: response.headers.get("ETag"),
+    value: body.buckets,
+  };
+}
+
+export async function fetchBucketContents(
+  api: ApiAccess,
+  bucket: TimelineBucket,
+  view: string,
+  kind: string | null,
+  etag: string | null,
+  signal: AbortSignal,
+): Promise<TimelineResponse<readonly TimelineAsset[]>> {
+  const headers = new Headers();
+  if (etag) headers.set("If-None-Match", etag);
+  const path = `${BASE}/${encodeURIComponent(bucket.key)}${queryFor(view, kind)}`;
+  const response = await api.fetch(path, { headers, signal });
+  if (response.status === 304) return { unchanged: true, etag, value: null };
+  if (!response.ok) return throwProblem(response);
+  const body = (await response.json()) as { items: readonly TimelineAsset[] };
+  return {
+    unchanged: false,
+    etag: response.headers.get("ETag") ?? bucket.etag,
+    value: body.items,
+  };
+}
+
+export function thumbHashDataUrl(encoded: string | null): string | null {
+  if (!encoded) return null;
+  try {
+    const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+    return thumbHashToDataURL(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export function thumbnailUrl(api: ApiAccess, asset: TimelineAsset): string {
+  const id = asset.id.slice(asset.id.lastIndexOf(":") + 1);
+  const path = `/api/photos/v1/assets/${encodeURIComponent(id)}/thumbnail/thumb?v=${encodeURIComponent(asset.thumb_v)}`;
+  return api.mediaUrl(path);
+}
+
+export function estimateRows(count: number, columns: number): number {
+  return Math.max(1, Math.ceil(count / Math.max(columns, 1)));
+}
+
+export function monthLabel(key: string, locale?: string): string {
+  const [yearText, monthText] = key.split("-");
+  const date = new Date(Number(yearText), Number(monthText) - 1, 1);
+  return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(date);
+}

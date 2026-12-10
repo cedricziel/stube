@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = { workspace = true }
 stube-sdk.workspace = true
+stube-web-embed.workspace = true
 thiserror = { workspace = true }
 stube-xmp.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
@@ -30,6 +31,9 @@ tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 uuid.workspace = true
+
+[build-dependencies]
+stube-web-embed.workspace = true
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }

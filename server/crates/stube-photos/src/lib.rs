@@ -40,6 +40,7 @@ impl Module for Photos {
         }
         ingest::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
+        contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
     }
 

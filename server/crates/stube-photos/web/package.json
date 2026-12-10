@@ -6,17 +6,22 @@
   "description": "The Photos window scaffold in the stube-photos crate.",
   "scripts": {
     "build": "vite build",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config vitest.config.ts",
+    "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "dependencies": {
     "@stube/sdk": "workspace:*",
-    "svelte": "catalog:"
+    "@stube/ui": "workspace:*",
+    "svelte": "catalog:",
+    "thumbhash": "0.1.1"
   },
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",
-    "@testing-library/svelte": "5.4.2",
     "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@testing-library/svelte": "5.4.2",
+    "@vitest/browser-playwright": "5.1.2",
     "jsdom": "31.0.1",
+    "playwright": "1.65.1",
     "vite": "catalog:",
     "vitest": "5.1.2"
   }
