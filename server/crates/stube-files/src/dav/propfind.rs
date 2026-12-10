@@ -94,6 +94,23 @@ enum Depth {
 /// The stored dead properties of one node.
 type DeadProperties = BTreeMap<Uuid, Vec<(PropName, String)>>;
 
+pub(super) fn is_live_property(name: &PropName) -> bool {
+    (name.namespace == super::DAV
+        && matches!(
+            name.name.as_str(),
+            "resourcetype"
+                | "displayname"
+                | "getcontentlength"
+                | "getcontenttype"
+                | "getetag"
+                | "getlastmodified"
+                | "creationdate"
+                | "supportedlock"
+                | "lockdiscovery"
+        ))
+        || (name.namespace == super::STUBE_NS && name.name == "id")
+}
+
 /// The `dav_props` rows of `ids`, grouped by node.
 async fn dead_properties(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<DeadProperties, Problem> {
     if ids.is_empty() {
