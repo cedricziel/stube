@@ -30,10 +30,7 @@ const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
 const MAX_ATTEMPTS: u32 = 10;
 
 /// Registers the reindex job and its completion event.
-pub(crate) fn contribute(
-    handle: &ApiHandle,
-    contributions: &mut Contributions,
-) -> Result<(), stube_sdk::ModuleError> {
+pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
     contributions.add(
         JobKind::new(REINDEX_JOB, Arc::new(ReindexJob(handle.clone())))
             .lease(Duration::from_secs(300))
@@ -41,7 +38,6 @@ pub(crate) fn contribute(
     );
     contributions
         .add(stube_sdk::events::EventType::new(REINDEX_COMPLETED).client_visible("manage"));
-    Ok(())
 }
 
 impl SearchService {
@@ -64,13 +60,13 @@ impl SearchService {
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        if let Some(kind) = kind {
-            if !self.document_sources.contains_key(kind) {
-                return Err(Problem::validation([stube_sdk::FieldError::new(
-                    "/type",
-                    "must name a declared search source",
-                )]));
-            }
+        if let Some(kind) = kind
+            && !self.document_sources.contains_key(kind)
+        {
+            return Err(Problem::validation([stube_sdk::FieldError::new(
+                "/type",
+                "must name a declared search source",
+            )]));
         }
         if let Some(kind) = kind {
             let module = kind.split_once('/').map_or(kind, |(module, _)| module);
@@ -91,7 +87,7 @@ impl SearchService {
         .bind(scope.household())
         .fetch_one(tx.conn())
         .await
-        .map_err(reindex_write_problem)?;
+        .map_err(|error| reindex_write_problem(&error))?;
         let run = self
             .enqueue_reindex(&mut tx, requester.uuid(), generation, kind)
             .await?;
@@ -152,7 +148,7 @@ impl SearchService {
         .bind(requester)
         .execute(tx.conn())
         .await
-        .map_err(reindex_write_problem)?;
+        .map_err(|error| reindex_write_problem(&error))?;
         self.jobs
             .enqueue(
                 tx,
@@ -193,10 +189,10 @@ impl SearchService {
             Ok(()) => JobOutcome::Done,
             Err(error) => {
                 tracing::warn!(%error, run = %payload.run_id, "search reindex failed");
-                if ctx.attempt() >= MAX_ATTEMPTS {
-                    if let Err(update_error) = self.fail_reindex(&ctx, payload.run_id).await {
-                        tracing::warn!(%update_error, run = %payload.run_id, "marking search reindex failed");
-                    }
+                if ctx.attempt() >= MAX_ATTEMPTS
+                    && let Err(update_error) = self.fail_reindex(&ctx, payload.run_id).await
+                {
+                    tracing::warn!(%update_error, run = %payload.run_id, "marking search reindex failed");
                 }
                 JobOutcome::Retry {
                     after: None,
@@ -459,7 +455,7 @@ fn require_manager(principal: &Principal) -> Result<(), Problem> {
     Ok(())
 }
 
-fn reindex_write_problem(error: sqlx::Error) -> Problem {
+fn reindex_write_problem(error: &sqlx::Error) -> Problem {
     let active_run = error.as_database_error().is_some_and(|database| {
         database.code().as_deref() == Some("23505")
             && database.constraint() == Some("search_reindex_active")
