@@ -345,14 +345,9 @@ async fn lock_and_load_mutation_job(
         && (initial_state == "dead" || initial_state == "cancelled")
         && let Some(dedup_key) = initial_dedup_key
     {
-        stube_jobs::runner::lock_retry_dedup(
-            tx.conn(),
-            Some(household),
-            &initial_kind,
-            &dedup_key,
-        )
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+        stube_jobs::runner::lock_retry_dedup(tx.conn(), Some(household), &initial_kind, &dedup_key)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
     }
 
     let job: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
