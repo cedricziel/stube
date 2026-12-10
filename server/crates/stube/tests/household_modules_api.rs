@@ -1339,10 +1339,11 @@ async fn retry_rolls_back_when_replay_record_cannot_be_stored() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "dead").await;
     let key_value = "retry-replay-write-failure";
-    let key_hash = Sha256::digest(key_value.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let mut key_hash = String::with_capacity(64);
+    for byte in Sha256::digest(key_value.as_bytes()) {
+        use std::fmt::Write as _;
+        write!(&mut key_hash, "{byte:02x}").unwrap();
+    }
     let mut tx = fx.db.instance_tx().await.unwrap();
     sqlx::query(
         "CREATE FUNCTION core.fail_idempotency_completion() RETURNS trigger \
