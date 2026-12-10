@@ -719,17 +719,21 @@ pub enum InferenceError {
 mod tests {
     use super::*;
 
+    fn copy_model_file(source_root: &Path, target_root: &Path, key: &ModelKey, name: &str) {
+        let source = ModelSet::model_file(source_root, key, name);
+        let target = ModelSet::model_file(target_root, key, name);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(source, target).unwrap();
+    }
+
     #[tokio::test]
     async fn idle_unload_keeps_text_session_and_reloads_visual_lazily() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
         let directory = tempfile::tempdir().unwrap();
         let key: ModelKey = "test-tiny-clip@1".parse().unwrap();
-        for name in ["visual.onnx", "textual.onnx", "tokenizer.json"] {
-            let source = ModelSet::model_file(&source, &key, name);
-            let target = ModelSet::model_file(directory.path(), &key, name);
-            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-            std::fs::copy(source, target).unwrap();
-        }
+        copy_model_file(&source, directory.path(), &key, "visual.onnx");
+        copy_model_file(&source, directory.path(), &key, "textual.onnx");
+        copy_model_file(&source, directory.path(), &key, "tokenizer.json");
         let catalog = stube_ml_proto::catalog::Catalog::parse(include_str!(
             "../tests/models/test-models.lock"
         ))
@@ -752,9 +756,16 @@ mod tests {
                 .unwrap()[0]
                 .is_ok()
         );
+        use image::ImageEncoder as _;
+
+        let pixels = image::RgbImage::from_pixel(32, 32, image::Rgb([255, 0, 0]));
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(&pixels, 32, 32, image::ExtendedColorType::Rgb8)
+            .unwrap();
         assert!(matches!(
-            inference.images(&key, vec![Bytes::from_static(b"not an image")]).await,
-            Ok(results) if results.iter().any(Result::is_err)
+            inference.images(&key, vec![Bytes::from(bytes)]).await,
+            Err(BatchError::Closed)
         ));
     }
 
