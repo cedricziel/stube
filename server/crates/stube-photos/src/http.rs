@@ -116,16 +116,46 @@ pub fn routes() -> Vec<RouteSpec> {
 }
 
 fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos asset UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut variant = Parameter::new("variant");
+    variant.parameter_in = ParameterIn::Path;
+    variant.required = Required::True;
+    variant.description = Some("thumb or preview".to_owned());
+    variant.schema = Some(string_schema());
     OperationBuilder::new()
         .operation_id(Some("getAssetThumbnail"))
         .tag("photos")
-        .response("200", ApiResponse::new("The authorized image derivative"))
+        .parameter(id)
+        .parameter(variant)
+        .parameter(query_parameter(
+            "v",
+            "The derivative hash prefix for immutable caching",
+        ))
+        .parameter(query_parameter(
+            "include_hidden",
+            "Allow a hidden asset after recent authentication",
+        ))
+        .response("200", thumbnail_response())
         .response("304", ApiResponse::new("The derivative has not changed"))
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
             "404",
             ApiResponse::new("The asset is not visible or its derivative is unavailable"),
         )
+        .build()
+}
+
+fn thumbnail_response() -> ApiResponse {
+    let binary = || Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into();
+    ApiResponse::builder()
+        .description("The authorized image derivative")
+        .content("image/avif", Content::new(Some(binary())))
+        .content("image/jpeg", Content::new(Some(binary())))
+        .content("image/webp", Content::new(Some(binary())))
         .build()
 }
 
@@ -1237,7 +1267,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn thumbnail_is_served_with_private_immutable_cache() {
+    async fn immutable_with_matching_v() {
         let (_db, app, id, hash) = stored_thumbnail().await;
         let version = &hash[..12];
 
