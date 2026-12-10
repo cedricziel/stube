@@ -190,7 +190,7 @@ async fn sequence_until_positioned(fx: &Fixture, event_id: EventId) {
         let mut tx = fx.db().instance_tx().await.unwrap();
         let positions: Option<(Option<i64>, Option<i64>)> =
             sqlx::query_as("SELECT position, household_position FROM core.events WHERE id = $1")
-                .bind(event_id.clone())
+                .bind(event_id)
                 .fetch_optional(tx.conn())
                 .await
                 .unwrap();
