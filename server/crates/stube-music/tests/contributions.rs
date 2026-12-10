@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use stube_sdk::authz::AuthzTypeDef;
-use stube_sdk::contributions::collect;
+use stube_sdk::contributions::{Collected, collect};
 use stube_sdk::jobs::JobKind;
 use stube_sdk::settings::SettingsSchema;
 use stube_sdk::surface::ClientSurface;
@@ -115,26 +115,7 @@ fn contributions_pass_startup_validation() {
         .collect();
     assert_eq!(schemas.len(), 1, "Music contributes one settings schema");
 
-    let jobs: Vec<_> = collected
-        .contributions
-        .get::<JobKind>()
-        .filter(|(module, _)| *module == stube_music::MODULE_ID)
-        .map(|(_, job)| job)
-        .collect();
-    let job_kinds: BTreeSet<_> = jobs.iter().map(|job| job.kind.as_str()).collect();
-    assert_eq!(
-        job_kinds,
-        BTreeSet::from([
-            stube_music::assemble::ALBUM_REFRESH_JOB,
-            stube_music::index::INDEX_JOB,
-        ]),
-        "Music contributes its index and album refresh jobs"
-    );
-    assert!(jobs.iter().all(|job| {
-        job.queue == "media"
-            && job.lease == std::time::Duration::from_secs(300)
-            && job.max_attempts == 5
-    }));
+    assert_music_jobs(&collected);
 
     let subscribers: Vec<_> = collected
         .contributions
@@ -159,4 +140,46 @@ fn contributions_pass_startup_validation() {
             .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
     );
     stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
+}
+
+fn assert_music_jobs(collected: &Collected) {
+    let jobs: Vec<_> = collected
+        .contributions
+        .get::<JobKind>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, job)| job)
+        .collect();
+    let job_kinds: BTreeSet<_> = jobs.iter().map(|job| job.kind.as_str()).collect();
+    assert_eq!(
+        job_kinds,
+        BTreeSet::from([
+            stube_music::assemble::ALBUM_REFRESH_JOB,
+            stube_music::artwork::ARTWORK_JOB,
+            stube_music::index::INDEX_JOB,
+        ]),
+        "Music contributes its index, assembly and artwork jobs"
+    );
+    assert!(
+        jobs.iter()
+            .all(|job| job.queue == "media" && job.max_attempts == 5)
+    );
+    for (kind, lease) in [
+        (
+            stube_music::assemble::ALBUM_REFRESH_JOB,
+            std::time::Duration::from_secs(300),
+        ),
+        (
+            stube_music::artwork::ARTWORK_JOB,
+            std::time::Duration::from_secs(120),
+        ),
+        (
+            stube_music::index::INDEX_JOB,
+            std::time::Duration::from_secs(300),
+        ),
+    ] {
+        assert!(
+            jobs.iter()
+                .any(|job| job.kind == kind && job.lease == lease)
+        );
+    }
 }

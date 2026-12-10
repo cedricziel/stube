@@ -69,6 +69,15 @@ pub async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
         .unwrap()
 }
 
+/// A job transaction of `household` in Files' module.
+pub async fn begin_files(db: &Db, household: HouseholdId) -> HouseholdTx {
+    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
+        .unwrap()
+        .begin(&TxScope::for_job(household, "files.test"))
+        .await
+        .unwrap()
+}
+
 /// A transaction of `household` for `scope`.
 pub async fn begin_as(db: &Db, scope: &TxScope) -> HouseholdTx {
     ModuleTxSource::new(db.clone(), stube_music::MODULE_ID)
@@ -358,9 +367,24 @@ pub struct World {
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
+    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false)
+}
+
+/// Builds the content service with the production Files module and its content source.
+#[must_use]
+pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
+    world_with_file_module(db, Box::new(stube_files::Files), blobs, true)
+}
+
+fn world_with_file_module(
+    db: &Db,
+    files: Box<dyn Module>,
+    file_blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
+) -> World {
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(files.clone())).unwrap();
+    registry.register(files).unwrap();
     registry.register(Box::new(stube_music::Music)).unwrap();
     for capability in [
         Capability::Db,
@@ -377,6 +401,9 @@ pub fn world(db: &Db, files: &Files) -> World {
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    if production_files {
+        stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    }
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -404,7 +431,15 @@ pub fn world(db: &Db, files: &Files) -> World {
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
     let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
-    register_files_content(&content, files_modules, &metrics, &sealer);
+    register_world_files_content(
+        &content,
+        db,
+        files_modules,
+        &metrics,
+        &sealer,
+        file_blobs,
+        production_files,
+    );
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -448,6 +483,22 @@ pub fn world(db: &Db, files: &Files) -> World {
     }
 }
 
+fn register_world_files_content(
+    content: &ContentService,
+    db: &Db,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
+) {
+    if production_files {
+        register_production_files_content(content, db, household_modules, metrics, sealer, blobs);
+    } else {
+        register_files_content(content, household_modules, metrics, sealer);
+    }
+}
+
 fn register_files_content(
     content: &ContentService,
     household_modules: Arc<dyn HouseholdModules>,
@@ -464,6 +515,43 @@ fn register_files_content(
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .build()
+    .unwrap();
+    content.register(&ctx);
+}
+
+fn register_production_files_content(
+    content: &ContentService,
+    db: &Db,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
+) {
+    let files = stube_files::Files;
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
+    ))
+    .service::<dyn stube_sdk::authz::Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(engine()),
+            stube_files::MODULE_ID,
+        )),
+    )
+    .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
+    .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
+    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .sealer(Arc::clone(sealer))
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .content(content.bind(manifest.id))
     .build()
     .unwrap();
     content.register(&ctx);
@@ -595,7 +683,7 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store the content tests never call: they read through the content service.
+/// A blob store that accepts release of absent references but rejects blob writes.
 #[derive(Debug)]
 pub struct NoBlobs;
 
@@ -643,6 +731,6 @@ impl stube_sdk::Blobs for NoBlobs {
         _: &'a GlobalId,
         _: Option<&'a stube_sdk::BlobHash>,
     ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Ok(0) })
     }
 }

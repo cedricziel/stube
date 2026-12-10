@@ -7,6 +7,8 @@ extern crate self as stube_music;
 #[path = "../tests/common/mod.rs"]
 pub mod music_test_common;
 
+/// Artwork candidate selection and derived image storage.
+pub mod artwork;
 /// Deterministic album and artist assembly from indexed tracks.
 pub mod assemble;
 pub mod authz;
@@ -51,6 +53,7 @@ impl Module for Music {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         assemble::contribute(contributions);
+        artwork::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);
         for def in authz::types() {
@@ -88,6 +91,11 @@ impl Module for Music {
                 .map_err(|error| ModuleError(error.to_string()))?;
             config.check_scratch_quota(scratch.usage().quota)
         })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        index::remember_context(&ctx);
+        Ok(())
     }
 }
 

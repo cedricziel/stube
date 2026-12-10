@@ -5077,10 +5077,12 @@ name = "stube-music"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "bytes",
  "caseless",
  "futures-util",
  "http",
+ "image",
  "lofty",
  "serde",
  "serde_json",
@@ -5095,6 +5097,7 @@ dependencies = [
  "stube-jobs",
  "stube-sdk",
  "stube-search",
+ "stube-web",
  "tokio",
  "tracing",
  "unicode-normalization",
