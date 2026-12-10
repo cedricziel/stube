@@ -143,6 +143,15 @@ fn tiny_face_app(include_face: bool) -> Router {
 }
 
 fn tiny_face_app_state(include_face: bool) -> Arc<App> {
+    tiny_face_app_state_with_limits(include_face, 16, 64, std::time::Duration::from_millis(20))
+}
+
+fn tiny_face_app_state_with_limits(
+    include_face: bool,
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Arc<App> {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -152,7 +161,8 @@ fn tiny_face_app_state(include_face: bool) -> Arc<App> {
         .collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
     let models = stube_ml::models::verify(&root, &entries);
-    let (inference, errors) = InferenceSet::load(&entries, &root);
+    let (inference, errors) =
+        InferenceSet::load_with_limits(&entries, &root, max_batch, max_queue, batch_wait);
     assert!(errors.is_empty(), "{errors:?}");
     for entry in &entries {
         if inference.is_loaded(&entry.key) {
@@ -368,6 +378,33 @@ async fn face_model_required_for_faces_route() {
         json(&body)["type"],
         "urn:stube:problem:ml-worker:model-unavailable"
     );
+}
+
+#[tokio::test]
+async fn full_face_queue_is_503_with_retry_after() {
+    let app = router(tiny_face_app_state_with_limits(
+        true,
+        16,
+        1,
+        std::time::Duration::from_millis(250),
+    ));
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
+    let first_app = app.clone();
+    let first =
+        tokio::spawn(async move { post(first_app, "/v1/faces", &content_type, body).await });
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([0, 0, 255])]);
+    let (status, headers, body) = post(app, "/v1/faces", &content_type, body).await;
+    let first_result = first.await.unwrap();
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "5");
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:overloaded"
+    );
+    assert_eq!(first_result.0, StatusCode::OK);
 }
 
 #[tokio::test]
