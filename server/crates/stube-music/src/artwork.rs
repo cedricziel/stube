@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::io::Cursor;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -97,7 +98,7 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
 async fn run_until_cancelled(
     ctx: &ModuleCtx,
     scope: &TxScope,
-    cancelled: impl std::future::Future<Output = ()>,
+    cancelled: impl Future<Output = ()>,
 ) -> JobOutcome {
     let mut cancelled = std::pin::pin!(cancelled);
     let albums = match tokio::select! {
@@ -130,7 +131,7 @@ async fn run_until_cancelled(
         artist_albums.entry(artist_id).or_default();
     }
     let mut albums_to_persist = Vec::with_capacity(albums.len());
-    let mut failed_artist_ids = std::collections::BTreeSet::new();
+    let mut failed_artist_ids = BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
         let selected = tokio::select! {
@@ -154,12 +155,11 @@ async fn run_until_cancelled(
         () = &mut cancelled => return cancellation_requested(),
         results = select_artist_images(&artist_albums, &folder_images, ctx, scope, &mut image_cache) => results,
     };
-    let (artist_results, failed_artists, artist_retry) = match artist_selection {
-        Ok(results) => results,
-        Err(_) => {
-            retry_pending = true;
-            (Vec::new(), BTreeSet::new(), false)
-        }
+    let (artist_results, failed_artists, artist_retry) = if let Ok(results) = artist_selection {
+        results
+    } else {
+        retry_pending = true;
+        (Vec::new(), BTreeSet::new(), false)
     };
     retry_pending |= artist_retry;
     failed_artist_ids.extend(failed_artists);
@@ -806,18 +806,17 @@ async fn select_artist_images(
                 };
                 let mut selection = Some(permit);
                 match read_folder_image(ctx, scope, folder, &mut selection).await {
-                    Ok(Some(image)) => match stage_image(ctx, scope, image, cache).await {
-                        Ok(image) => {
+                    Ok(Some(image)) => {
+                        if let Ok(image) = stage_image(ctx, scope, image, cache).await {
                             selected_folder = Some(image);
                             break;
-                        }
-                        Err(_) => {
+                        } else {
                             failed.insert(*artist_id);
                             retry_pending = true;
                             break;
                         }
-                    },
-                    Ok(None) => continue,
+                    }
+                    Ok(None) => {}
                     Err(_) => {
                         failed.insert(*artist_id);
                         retry_pending = true;
@@ -855,6 +854,7 @@ async fn select_artist_images(
     Ok((results, failed, retry_pending))
 }
 
+#[cfg(test)]
 fn album_folder_matches(folder: &FolderSnapshot, tracks: &[TrackSnapshot]) -> bool {
     tracks
         .iter()
@@ -871,14 +871,16 @@ fn artist_folder_matches(folder: &FolderSnapshot, albums: &[ArtistAlbum]) -> boo
     })
 }
 
+type AlbumArtworkSnapshot = (
+    AlbumSnapshot,
+    Option<StagedImage>,
+    Option<Vec<FolderSnapshot>>,
+);
+
 async fn persist_artwork(
     ctx: &ModuleCtx,
     scope: &TxScope,
-    albums: Vec<(
-        AlbumSnapshot,
-        Option<StagedImage>,
-        Option<Vec<FolderSnapshot>>,
-    )>,
+    albums: Vec<AlbumArtworkSnapshot>,
     artists: Vec<(Uuid, Option<ArtistArtwork>)>,
 ) -> JobOutcome {
     let Ok(mut tx) = ctx.begin(scope).await else {
@@ -887,7 +889,7 @@ async fn persist_artwork(
     if let Err(outcome) = validate_album_snapshots(&mut tx, &albums).await {
         return outcome;
     }
-    let mut album_artwork = std::collections::HashMap::<Uuid, Option<Uuid>>::new();
+    let mut album_artwork = HashMap::<Uuid, Option<Uuid>>::new();
     for (album, selected, _) in albums {
         let artwork_id = if let Some(selected) = selected {
             if !source_is_current(
@@ -962,11 +964,7 @@ async fn persist_artwork(
 
 async fn validate_album_snapshots(
     tx: &mut HouseholdTx,
-    albums: &[(
-        AlbumSnapshot,
-        Option<StagedImage>,
-        Option<Vec<FolderSnapshot>>,
-    )],
+    albums: &[AlbumArtworkSnapshot],
 ) -> Result<(), JobOutcome> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(tx.household().uuid().to_string())
