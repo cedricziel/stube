@@ -412,6 +412,17 @@ async fn send(
     headers: &[(&str, &str)],
     body: Option<String>,
 ) -> Answer {
+    send_api(&fx.api, method, path, token, headers, body).await
+}
+
+async fn send_api(
+    api: &Router,
+    method: Method,
+    path: &str,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: Option<String>,
+) -> Answer {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
@@ -425,7 +436,7 @@ async fn send(
     let request = request
         .body(body.map_or_else(Body::empty, Body::from))
         .unwrap();
-    let response = fx.api.clone().oneshot(request).await.unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
     let body = body.collect().await.unwrap().to_bytes();
     Answer {
@@ -1101,6 +1112,106 @@ async fn retry_conflicts_when_newer_same_key_is_running() {
             (newer, "running".to_owned(), 4, Some("failed".to_owned()))
         ]
     );
+}
+
+async fn retry_waits_for_dedup_lock(fx: &Fixture, blocker_pid: i32) -> bool {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut tx = fx.db.instance_tx().await.unwrap();
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a \
+             WHERE $1 = ANY(pg_blocking_pids(a.pid)) \
+               AND a.query LIKE '%pg_advisory_xact_lock%')",
+        )
+        .bind(blocker_pid)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if blocked {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn retry_locks_dedup_key_before_reloading_a_changed_target() {
+    let fx = fixture().await;
+    let key = "retry-state-change";
+    let target = insert_job_with_dedup(&fx.db, fx.household, "scheduled", Some(key)).await;
+
+    let mut key_lock = fx.db.instance_tx().await.unwrap();
+    let key_lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(key_lock.conn())
+        .await
+        .unwrap();
+    stube_jobs::runner::lock_retry_dedup(
+        key_lock.conn(),
+        Some(fx.household),
+        "files.thumbnail",
+        key,
+    )
+    .await
+    .unwrap();
+
+    let mut row_lock = fx.db.instance_tx().await.unwrap();
+    sqlx::query("SELECT id FROM core.jobs WHERE id = $1 FOR UPDATE")
+        .bind(target)
+        .fetch_one(row_lock.conn())
+        .await
+        .unwrap();
+
+    let api = fx.api.clone();
+    let retry = tokio::spawn(async move {
+        send_api(
+            &api,
+            Method::POST,
+            &format!("/api/v1/jobs/{target}/retry"),
+            "alice",
+            &[("idempotency-key", "\"retry-state-change\"")],
+            None,
+        )
+        .await
+    });
+
+    let waited_for_key = retry_waits_for_dedup_lock(&fx, key_lock_pid).await;
+    if !waited_for_key {
+        row_lock.rollback().await.unwrap();
+        key_lock.rollback().await.unwrap();
+        let _ = retry.await.unwrap();
+    }
+    assert!(
+        waited_for_key,
+        "retry did not acquire the dedup lock before waiting on the target row"
+    );
+
+    sqlx::query("UPDATE core.jobs SET state = 'cancelled', finished_at = now() WHERE id = $1")
+        .bind(target)
+        .execute(row_lock.conn())
+        .await
+        .unwrap();
+    let newer = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.jobs \
+         (id, household_id, queue, kind, module, payload, state, dedup_key) \
+         VALUES ($1, $2, 'default', 'files.thumbnail', 'files', '{}', 'scheduled', $3)",
+    )
+    .bind(newer)
+    .bind(fx.household)
+    .bind(key)
+    .execute(row_lock.conn())
+    .await
+    .unwrap();
+    row_lock.commit().await.unwrap();
+    key_lock.commit().await.unwrap();
+
+    let answer = retry.await.unwrap();
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:conflict");
 }
 
 #[tokio::test]
