@@ -180,6 +180,43 @@ async fn publish_module_enabled(fx: &Fixture, household: HouseholdId) {
     tx.commit().await.unwrap();
 }
 
+async fn wait_for_pending_backfill(
+    fx: &Fixture,
+    subscriptions: Arc<Subscriptions>,
+    household: HouseholdId,
+) -> bool {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let router = tokio::spawn(run_router(
+        fx.db().clone(),
+        subscriptions,
+        Arc::clone(&fx.registry),
+        Duration::from_millis(10),
+        Duration::from_secs(60),
+        stopped,
+    ));
+    let mut scheduled = false;
+    for _ in 0..100 {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT backfill_state FROM core.event_lanes \
+             WHERE subscriber = 'files.indexer' AND household_id = $1",
+        )
+        .bind(household)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if state.as_deref() == Some("pending") {
+            scheduled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.send_replace(true);
+    let _ = router.await;
+    scheduled
+}
+
 #[tokio::test]
 async fn new_backfill_subscriber_creates_lanes_for_enabled_households() {
     let fx = Fixture::from_registry(5, registry()).await;
@@ -217,35 +254,7 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
     let household = fx.household("a").await;
     publish_existing_file(&fx, household).await;
     let subscriptions = Arc::new(backfill_subscriptions());
-    let (stop, stopped) = tokio::sync::watch::channel(false);
-    let router = tokio::spawn(run_router(
-        fx.db().clone(),
-        subscriptions,
-        Arc::clone(&fx.registry),
-        Duration::from_millis(10),
-        Duration::from_secs(60),
-        stopped,
-    ));
-    let mut scheduled = false;
-    for _ in 0..100 {
-        let mut tx = fx.db().instance_tx().await.unwrap();
-        let state: Option<String> = sqlx::query_scalar(
-            "SELECT backfill_state FROM core.event_lanes \
-             WHERE subscriber = 'files.indexer' AND household_id = $1",
-        )
-        .bind(household)
-        .fetch_optional(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        if state.as_deref() == Some("pending") {
-            scheduled = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    stop.send_replace(true);
-    let _ = router.await;
+    let scheduled = wait_for_pending_backfill(&fx, subscriptions, household).await;
     assert!(
         scheduled,
         "router did not schedule the initial snapshot backfill"
@@ -354,35 +363,7 @@ async fn router_schedules_backfill_when_it_scans_module_enabled() {
     tx.commit().await.unwrap();
     publish_module_enabled(&fx, household).await;
 
-    let (stop, stopped) = tokio::sync::watch::channel(false);
-    let router = tokio::spawn(run_router(
-        fx.db().clone(),
-        subscriptions,
-        Arc::clone(&fx.registry),
-        Duration::from_millis(10),
-        Duration::from_secs(60),
-        stopped,
-    ));
-    let mut scheduled = false;
-    for _ in 0..100 {
-        let mut tx = fx.db().instance_tx().await.unwrap();
-        let state: String = sqlx::query_scalar(
-            "SELECT backfill_state FROM core.event_lanes \
-             WHERE subscriber = 'files.indexer' AND household_id = $1",
-        )
-        .bind(household)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        if state == "pending" {
-            scheduled = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    stop.send_replace(true);
-    let _ = router.await;
+    let scheduled = wait_for_pending_backfill(&fx, subscriptions, household).await;
     assert!(
         scheduled,
         "router did not schedule backfill for module.enabled"
