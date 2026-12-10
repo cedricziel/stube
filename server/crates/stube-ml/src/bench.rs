@@ -188,6 +188,10 @@ fn resident_set_bytes() -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use super::ModelReport;
+
     #[test]
     fn report_contains_every_configured_model() {
         let catalog = stube_ml_proto::catalog::Catalog::embedded().unwrap();
