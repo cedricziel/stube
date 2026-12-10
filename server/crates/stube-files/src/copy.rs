@@ -152,14 +152,17 @@ pub(crate) async fn copy_dav_in(
         name: Some(name.to_owned()),
         on_conflict: OnConflict::Fail,
     };
-    let plan = prepare(ctx, tx, principal, source, parent, &request).await?;
-    if plan.rows.len() > 10_000 {
-        return Err(Problem::module(
-            "files",
-            "copy-too-large",
-            StatusCode::FORBIDDEN,
-            "This folder is too large to copy over WebDAV",
-        ));
+    let mut plan = prepare(ctx, tx, principal, source, parent, &request).await?;
+    if plan.rows.len() > 500 {
+        plan.rows = subtree_with_limit(tx, source, 10_001).await?;
+        if plan.rows.len() > 10_000 {
+            return Err(Problem::module(
+                "files",
+                "copy-too-large",
+                StatusCode::FORBIDDEN,
+                "This folder is too large to copy over WebDAV",
+            ));
+        }
     }
     copy_rows(ctx, tx, principal, plan).await?;
     Ok(())
@@ -490,6 +493,14 @@ async fn reference_copy(
 }
 
 async fn subtree(tx: &mut HouseholdTx, id: Uuid) -> Result<Vec<CopyRow>, Problem> {
+    subtree_with_limit(tx, id, 501).await
+}
+
+async fn subtree_with_limit(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    limit: i64,
+) -> Result<Vec<CopyRow>, Problem> {
     sqlx::query_as(
         "WITH RECURSIVE tree AS ( \
            SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, 0 AS depth, \
@@ -503,9 +514,10 @@ async fn subtree(tx: &mut HouseholdTx, id: Uuid) -> Result<Vec<CopyRow>, Problem
                AND child.parent_id = tree.id AND child.trashed_at IS NULL \
             WHERE tree.kind = 'folder' AND tree.depth < 32) \
          SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, depth \
-           FROM tree ORDER BY path LIMIT 501",
+           FROM tree ORDER BY path LIMIT $2",
     )
     .bind(id)
+    .bind(limit)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
