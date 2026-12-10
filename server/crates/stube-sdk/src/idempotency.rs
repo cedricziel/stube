@@ -89,6 +89,7 @@ impl IdemTicket {
 
     /// Borrows the implementation's record when it holds a `T`.
     #[doc(hidden)]
+    #[must_use]
     pub fn downcast_ref<T: Any + Send + Sync>(&self) -> Option<&T> {
         self.0.downcast_ref()
     }
