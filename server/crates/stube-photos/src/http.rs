@@ -471,7 +471,7 @@ mod tests {
     use stube_sdk::problem::{CoreProblem, Problem};
     use stube_sdk::scope::HouseholdTx;
     use stube_sdk::{
-        BoxFuture, Capability, Manifest, ModulesConfig, Principal, Registry, Validators,
+        BoxFuture, Capability, Manifest, Module, ModulesConfig, Principal, Registry, Validators,
     };
     use tower::ServiceExt as _;
     use uuid::Uuid;
@@ -634,12 +634,13 @@ mod tests {
                 )
             }),
         );
+        let idempotency: Arc<dyn Idempotency> = Arc::new(NoIdempotency);
         stube_gateway::with_error_rendering(table.router(
             &|_| context(db),
             &verifiers,
             &binding,
             &limits,
-            &Arc::new(NoIdempotency),
+            &idempotency,
         ))
     }
 
