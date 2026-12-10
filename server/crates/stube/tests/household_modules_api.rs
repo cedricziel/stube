@@ -326,7 +326,7 @@ fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
             Principal::mint(
                 PrincipalKind::User,
                 Jti::new("instance-admin"),
-                ["core:read", "core:admin", "instance:admin"]
+                ["core:read", "instance:admin"]
                     .into_iter()
                     .collect(),
             ),
