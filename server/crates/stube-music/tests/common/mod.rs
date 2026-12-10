@@ -551,6 +551,7 @@ fn register_production_files_content(
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .content(content.bind(manifest.id))
     .build()
     .unwrap();
     content.register(&ctx);
