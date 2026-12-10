@@ -609,6 +609,18 @@ mod tests {
                 Ok(())
             }
         }
+        struct RestRoutes;
+        impl ContributionValidator for RestRoutes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct WebBundles;
+        impl ContributionValidator for WebBundles {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
 
         let manifest = crate::manifest::manifest();
         let mut registry = stube_sdk::Registry::default();
@@ -624,6 +636,12 @@ mod tests {
         let mut validators = stube_sdk::Validators::new();
         validators
             .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
             .unwrap();
         let collected = collect(&order, &validators).unwrap();
 
