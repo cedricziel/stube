@@ -197,10 +197,9 @@ impl ModelSet {
             {
                 ModelState::Ready => {}
                 ModelState::Unloaded if loaded_once.contains(&entry.key) => {}
-                ModelState::Unloaded => loading.push(entry.key.clone()),
+                ModelState::Unloaded | ModelState::Loading => loading.push(entry.key.clone()),
                 ModelState::Missing => missing.push(entry.key.clone()),
                 ModelState::ChecksumMismatch => mismatched.push(entry.key.clone()),
-                ModelState::Loading => loading.push(entry.key.clone()),
             }
         }
         if !missing.is_empty() {

@@ -244,8 +244,7 @@ impl InferenceSet {
             .ok_or(InferenceError::Runtime)?
             .try_extract_tensor::<f32>()
             .map_err(|_| InferenceError::Runtime)?;
-        let embedding = normalize(values, model.dimension);
-        embedding
+        normalize(values, model.dimension)
     }
 
     /// Batches images with concurrent requests for the same model.
@@ -271,8 +270,7 @@ impl InferenceSet {
             .get(key)
             .cloned()
             .ok_or(BatchError::Closed)?;
-        let result = queue.submit(images).await;
-        result
+        queue.submit(images).await
     }
 
     /// Whether the model currently has resident sessions.
@@ -315,8 +313,7 @@ impl InferenceSet {
             .get(key)
             .cloned()
             .ok_or(BatchError::Closed)?;
-        let result = queue.submit(texts.to_vec()).await;
-        result
+        queue.submit(texts.to_vec()).await
     }
 
     /// Detects and embeds faces in an image using the selected face model.
@@ -333,12 +330,10 @@ impl InferenceSet {
             EnsureLoadedError::MemoryLimit => crate::faces::FaceError::MemoryLimit,
             EnsureLoadedError::Unavailable => crate::faces::FaceError::Unavailable,
         })?;
-        let result = self
-            .faces
+        self.faces
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .faces(key, bytes);
-        result
+            .faces(key, bytes)
     }
 
     fn ensure_loaded(&self, key: &ModelKey) -> Result<ModelUse<'_>, EnsureLoadedError> {
@@ -362,13 +357,11 @@ impl InferenceSet {
                 .unwrap_or_else(PoisonError::into_inner)
                 .contains(key),
         };
-        if loaded {
-            if self.memory.begin_use(key, Instant::now()) {
-                return Ok(ModelUse {
-                    memory: &self.memory,
-                    key: key.clone(),
-                });
-            }
+        if loaded && self.memory.begin_use(key, Instant::now()) {
+            return Ok(ModelUse {
+                memory: &self.memory,
+                key: key.clone(),
+            });
         }
 
         let now = Instant::now();

@@ -253,10 +253,9 @@ mod tests {
         manager.load(key.clone(), Task::Face, 2, now).unwrap();
         assert!(manager.begin_use(&key, now));
 
-        assert!(
-            manager
-                .unload_idle(now + Duration::from_secs(16))
-                .is_empty()
+        assert_eq!(
+            manager.unload_idle(now + Duration::from_secs(16)),
+            Vec::<ModelKey>::new()
         );
 
         manager.end_use(&key, now + Duration::from_secs(16));
