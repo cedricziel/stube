@@ -35,6 +35,7 @@ struct TimelineQuery {
 #[derive(Debug, Default, Deserialize)]
 struct ThumbnailQuery {
     v: Option<String>,
+    #[serde(default)]
     include_hidden: bool,
 }
 
@@ -1533,10 +1534,17 @@ mod tests {
     }
 
     #[test]
-    fn timeline_route_shapes_match_the_client_contract() {
+    fn photos_route_shapes_match_the_client_contract() {
         let routes = super::routes();
         let paths: Vec<_> = routes.iter().map(|route| route.path).collect();
 
-        assert_eq!(paths, ["/timeline/buckets", "/timeline/buckets/{key}"]);
+        assert_eq!(
+            paths,
+            [
+                "/timeline/buckets",
+                "/timeline/buckets/{key}",
+                "/assets/{id}/thumbnail/{variant}"
+            ]
+        );
     }
 }
