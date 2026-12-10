@@ -196,8 +196,17 @@ mod tests {
             .into_iter()
             .map(|entry| entry.key.clone())
             .collect();
+        let first = configured
+            .first()
+            .expect("the default profile has at least one model");
+        let sample = ModelReport {
+            model: first.clone(),
+            throughput_per_second: BTreeMap::from([("images".to_owned(), 4.0)]),
+            p95_text_latency_ms: 2.5,
+            rss_bytes: 1024,
+        };
 
-        let report = super::build_report(&configured, &[]);
+        let report = super::build_report(&configured, &[sample]);
 
         assert_eq!(
             report
@@ -207,6 +216,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             configured
         );
+        let first_report = report
+            .models
+            .first()
+            .expect("the report includes the first configured model");
+        assert_eq!(first_report.throughput_per_second["images"], 4.0);
+        assert_eq!(first_report.p95_text_latency_ms, 2.5);
+        assert_eq!(first_report.rss_bytes, 1024);
     }
 }
 
