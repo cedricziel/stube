@@ -14,6 +14,7 @@ use sqlx::postgres::{PgListener, PgPoolOptions};
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::BoxFuture;
 use stube_sdk::CORE_ID;
+use stube_sdk::HouseholdId;
 use stube_sdk::jobs::{ErrorCode, JobControl, JobCtx, JobError, JobId, JobOutcome};
 use stube_sdk::problem::Problem;
 use stube_sdk::scope::HouseholdTx;
@@ -31,6 +32,28 @@ pub const POLL: Duration = Duration::from_secs(1);
 
 /// How long a claim loop polls before it tries to LISTEN again after a failure.
 const LISTEN_RETRY: Duration = Duration::from_secs(5);
+
+/// Serializes keyed enqueues and retries for a deduplication key across runners and REST.
+///
+/// # Errors
+///
+/// The database failed to acquire the transaction-scoped lock.
+pub async fn lock_retry_dedup(
+    conn: &mut PgConnection,
+    household: Option<HouseholdId>,
+    kind: &str,
+    dedup_key: &str,
+) -> Result<(), sqlx::Error> {
+    let lock_key = serde_json::json!([household, kind, dedup_key]).to_string();
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock( \
+           hashtextextended('stube/jobs/retry/' || $1, 0))",
+    )
+    .bind(lock_key)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 /// Extends the lease of attempt `token` of job `id` by `lease`. Returns the job's
 /// `cancel_requested`, or `None` when the attempt lost its claim. Touches only the
@@ -95,17 +118,65 @@ pub async fn finish_to(
         // A newer SDK outcome this host does not know: fail safe.
         _ => ("dead", Some(&ErrorCode::PANICKED), None),
     };
+    if state == "scheduled" {
+        // Finalizers for duplicate keys can otherwise lock their own rows first and
+        // then deadlock while cancelling one another. Serialize those retries before
+        // taking any job-row lock.
+        let dedup_key: Option<String> = sqlx::query_scalar(
+            "SELECT dedup_key FROM core.jobs \
+             WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+               AND NOT cancel_requested",
+        )
+        .bind(job.id)
+        .bind(job.claim_token)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+        if let Some(dedup_key) = dedup_key {
+            lock_retry_dedup(conn, job.household, &job.kind, &dedup_key).await?;
+        }
+        let current: Option<(Option<String>,)> = sqlx::query_as(
+            "SELECT dedup_key FROM core.jobs \
+             WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+               AND NOT cancel_requested FOR UPDATE",
+        )
+        .bind(job.id)
+        .bind(job.claim_token)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some((Some(dedup_key),)) = current {
+            // Running duplicates stay leased, but their next non-success outcome must not
+            // schedule after this retry claims the key.
+            sqlx::query(
+                "UPDATE core.jobs SET \
+                     state = CASE WHEN state = 'running' THEN state ELSE 'cancelled' END, \
+                     error_code = CASE WHEN state = 'running' THEN error_code ELSE 'superseded' END, \
+                     cancel_requested = CASE WHEN state = 'running' THEN true ELSE cancel_requested END, \
+                     updated_at = now(), \
+                     finished_at = CASE WHEN state = 'running' THEN finished_at ELSE now() END \
+                 WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 \
+                   AND dedup_key = $3 AND id < $4 \
+                   AND state IN ('scheduled', 'pending', 'running')",
+            )
+            .bind(job.household)
+            .bind(&job.kind)
+            .bind(dedup_key)
+            .bind(job.id)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
     // A retry whose dedup key was enqueued again while it ran is superseded by that
-    // job: it would collide with it on `jobs_dedup`, and the new job does the work. A
-    // job whose cancellation was requested ends `cancelled` unless it succeeded: a
-    // `Done` that raced the cancel stays `succeeded` (D5).
+    // newer job because it would collide on `jobs_dedup`. A job whose
+    // cancellation was requested ends `cancelled` unless it succeeded: a `Done` that
+    // raced the cancel stays `succeeded` (D5).
     sqlx::query_scalar(
         "WITH s AS (SELECT $3 = 'scheduled' AND EXISTS ( \
                        SELECT 1 FROM core.jobs j, core.jobs d \
                        WHERE j.id = $1 AND j.dedup_key IS NOT NULL \
                          AND d.household_id IS NOT DISTINCT FROM j.household_id \
                          AND d.kind = j.kind AND d.dedup_key = j.dedup_key \
-                         AND d.state IN ('scheduled', 'pending') AND d.id <> j.id) \
+                         AND d.state IN ('scheduled', 'pending') AND d.id > j.id) \
                      AS superseded) \
          UPDATE core.jobs SET \
                 state = CASE WHEN s.superseded OR (cancel_requested AND $3 <> 'succeeded') \

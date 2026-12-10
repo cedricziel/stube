@@ -1,0 +1,116 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND.
+// Generated from server/openapi.json by stube_api_gen.
+
+// ignore_for_file: type=lint
+
+import '../runtime/stube_client.dart';
+import 'models.dart';
+
+class MusicApi {
+  const MusicApi(this._client);
+
+  final StubeClient _client;
+
+  /// getAlbum
+  Future<AlbumDetail> getAlbum({required String id}) =>
+      _client.get<AlbumDetail>(
+        '/api/music/v1/albums/${id}',
+        decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// getArtist
+  Future<ArtistDetail> getArtist({required String id}) =>
+      _client.get<ArtistDetail>(
+        '/api/music/v1/artists/${id}',
+        decode: (json) => ArtistDetail.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// getTrack
+  Future<TrackDetail> getTrack({required String id}) =>
+      _client.get<TrackDetail>(
+        '/api/music/v1/tracks/${id}',
+        decode: (json) => TrackDetail.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// getTrackLyrics
+  Future<LyricsResponse> getTrackLyrics({required String id}) =>
+      _client.get<LyricsResponse>(
+        '/api/music/v1/tracks/${id}/lyrics',
+        decode: (json) => LyricsResponse.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listAlbums
+  Future<AlbumPage> listAlbums({String? cursor, int? limit}) =>
+      _client.get<AlbumPage>(
+        '/api/music/v1/albums',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => AlbumPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listAlbums, all pages.
+  Stream<AlbumSummary> listAlbumsAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/music/v1/albums',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => AlbumSummary.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listArtists
+  Future<ArtistPage> listArtists({String? cursor, int? limit}) =>
+      _client.get<ArtistPage>(
+        '/api/music/v1/artists',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => ArtistPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listArtists, all pages.
+  Stream<ArtistSummary> listArtistsAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/music/v1/artists',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => ArtistSummary.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listGenres
+  Future<GenrePage> listGenres({String? cursor, int? limit}) =>
+      _client.get<GenrePage>(
+        '/api/music/v1/genres',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => GenrePage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listGenres, all pages.
+  Stream<GenreSummary> listGenresAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/music/v1/genres',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => GenreSummary.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listTracks
+  Future<TrackPage> listTracks({String? cursor, int? limit, String? file}) =>
+      _client.get<TrackPage>(
+        '/api/music/v1/tracks',
+        query: {
+          'cursor': cursor?.toString(),
+          'limit': limit?.toString(),
+          'file': file?.toString(),
+        },
+        decode: (json) => TrackPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listTracks, all pages.
+  Stream<TrackSummary> listTracksAll({
+    String? cursor,
+    int? limit,
+    String? file,
+  }) => _client.pages(
+    '/api/music/v1/tracks',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'file': file?.toString(),
+    },
+    item: (json) => TrackSummary.fromJson(json as Map<String, dynamic>),
+  );
+}

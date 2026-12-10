@@ -12,21 +12,35 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["json", "query"] }
+base64.workspace = true
+blake3.workspace = true
 bytes = { workspace = true }
+http.workspace = true
 chrono = { workspace = true, default-features = false, features = ["std"] }
+futures-util.workspace = true
 nom-exif = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = { workspace = true }
 stube-sdk.workspace = true
+stube-web-embed.workspace = true
 thiserror = { workspace = true }
 stube-xmp.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
 tracing = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
+sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
+uuid.workspace = true
+
+[build-dependencies]
+stube-web-embed.workspace = true
 
 [dev-dependencies]
+tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true
+stube-gateway.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }

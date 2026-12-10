@@ -44,9 +44,9 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 ## 6. Batching, backpressure and memory limits (`stube-ml`)
 
-- [ ] 6.1 Add per-model `BatchQueue` (`max_batch`, `batch_wait`, separate text queue) and split results back to requests; prove with failing test `batch::tests::four_concurrent_requests_share_one_inference`
-- [ ] 6.2 Add `max_queue` backpressure with 503 `overloaded` and `Retry-After`; prove with failing test `tests/http.rs::full_queue_is_503_with_retry_after`
-- [ ] 6.3 Add memory accounting from catalog estimates, LRU unload, `idle_unload` and `keep_text_warm`; prove with failing tests `memory::tests::load_over_limit_is_refused_with_memory_limit`, `memory::tests::idle_unload_keeps_text_tower`
+- [x] 6.1 Add per-model `BatchQueue` (`max_batch`, `batch_wait`, separate text queue) and split results back to requests; prove with failing test `batch::tests::four_concurrent_requests_share_one_inference`
+- [x] 6.2 Add `max_queue` backpressure with 503 `overloaded` and `Retry-After`; prove with failing test `tests/http.rs::full_queue_is_503_with_retry_after`
+- [x] 6.3 Add memory accounting from catalog estimates, LRU unload, `idle_unload` and `keep_text_warm`; prove with failing tests `memory::tests::load_over_limit_is_refused_with_memory_limit`, `memory::tests::idle_unload_keeps_text_tower`
 
 ## 7. Golden vectors, thresholds and worker benchmark (`stube-ml`, `ci`)
 

@@ -5,6 +5,8 @@ compat_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 compat_target_dir="${CARGO_TARGET_DIR:-$compat_root/target}"
 compat_binary="${STUBE_BINARY:-$compat_target_dir/debug/stube}"
 compat_target_image="pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08"
+# Keep PostgreSQL 17 as the historical source for the live major-version restore path.
+compat_source_image="pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7"
 compat_app_role="stube_compat_app"
 compat_database="stube_compat"
 compat_household_one="10000000-0000-7000-8000-000000000001"
@@ -34,20 +36,6 @@ case "$compat_docker_endpoint" in
   unix://*|npipe://*) ;;
   *) echo "refusing non-local Docker endpoint" >&2; exit 2 ;;
 esac
-
-read -r compat_source_major compat_source_image < <(python3 - "$compat_root/deploy/image/versions.toml" <<'PY'
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as source:
-    database = tomllib.load(source)["database"]
-print(database["major"], f"{database['image']}:{database['tag']}@{database['digest']}")
-PY
-)
-if [[ "$compat_source_major" != 17 ]]; then
-  echo "deploy/image/versions.toml must keep PostgreSQL 17 as the compatibility source" >&2
-  exit 2
-fi
 
 compat_run_id="stube-pgcompat-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 compat_network_name="$compat_run_id-net"

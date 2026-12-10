@@ -1198,9 +1198,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -3213,9 +3213,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -4568,6 +4568,7 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
+ "thiserror 2.0.21",
  "tokio",
  "url",
 ]
@@ -5076,10 +5077,12 @@ name = "stube-music"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "bytes",
  "caseless",
  "futures-util",
  "http",
+ "image",
  "lofty",
  "serde",
  "serde_json",
@@ -5091,11 +5094,14 @@ dependencies = [
  "stube-files",
  "stube-gateway",
  "stube-identity",
+ "stube-jobs",
  "stube-sdk",
  "stube-search",
+ "stube-web",
  "tokio",
  "tracing",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 
@@ -5112,8 +5118,13 @@ dependencies = [
 name = "stube-photos"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "blake3",
  "bytes",
  "chrono",
+ "futures-util",
+ "http",
  "nom-exif",
  "serde",
  "serde_json",
@@ -5121,15 +5132,19 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-gateway",
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
+ "stube-web-embed",
  "stube-xmp",
  "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tower",
  "tracing",
+ "utoipa",
  "uuid",
 ]
 
@@ -5178,6 +5193,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "utoipa",
  "uuid",
 ]
 

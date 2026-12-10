@@ -1,0 +1,5 @@
+source "https://rubygems.org"
+
+ruby "4.0.10"
+
+gem "fastlane", "2.240.1"

@@ -1,0 +1,472 @@
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+    use stube_sdk::authz::Authz;
+    use stube_sdk::blobs::{
+        BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
+    };
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::db::sqlx;
+    use stube_sdk::events::{EventId, Events};
+    use stube_sdk::household_modules::HouseholdModules;
+    use stube_sdk::scope::{HouseholdTx, TxScope};
+    use stube_sdk::{
+        BoxFuture, Capability, Content, ContentRead, EventEnvelope, GlobalId, Manifest, Principal,
+        Problem, time::OffsetDateTime,
+    };
+    use uuid::Uuid;
+
+    use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
+    use crate::test_support::{begin, household, migrated};
+
+    const FILE_CREATED: &str = "dev.stube.files.file.created";
+    const FILE_UPDATED: &str = "dev.stube.files.file.updated";
+    const FILE_MOVED: &str = "dev.stube.files.file.moved";
+    const FILE_TRASHED: &str = "dev.stube.files.file.trashed";
+    const FILE_RESTORED: &str = "dev.stube.files.file.restored";
+    const FILE_DELETED: &str = "dev.stube.files.file.deleted";
+    const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
+
+    #[derive(Debug, Default)]
+    struct ReferenceSet(Mutex<Vec<GlobalId>>);
+
+    impl ReferenceSet {
+        fn contains(&self, owner: &GlobalId) -> bool {
+            self.0.lock().unwrap().contains(owner)
+        }
+    }
+
+    impl Blobs for ReferenceSet {
+        fn put<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: ByteStream,
+            _: Option<BlobHash>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: &'a BlobHash,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn reference<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a Principal,
+            _: &'a BlobHash,
+            _: &'a GlobalId,
+            _: Grant<'a>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn release<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            owner: &'a GlobalId,
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
+            Box::pin(async move {
+                let mut refs = self.0.lock().unwrap();
+                let before = refs.len();
+                refs.retain(|referenced| referenced != owner);
+                Ok(u64::try_from(before - refs.len()).unwrap_or_default())
+            })
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct Enabled;
+
+    struct NoContent;
+
+    impl Content for NoContent {
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        }
+
+        fn read_for<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: &'a GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        }
+    }
+
+    impl HouseholdModules for Enabled {
+        fn is_enabled<'a>(
+            &'a self,
+            _: stube_sdk::HouseholdId,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<bool, Problem>> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn enabled_set(
+            &self,
+            _: stube_sdk::HouseholdId,
+        ) -> BoxFuture<'_, Result<std::collections::BTreeSet<String>, Problem>> {
+            Box::pin(async { Ok(std::collections::BTreeSet::new()) })
+        }
+    }
+
+    fn handler_with_blobs(
+        events: Arc<EventRecorder>,
+        blobs: Arc<ReferenceSet>,
+    ) -> Arc<dyn stube_sdk::events::EventHandler> {
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Events,
+            Capability::Authz,
+            Capability::Blobs,
+            Capability::Jobs,
+        ]);
+        let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+        let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(crate::test_support::engine()),
+            "photos",
+        ));
+        let events: Arc<dyn Events> = events;
+        let blobs: Arc<dyn Blobs> = blobs;
+        let jobs: Arc<dyn stube_sdk::jobs::Jobs> = Arc::new(JobsRecorder::default());
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+            .service(Capability::Authz, authz)
+            .service(Capability::Events, events)
+            .service(Capability::Blobs, blobs)
+            .service(Capability::Jobs, jobs)
+            .content(Arc::new(NoContent))
+            .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+            .household_modules(Arc::new(Enabled))
+            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .build()
+            .unwrap();
+        crate::ingest::tests::handler_from_context(ctx)
+    }
+
+    async fn seed_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        handler: &dyn stube_sdk::events::EventHandler,
+    ) -> GlobalId {
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let event = file_event(home, &file, "image/jpeg", "managed", FILE_CREATED);
+        deliver(db, handler, &event).await;
+        file
+    }
+
+    fn lifecycle_event(
+        home: stube_sdk::HouseholdId,
+        subject: GlobalId,
+        event_type: &str,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        EventEnvelope::new(
+            EventId::new(),
+            home,
+            "files",
+            event_type,
+            subject,
+            data,
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    async fn asset_id(db: &stube_db::Db, home: stube_sdk::HouseholdId, file: &GlobalId) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let id = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn new_version_keeps_overrides() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let events = Arc::new(EventRecorder::default());
+        let handler = handler(true, events);
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready' WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO m_photos.asset_overrides (household_id, asset_id, description, updated_by) VALUES ($1, $2, 'kept', $3)")
+            .bind(home).bind(asset).bind(Uuid::now_v7()).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
+        event.data["content_version"] = json!(2);
+        event.data["blake3"] =
+            json!("1111111111111111111111111111111111111111111111111111111111111111");
+        event.data["changed"] = json!(["content"]);
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (i64, String, Option<String>, i64) = sqlx::query_as(
+            "SELECT a.content_version, a.state, o.description, a.revision FROM m_photos.assets a \
+             LEFT JOIN m_photos.asset_overrides o ON o.household_id = a.household_id AND o.asset_id = a.id \
+             WHERE a.household_id = $1 AND a.id = $2",
+        ).bind(home).bind(asset).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (2, "pending".to_owned(), Some("kept".to_owned()), 2));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn move_updates_path_without_extract() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready' WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_MOVED);
+        event.data["path"] = json!("Trips/IMG_0001.jpg");
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (String, String, i64) = sqlx::query_as(
+            "SELECT folder_path, state, content_version FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        ).bind(home).bind(asset).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, ("Trips".to_owned(), "ready".to_owned(), 1));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trashed_hidden_everywhere() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let event = file_event(home, &file, "image/jpeg", "managed", FILE_TRASHED);
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let trashed: Option<OffsetDateTime> = sqlx::query_scalar(
+            "SELECT trashed_at FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(
+            trashed.is_some(),
+            "trashed asset must be hidden by lifecycle queries"
+        );
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restore_keeps_albums() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, favourite) VALUES ($1, $2, $3, true)")
+            .bind(home).bind(asset).bind(Uuid::now_v7()).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        let event = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (Option<OffsetDateTime>, Uuid, bool) = sqlx::query_as(
+            "SELECT a.trashed_at, s.asset_id, s.favourite FROM m_photos.assets a \
+             JOIN m_photos.asset_account_state s ON s.household_id = a.household_id AND s.asset_id = a.id \
+             WHERE a.household_id = $1 AND a.id = $2",
+        ).bind(home).bind(asset).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (None, asset, true));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_releases_blobs_and_tuples() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let events = Arc::new(EventRecorder::default());
+        let blobs = Arc::new(ReferenceSet::default());
+        let handler = handler_with_blobs(events, blobs.clone());
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let owner = GlobalId::from_parts("photos", "asset", asset).unwrap();
+        blobs.0.lock().unwrap().push(owner.clone());
+        let deleted = file_event(home, &file, "image/jpeg", "managed", FILE_DELETED);
+
+        deliver(db, handler.as_ref(), &deleted).await;
+
+        assert!(
+            !blobs.contains(&owner),
+            "asset's blob references must be released"
+        );
+        let mut tx = begin(db, home).await;
+        let tuples: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'photos/asset' AND object_id = $2",
+        ).bind(home).bind(asset).fetch_one(tx.conn()).await.unwrap();
+        let assets: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!((tuples, assets), (0, 0));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_calls_hook_asset_deleted() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let events = Arc::new(EventRecorder::default());
+        let handler = handler_with_blobs(events.clone(), Arc::new(ReferenceSet::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let deleted = file_event(home, &file, "image/jpeg", "managed", FILE_DELETED);
+
+        deliver(db, handler.as_ref(), &deleted).await;
+
+        let published = events.0.lock().unwrap();
+        assert!(
+            published
+                .iter()
+                .any(|event| event.type_ == ASSET_DELETED && event.subject.uuid() == asset)
+        );
+    }
+
+    async fn folder_path_event(event_type: &str, changed: &[&str]) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        let event = lifecycle_event(
+            home,
+            folder.clone(),
+            event_type,
+            json!({
+                "id": folder,
+                "name": "Trips",
+                "path": "Trips",
+                "old_path": "Camera",
+                "changed": changed,
+            }),
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let path: String = sqlx::query_scalar(
+            "SELECT folder_path FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(path, "Trips");
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_move_uses_old_path_and_path() {
+        folder_path_event("dev.stube.files.folder.moved", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn folder_rename_rewrites_path() {
+        folder_path_event("dev.stube.files.folder.updated", &["name"]).await;
+    }
+
+    #[tokio::test]
+    async fn file_rename_updates_path_without_extract() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready' WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
+        event.data["name"] = json!("Lake.jpg");
+        event.data["path"] = json!("Camera/Lake.jpg");
+        event.data["changed"] = json!(["name"]);
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (String, String, i64) = sqlx::query_as(
+            "SELECT file_name, state, content_version FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        ).bind(home).bind(asset).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, ("Lake.jpg".to_owned(), "ready".to_owned(), 1));
+        tx.commit().await.unwrap();
+    }
+}

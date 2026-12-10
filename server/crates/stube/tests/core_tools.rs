@@ -25,6 +25,25 @@ fn user(fixture: &Fixture, household: stube_sdk::HouseholdId) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mcp_tool_list_contains_no_upload_tools() {
+    let f = Fixture::new().await;
+    let reply = f.mcp_list(&agent(&f, "core:read core:write demo:read demo:write"));
+
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let tools = reply.body["result"]["tools"].as_array().unwrap();
+    let upload_tools: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .filter(|name| name.to_ascii_lowercase().contains("upload"))
+        .collect();
+    assert!(
+        upload_tools.is_empty(),
+        "upload tools were listed: {upload_tools:?}"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lists_memberships_and_marks_current() {
     let f = Fixture::new().await;
     f.join_other().await;

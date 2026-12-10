@@ -19,6 +19,7 @@ pub fn manifest() -> Manifest {
             Capability::Db,
             Capability::Blobs,
             Capability::Events,
+            Capability::Jobs,
             Capability::Mcp,
             Capability::Authz,
             Capability::Scratch,
@@ -33,7 +34,7 @@ mod tests {
         AllContributions, ContributionError, ContributionValidator, collect,
     };
     use stube_sdk::surface::ClientSurface;
-    use stube_sdk::{ModulesConfig, Registry, Validators};
+    use stube_sdk::{ModulesConfig, Registry, RouteSpec, Validators};
 
     use super::*;
     use crate::Photos;
@@ -41,6 +42,22 @@ mod tests {
     struct AuthzTypes;
 
     impl ContributionValidator for AuthzTypes {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
+    struct RestRoutes;
+
+    impl ContributionValidator for RestRoutes {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
+    struct WebBundles;
+
+    impl ContributionValidator for WebBundles {
         fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
             Ok(())
         }
@@ -68,6 +85,7 @@ mod tests {
                 Capability::Db,
                 Capability::Blobs,
                 Capability::Events,
+                Capability::Jobs,
                 Capability::Mcp,
                 Capability::Authz,
                 Capability::Scratch,
@@ -82,7 +100,7 @@ mod tests {
         for capability in manifest.capabilities {
             registry.provide(*capability);
         }
-        registry.register(Box::new(Photos)).unwrap();
+        registry.register(Box::new(Photos::default())).unwrap();
 
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
 
@@ -92,6 +110,12 @@ mod tests {
         validators
             .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
             .unwrap();
+        validators
+            .register::<RouteSpec>(Box::new(RestRoutes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let surface = collected
             .contributions
@@ -100,5 +124,24 @@ mod tests {
             .map(|(_, surface)| surface)
             .expect("Photos has no client surface");
         assert_eq!(surface.nav.as_ref().map(|nav| nav.name), Some("Photos"));
+
+        let bundles: Vec<_> = collected
+            .contributions
+            .get::<stube_sdk::web::WebBundle>()
+            .collect();
+        assert_eq!(
+            bundles.len(),
+            1,
+            "Photos contributes exactly one web bundle"
+        );
+        let (module, bundle) = bundles[0];
+        assert_eq!(module, MODULE_ID);
+        if bundle.meta.built {
+            assert_eq!(bundle.module, MODULE_ID);
+            assert!(bundle.file(bundle.meta.entry).is_some());
+        } else {
+            assert_eq!(bundle.module, "stube-photos/web/dist");
+            assert!(bundle.files.is_empty());
+        }
     }
 }

@@ -1,19 +1,43 @@
 //! The Music module (music design D1): a library derived from the audio files in Files,
 //! served over REST, MCP and `OpenSubsonic`.
 
+#[cfg(test)]
+extern crate self as stube_music;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+pub mod music_test_common;
+
+/// Artwork candidate selection and derived image storage.
+pub mod artwork;
+/// Deterministic album and artist assembly from indexed tracks.
+pub mod assemble;
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Client-visible library events and their title-free data (design D13).
+pub mod events;
+/// Household-scoped REST endpoints for browsing albums.
+pub mod http;
+/// Background indexing for Files-derived tracks.
+pub mod index;
+/// Ingestion of Files snapshots and events into the derived Music library.
+pub mod ingest;
+/// The library status service and the rescan job.
+pub mod library;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
 pub mod ranged;
 pub mod resolve;
+/// The four search sources and their documents (design D12).
+pub mod search;
 pub mod settings;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
 pub mod tags;
+/// Authorization-aware visible-track sets for Music library reads.
+pub mod visibility;
 
 use stube_sdk::{
     BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,
@@ -34,6 +58,13 @@ impl Module for Music {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        assemble::contribute(contributions);
+        artwork::contribute(contributions);
+        events::contribute(contributions);
+        index::contribute(contributions);
+        ingest::contribute(contributions);
+        library::contribute(contributions);
+        search::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);
         }
@@ -43,6 +74,9 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
+        for route in http::routes() {
+            contributions.add(route);
+        }
         Ok(())
     }
 
@@ -60,11 +94,17 @@ impl Module for Music {
                 .config()
                 .map_err(|error| ModuleError(error.to_string()))?;
             config.validate()?;
+            index::remember_context(&ctx);
             let scratch = ctx
                 .scratch()
                 .map_err(|error| ModuleError(error.to_string()))?;
             config.check_scratch_quota(scratch.usage().quota)
         })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        index::remember_context(&ctx);
+        Ok(())
     }
 }
 

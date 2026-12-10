@@ -8,8 +8,10 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("authz", include_str!("../wit/authz.wit")),
     ("blobs", include_str!("../wit/blobs.wit")),
     ("content", include_str!("../wit/content.wit")),
+    ("events", include_str!("../wit/events.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
+    ("module", include_str!("../wit/module.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
 ];
@@ -83,6 +85,38 @@ mod tests {
                 "`scratch` lacks `{interface}`: {interfaces:?}"
             );
         }
+    }
+
+    #[test]
+    fn event_handler_wit_carries_opaque_delivery_scope() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "events")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("events", source);
+        let interfaces = interfaces(&resolve, package);
+        assert!(interfaces.iter().any(|name| name == "event-handler"));
+        assert!(source.contains("resource tx-scope;"));
+        assert!(source.contains("tx-scope: borrow<tx-scope>"));
+    }
+
+    #[test]
+    fn worker_context_hook_is_in_the_module_wit_contract() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(name, _)| *name == "module")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("module", source);
+        assert!(
+            interfaces(&resolve, package)
+                .iter()
+                .any(|name| name == "module-lifecycle")
+        );
+        assert!(source.contains(
+            "worker-context-ready: func(ctx: own<module-context>) -> result<_, string>;"
+        ));
     }
 
     #[test]

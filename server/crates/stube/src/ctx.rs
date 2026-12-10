@@ -193,6 +193,10 @@ pub(crate) fn shared_services(
             Arc::clone(&authz),
             Arc::clone(&household_modules),
         )
+        .with_events(Arc::new(ModuleEvents::new(
+            stube_sdk::CORE_ID,
+            Arc::clone(&event_types),
+        )))
         .with_query_services(Arc::clone(&contributions), Arc::clone(&cursors)),
     );
     let export_modules = modules

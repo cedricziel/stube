@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_db::ModuleTxSource;
-use stube_jobs::runner::{Running, finish, heartbeat, run_claimed, run_queue};
+use stube_jobs::runner::{
+    Running, finish, finish_to, heartbeat, lock_retry_dedup, run_claimed, run_queue,
+};
 use stube_jobs::{KindRegistry, ModuleJobs};
-use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
-use stube_sdk::scope::TxSource;
-use tokio::sync::{Notify, watch};
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
+use stube_sdk::scope::{TxScope, TxSource};
+use tokio::sync::{Barrier, Notify, oneshot, watch};
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
     let mut registry = KindRegistry::default();
@@ -287,6 +289,388 @@ async fn retry_superseded_by_reenqueued_dedup_key_is_cancelled() {
 
     assert_eq!(fx.job(first).await.0, "cancelled");
     assert_eq!(fx.job(second).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn keyed_enqueue_waits_for_retry_dedup_lock() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut retry = fx.db().instance_tx().await.unwrap();
+    let retry_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(retry.conn())
+        .await
+        .unwrap();
+    lock_retry_dedup(
+        retry.conn(),
+        Some(household),
+        "files.thumbnail",
+        "photo:serialized-enqueue",
+    )
+    .await
+    .unwrap();
+
+    let db = fx.db().clone();
+    let kinds = Arc::clone(&fx.registry);
+    let (pid_tx, pid_rx) = oneshot::channel();
+    let enqueue = tokio::spawn(async move {
+        let source = ModuleTxSource::new(db, "files").unwrap();
+        let mut tx = source
+            .begin(&TxScope::for_job(household, "test"))
+            .await
+            .unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        pid_tx.send(pid).unwrap();
+        let id = ModuleJobs::new("files", kinds)
+            .enqueue(
+                &mut tx,
+                EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:serialized-enqueue"),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        id
+    });
+    let enqueue_pid = pid_rx.await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let blocked = loop {
+        let blockers: Vec<i32> = sqlx::query_scalar("SELECT pg_blocking_pids($1)")
+            .bind(enqueue_pid)
+            .fetch_one(retry.conn())
+            .await
+            .unwrap();
+        if blockers.contains(&retry_pid) {
+            break true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    if !blocked {
+        retry.rollback().await.unwrap();
+        let _ = enqueue.await.unwrap();
+        panic!("keyed enqueue did not wait for the retry dedup lock");
+    }
+    retry.commit().await.unwrap();
+    let id = enqueue.await.unwrap();
+    assert_eq!(fx.job(id).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let older = fx.pending("files", a, "files.thumbnail").await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'dead', dedup_key = 'photo:1', \
+             finished_at = now(), error_code = 'failed' WHERE id = $1",
+    )
+    .bind(older)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = fx.tx("files", a).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let job = fx.claim("default", 1).await.remove(0);
+    assert_eq!(job.id, newer);
+    assert!(newer > older);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'scheduled', attempt = 0, error_code = NULL, \
+             finished_at = NULL WHERE id = $1",
+    )
+    .bind(older)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("exif-unreadable").unwrap(),
+    };
+    let result = finish_to(tx.conn(), &job, &retry).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(result.as_deref(), Some("scheduled"));
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let rows: Vec<(JobId, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, state::text, error_code FROM core.jobs WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(vec![older, newer])
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        rows,
+        [
+            (older, "cancelled".to_owned(), Some("superseded".to_owned())),
+            (
+                newer,
+                "scheduled".to_owned(),
+                Some("exif-unreadable".to_owned())
+            )
+        ]
+    );
+}
+
+#[tokio::test]
+async fn newer_retry_requests_cancellation_of_older_running_duplicate() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut tx = fx.tx("files", household).await;
+    let older = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let older_job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.tx("files", household).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let newer_job = fx.claim("default", 1).await.remove(0);
+    assert_eq!(newer_job.id, newer);
+    assert!(newer > older);
+
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("exif-unreadable").unwrap(),
+    };
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert_eq!(
+        finish_to(tx.conn(), &newer_job, &retry)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("scheduled")
+    );
+    tx.commit().await.unwrap();
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let older_cancel_requested: bool =
+        sqlx::query_scalar("SELECT cancel_requested FROM core.jobs WHERE id = $1")
+            .bind(older)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(older_cancel_requested);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert_eq!(
+        finish_to(tx.conn(), &older_job, &retry)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("cancelled")
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(fx.job(older).await.0, "cancelled");
+    assert_eq!(fx.job(newer).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn concurrent_same_key_retry_finalizers_do_not_deadlock() {
+    let fx = Fixture::from_registry(6, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut jobs = Vec::new();
+    for _ in 0..4 {
+        let mut tx = fx.tx("files", household).await;
+        fx.jobs("files")
+            .enqueue(
+                &mut tx,
+                EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        fx.promote().await;
+        jobs.push(fx.claim("default", 1).await.remove(0));
+    }
+
+    let ids = jobs.iter().map(|job| job.id).collect::<Vec<_>>();
+    let barrier = Arc::new(Barrier::new(jobs.len()));
+    let tasks = jobs
+        .into_iter()
+        .map(|job| {
+            let db = fx.db().clone();
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                let retry = JobOutcome::Retry {
+                    after: None,
+                    code: stube_sdk::jobs::ErrorCode::new("overlapping-retry").unwrap(),
+                };
+                let mut tx = db.instance_tx().await.unwrap();
+                barrier.wait().await;
+                let state = finish_to(tx.conn(), &job, &retry).await.unwrap();
+                tx.commit().await.unwrap();
+                state
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for task in tasks {
+        assert!(task.await.unwrap().is_some());
+    }
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let scheduled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE id = ANY($1) AND state = 'scheduled'",
+    )
+    .bind(ids)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(scheduled, 1);
+}
+
+#[tokio::test]
+async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let older = fx.pending("files", household, "files.thumbnail").await;
+    let mut tx = fx.tx("files", household).await;
+    sqlx::query("UPDATE core.jobs SET dedup_key = 'photo:1' WHERE id = $1")
+        .bind(older)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let older_job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.tx("files", household).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'dead', error_code = 'failed', finished_at = now() \
+         WHERE id = $1",
+    )
+    .bind(newer)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut rest = fx.db().instance_tx().await.unwrap();
+    let rest_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(rest.conn())
+        .await
+        .unwrap();
+    lock_retry_dedup(rest.conn(), Some(household), "files.thumbnail", "photo:1")
+        .await
+        .unwrap();
+    let state: String =
+        sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1 FOR UPDATE")
+            .bind(newer)
+            .fetch_one(rest.conn())
+            .await
+            .unwrap();
+    assert_eq!(state, "dead");
+    let newer_active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.jobs WHERE household_id = $1 \
+         AND kind = 'files.thumbnail' AND dedup_key = 'photo:1' AND id > $2 \
+         AND state IN ('scheduled', 'pending', 'running'))",
+    )
+    .bind(household)
+    .bind(newer)
+    .fetch_one(rest.conn())
+    .await
+    .unwrap();
+    assert!(!newer_active);
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'scheduled', error_code = NULL, \
+         cancel_requested = false, claim_token = NULL, lease_expires_at = NULL, \
+         run_at = now(), finished_at = NULL, updated_at = now() WHERE id = $1",
+    )
+    .bind(newer)
+    .execute(rest.conn())
+    .await
+    .unwrap();
+
+    let db = fx.db().clone();
+    let (pid_tx, pid_rx) = oneshot::channel();
+    let runner = tokio::spawn(async move {
+        let retry = JobOutcome::Retry {
+            after: None,
+            code: stube_sdk::jobs::ErrorCode::new("rest-race").unwrap(),
+        };
+        let mut tx = db.instance_tx().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        pid_tx.send(pid).unwrap();
+        let result = finish_to(tx.conn(), &older_job, &retry).await;
+        if result.is_ok() {
+            tx.commit().await.unwrap();
+        } else {
+            tx.rollback().await.unwrap();
+        }
+        result
+    });
+    let runner_pid = pid_rx.await.unwrap();
+    wait_until_blocked_by(&mut rest, runner_pid, rest_pid).await;
+    rest.commit().await.unwrap();
+
+    assert_eq!(runner.await.unwrap().unwrap().as_deref(), Some("cancelled"));
+    assert_eq!(fx.job(older).await.0, "cancelled");
+    assert_eq!(fx.job(newer).await.0, "scheduled");
+}
+
+async fn wait_until_blocked_by(tx: &mut stube_db::InstanceTx, pid: i32, blocker: i32) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let blockers: Vec<i32> = sqlx::query_scalar("SELECT pg_blocking_pids($1)")
+            .bind(pid)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        if blockers.contains(&blocker) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "runner did not block on the uncommitted REST retry"
+        );
+        tokio::task::yield_now().await;
+    }
 }
 
 #[tokio::test]

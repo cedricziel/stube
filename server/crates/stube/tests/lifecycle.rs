@@ -22,6 +22,7 @@ use serde_json::Value;
 use stube::server;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
+use stube_sdk::jobs::{JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, HouseholdId, Manifest, Migration, Module, ModuleCtx,
     ModuleError, ProtocolSpec, RouteSpec, WellKnownClaim,
@@ -485,4 +486,164 @@ async fn shutdown_timeout_aborts_and_stops_modules() {
         response.as_ref().is_none_or(|r| !r.contains("done")),
         "{response:?}"
     );
+}
+
+#[derive(Clone, Default)]
+struct ScratchWorker(Arc<Mutex<Option<ModuleCtx>>>);
+
+impl JobHandler for ScratchWorker {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+impl Module for ScratchWorker {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("music", "1.0.0")
+            .contract("^1")
+            .capabilities(&[Capability::Jobs, Capability::Named("scratch")])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(JobKind::new("music.scan", Arc::new(self.clone())).queue("music"));
+        Ok(())
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        *self.0.lock().unwrap() = Some(ctx);
+        Err(ModuleError("fixture rejected context".into()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_prepares_named_scratch_and_propagates_hook_rejection() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let config = sources(&base_env(&db, &addr), &dir);
+    let load = |module| server::load(&config, vec![Box::new(module)]).unwrap();
+    let running = serve(load(ScratchWorker::default()), Router::new());
+    wait_ready(&addr).await;
+    running.shutdown().await.unwrap();
+
+    let module = ScratchWorker::default();
+    let retained = Arc::clone(&module.0);
+    let worker = stube::worker::Worker {
+        queues: vec!["music".into()],
+        concurrency: Some(1),
+    };
+    let error = stube::worker::serve(load(module), &worker, async {})
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("fixture rejected context"),
+        "{error}"
+    );
+    assert!(retained.lock().unwrap().as_ref().unwrap().scratch().is_ok());
+}
+
+struct FilesWithEvents(stube_testkit::fake_files::FakeFiles);
+
+impl Module for FilesWithEvents {
+    fn manifest(&self) -> Manifest {
+        self.0.manifest().capabilities(&[Capability::Events])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        self.0.contribute(contributions)?;
+        contributions.add(stube_sdk::events::EventType::new(
+            "dev.stube.files.file.created",
+        ));
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone)]
+struct MediaWorker(Arc<Mutex<Option<ModuleCtx>>>);
+
+impl JobHandler for MediaWorker {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+impl stube_sdk::events::EventHandler for MediaWorker {
+    fn handle<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::events::DeliveryTx,
+        _: &'a stube_sdk::events::EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::ErrorCode>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Module for MediaWorker {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("music", "1.0.0")
+            .contract("^1")
+            .capabilities(&[Capability::Jobs, Capability::Blobs, Capability::Events])
+            .content_reads(&["files/file"])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(JobKind::new("music.artwork", Arc::new(self.clone())).queue("media"));
+        contributions.add(stube_sdk::events::EventSubscriber::new(
+            "music.files",
+            ["dev.stube.files.file.*"],
+            Arc::new(self.clone()),
+        ));
+        Ok(())
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        *self.0.lock().unwrap() = Some(ctx);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_worker_reads_source_without_a_files_queue() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let config = sources(&base_env(&db, &addr), &dir);
+    let files = stube_testkit::fake_files::FakeFiles::new();
+    let household = HouseholdId::new();
+    let file = files.add(household, "cover.jpg", "image/jpeg", b"picture".to_vec());
+    let music = MediaWorker::default();
+    let load = || {
+        server::load(
+            &config,
+            vec![
+                Box::new(FilesWithEvents(files.clone())),
+                Box::new(music.clone()),
+            ],
+        )
+        .unwrap()
+    };
+    let running = serve(load(), Router::new());
+    wait_ready(&addr).await;
+    running.shutdown().await.unwrap();
+
+    let loaded = load();
+    let worker = stube::worker::Worker {
+        queues: vec!["media".into()],
+        concurrency: Some(1),
+    };
+    stube::worker::serve(loaded, &worker, async move {
+        let ctx = music.0.lock().unwrap().clone().unwrap();
+        let scope = stube_sdk::scope::TxScope::for_job(household, "music.artwork");
+        let read = ctx
+            .content()
+            .unwrap()
+            .read(&scope, &file.id, stube_sdk::ByteRange::Full)
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(axum::body::Body::from_stream(read.body), 7)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], b"picture");
+    })
+    .await
+    .unwrap();
 }

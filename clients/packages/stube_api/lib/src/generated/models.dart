@@ -65,6 +65,282 @@ class AdminMounts {
   };
 }
 
+/// An album reference embedded in track responses.
+class AlbumCredit {
+  const AlbumCredit({required this.id, required this.title});
+
+  factory AlbumCredit.fromJson(Map<String, dynamic> json) =>
+      AlbumCredit(id: json['id'] as String, title: json['title'] as String);
+
+  final String id;
+  final String title;
+  Map<String, dynamic> toJson() => {'id': id, 'title': title};
+}
+
+/// A caller-visible album with tracks grouped by disc.
+class AlbumDetail {
+  const AlbumDetail({
+    required this.compilation,
+    required this.discs,
+    required this.durationMs,
+    required this.id,
+    required this.title,
+    required this.trackCount,
+    this.year,
+  });
+
+  factory AlbumDetail.fromJson(Map<String, dynamic> json) => AlbumDetail(
+    compilation: json['compilation'] as bool,
+    discs: (json['discs'] as List<dynamic>)
+        .map((item) => Disc.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    durationMs: json['duration_ms'] as int,
+    id: json['id'] as String,
+    title: json['title'] as String,
+    trackCount: json['track_count'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final bool compilation;
+  final List<Disc> discs;
+  final int durationMs;
+  final String id;
+  final String title;
+  final int trackCount;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    'compilation': compilation,
+    'discs': discs.map((item) => item.toJson()).toList(),
+    'duration_ms': durationMs,
+    'id': id,
+    'title': title,
+    'track_count': trackCount,
+    if (year != null) 'year': year!,
+  };
+}
+
+/// A page of caller-visible album summaries.
+class AlbumPage {
+  const AlbumPage({required this.items, this.nextCursor});
+
+  factory AlbumPage.fromJson(Map<String, dynamic> json) => AlbumPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AlbumSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<AlbumSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One album in a paginated album response.
+class AlbumSummary {
+  const AlbumSummary({
+    required this.compilation,
+    required this.durationMs,
+    required this.id,
+    required this.title,
+    required this.trackCount,
+    this.year,
+  });
+
+  factory AlbumSummary.fromJson(Map<String, dynamic> json) => AlbumSummary(
+    compilation: json['compilation'] as bool,
+    durationMs: json['duration_ms'] as int,
+    id: json['id'] as String,
+    title: json['title'] as String,
+    trackCount: json['track_count'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final bool compilation;
+  final int durationMs;
+  final String id;
+  final String title;
+  final int trackCount;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    'compilation': compilation,
+    'duration_ms': durationMs,
+    'id': id,
+    'title': title,
+    'track_count': trackCount,
+    if (year != null) 'year': year!,
+  };
+}
+
+/// A track in an album detail response.
+class AlbumTrack {
+  const AlbumTrack({
+    required this.artists,
+    this.durationMs,
+    required this.id,
+    required this.title,
+    this.trackNumber,
+  });
+
+  factory AlbumTrack.fromJson(Map<String, dynamic> json) => AlbumTrack(
+    artists: (json['artists'] as List<dynamic>)
+        .map((item) => ArtistCredit.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    id: json['id'] as String,
+    title: json['title'] as String,
+    trackNumber: json['track_number'] == null
+        ? null
+        : json['track_number'] as int,
+  );
+
+  final List<ArtistCredit> artists;
+  final int? durationMs;
+  final String id;
+  final String title;
+  final int? trackNumber;
+  Map<String, dynamic> toJson() => {
+    'artists': artists.map((item) => item.toJson()).toList(),
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'id': id,
+    'title': title,
+    if (trackNumber != null) 'track_number': trackNumber!,
+  };
+}
+
+/// An album associated with a caller-visible artist.
+class ArtistAlbum {
+  const ArtistAlbum({
+    required this.id,
+    required this.title,
+    required this.trackCount,
+    this.year,
+  });
+
+  factory ArtistAlbum.fromJson(Map<String, dynamic> json) => ArtistAlbum(
+    id: json['id'] as String,
+    title: json['title'] as String,
+    trackCount: json['track_count'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final String id;
+  final String title;
+  final int trackCount;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'track_count': trackCount,
+    if (year != null) 'year': year!,
+  };
+}
+
+/// An artist credit attached to an album track.
+class ArtistCredit {
+  const ArtistCredit({required this.id, required this.name});
+
+  factory ArtistCredit.fromJson(Map<String, dynamic> json) =>
+      ArtistCredit(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+/// Caller-visible artist details, albums and appearances.
+class ArtistDetail {
+  const ArtistDetail({
+    required this.albumCount,
+    required this.albums,
+    required this.appearsOn,
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory ArtistDetail.fromJson(Map<String, dynamic> json) => ArtistDetail(
+    albumCount: json['album_count'] as int,
+    albums: (json['albums'] as List<dynamic>)
+        .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    appearsOn: (json['appears_on'] as List<dynamic>)
+        .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    id: json['id'] as String,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final List<ArtistAlbum> albums;
+  final List<ArtistAlbum> appearsOn;
+  final String id;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'albums': albums.map((item) => item.toJson()).toList(),
+    'appears_on': appearsOn.map((item) => item.toJson()).toList(),
+    'id': id,
+    'name': name,
+    'track_count': trackCount,
+  };
+}
+
+/// A page of caller-visible artist summaries.
+class ArtistPage {
+  const ArtistPage({required this.items, this.nextCursor});
+
+  factory ArtistPage.fromJson(Map<String, dynamic> json) => ArtistPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ArtistSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<ArtistSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One caller-visible artist in a paginated response.
+class ArtistSummary {
+  const ArtistSummary({
+    required this.albumCount,
+    required this.id,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory ArtistSummary.fromJson(Map<String, dynamic> json) => ArtistSummary(
+    albumCount: json['album_count'] as int,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final String id;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'id': id,
+    'name': name,
+    'track_count': trackCount,
+  };
+}
+
 /// Which roles a household audience covers.
 enum Audience {
   members('members'),
@@ -303,6 +579,28 @@ class DetachAccepted {
   Map<String, dynamic> toJson() => {'job': job};
 }
 
+/// One disc in an album.
+class Disc {
+  const Disc({required this.number, this.subtitle, required this.tracks});
+
+  factory Disc.fromJson(Map<String, dynamic> json) => Disc(
+    number: json['number'] as int,
+    subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+    tracks: (json['tracks'] as List<dynamic>)
+        .map((item) => AlbumTrack.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final int number;
+  final String? subtitle;
+  final List<AlbumTrack> tracks;
+  Map<String, dynamic> toJson() => {
+    'number': number,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'tracks': tracks.map((item) => item.toJson()).toList(),
+  };
+}
+
 class Discovery {
   const Discovery({
     this.links,
@@ -420,6 +718,61 @@ class ExportSummary {
   };
 }
 
+class FilesCopyAccepted {
+  const FilesCopyAccepted({required this.folder, required this.job});
+
+  factory FilesCopyAccepted.fromJson(Map<String, dynamic> json) =>
+      FilesCopyAccepted(
+        folder: FilesNode.fromJson(json['folder'] as Map<String, dynamic>),
+        job: json['job'] as String,
+      );
+
+  final FilesNode folder;
+  final String job;
+  Map<String, dynamic> toJson() => {'folder': folder.toJson(), 'job': job};
+}
+
+enum FilesCopyConflict {
+  fail('fail'),
+  rename('rename');
+
+  const FilesCopyConflict(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesCopyConflict fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesCopyConflict: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class FilesCopyRequest {
+  const FilesCopyRequest({this.name, this.onConflict, required this.parent});
+
+  factory FilesCopyRequest.fromJson(Map<String, dynamic> json) =>
+      FilesCopyRequest(
+        name: json['name'] == null ? null : json['name'] as String,
+        onConflict: json['on_conflict'] == null
+            ? null
+            : FilesCopyConflict.fromJson(json['on_conflict'] as String),
+        parent: json['parent'] as String,
+      );
+
+  final String? name;
+  final FilesCopyConflict? onConflict;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    if (onConflict != null) 'on_conflict': onConflict!.toJson(),
+    'parent': parent,
+  };
+}
+
 class FilesNode {
   const FilesNode({
     required this.available,
@@ -514,6 +867,51 @@ class FilesPatchNode {
   };
 }
 
+/// A page of genres from this caller's visible tracks.
+class GenrePage {
+  const GenrePage({required this.items, this.nextCursor});
+
+  factory GenrePage.fromJson(Map<String, dynamic> json) => GenrePage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => GenreSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<GenreSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One genre from this caller's visible tracks.
+class GenreSummary {
+  const GenreSummary({
+    required this.albumCount,
+    required this.name,
+    required this.trackCount,
+  });
+
+  factory GenreSummary.fromJson(Map<String, dynamic> json) => GenreSummary(
+    albumCount: json['album_count'] as int,
+    name: json['name'] as String,
+    trackCount: json['track_count'] as int,
+  );
+
+  final int albumCount;
+  final String name;
+  final int trackCount;
+  Map<String, dynamic> toJson() => {
+    'album_count': albumCount,
+    'name': name,
+    'track_count': trackCount,
+  };
+}
+
 /// The body of `PUT /admin/files/mounts/{id}/households`.
 class HouseholdList {
   const HouseholdList({required this.households});
@@ -527,6 +925,89 @@ class HouseholdList {
   final List<String> households;
   Map<String, dynamic> toJson() => {
     'households': households.map((item) => item).toList(),
+  };
+}
+
+/// A safe job summary. The payload is intentionally absent.
+class JobItem {
+  const JobItem({
+    required this.attempt,
+    required this.createdAt,
+    this.errorCode,
+    this.finishedAt,
+    required this.id,
+    required this.kind,
+    required this.maxAttempts,
+    required this.priority,
+    required this.queue,
+    required this.runAt,
+    required this.state,
+    required this.updatedAt,
+  });
+
+  factory JobItem.fromJson(Map<String, dynamic> json) => JobItem(
+    attempt: json['attempt'] as int,
+    createdAt: json['created_at'] as String,
+    errorCode: json['error_code'] == null ? null : json['error_code'] as String,
+    finishedAt: json['finished_at'] == null
+        ? null
+        : json['finished_at'] as String,
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    maxAttempts: json['max_attempts'] as int,
+    priority: json['priority'] as int,
+    queue: json['queue'] as String,
+    runAt: json['run_at'] as String,
+    state: json['state'] as String,
+    updatedAt: json['updated_at'] as String,
+  );
+
+  final int attempt;
+  final String createdAt;
+  final String? errorCode;
+  final String? finishedAt;
+  final String id;
+  final String kind;
+  final int maxAttempts;
+  final int priority;
+  final String queue;
+  final String runAt;
+  final String state;
+  final String updatedAt;
+  Map<String, dynamic> toJson() => {
+    'attempt': attempt,
+    'created_at': createdAt,
+    if (errorCode != null) 'error_code': errorCode!,
+    if (finishedAt != null) 'finished_at': finishedAt!,
+    'id': id,
+    'kind': kind,
+    'max_attempts': maxAttempts,
+    'priority': priority,
+    'queue': queue,
+    'run_at': runAt,
+    'state': state,
+    'updated_at': updatedAt,
+  };
+}
+
+/// One page of household jobs.
+class JobPage {
+  const JobPage({required this.items, this.nextCursor});
+
+  factory JobPage.fromJson(Map<String, dynamic> json) => JobPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => JobItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<JobItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
   };
 }
 
@@ -724,6 +1205,30 @@ class LinksPage {
   };
 }
 
+/// Embedded lyrics for a caller-visible track.
+class LyricsResponse {
+  const LyricsResponse({this.lang, this.synced, this.unsynced});
+
+  factory LyricsResponse.fromJson(Map<String, dynamic> json) => LyricsResponse(
+    lang: json['lang'] == null ? null : json['lang'] as String,
+    synced: json['synced'] == null
+        ? null
+        : (json['synced'] as List<dynamic>)
+              .map((item) => SyncedLyric.fromJson(item as Map<String, dynamic>))
+              .toList(),
+    unsynced: json['unsynced'] == null ? null : json['unsynced'] as String,
+  );
+
+  final String? lang;
+  final List<SyncedLyric>? synced;
+  final String? unsynced;
+  Map<String, dynamic> toJson() => {
+    if (lang != null) 'lang': lang!,
+    if (synced != null) 'synced': synced!.map((item) => item.toJson()).toList(),
+    if (unsynced != null) 'unsynced': unsynced!,
+  };
+}
+
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({
@@ -828,6 +1333,114 @@ class ObjectDto {
     'type': type_,
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+class PhotosTimelineBucket {
+  const PhotosTimelineBucket({
+    required this.count,
+    required this.etag,
+    required this.key,
+  });
+
+  factory PhotosTimelineBucket.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucket(
+        count: json['count'] as int,
+        etag: json['etag'] as String,
+        key: json['key'] as String,
+      );
+
+  final int count;
+  final String etag;
+  final String key;
+  Map<String, dynamic> toJson() => {'count': count, 'etag': etag, 'key': key};
+}
+
+class PhotosTimelineBucketContents {
+  const PhotosTimelineBucketContents({required this.items});
+
+  factory PhotosTimelineBucketContents.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucketContents(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => PhotosTimelineBucketItem.fromJson(
+                item as Map<String, dynamic>,
+              ),
+            )
+            .toList(),
+      );
+
+  final List<PhotosTimelineBucketItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+class PhotosTimelineBucketItem {
+  const PhotosTimelineBucketItem({
+    this.durationMs,
+    required this.favourite,
+    this.h,
+    required this.id,
+    required this.kind,
+    required this.takenLocal,
+    required this.thumbV,
+    this.thumbhash,
+    this.w,
+  });
+
+  factory PhotosTimelineBucketItem.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosTimelineBucketItem(
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    favourite: json['favourite'] as bool,
+    h: json['h'] == null ? null : json['h'] as int,
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    takenLocal: json['taken_local'] as String,
+    thumbV: json['thumb_v'] as String,
+    thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
+    w: json['w'] == null ? null : json['w'] as int,
+  );
+
+  final int? durationMs;
+  final bool favourite;
+  final int? h;
+  final String id;
+  final String kind;
+  final String takenLocal;
+  final String thumbV;
+  final String? thumbhash;
+  final int? w;
+  Map<String, dynamic> toJson() => {
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'favourite': favourite,
+    if (h != null) 'h': h!,
+    'id': id,
+    'kind': kind,
+    'taken_local': takenLocal,
+    'thumb_v': thumbV,
+    if (thumbhash != null) 'thumbhash': thumbhash!,
+    if (w != null) 'w': w!,
+  };
+}
+
+class PhotosTimelineBucketList {
+  const PhotosTimelineBucketList({required this.buckets});
+
+  factory PhotosTimelineBucketList.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucketList(
+        buckets: (json['buckets'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosTimelineBucket.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosTimelineBucket> buckets;
+  Map<String, dynamic> toJson() => {
+    'buckets': buckets.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -972,6 +1585,18 @@ class RedeemedToken {
   };
 }
 
+/// A durable reindex run's public status.
+class ReindexRun {
+  const ReindexRun({required this.id, required this.state});
+
+  factory ReindexRun.fromJson(Map<String, dynamic> json) =>
+      ReindexRun(id: json['id'] as String, state: json['state'] as String);
+
+  final String id;
+  final String state;
+  Map<String, dynamic> toJson() => {'id': id, 'state': state};
+}
+
 /// The answer of an accepted rescan.
 class RescanAccepted {
   const RescanAccepted({required this.job});
@@ -1051,6 +1676,154 @@ class RotatedSecret {
     'client_id': clientId,
     'client_secret': clientSecret,
   };
+}
+
+/// Counts for a requested facet key.
+class SearchFacet {
+  const SearchFacet({required this.key, required this.values});
+
+  factory SearchFacet.fromJson(Map<String, dynamic> json) => SearchFacet(
+    key: json['key'] as String,
+    values: (json['values'] as List<dynamic>)
+        .map((item) => SearchFacetCount.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final String key;
+  final List<SearchFacetCount> values;
+  Map<String, dynamic> toJson() => {
+    'key': key,
+    'values': values.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// One requested facet and its visible counts.
+class SearchFacetCount {
+  const SearchFacetCount({required this.count, required this.value});
+
+  factory SearchFacetCount.fromJson(Map<String, dynamic> json) =>
+      SearchFacetCount(
+        count: json['count'] as int,
+        value: json['value'] as String,
+      );
+
+  final int count;
+  final String value;
+  Map<String, dynamic> toJson() => {'count': count, 'value': value};
+}
+
+/// A search item combines the current object summary with the indexed snippet and rank.
+class SearchItem {
+  const SearchItem({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    required this.score,
+    required this.snippet,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory SearchItem.fromJson(Map<String, dynamic> json) => SearchItem(
+    deepLink: json['deep_link'] as String,
+    icon: json['icon'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] == null ? null : json['mime'] as String,
+    score: json['score'] as double,
+    snippet: json['snippet'] as String,
+    subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+    title: json['title'] as String,
+    type_: json['type'] as String,
+    updatedAt: json['updated_at'] as String,
+    webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+  );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final double score;
+  final String snippet;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    'score': score,
+    'snippet': snippet,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// Optional filter for a reindex run.
+class SearchReindexRequest {
+  const SearchReindexRequest({this.type_});
+
+  factory SearchReindexRequest.fromJson(Map<String, dynamic> json) =>
+      SearchReindexRequest(
+        type_: json['type'] == null ? null : json['type'] as String,
+      );
+
+  final String? type_;
+  Map<String, dynamic> toJson() => {if (type_ != null) 'type': type_!};
+}
+
+/// One visible search page.
+class SearchResponse {
+  const SearchResponse({
+    required this.facets,
+    required this.facetsExact,
+    required this.items,
+    this.nextCursor,
+  });
+
+  factory SearchResponse.fromJson(Map<String, dynamic> json) => SearchResponse(
+    facets: (json['facets'] as List<dynamic>)
+        .map((item) => SearchFacet.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    facetsExact: json['facets_exact'] as bool,
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SearchItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<SearchFacet> facets;
+  final bool facetsExact;
+  final List<SearchItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'facets': facets.map((item) => item.toJson()).toList(),
+    'facets_exact': facetsExact,
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The body of search settings routes.
+class SearchSettings {
+  const SearchSettings({required this.language});
+
+  factory SearchSettings.fromJson(Map<String, dynamic> json) =>
+      SearchSettings(language: json['language'] as String);
+
+  final String language;
+  Map<String, dynamic> toJson() => {'language': language};
 }
 
 class ServiceAccountRequest {
@@ -1234,6 +2007,20 @@ class SummaryDto {
   };
 }
 
+/// One synchronized lyric line.
+class SyncedLyric {
+  const SyncedLyric({required this.startMs, required this.text});
+
+  factory SyncedLyric.fromJson(Map<String, dynamic> json) => SyncedLyric(
+    startMs: json['start_ms'] as int,
+    text: json['text'] as String,
+  );
+
+  final int startMs;
+  final String text;
+  Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
+}
+
 /// The body of `PUT /household/modules/{id}`.
 class Toggle {
   const Toggle({required this.enabled});
@@ -1243,4 +2030,161 @@ class Toggle {
 
   final bool enabled;
   Map<String, dynamic> toJson() => {'enabled': enabled};
+}
+
+/// Caller-visible track metadata and its Files source.
+class TrackDetail {
+  const TrackDetail({
+    this.album,
+    required this.artists,
+    this.bitrateKbps,
+    this.codec,
+    this.disc,
+    this.durationMs,
+    required this.file,
+    required this.fileName,
+    required this.genres,
+    required this.id,
+    required this.mime,
+    required this.revision,
+    required this.size,
+    required this.title,
+    this.track,
+    this.year,
+  });
+
+  factory TrackDetail.fromJson(Map<String, dynamic> json) => TrackDetail(
+    album: json['album'] == null
+        ? null
+        : AlbumCredit.fromJson(json['album'] as Map<String, dynamic>),
+    artists: (json['artists'] as List<dynamic>)
+        .map((item) => ArtistCredit.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    bitrateKbps: json['bitrate_kbps'] == null
+        ? null
+        : json['bitrate_kbps'] as int,
+    codec: json['codec'] == null ? null : json['codec'] as String,
+    disc: json['disc'] == null ? null : json['disc'] as int,
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    file: json['file'] as String,
+    fileName: json['file_name'] as String,
+    genres: (json['genres'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    id: json['id'] as String,
+    mime: json['mime'] as String,
+    revision: json['revision'] as int,
+    size: json['size'] as int,
+    title: json['title'] as String,
+    track: json['track'] == null ? null : json['track'] as int,
+    year: json['year'] == null ? null : json['year'] as int,
+  );
+
+  final AlbumCredit? album;
+  final List<ArtistCredit> artists;
+  final int? bitrateKbps;
+  final String? codec;
+  final int? disc;
+  final int? durationMs;
+  final String file;
+  final String fileName;
+  final List<String> genres;
+  final String id;
+  final String mime;
+  final int revision;
+  final int size;
+  final String title;
+  final int? track;
+  final int? year;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!.toJson(),
+    'artists': artists.map((item) => item.toJson()).toList(),
+    if (bitrateKbps != null) 'bitrate_kbps': bitrateKbps!,
+    if (codec != null) 'codec': codec!,
+    if (disc != null) 'disc': disc!,
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'file': file,
+    'file_name': fileName,
+    'genres': genres.map((item) => item).toList(),
+    'id': id,
+    'mime': mime,
+    'revision': revision,
+    'size': size,
+    'title': title,
+    if (track != null) 'track': track!,
+    if (year != null) 'year': year!,
+  };
+}
+
+/// A page of caller-visible track summaries.
+class TrackPage {
+  const TrackPage({required this.items, this.nextCursor});
+
+  factory TrackPage.fromJson(Map<String, dynamic> json) => TrackPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TrackSummary.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TrackSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One caller-visible track in a paginated response.
+class TrackSummary {
+  const TrackSummary({
+    this.album,
+    required this.artists,
+    this.durationMs,
+    required this.file,
+    required this.fileName,
+    required this.id,
+    required this.mime,
+    required this.size,
+    required this.title,
+  });
+
+  factory TrackSummary.fromJson(Map<String, dynamic> json) => TrackSummary(
+    album: json['album'] == null
+        ? null
+        : AlbumCredit.fromJson(json['album'] as Map<String, dynamic>),
+    artists: (json['artists'] as List<dynamic>)
+        .map((item) => ArtistCredit.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    file: json['file'] as String,
+    fileName: json['file_name'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] as String,
+    size: json['size'] as int,
+    title: json['title'] as String,
+  );
+
+  final AlbumCredit? album;
+  final List<ArtistCredit> artists;
+  final int? durationMs;
+  final String file;
+  final String fileName;
+  final String id;
+  final String mime;
+  final int size;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!.toJson(),
+    'artists': artists.map((item) => item.toJson()).toList(),
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'file': file,
+    'file_name': fileName,
+    'id': id,
+    'mime': mime,
+    'size': size,
+    'title': title,
+  };
 }

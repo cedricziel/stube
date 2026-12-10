@@ -33,7 +33,7 @@ stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "macros"] }
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
 tracing = { workspace = true }

@@ -184,7 +184,7 @@ async fn deliver_household_lane(
             tx.rollback().await?;
             return Ok(Delivered::Advanced);
         };
-        let mut delivery = DeliveryTx::household(tx);
+        let mut delivery = DeliveryTx::household(tx, scope);
         // A disabled module gets no deliveries, except the core's lifecycle events, so a
         // module's own subscriber learns that it was re-enabled (R51).
         let enabled =

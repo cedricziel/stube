@@ -91,4 +91,58 @@ impl KindRegistry {
             .map(|info| (info.kind.kind.clone(), info.kind.lease))
             .collect()
     }
+
+    /// The modules that own kinds on any selected queue.
+    #[must_use]
+    pub fn modules_on_queues<'a>(
+        &self,
+        queues: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeSet<&'static str> {
+        let queues: BTreeSet<&str> = queues.into_iter().collect();
+        self.kinds
+            .values()
+            .filter(|info| queues.contains(info.kind.queue.as_str()))
+            .map(|info| info.module)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use stube_sdk::BoxFuture;
+    use stube_sdk::jobs::{JobCtx, JobHandler, JobKind, JobOutcome};
+
+    use super::*;
+
+    struct Handler;
+
+    impl JobHandler for Handler {
+        fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+            Box::pin(async { JobOutcome::Done })
+        }
+    }
+
+    #[test]
+    fn selected_queues_return_only_their_module_owners() {
+        let mut registry = KindRegistry::default();
+        registry.register(
+            "files",
+            JobKind::new("files.copy-tree", Arc::new(Handler)).queue("files"),
+        );
+        registry.register(
+            "photos",
+            JobKind::new("photos.index", Arc::new(Handler)).queue("photos"),
+        );
+
+        assert_eq!(
+            registry.modules_on_queues(["files"].into_iter()),
+            ["files"].into()
+        );
+        assert_eq!(
+            registry.modules_on_queues(["files", "photos"].into_iter()),
+            ["files", "photos"].into()
+        );
+    }
 }

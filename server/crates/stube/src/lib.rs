@@ -5,12 +5,14 @@ pub mod core_module;
 mod ctx;
 pub mod discovery;
 pub mod exports;
+pub mod household_jobs;
 pub mod household_modules;
 pub mod instance_settings;
 mod mcp_dispatch;
 pub mod metrics;
 pub mod objects;
 mod scratch;
+pub mod search;
 pub mod server;
 pub mod settings;
 pub mod startup;
@@ -261,7 +263,7 @@ mod tests {
     #[test]
     fn compiled_in_photos_resolves_with_the_core() {
         let (registry, _) = server::registry_with_core(
-            vec![Box::new(stube_photos::Photos)],
+            vec![Box::new(stube_photos::Photos::default())],
             stube_blobs::BlobsConfig::default().max_upload_size.0,
         )
         .unwrap();

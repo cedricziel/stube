@@ -526,7 +526,8 @@ async fn watcher_rearms_after_module_enabled() {
 /// Delivers a core lifecycle event for `module` to the Files watcher subscriber.
 async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
     let tx = common::begin(world.db.db(), world.household).await;
-    let mut delivery = stube_sdk::events::DeliveryTx::household(tx);
+    let scope = TxScope::for_event(world.household, "test");
+    let mut delivery = stube_sdk::events::DeliveryTx::household(tx, scope);
     let envelope = stube_sdk::events::EventEnvelope::new(
         stube_sdk::events::EventId::new(),
         world.household,

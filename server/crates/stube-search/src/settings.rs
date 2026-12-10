@@ -48,9 +48,9 @@ impl SearchService {
     /// (D4, D8). Needs `manage` on the household; a share-link principal is refused.
     ///
     /// The generation the drain stamps moves past the one every indexed document
-    /// carries, which is what the reindex sweep ends on; the run row and the
-    /// `core.search-reindex` job that pages the sources arrive with group 11, so this
-    /// write never leaves a run queued that nothing would pick up.
+    /// carries, which is what the reindex sweep ends on. The settings update and durable
+    /// run enqueue share one transaction so a generation cannot advance without work
+    /// scheduled to rebuild the index.
     ///
     /// # Errors
     ///
@@ -85,10 +85,10 @@ impl SearchService {
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        // `D4`'s start: bump the generation the drain stamps, so the sweep that ends the
-        // run removes what was not resubmitted. The schema's default is 1, so a household
-        // that never chose a language moves to 2 on its first reindex.
-        let _generation: i64 = sqlx::query_scalar(
+        // Bump the generation the drain stamps so the final sweep removes documents
+        // that the source scan did not resubmit. The default is 1, so a household that
+        // never chose a language moves to 2 on its first reindex.
+        let generation: i64 = sqlx::query_scalar(
             "INSERT INTO core.search_settings (household_id, lang, generation) \
              VALUES ($1, $2::regconfig, 2) \
              ON CONFLICT (household_id) DO UPDATE \
@@ -102,6 +102,11 @@ impl SearchService {
         .fetch_one(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
+        let requester = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        self.enqueue_reindex(&mut tx, requester.uuid(), generation, None)
+            .await?;
         tx.commit().await?;
         Ok(Settings {
             language: language.to_owned(),
@@ -114,7 +119,7 @@ impl SearchService {
     }
 
     /// Whether `principal` holds `permission` on the household, in `tx`.
-    async fn permission(
+    pub(crate) async fn permission(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         principal: &Principal,
@@ -148,14 +153,28 @@ mod tests {
     use stube_db::testing::TestDb;
     use stube_jobs::KindRegistry;
     use stube_sdk::contributions::{self, AllContributions, Validators};
+    use stube_sdk::jobs::{JobHandler, JobKind, JobOutcome};
     use stube_sdk::{
-        AccountId, Contributions, HouseholdId, Manifest, Module, ModuleError, ModulesConfig,
-        Principal, Registry, Scopes, SharedMetrics, TxScope,
+        AccountId, BoxFuture, Contributions, HouseholdId, Manifest, Module, ModuleError,
+        ModulesConfig, Principal, Registry, Scopes, SharedMetrics, TxScope,
     };
 
     use super::*;
     use crate::config::SearchConfig;
     use crate::testing::Grants;
+
+    #[derive(Debug)]
+    struct Noop;
+
+    impl JobHandler for Noop {
+        fn run(
+            &self,
+            _ctx: stube_sdk::jobs::JobCtx,
+            _payload: String,
+        ) -> BoxFuture<'static, JobOutcome> {
+            Box::pin(async { JobOutcome::Done })
+        }
+    }
 
     const NOTE: &str = "notes/note";
 
@@ -186,7 +205,7 @@ mod tests {
             &'a self,
             _scope: &'a TxScope,
             _cursor: Option<String>,
-        ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::search::DocumentPage, Problem>> {
+        ) -> BoxFuture<'a, Result<stube_sdk::search::DocumentPage, Problem>> {
             Box::pin(async { Ok(stube_sdk::search::DocumentPage::new(Vec::new(), None)) })
         }
     }
@@ -210,9 +229,14 @@ mod tests {
         /// The service, granting `permissions` on the household.
         fn service(&self, permissions: &[&'static str]) -> SearchService {
             let contributions = contributions();
+            let mut kinds = KindRegistry::default();
+            kinds.register(
+                stube_sdk::CORE_ID,
+                JobKind::new("core.search-reindex", Arc::new(Noop)),
+            );
             SearchService::new(
                 self.test_db.db().clone(),
-                Arc::new(KindRegistry::default()),
+                Arc::new(kinds),
                 &contributions,
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
@@ -229,7 +253,11 @@ mod tests {
             let test_db = TestDb::with_max_connections(5).await.unwrap();
             migrate(
                 test_db.db(),
-                &[stube_db::core_migrations(), crate::migrations()],
+                &[
+                    stube_db::core_migrations(),
+                    stube_jobs::migrations(),
+                    crate::migrations(),
+                ],
             )
             .await
             .unwrap();
@@ -333,9 +361,11 @@ mod tests {
             Some(("german".to_owned(), 2)),
             "the generation the drain stamps moves past the schema's default of 1"
         );
-        // Group 11 adds the run row and the `core.search-reindex` job; until then the
-        // write leaves nothing queued that no job would ever pick up.
-        assert_eq!(fx.runs().await, Vec::new());
+        assert_eq!(
+            fx.runs().await,
+            [("queued".to_owned(), 2)],
+            "changing the language persists a reindex run at its new generation"
+        );
 
         // Reading it back needs `view` only.
         assert_eq!(service.settings(&fx.member()).await.unwrap(), settings);

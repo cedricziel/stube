@@ -34,6 +34,62 @@ class CoreApi {
   /// checkBlobs
   Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
 
+  /// coreCancelJob
+  Future<JobItem> coreCancelJob({required String id}) => _client.post<JobItem>(
+    '/api/v1/jobs/${id}/cancel',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreGetJob
+  Future<JobItem> coreGetJob({required String id}) => _client.get<JobItem>(
+    '/api/v1/jobs/${id}',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreListJobs
+  Future<JobPage> coreListJobs({
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.get<JobPage>(
+    '/api/v1/jobs',
+    query: {
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => JobPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreListJobs, all pages.
+  Stream<JobItem> coreListJobsAll({
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/jobs',
+    query: {
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreRetryJob
+  Future<JobItem> coreRetryJob({required String id}) => _client.post<JobItem>(
+    '/api/v1/jobs/${id}/retry',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createAppPassword
   Future<void> createAppPassword() =>
       _client.post<void>('/api/v1/me/app-passwords');
@@ -160,6 +216,19 @@ class CoreApi {
 
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+
+  /// getSearchReindex
+  Future<ReindexRun> getSearchReindex({required String id}) =>
+      _client.get<ReindexRun>(
+        '/api/v1/search/reindex/${id}',
+        decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// getSearchSettings
+  Future<SearchSettings> getSearchSettings() => _client.get<SearchSettings>(
+    '/api/v1/search/settings',
+    decode: (json) => SearchSettings.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getSettings
   Future<SettingsDocument> getSettings({required String module}) =>
@@ -346,6 +415,14 @@ class CoreApi {
     decode: (json) => SettingsDocument.fromJson(json as Map<String, dynamic>),
   );
 
+  /// putSearchSettings
+  Future<SearchSettings> putSearchSettings({required SearchSettings body}) =>
+      _client.put<SearchSettings>(
+        '/api/v1/search/settings',
+        body: body.toJson(),
+        decode: (json) => SearchSettings.fromJson(json as Map<String, dynamic>),
+      );
+
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
 
@@ -396,6 +473,64 @@ class CoreApi {
         decode: (json) => RotatedSecret.fromJson(json as Map<String, dynamic>),
       );
 
+  /// search
+  Future<SearchResponse> search({
+    String? query,
+    String? type,
+    String? facetKey,
+    String? facets,
+    String? mode,
+    String? space,
+    String? updatedAfter,
+    String? updatedBefore,
+    String? limit,
+    String? cursor,
+  }) => _client.get<SearchResponse>(
+    '/api/v1/search',
+    query: {
+      'query': query?.toString(),
+      'type': type?.toString(),
+      'facet.<key>': facetKey?.toString(),
+      'facets': facets?.toString(),
+      'mode': mode?.toString(),
+      'space': space?.toString(),
+      'updated_after': updatedAfter?.toString(),
+      'updated_before': updatedBefore?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) => SearchResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// search, all pages.
+  Stream<SearchItem> searchAll({
+    String? query,
+    String? type,
+    String? facetKey,
+    String? facets,
+    String? mode,
+    String? space,
+    String? updatedAfter,
+    String? updatedBefore,
+    String? limit,
+    String? cursor,
+  }) => _client.pages(
+    '/api/v1/search',
+    query: {
+      'query': query?.toString(),
+      'type': type?.toString(),
+      'facet.<key>': facetKey?.toString(),
+      'facets': facets?.toString(),
+      'mode': mode?.toString(),
+      'space': space?.toString(),
+      'updated_after': updatedAfter?.toString(),
+      'updated_before': updatedBefore?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => SearchItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// setAccountQuota
   Future<void> setAccountQuota({required String accountId}) =>
       _client.put<void>('/api/v1/storage/quotas/accounts/${accountId}');
@@ -420,6 +555,14 @@ class CoreApi {
   /// startPasskeyRegistration
   Future<void> startPasskeyRegistration() =>
       _client.post<void>('/api/v1/me/passkeys/registration');
+
+  /// startSearchReindex
+  Future<ReindexRun> startSearchReindex({SearchReindexRequest? body}) =>
+      _client.post<ReindexRun>(
+        '/api/v1/search/reindex',
+        body: body?.toJson(),
+        decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateHousehold
   Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');

@@ -5,7 +5,7 @@ description: Launch a throwaway Stube server, exercise its HTTP endpoints, and c
 
 # Verify Stube
 
-Runs a disposable server on a free local port, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for `/readyz`, checks the endpoints that exist today, and cleans up even when a check fails.
+Runs a disposable server and worker on free local ports, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for both processes to become healthy, checks the endpoints that exist today, and cleans up even when a check fails.
 
 The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
@@ -24,9 +24,11 @@ password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 container=""
 pid=""
 ml_pid=""
+worker_pid=""
 cleanup() {
   [ -n "$pid" ] && { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
   [ -n "$ml_pid" ] && { kill "$ml_pid" 2>/dev/null || true; wait "$ml_pid" 2>/dev/null || true; }
+  [ -n "$worker_pid" ] && { kill "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; }
   if [ -n "$container" ]; then
     docker rm -f "$container" >/dev/null 2>&1 || true
   elif [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
@@ -106,6 +108,24 @@ PY
 for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }
 curl -sf "http://127.0.0.1:$port/healthz" | grep -q '"status":"ok"'
+# A worker opens contexts for owners of its selected queues and starts no public API.
+worker_admin_port=$(free_port)
+cd "$work"
+env -u STUBE_CONFIG \
+STUBE_OBSERVABILITY__ADMIN_LISTEN="127.0.0.1:$worker_admin_port" \
+STUBE_SERVER__DATA_DIR="$work/data" \
+STUBE_DATABASE__URL="$(python3 -c '
+import sys, urllib.parse as u
+url, name, password = sys.argv[1:]
+p = u.urlsplit(url)
+host = p.netloc.rsplit("@", 1)[-1]
+print(u.urlunsplit(p._replace(netloc=f"{name}:{password}@{host}", path="/" + name)))
+' "$admin_url" "$name" "$password")" \
+RUST_LOG=warn "$bin" worker --queues default >"$work/worker.log" 2>&1 &
+worker_pid=$!
+cd - >/dev/null
+for _ in $(seq 100); do curl -sf "http://127.0.0.1:$worker_admin_port/healthz" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$worker_admin_port/healthz" | grep -q '"status":"ok"' || { cat "$work/worker.log"; exit 1; }
 curl -sf -D "$work/discovery-headers" "http://127.0.0.1:$port/.well-known/stube" | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)
@@ -134,6 +154,10 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
+assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
+assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
+assert doc["paths"]["/api/v1/search/reindex/{id}"]["get"]["operationId"] == "getSearchReindex", doc
 PY
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -182,6 +206,27 @@ for path in ui/manifest ui/desktop me/tokens me/app-passwords; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Music artist, album and track reads require a signed-in household reader.
+for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
+  tracks/0190aa00-0000-7000-8000-000000000001/lyrics \
+  artists artists/0190aa00-0000-7000-8000-000000000002 \
+  albums albums/0190aa00-0000-7000-8000-000000000003; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port/api/music/v1/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Search and its household settings need a signed-in person.
+for path in search search/settings; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Reindex status and start require a signed-in household manager.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:$port/api/v1/search/reindex" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/v1/search/reindex/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # The blob read route answers only a signed-in caller, whether the blob exists or not.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -195,6 +240,13 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
   -H 'content-type: application/json' -d '{"households":[]}' \
   "http://127.0.0.1:$port/api/v1/admin/files/mounts/media/households" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# The Photos timeline routes are registered, documented, and require a signed-in caller.
+for path in \
+  /api/photos/v1/timeline/buckets \
+  /api/photos/v1/timeline/buckets/2026-07; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'
@@ -206,8 +258,47 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE \
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/archive" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Copying a node requires an authenticated household principal.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' -H 'idempotency-key: "verify-copy"' \
+  -d '{"parent":"stube:files:folder:0190aa00-0000-7000-8000-000000000001"}' \
+  "http://127.0.0.1:$port/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000002/copy" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Household job routes reject unauthenticated reads and replayable mutations.
+job_id=0190aa00-0000-7000-8000-000000000001
+for path in "/api/v1/jobs" "/api/v1/jobs/$job_id"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+for action in retry cancel; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+    -H 'Idempotency-Key: "verify-job-admin"' \
+    "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
+```
+
+## Verify Flutter iOS builds
+
+Copy `clients/` into a temporary directory before building. FVM selects the Flutter version in `.fvmrc`. The lanes use Flutter's `--no-codesign` option to build unsigned `.app` products without creating or uploading IPAs.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R clients "$work/clients"
+cd "$work/clients"
+export BUNDLE_PATH="$work/bundle"
+export BUNDLE_APP_CONFIG="$work/bundle-config"
+export FVM_CACHE_PATH="$work/fvm-cache"
+bundle install
+fvm install
+bundle exec fastlane lanes
+bundle exec fastlane ios photos_unsigned
+bundle exec fastlane ios general_unsigned
 ```
 
 ## Keep this current

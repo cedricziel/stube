@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use stube_jobs::KindRegistry;
 use stube_jobs::runtime::{Role, Runtime};
@@ -35,6 +36,9 @@ pub enum WorkerError {
     /// The module registry does not resolve; `load` refused this first.
     #[error("{0}")]
     Registry(#[from] stube_sdk::RegistryError),
+    /// A selected module could not receive its worker context.
+    #[error(transparent)]
+    ModuleContext(#[from] server::WorkerContextError),
     /// `--queues` names a queue no compiled-in module runs a job kind on: the loop would
     /// claim nothing forever.
     #[error("no compiled-in module runs a job kind on `{0}`")]
@@ -192,26 +196,28 @@ fn report(error: &dyn std::fmt::Display) {
 ///
 /// # Errors
 ///
-/// The database is unreachable or its schema is behind, or the admin listener cannot be
-/// bound.
+/// The database is unusable, its schema is behind, a selected module rejects its
+/// context, or the admin listener cannot be bound.
 pub async fn serve(
     loaded: Loaded,
     worker: &Worker,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), WorkerError> {
     check_queues(worker, loaded.kinds())?;
-    let health = Health::new(Readiness::ready());
-    let migrations = loaded.module_migrations()?;
-    let db = startup::connect_current(&loaded.core, &health, migrations).await?;
-    let metrics = Metrics::new();
-    let admin = Admin::bind(&loaded.core, &metrics, &health).await?;
+    let core = loaded.core.clone();
     let grace = loaded.jobs().shutdown_grace;
+    let health = Health::new(Readiness::ready());
+    let metrics = Metrics::new();
+    let services = loaded
+        .initialize_worker_modules(&worker.queues, &health, &metrics)
+        .await?;
+    let admin = Admin::bind(&core, &metrics, &health).await?;
     let runtime = Runtime::start(
-        db.clone(),
-        loaded.kinds(),
-        loaded.subscriptions(),
+        services.db.clone(),
+        &services.kinds,
+        Arc::clone(&services.subscriptions),
         &metrics.shared(),
-        loaded.jobs(),
+        &services.jobs,
         &Role::Worker {
             queues: worker.queues.clone(),
             concurrency: worker.concurrency,
@@ -225,7 +231,7 @@ pub async fn serve(
     shutdown.await;
     runtime.shutdown(grace).await;
     Admin::shutdown(admin).await;
-    db.pool().close().await;
+    services.db.pool().close().await;
     Ok(())
 }
 

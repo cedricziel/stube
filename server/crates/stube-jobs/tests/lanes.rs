@@ -22,7 +22,7 @@ use stube_sdk::events::{
     SubscriberScope,
 };
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::{BoxFuture, CORE_ID, GlobalId, HouseholdId};
+use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId};
 use uuid::Uuid;
 
 const CREATED: &str = "dev.stube.files.file.created";
@@ -378,6 +378,7 @@ async fn last_seen_refreshed_while_running() {
     let router = tokio::spawn(run_router(
         fx.db().clone(),
         Arc::clone(&subs),
+        Arc::clone(&fx.registry),
         Duration::from_millis(50),
         Duration::from_millis(100),
         stopped,
@@ -738,6 +739,7 @@ fn spawn_runtime(fx: &Fixture, subs: Arc<Subscriptions>) -> RuntimeHandles {
     let router = tokio::spawn(run_router(
         fx.db().clone(),
         Arc::clone(&subs),
+        Arc::clone(&fx.registry),
         Duration::from_millis(100),
         Duration::from_secs(60),
         stopped.clone(),
@@ -837,6 +839,7 @@ async fn wait_for(mut done: impl FnMut() -> bool, timeout: Duration) -> bool {
 /// Records whether its delivery ran with a household transaction.
 struct ScopeRecorder {
     household_tx: Arc<Mutex<Vec<bool>>>,
+    household_scope: Arc<Mutex<Vec<bool>>>,
 }
 
 impl EventHandler for ScopeRecorder {
@@ -850,9 +853,70 @@ impl EventHandler for ScopeRecorder {
                 .lock()
                 .unwrap()
                 .push(tx.household_tx().is_some());
+            self.household_scope
+                .lock()
+                .unwrap()
+                .push(tx.household_scope().is_some());
             Ok(())
         })
     }
+}
+
+/// Records the event id visible through the handler envelope and its transaction scope.
+#[derive(Default)]
+struct DeliveryScopeRecorder(Arc<Mutex<Vec<(String, String, HouseholdId)>>>);
+
+impl EventHandler for DeliveryScopeRecorder {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(scope) = tx.household_scope() else {
+                return Err(ErrorCode::PAYLOAD_INVALID);
+            };
+            let Actor::Event(scope_event) = scope.actor() else {
+                return Err(ErrorCode::PAYLOAD_INVALID);
+            };
+            self.0.lock().unwrap().push((
+                scope_event.as_str().to_owned(),
+                event.id.to_string(),
+                scope.household(),
+            ));
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn household_delivery_exposes_the_scope_used_for_its_transaction() {
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let household = fx.household("scope").await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::new(DeliveryScopeRecorder(Arc::clone(&seen)));
+    let subs = subscriptions("files", "files.scope-probe", &[CREATED], recorder);
+    register(&fx, &subs).await;
+    publish(&fx, household, CREATED).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+
+    let claimed = claim(&fx, "files.scope-probe", 1).await;
+    assert_eq!(claimed.len(), 1);
+    let info = subs.iter().next().unwrap();
+    assert_eq!(
+        deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap(),
+        Delivered::Advanced
+    );
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, seen[0].1, "scope names the delivered event");
+    assert_eq!(
+        seen[0].2, household,
+        "scope is bound to the transaction household"
+    );
 }
 
 /// An instance-scope subscriber is delivered in an instance transaction, sees the
@@ -865,11 +929,12 @@ async fn instance_subscriber_delivers_in_instance_scope() {
     let household_tx = Arc::new(Mutex::new(Vec::new()));
     let recorder = Arc::new(ScopeRecorder {
         household_tx: Arc::clone(&household_tx),
+        household_scope: Arc::new(Mutex::new(Vec::new())),
     });
     let mut subs = Subscriptions::new();
     subs.register(
         CORE_ID,
-        EventSubscriber::new("core.instance-probe", [ENABLED], recorder)
+        EventSubscriber::new("core.instance-probe", [ENABLED], recorder.clone())
             .scope(SubscriberScope::Instance),
     )
     .unwrap();
@@ -890,6 +955,11 @@ async fn instance_subscriber_delivers_in_instance_scope() {
         household_tx.lock().unwrap().as_slice(),
         [false],
         "an instance subscriber gets no household transaction"
+    );
+    assert_eq!(
+        recorder.household_scope.lock().unwrap().as_slice(),
+        [false],
+        "an instance subscriber gets no household scope"
     );
     assert_eq!(lane(&fx, "core.instance-probe", household).await, (1, 1));
 }

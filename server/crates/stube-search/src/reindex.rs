@@ -1,0 +1,898 @@
+//! Reindex runs (search-and-activity D4).
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::json;
+use stube_sdk::events::NewEvent;
+use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
+use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdId, Principal, TxScope, TxSource};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::index::{ApiHandle, Progress, SearchService, apply_row, claim, error_code};
+
+/// A durable reindex run's public status.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct ReindexRun {
+    /// The run ID.
+    pub id: String,
+    /// `queued`, `running`, `completed` or `failed`.
+    pub state: String,
+}
+
+/// The household job that pages its enabled search sources and refreshes the index.
+pub(crate) const REINDEX_JOB: &str = "core.search-reindex";
+const REINDEX_COMPLETED: &str = "dev.stube.core.reindex.completed";
+const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
+const MAX_ATTEMPTS: u32 = 10;
+
+/// Registers the reindex job and its completion event.
+pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
+    contributions.add(
+        JobKind::new(REINDEX_JOB, Arc::new(ReindexJob(handle.clone())))
+            .lease(Duration::from_secs(300))
+            .max_attempts(MAX_ATTEMPTS),
+    );
+    contributions
+        .add(stube_sdk::events::EventType::new(REINDEX_COMPLETED).client_visible("manage"));
+}
+
+impl SearchService {
+    /// Starts a run and enqueues its worker in the same transaction as the generation
+    /// change.
+    pub(crate) async fn start_reindex(
+        &self,
+        principal: &Principal,
+        kind: Option<&str>,
+    ) -> Result<ReindexRun, Problem> {
+        require_manager(principal)?;
+        let scope = TxScope::from_principal(principal)?;
+        let requester = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let mut tx = self.tx_source.begin(&scope).await?;
+        if !self
+            .permission(&mut tx, principal, "manage", scope.household())
+            .await?
+        {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if let Some(kind) = kind
+            && !self.document_sources.contains_key(kind)
+        {
+            return Err(Problem::validation([stube_sdk::FieldError::new(
+                "/type",
+                "must name a declared search source",
+            )]));
+        }
+        if let Some(kind) = kind {
+            let module = kind.split_once('/').map_or(kind, |(module, _)| module);
+            if !self
+                .household_modules
+                .is_enabled(scope.household(), module)
+                .await?
+            {
+                return Err(Problem::core(CoreProblem::NotFound));
+            }
+        }
+        let generation: i64 = sqlx::query_scalar(
+            "INSERT INTO core.search_settings (household_id, generation) VALUES ($1, 2) \
+             ON CONFLICT (household_id) DO UPDATE \
+                SET generation = core.search_settings.generation + 1, updated_at = now() \
+             RETURNING generation",
+        )
+        .bind(scope.household())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| reindex_write_problem(&error))?;
+        let run = self
+            .enqueue_reindex(&mut tx, requester.uuid(), generation, kind)
+            .await?;
+        tx.commit().await?;
+        Ok(run)
+    }
+
+    /// Reads a run after checking `manage` in the same household transaction.
+    pub(crate) async fn reindex_run(
+        &self,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<ReindexRun, Problem> {
+        require_manager(principal)?;
+        let scope = TxScope::from_principal(principal)?;
+        let mut tx = self.tx_source.begin(&scope).await?;
+        if !self
+            .permission(&mut tx, principal, "manage", scope.household())
+            .await?
+        {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT state FROM core.search_reindex_runs WHERE household_id = $1 AND id = $2",
+        )
+        .bind(scope.household())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        tx.commit().await?;
+        state
+            .map(|state| ReindexRun {
+                id: id.to_string(),
+                state,
+            })
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
+
+    /// Inserts the run and its deduplicated job into `tx`.
+    pub(crate) async fn enqueue_reindex(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        requester: Uuid,
+        generation: i64,
+        kind: Option<&str>,
+    ) -> Result<ReindexRun, Problem> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO core.search_reindex_runs \
+               (id, household_id, kind, generation, state, requested_by) \
+             VALUES ($1, $2, $3, $4, 'queued', $5)",
+        )
+        .bind(id)
+        .bind(tx.household())
+        .bind(kind)
+        .bind(generation)
+        .bind(requester)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| reindex_write_problem(&error))?;
+        self.jobs
+            .enqueue(
+                tx,
+                EnqueueRequest::new(REINDEX_JOB, json!({"run_id": id}).to_string())
+                    .dedup_key(format!("reindex:{}", kind.unwrap_or("*"))),
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        Ok(ReindexRun {
+            id: id.to_string(),
+            state: "queued".to_owned(),
+        })
+    }
+
+    /// Executes one household's run, retrying any source or storage failure.
+    async fn run_reindex(&self, ctx: JobCtx, payload: &str) -> JobOutcome {
+        let Some(household) = ctx.household() else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
+        };
+        let Ok(payload) = serde_json::from_str::<RunPayload>(payload) else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
+        };
+        let mut cancelled = std::pin::pin!(ctx.cancelled());
+        let result = tokio::select! {
+            () = &mut cancelled => {
+                return JobOutcome::Retry {
+                    after: None,
+                    code: stube_sdk::jobs::ErrorCode::CANCELLED,
+                };
+            }
+            result = self.run_reindex_inner(&ctx, household, payload.run_id) => result,
+        };
+        match result {
+            Ok(()) => JobOutcome::Done,
+            Err(error) => {
+                tracing::warn!(%error, run = %payload.run_id, "search reindex failed");
+                if ctx.attempt() >= MAX_ATTEMPTS
+                    && let Err(update_error) = self.fail_reindex(&ctx, payload.run_id).await
+                {
+                    tracing::warn!(%update_error, run = %payload.run_id, "marking search reindex failed");
+                }
+                JobOutcome::Retry {
+                    after: None,
+                    code: error_code("reindex-failed"),
+                }
+            }
+        }
+    }
+
+    async fn run_reindex_inner(
+        &self,
+        ctx: &JobCtx,
+        household: HouseholdId,
+        run_id: Uuid,
+    ) -> Result<(), String> {
+        let scope = ctx.scope().ok_or("reindex job has no household scope")?;
+        let mut tx = self
+            .tx_source
+            .begin(&scope)
+            .await
+            .map_err(|p| format!("{p:?}"))?;
+        let run: Option<(Option<String>, i64, String)> = sqlx::query_as(
+            "UPDATE core.search_reindex_runs SET state = 'running' \
+             WHERE household_id = $1 AND id = $2 AND state IN ('queued', 'running') \
+             RETURNING kind, generation, state",
+        )
+        .bind(household)
+        .bind(run_id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        let Some((kind, generation, _)) = run else {
+            let state: Option<String> = sqlx::query_scalar(
+                "SELECT state FROM core.search_reindex_runs WHERE household_id = $1 AND id = $2",
+            )
+            .bind(household)
+            .bind(run_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| error.to_string())?;
+            if state.as_deref() == Some("completed") {
+                ctx.complete_in(&mut tx)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                tx.commit().await.map_err(|error| format!("{error:?}"))?;
+                return Ok(());
+            }
+            return Err("reindex run is missing or not runnable".to_owned());
+        };
+        tx.commit().await.map_err(|error| format!("{error:?}"))?;
+
+        let enabled = self
+            .household_modules
+            .enabled_set(household)
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        let sources: BTreeMap<_, _> = self
+            .document_sources
+            .iter()
+            .filter(|(source_kind, _)| {
+                kind.as_deref()
+                    .is_none_or(|selected| selected == source_kind.as_str())
+                    && source_kind
+                        .split_once('/')
+                        .is_some_and(|(module, _)| enabled.contains(module))
+            })
+            .map(|(source_kind, source)| (source_kind.clone(), Arc::clone(source)))
+            .collect();
+        for (source_kind, source) in sources {
+            let mut cursor = None;
+            let mut seen_cursors = HashSet::new();
+            loop {
+                let page = source
+                    .page(&scope, cursor.clone())
+                    .await
+                    .map_err(|problem| format!("source {source_kind} failed: {problem:?}"))?;
+                if !page.documents.is_empty() {
+                    let mut tx = self
+                        .tx_source
+                        .begin(&scope)
+                        .await
+                        .map_err(|p| format!("{p:?}"))?;
+                    for document in page.documents {
+                        let document_kind =
+                            format!("{}/{}", document.id.module(), document.id.type_name());
+                        if document_kind != source_kind {
+                            return Err(format!("source {source_kind} returned {document_kind}"));
+                        }
+                        self.submit(&mut tx, document, true)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                    }
+                    tx.commit().await.map_err(|error| format!("{error:?}"))?;
+                }
+                let Some(next) = page.next_cursor else { break };
+                if !seen_cursors.insert(next.clone()) {
+                    return Err(format!("source {source_kind} repeated its cursor"));
+                }
+                cursor = Some(next);
+            }
+        }
+
+        loop {
+            match self.drain_batch(ctx, false).await? {
+                Progress::More => {}
+                Progress::Done => break,
+                Progress::Failed => return Err("one or more search rows failed".to_owned()),
+            }
+        }
+        self.finish_reindex(ctx, household, run_id, generation, kind.as_deref())
+            .await
+    }
+
+    async fn fail_reindex(&self, ctx: &JobCtx, run_id: Uuid) -> Result<(), String> {
+        let scope = ctx.scope().ok_or("reindex job has no household scope")?;
+        let mut tx = self
+            .tx_source
+            .begin(&scope)
+            .await
+            .map_err(|p| format!("{p:?}"))?;
+        sqlx::query(
+            "UPDATE core.search_reindex_runs SET state = 'failed', finished_at = now(), \
+             error = 'reindex failed' WHERE household_id = $1 AND id = $2 AND state <> 'completed'",
+        )
+        .bind(tx.household())
+        .bind(run_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(|error| format!("{error:?}"))
+    }
+
+    async fn finish_reindex(
+        &self,
+        ctx: &JobCtx,
+        household: HouseholdId,
+        run_id: Uuid,
+        generation: i64,
+        kind: Option<&str>,
+    ) -> Result<(), String> {
+        let scope = ctx.scope().ok_or("reindex job has no household scope")?;
+        let mut tx = self
+            .tx_source
+            .begin(&scope)
+            .await
+            .map_err(|p| format!("{p:?}"))?;
+        let (current_generation, language) =
+            self.generation(&mut tx).await.map_err(|e| e.to_string())?;
+        // Take the settings row before the advisory lock, matching the drain's order.
+        sqlx::query(
+            "SELECT generation FROM core.search_settings WHERE household_id = $1 FOR UPDATE",
+        )
+        .bind(household)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("core.search-index:{household}"))
+            .execute(tx.conn())
+            .await
+            .map_err(|error| error.to_string())?;
+        let disabled = self
+            .disabled_modules(&mut tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        loop {
+            let rows = claim(&mut tx, household, &disabled)
+                .await
+                .map_err(|error| error.to_string())?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
+                apply_row(&mut tx, &row, current_generation, &language).await?;
+            }
+        }
+        if let Some(kind) = kind {
+            let module = kind.split_once('/').map_or(kind, |(module, _)| module);
+            if !disabled
+                .iter()
+                .any(|disabled_module| disabled_module == module)
+            {
+                sqlx::query(
+                "DELETE FROM core.search_documents WHERE household_id = $1 AND kind = $2 AND generation < $3",
+            )
+            .bind(household)
+            .bind(kind)
+            .bind(generation)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| error.to_string())?;
+            }
+        } else {
+            sqlx::query(
+                "DELETE FROM core.search_documents WHERE household_id = $1 AND generation < $2 \
+                 AND split_part(kind, '/', 1) <> ALL($3)",
+            )
+            .bind(household)
+            .bind(generation)
+            .bind(&disabled)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| error.to_string())?;
+        }
+        let event = NewEvent::new(
+            REINDEX_COMPLETED,
+            GlobalId::from_parts(stube_sdk::CORE_ID, "household", household.uuid())
+                .map_err(|error| error.to_string())?,
+            json!({"id": run_id, "kind": kind, "generation": generation}).to_string(),
+        );
+        self.events
+            .as_ref()
+            .ok_or("search events service is not configured")?
+            .publish(&mut tx, event)
+            .await
+            .map_err(|error| error.to_string())?;
+        sqlx::query(
+            "UPDATE core.search_reindex_runs SET state = 'completed', finished_at = now(), error = NULL \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(household)
+        .bind(run_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        ctx.complete_in(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(|error| format!("{error:?}"))
+    }
+}
+
+impl JobHandler for ReindexJob {
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let handle = self.0.clone();
+        Box::pin(async move {
+            let Some(service) = handle.get() else {
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_millis(500)),
+                    code: error_code("not-ready"),
+                };
+            };
+            service.run_reindex(ctx, &payload).await
+        })
+    }
+}
+
+#[derive(Debug)]
+struct ReindexJob(ApiHandle);
+
+#[derive(Deserialize)]
+struct RunPayload {
+    run_id: Uuid,
+}
+
+fn require_manager(principal: &Principal) -> Result<(), Problem> {
+    if principal.kind() == stube_sdk::PrincipalKind::Link || principal.account_id().is_none() {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
+}
+
+fn reindex_write_problem(error: &sqlx::Error) -> Problem {
+    let active_run = error.as_database_error().is_some_and(|database| {
+        database.code().as_deref() == Some("23505")
+            && database.constraint() == Some("search_reindex_active")
+    });
+    if active_run {
+        Problem::module(
+            "search",
+            REINDEX_IN_PROGRESS,
+            http::StatusCode::CONFLICT,
+            "A reindex run is already active for this scope",
+        )
+    } else {
+        Problem::internal(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, RwLock};
+
+    use stube_db::households::Households;
+    use stube_db::migrate::migrate;
+    use stube_db::testing::TestDb;
+    use stube_jobs::KindRegistry;
+    use stube_jobs::events::{EventTypes, ModuleEvents};
+    use stube_sdk::contributions::{self, Validators};
+    use stube_sdk::events::EventType;
+    use stube_sdk::jobs::{JobControl, JobError, JobHandler, JobId, JobKind, JobOutcome};
+    use stube_sdk::search::{DocumentPage, DocumentSource, EmbeddingSpace, IndexDocument};
+    use stube_sdk::{
+        AccountId, BoxFuture, Capability, Contributions, HouseholdId, HouseholdTx, Manifest,
+        Module, ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, Registry, Scopes,
+        SharedMetrics, TxScope, TxSource,
+    };
+    use time::OffsetDateTime;
+    use tokio::sync::Barrier;
+    use uuid::Uuid;
+
+    use crate::{ApiHandle, SearchConfig, SearchService};
+
+    const MODULE: &str = "notes";
+    const REINDEX_JOB: &str = "core.search-reindex";
+    const REINDEX_COMPLETED: &str = "dev.stube.core.reindex.completed";
+
+    #[derive(Default)]
+    struct TestSource {
+        documents: RwLock<Vec<IndexDocument>>,
+        page_gate: Mutex<Option<Arc<PageGate>>>,
+    }
+
+    impl TestSource {
+        fn replace(&self, documents: Vec<IndexDocument>) {
+            *self.documents.write().unwrap() = documents;
+        }
+
+        fn pause_first_page(&self) -> Arc<PageGate> {
+            let gate = Arc::new(PageGate {
+                entered: Barrier::new(2),
+                release: Barrier::new(2),
+            });
+            *self.page_gate.lock().unwrap() = Some(Arc::clone(&gate));
+            gate
+        }
+    }
+
+    struct PageGate {
+        entered: Barrier,
+        release: Barrier,
+    }
+
+    impl DocumentSource for TestSource {
+        fn page<'a>(
+            &'a self,
+            _scope: &'a TxScope,
+            cursor: Option<String>,
+        ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
+            let documents = if cursor.is_none() {
+                self.documents.read().unwrap().clone()
+            } else {
+                Vec::new()
+            };
+            let gate = if cursor.is_none() {
+                self.page_gate.lock().unwrap().take()
+            } else {
+                None
+            };
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    gate.entered.wait().await;
+                    gate.release.wait().await;
+                }
+                Ok(DocumentPage::new(documents, None))
+            })
+        }
+    }
+
+    struct Notes(Arc<TestSource>);
+
+    impl Module for Notes {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(MODULE, "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Search])
+        }
+
+        fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+            contributions.add(
+                stube_sdk::search::SearchSource::new("notes/note", self.0.clone())
+                    .space(EmbeddingSpace::new("clip", 4, 0.3)),
+            );
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct Noop;
+
+    impl JobHandler for Noop {
+        fn run(
+            &self,
+            _ctx: stube_sdk::jobs::JobCtx,
+            _payload: String,
+        ) -> BoxFuture<'static, JobOutcome> {
+            Box::pin(async { JobOutcome::Done })
+        }
+    }
+
+    #[derive(Debug)]
+    struct Control;
+
+    impl JobControl for Control {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct Fixture {
+        db: TestDb,
+        household: HouseholdId,
+        source: Arc<TestSource>,
+        service: Arc<SearchService>,
+        handle: ApiHandle,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let db = TestDb::with_max_connections(5).await.unwrap();
+            migrate(
+                db.db(),
+                &[
+                    stube_db::core_migrations(),
+                    stube_jobs::migrations(),
+                    crate::migrations(),
+                ],
+            )
+            .await
+            .unwrap();
+            let household = Households::new(db.db().clone())
+                .create("reindex")
+                .await
+                .unwrap()
+                .id;
+            let source = Arc::new(TestSource::default());
+            let mut registry = Registry::default();
+            registry.provide(Capability::Search);
+            registry
+                .register(Box::new(Notes(Arc::clone(&source))))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+            let contributions = Arc::new(
+                contributions::collect(&order, &Validators::new())
+                    .unwrap()
+                    .contributions,
+            );
+            let mut event_types = EventTypes::default();
+            event_types.register(
+                stube_sdk::CORE_ID,
+                EventType::new(REINDEX_COMPLETED).client_visible("manage"),
+            );
+            let handle = ApiHandle::default();
+            let mut kinds = KindRegistry::from_contributions(&contributions, |_| true);
+            kinds.register(
+                stube_sdk::CORE_ID,
+                JobKind::new(crate::index::SEARCH_INDEX_JOB, Arc::new(Noop)),
+            );
+            kinds.register(
+                stube_sdk::CORE_ID,
+                JobKind::new(REINDEX_JOB, Arc::new(super::ReindexJob(handle.clone()))),
+            );
+            let service = Arc::new(
+                SearchService::new(
+                    db.db().clone(),
+                    Arc::new(kinds),
+                    &contributions,
+                    &SharedMetrics::default(),
+                    &SearchConfig::default(),
+                    Arc::new(crate::testing::Grants::allowing(&["manage"])),
+                    Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
+                )
+                .with_events(Arc::new(ModuleEvents::new(
+                    stube_sdk::CORE_ID,
+                    Arc::new(event_types),
+                ))),
+            );
+            handle.set(Arc::clone(&service));
+            Self {
+                db,
+                household,
+                source,
+                service,
+                handle,
+            }
+        }
+
+        fn admin(&self) -> Principal {
+            Principal::mint(
+                PrincipalKind::User,
+                stube_sdk::Jti::new("reindex-test"),
+                Scopes::default(),
+            )
+            .with_account_id(AccountId::new())
+            .with_household_id(self.household)
+            .with_membership_role(stube_sdk::Role::Owner)
+        }
+
+        async fn seed(&self, id: Uuid, title: &str) {
+            let mut tx = stube_db::ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(self.household, "test"))
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_settings (household_id) VALUES ($1) \
+                 ON CONFLICT (household_id) DO NOTHING",
+            )
+            .bind(self.household)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 VALUES ($1, $2, 'notes/note', 1, $3, 'body', 'simple', '{}', \
+                         now(), now(), 1, to_tsvector('simple', $3 || ' body'))",
+            )
+            .bind(self.household)
+            .bind(id)
+            .bind(title)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn start(&self) -> Uuid {
+            self.service
+                .put_settings(&self.admin(), "english")
+                .await
+                .unwrap();
+            let mut tx = stube_db::ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(self.household, "test"))
+                .await
+                .unwrap();
+            let id = sqlx::query_scalar(
+                "SELECT id FROM core.search_reindex_runs WHERE household_id = $1",
+            )
+            .bind(self.household)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            id
+        }
+
+        async fn run(&self, id: Uuid) -> JobOutcome {
+            let ctx = stube_sdk::jobs::JobCtx::new(
+                JobId::new(),
+                REINDEX_JOB,
+                Some(self.household),
+                1,
+                Arc::new(Control),
+            );
+            super::ReindexJob(self.handle.clone())
+                .run(ctx, serde_json::json!({"run_id": id}).to_string())
+                .await
+        }
+
+        async fn document(&self, id: Uuid) -> Option<(String, i64)> {
+            let mut tx = stube_db::ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(self.household, "test"))
+                .await
+                .unwrap();
+            let row = sqlx::query_as(
+                "SELECT title, generation FROM core.search_documents \
+                 WHERE household_id = $1 AND object_id = $2",
+            )
+            .bind(self.household)
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            row
+        }
+
+        async fn submit_during_run(&self, document: IndexDocument) {
+            let mut tx = self
+                .service
+                .tx_source
+                .begin(&TxScope::for_job(
+                    self.household,
+                    crate::index::SEARCH_INDEX_JOB,
+                ))
+                .await
+                .unwrap();
+            self.service.submit(&mut tx, document, false).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+
+    fn note(id: Uuid, revision: i64, title: &str) -> IndexDocument {
+        let now = OffsetDateTime::now_utc();
+        IndexDocument::new(
+            stube_sdk::GlobalId::from_parts(MODULE, "note", id).unwrap(),
+            revision,
+            title,
+            "body",
+            now,
+            now,
+        )
+    }
+
+    #[tokio::test]
+    async fn unchanged_documents_survive() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.seed(id, "old title").await;
+        fixture.source.replace(vec![note(id, 1, "refreshed title")]);
+
+        let run = fixture.start().await;
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
+
+        assert_eq!(
+            fixture.document(id).await,
+            Some(("refreshed title".to_owned(), 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn write_during_run_survives() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(Vec::new());
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let handle = fixture.handle.clone();
+        let household = fixture.household;
+        let task = tokio::spawn(async move {
+            let ctx = stube_sdk::jobs::JobCtx::new(
+                JobId::new(),
+                REINDEX_JOB,
+                Some(household),
+                1,
+                Arc::new(Control),
+            );
+            super::ReindexJob(handle)
+                .run(ctx, serde_json::json!({"run_id": run}).to_string())
+                .await
+        });
+
+        gate.entered.wait().await;
+        fixture
+            .submit_during_run(note(id, 1, "new during scan"))
+            .await;
+        gate.release.wait().await;
+
+        assert!(matches!(task.await.unwrap(), JobOutcome::Done));
+        assert_eq!(
+            fixture.document(id).await,
+            Some(("new during scan".to_owned(), 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn vanished_document_removed() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.seed(id, "vanished").await;
+        fixture.source.replace(Vec::new());
+
+        let run = fixture.start().await;
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
+
+        assert_eq!(fixture.document(id).await, None);
+    }
+
+    #[tokio::test]
+    async fn emits_completed_event() {
+        let fixture = Fixture::new().await;
+        let run = fixture.start().await;
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
+
+        let mut tx = stube_db::ModuleTxSource::core(fixture.db.db().clone())
+            .begin(&TxScope::for_job(fixture.household, "test"))
+            .await
+            .unwrap();
+        let events: Vec<(String, String)> = sqlx::query_as(
+            "SELECT type, subject FROM core.events \
+             WHERE household_id = $1 AND type = $2 ORDER BY created_at",
+        )
+        .bind(fixture.household)
+        .bind(REINDEX_COMPLETED)
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(
+            events,
+            [(
+                REINDEX_COMPLETED.to_owned(),
+                stube_sdk::GlobalId::from_parts(
+                    stube_sdk::CORE_ID,
+                    "household",
+                    fixture.household.uuid()
+                )
+                .unwrap()
+                .to_string(),
+            )]
+        );
+    }
+}

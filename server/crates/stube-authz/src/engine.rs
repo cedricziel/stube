@@ -1233,10 +1233,13 @@ impl TraceNode {
     reason = "tests follow the spec's names: H, X, A, B"
 )]
 mod tests {
+    use std::sync::Arc;
+
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::{HouseholdId, HouseholdTx, Principal};
     use uuid::Uuid;
 
+    use crate::consistency::{MAX_LISTED_SET_BYTES, TxAuthz};
     use crate::test_support::{Fixture, link_principal, test_schema, user};
 
     fn group() -> ObjectRef {
@@ -1259,7 +1262,7 @@ mod tests {
     }
 
     fn engine() -> super::Engine {
-        super::Engine::new(std::sync::Arc::new(test_schema()))
+        super::Engine::new(Arc::new(test_schema()))
     }
 
     fn folder() -> ObjectRef {
@@ -1268,6 +1271,60 @@ mod tests {
 
     fn as_subject(o: &ObjectRef) -> SubjectRef {
         SubjectRef::new(o.type_name.clone(), o.id)
+    }
+
+    #[test]
+    fn candidate_cache_counts_retained_subject_set_membership() {
+        fn subjects(first_id: u128, count: u128) -> Arc<super::SubjectSet> {
+            let subjects = (first_id..first_id.saturating_add(count))
+                .map(|id| {
+                    SubjectRef::new("core/group", Uuid::from_u128(id)).with_relation("member")
+                })
+                .collect();
+            Arc::new(super::SubjectSet {
+                subjects,
+                ..super::SubjectSet::default()
+            })
+        }
+
+        let mut authz = TxAuthz::default();
+        let first = subjects(1, 50_000);
+        let empty_candidates: Arc<[Uuid]> = Arc::from([]);
+        authz.cache_listed_set(
+            1,
+            Arc::clone(&first),
+            "files/folder",
+            "viewer",
+            Arc::clone(&empty_candidates),
+        );
+
+        assert!(authz.listed_set_bytes > 3 * 1024 * 1024);
+        assert!(
+            authz
+                .listed_set(1, &first, "files/folder", "viewer")
+                .is_some()
+        );
+
+        let second = subjects(100_000, 20_000);
+        authz.cache_listed_set(
+            1,
+            Arc::clone(&second),
+            "files/folder",
+            "viewer",
+            empty_candidates,
+        );
+
+        assert!(authz.listed_set_bytes <= MAX_LISTED_SET_BYTES);
+        assert!(
+            authz
+                .listed_set(1, &first, "files/folder", "viewer")
+                .is_none()
+        );
+        assert!(
+            authz
+                .listed_set(1, &second, "files/folder", "viewer")
+                .is_some()
+        );
     }
 
     /// A parent chain of `n` folders, root first.
@@ -1388,7 +1445,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn household_term_grants_admin_without_query() {
+    async fn household_term_grants_admin_without_tuple_query() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1413,14 +1470,26 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // The household term is decided from the role alone: it grants even when
-        // the subject set is empty and the tuple table cannot be read.
+        tx.commit().await.unwrap();
+
+        // Hold a conflicting table lock from another connection. The revision
+        // snapshot query remains available, while any tuple-table query fails
+        // promptly with lock_timeout.
+        let mut tuple_lock = fx.db().pool().begin().await.unwrap();
+        sqlx::query("LOCK TABLE core.authz_tuples IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *tuple_lock)
+            .await
+            .unwrap();
+
+        // The household term is decided from the role alone, even when the
+        // subject set is empty and no tuple-table read is possible.
         let admin = super::SubjectSet {
             household: Some(h),
             role: Some(stube_sdk::principal::Role::Admin),
             ..super::SubjectSet::default()
         };
-        sqlx::query("SET LOCAL statement_timeout = 1")
+        let mut tx = fx.tx(h).await;
+        sqlx::query("SET LOCAL lock_timeout = '100ms'")
             .execute(tx.conn())
             .await
             .unwrap();
@@ -1430,6 +1499,7 @@ mod tests {
                 .await
                 .unwrap()
         );
+        tuple_lock.rollback().await.unwrap();
     }
 
     #[tokio::test]

@@ -160,7 +160,7 @@ pub struct DeliveryTx(Delivery);
 
 #[derive(Debug)]
 enum Delivery {
-    Household(HouseholdTx),
+    Household { tx: HouseholdTx, scope: TxScope },
     Instance(Transaction<'static, Postgres>),
 }
 
@@ -169,8 +169,8 @@ impl DeliveryTx {
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub const fn household(tx: HouseholdTx) -> Self {
-        Self(Delivery::Household(tx))
+    pub const fn household(tx: HouseholdTx, scope: TxScope) -> Self {
+        Self(Delivery::Household { tx, scope })
     }
 
     /// An instance delivery, in a transaction the host bound to instance scope.
@@ -184,7 +184,16 @@ impl DeliveryTx {
     /// The household transaction; `None` for instance deliveries.
     pub const fn household_tx(&mut self) -> Option<&mut HouseholdTx> {
         match &mut self.0 {
-            Delivery::Household(tx) => Some(tx),
+            Delivery::Household { tx, .. } => Some(tx),
+            Delivery::Instance(_) => None,
+        }
+    }
+
+    /// The host-minted scope of this household delivery; `None` for instance delivery.
+    #[must_use]
+    pub const fn household_scope(&self) -> Option<&TxScope> {
+        match &self.0 {
+            Delivery::Household { scope, .. } => Some(scope),
             Delivery::Instance(_) => None,
         }
     }
@@ -192,7 +201,7 @@ impl DeliveryTx {
     /// The connection to run queries on.
     pub fn conn(&mut self) -> &mut PgConnection {
         match &mut self.0 {
-            Delivery::Household(tx) => tx.conn(),
+            Delivery::Household { tx, .. } => tx.conn(),
             Delivery::Instance(tx) => tx,
         }
     }
@@ -203,7 +212,7 @@ impl DeliveryTx {
     #[must_use]
     pub fn into_household(self) -> Option<HouseholdTx> {
         match self.0 {
-            Delivery::Household(tx) => Some(tx),
+            Delivery::Household { tx, .. } => Some(tx),
             Delivery::Instance(_) => None,
         }
     }
@@ -214,7 +223,7 @@ impl DeliveryTx {
     #[must_use]
     pub fn into_instance(self) -> Option<Transaction<'static, Postgres>> {
         match self.0 {
-            Delivery::Household(_) => None,
+            Delivery::Household { .. } => None,
             Delivery::Instance(tx) => Some(tx),
         }
     }

@@ -33,6 +33,7 @@ export default defineConfig({
       "web/packages/ui/vitest.browser.config.ts",
       "web/system/vitest.browser.config.ts",
       "web/shell/vitest.browser.config.ts",
+      "server/crates/stube-photos/web/vitest.browser.config.ts",
     ],
   },
 });

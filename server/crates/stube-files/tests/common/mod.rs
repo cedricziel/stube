@@ -843,7 +843,8 @@ impl Sealer for PlainSealer {
 }
 
 /// Every module is on in every household.
-struct AllModules;
+#[derive(Debug)]
+pub(super) struct AllModules;
 
 impl HouseholdModules for AllModules {
     fn is_enabled<'a>(

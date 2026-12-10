@@ -5,6 +5,7 @@ pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod copy;
 pub mod dav;
 pub mod download;
 pub mod events;
@@ -59,6 +60,21 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mount_removal_plan",
         sql: include_str!("../migrations/0003_mount_removal_plan.sql"),
     },
+    Migration {
+        version: 4,
+        name: "copy_nodes",
+        sql: include_str!("../migrations/0004_copy_nodes.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "copy_scope",
+        sql: include_str!("../migrations/0005_copy_scope.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "content_modified_at",
+        sql: include_str!("../migrations/0006_content_modified_at.sql"),
+    },
 ];
 
 /// The Files module.
@@ -95,6 +111,10 @@ impl Module for Files {
         for route in nodes::routes() {
             contributions.add(route);
         }
+        for route in copy::routes() {
+            contributions.add(route);
+        }
+        contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
             contributions.add(route);
         }
@@ -179,6 +199,7 @@ impl Module for Files {
             RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
                 .per_household(),
         );
+        contributions.add(copy::job_kind());
         Ok(())
     }
 
@@ -195,18 +216,27 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            jobs::remember_context(&ctx);
+            install_job_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
-            // The scan and periodic handlers get their context here, not at contribution.
-            scan::install(&ctx);
             Ok(())
         })
     }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        install_job_context(&ctx);
+        Ok(())
+    }
+}
+
+fn install_job_context(ctx: &ModuleCtx) {
+    jobs::remember_context(ctx);
+    copy::install(ctx);
+    scan::install(ctx);
 }
 
 #[cfg(test)]

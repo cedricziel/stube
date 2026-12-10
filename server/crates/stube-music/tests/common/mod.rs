@@ -2,7 +2,6 @@
 //! transactions and the authorization engine started as the server starts it.
 
 #![expect(
-    clippy::unwrap_used,
     clippy::missing_panics_doc,
     reason = "fixtures fail the test by panicking"
 )]
@@ -23,6 +22,12 @@ use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::events::{EventError, EventId, Events, NewEvent};
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::jobs::{
+    EnqueueRequest, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome, Jobs, ScheduleId,
+    ScheduleRequest,
+};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::time::OffsetDateTime;
@@ -41,6 +46,7 @@ pub async fn migrated() -> TestDb {
             stube_identity::migrations(),
             stube_authz::migrations(),
             stube_gateway::migrations(),
+            stube_jobs::migrations(),
             stube_blobs::migrations(),
             // Before any module source: it installs `btree_gin`, which Music's indexes use.
             stube_search::migrations(),
@@ -63,6 +69,15 @@ pub async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
     ModuleTxSource::new(db.clone(), stube_music::MODULE_ID)
         .unwrap()
         .begin(&TxScope::for_job(household, "music.test"))
+        .await
+        .unwrap()
+}
+
+/// A job transaction of `household` in Files' module.
+pub async fn begin_files(db: &Db, household: HouseholdId) -> HouseholdTx {
+    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
+        .unwrap()
+        .begin(&TxScope::for_job(household, "files.test"))
         .await
         .unwrap()
 }
@@ -168,6 +183,8 @@ pub enum Stored {
     Bytes(Vec<u8>),
     /// A file on an external mount, which the content service serves the same way.
     External(Vec<u8>),
+    /// A managed file whose `ETag` can change between range reads.
+    Versioned(Vec<u8>, String),
     /// An offline external mount.
     Offline,
 }
@@ -191,6 +208,32 @@ impl Files {
     #[must_use]
     pub fn external(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
         self.add(household, Stored::External(bytes.to_vec()))
+    }
+
+    /// Adds a managed file with a chosen content validator.
+    #[must_use]
+    pub fn versioned(&self, household: HouseholdId, bytes: &[u8], etag: &str) -> GlobalId {
+        self.add(
+            household,
+            Stored::Versioned(bytes.to_vec(), etag.to_owned()),
+        )
+    }
+
+    /// Replaces bytes and validator for a versioned test file.
+    pub fn replace_versioned(
+        &self,
+        household: HouseholdId,
+        file_id: uuid::Uuid,
+        bytes: &[u8],
+        etag: &str,
+    ) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                (household, file_id),
+                Stored::Versioned(bytes.to_vec(), etag.to_owned()),
+            );
     }
 
     /// Adds a file whose mount is offline.
@@ -224,7 +267,13 @@ impl Module for Files {
         for def in stube_files::authz::types() {
             contributions.add(def);
         }
+        for event_type in stube_files::events::event_types() {
+            contributions.add(event_type);
+        }
         contributions.add::<Box<dyn ContentSource>>(Box::new(Source(self.clone())));
+        contributions.add::<Box<dyn stube_sdk::snapshot::SnapshotSource>>(Box::new(
+            stube_files::snapshot::FilesSnapshot,
+        ));
         Ok(())
     }
 }
@@ -251,8 +300,9 @@ impl ContentSource for Source {
             .get(&(scope.household(), id.uuid()))
             .cloned();
         Box::pin(async move {
-            let bytes = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
-                Stored::Bytes(bytes) | Stored::External(bytes) => bytes,
+            let (bytes, etag) = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
+                Stored::Bytes(bytes) | Stored::External(bytes) => (bytes, "v1".to_owned()),
+                Stored::Versioned(bytes, etag) => (bytes, etag),
                 Stored::Offline => {
                     return Err(Problem::module(
                         "files",
@@ -280,7 +330,7 @@ impl ContentSource for Source {
                 ContentMeta::new(
                     size,
                     Some("audio/flac".to_owned()),
-                    "v1".to_owned(),
+                    etag,
                     OffsetDateTime::UNIX_EPOCH,
                 ),
                 selected,
@@ -312,30 +362,71 @@ impl Module for Core {
 pub struct World {
     /// Music's module context, holding the bound content service.
     pub music: ModuleCtx,
+    /// Jobs recorded by the Music context.
+    pub jobs: Arc<RecordedJobs>,
+    /// Events published by the Music context.
+    pub events: Arc<RecordedEvents>,
+    /// Search submissions and removals recorded by the Music context.
+    pub search: Arc<RecordedSearch>,
 }
 
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
+    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false, None)
+}
+
+/// Builds the test context with the production Jobs implementation.
+#[must_use]
+pub fn world_with_jobs(db: &Db, files: &Files, jobs: Arc<dyn Jobs>) -> World {
+    world_with_file_module(
+        db,
+        Box::new(files.clone()),
+        Arc::new(NoBlobs),
+        false,
+        Some(jobs),
+    )
+}
+
+/// Builds the content service with the production Files module and its content source.
+#[must_use]
+pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
+    world_with_file_module(db, Box::new(stube_files::Files), blobs, true, None)
+}
+
+/// The capabilities the test server provides.
+const WORLD_CAPABILITIES: [Capability; 8] = [
+    Capability::Db,
+    Capability::Blobs,
+    Capability::Authz,
+    Capability::Events,
+    Capability::Jobs,
+    Capability::Mcp,
+    Capability::Scratch,
+    Capability::Search,
+];
+
+fn world_with_file_module(
+    db: &Db,
+    files: Box<dyn Module>,
+    file_blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
+    jobs_service: Option<Arc<dyn Jobs>>,
+) -> World {
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(files.clone())).unwrap();
+    registry.register(files).unwrap();
     registry.register(Box::new(stube_music::Music)).unwrap();
-    for capability in [
-        Capability::Db,
-        Capability::Blobs,
-        Capability::Authz,
-        Capability::Events,
-        Capability::Jobs,
-        Capability::Mcp,
-        Capability::Scratch,
-    ] {
+    for capability in WORLD_CAPABILITIES {
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    if production_files {
+        stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    }
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -362,38 +453,359 @@ pub fn world(db: &Db, files: &Files) -> World {
     );
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
-    for (manifest, _) in order.iter() {
-        if manifest.id != "files" {
-            continue;
-        }
-        let ctx = ModuleCtxBuilder::new(
-            manifest,
-            serde_json::Value::Null,
-            ModuleMetrics::new(manifest.id, Arc::clone(&metrics)),
-        )
-        .sealer(Arc::clone(&sealer))
-        .household_modules(household_modules.clone())
-        .cursors(Arc::new(SealedCursors::new(Arc::clone(&sealer))))
-        .build()
-        .unwrap();
-        content.register(&ctx);
-    }
+    let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
+    register_world_files_content(
+        &content,
+        db,
+        files_modules,
+        &metrics,
+        &sealer,
+        file_blobs,
+        production_files,
+    );
+    let jobs = Arc::new(RecordedJobs::default());
+    let events = Arc::new(RecordedEvents::default());
+    let search = Arc::new(RecordedSearch::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
-        .capabilities(&[Capability::Blobs]);
+        .capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Authz,
+            Capability::Events,
+            Capability::Jobs,
+            Capability::Search,
+        ])
+        .content_reads(&["files/file"]);
     let music = ModuleCtxBuilder::new(
         &manifest,
-        serde_json::Value::Null,
+        serde_json::json!({}),
         ModuleMetrics::new(stube_music::MODULE_ID, metrics),
     )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_music::MODULE_ID).unwrap(),
+    ))
     .sealer(sealer.clone())
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(sealer)))
+    .service::<dyn stube_sdk::authz::Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(engine()),
+            stube_music::MODULE_ID,
+        )),
+    )
+    .service::<dyn Jobs>(
+        Capability::Jobs,
+        jobs_service.unwrap_or_else(|| jobs.clone()),
+    )
+    .service::<dyn Events>(Capability::Events, events.clone())
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
+    .search(search.clone())
     .content(content.bind(stube_music::MODULE_ID))
     .build()
     .unwrap();
-    World { music }
+    World {
+        music,
+        jobs,
+        events,
+        search,
+    }
+}
+
+fn register_world_files_content(
+    content: &ContentService,
+    db: &Db,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
+) {
+    if production_files {
+        register_production_files_content(content, db, household_modules, metrics, sealer, blobs);
+    } else {
+        register_files_content(content, household_modules, metrics, sealer);
+    }
+}
+
+fn register_files_content(
+    content: &ContentService,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+) {
+    let files = Files::default();
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .sealer(Arc::clone(sealer))
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .build()
+    .unwrap();
+    content.register(&ctx);
+}
+
+fn register_production_files_content(
+    content: &ContentService,
+    db: &Db,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
+) {
+    let files = stube_files::Files;
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
+    ))
+    .service::<dyn stube_sdk::authz::Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(engine()),
+            stube_files::MODULE_ID,
+        )),
+    )
+    .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
+    .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
+    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .sealer(Arc::clone(sealer))
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .content(content.bind(manifest.id))
+    .build()
+    .unwrap();
+    content.register(&ctx);
+}
+
+/// An Events fake that records client-visible publications.
+#[derive(Debug, Default)]
+pub struct RecordedEvents {
+    requests: std::sync::Mutex<Vec<NewEvent>>,
+}
+
+impl RecordedEvents {
+    /// All published events.
+    #[must_use]
+    pub fn published(&self) -> Vec<NewEvent> {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Events for RecordedEvents {
+    fn publish<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        event: NewEvent,
+    ) -> BoxFuture<'a, Result<EventId, EventError>> {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event);
+        Box::pin(async { Ok(EventId::new()) })
+    }
+
+    fn lanes_passed<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: EventId,
+    ) -> BoxFuture<'a, Result<bool, EventError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A Search fake that records submissions and removals.
+#[derive(Debug, Default)]
+pub struct RecordedSearch {
+    documents: std::sync::Mutex<Vec<stube_sdk::search::IndexDocument>>,
+    removals: std::sync::Mutex<Vec<(GlobalId, i64)>>,
+}
+
+impl RecordedSearch {
+    /// Every submitted document, in submission order.
+    #[must_use]
+    pub fn documents(&self) -> Vec<stube_sdk::search::IndexDocument> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The last submitted document for `id`.
+    #[must_use]
+    pub fn document(&self, id: &GlobalId) -> Option<stube_sdk::search::IndexDocument> {
+        self.documents()
+            .into_iter()
+            .rfind(|document| &document.id == id)
+    }
+
+    /// Every removed object and its tombstone revision.
+    #[must_use]
+    pub fn removals(&self) -> Vec<(GlobalId, i64)> {
+        self.removals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl stube_sdk::search::Search for RecordedSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        doc: stube_sdk::search::IndexDocument,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(doc);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        id: &'a GlobalId,
+        revision: i64,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        self.removals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((id.clone(), revision));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: stube_sdk::search::SearchQuery,
+    ) -> BoxFuture<'a, Result<stube_sdk::search::SearchPage, Problem>> {
+        Box::pin(async {
+            Ok(stube_sdk::search::SearchPage::new(
+                Vec::new(),
+                None,
+                Vec::new(),
+                true,
+            ))
+        })
+    }
+}
+
+/// A Jobs fake that records requests made by a Music context.
+#[derive(Debug, Default)]
+pub struct RecordedJobs {
+    requests: std::sync::Mutex<Vec<EnqueueRequest>>,
+    fail_next_enqueue: std::sync::atomic::AtomicBool,
+}
+
+impl RecordedJobs {
+    /// All recorded requests.
+    #[must_use]
+    pub fn enqueued(&self) -> Vec<EnqueueRequest> {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Recorded requests for `kind`.
+    #[must_use]
+    pub fn of_kind(&self, kind: &str) -> Vec<EnqueueRequest> {
+        self.enqueued()
+            .into_iter()
+            .filter(|request| request.kind == kind)
+            .collect()
+    }
+
+    /// Makes the next enqueue fail before recording a request.
+    pub fn fail_next_enqueue(&self) {
+        self.fail_next_enqueue
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Jobs for RecordedJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        if self
+            .fail_next_enqueue
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Box::pin(async { Err(JobError::Internal) });
+        }
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(req);
+        Box::pin(async { Ok(JobId::new()) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+        Box::pin(async { Ok(ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Debug)]
+struct TestJob;
+
+impl JobHandler for TestJob {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+/// A real `ModuleJobs` service whose registered kinds are the Music jobs used by tests.
+#[must_use]
+pub fn production_music_jobs() -> Arc<dyn Jobs> {
+    let mut registry = stube_jobs::KindRegistry::default();
+    for kind in [
+        stube_music::index::INDEX_JOB,
+        stube_music::library::RESCAN_JOB,
+    ] {
+        registry.register(
+            stube_music::MODULE_ID,
+            JobKind::new(kind, Arc::new(TestJob)).queue("media"),
+        );
+    }
+    Arc::new(stube_jobs::ModuleJobs::new(
+        stube_music::MODULE_ID,
+        Arc::new(registry),
+    ))
 }
 
 /// The bytes a read yields.
@@ -406,9 +818,9 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store the content tests never call: they read through the content service.
+/// A blob store that accepts release of absent references but rejects blob writes.
 #[derive(Debug)]
-struct NoBlobs;
+pub struct NoBlobs;
 
 fn no_writes() -> stube_sdk::BlobError {
     stube_sdk::BlobError::Backend("the content tests never write blobs".into())
@@ -454,6 +866,6 @@ impl stube_sdk::Blobs for NoBlobs {
         _: &'a GlobalId,
         _: Option<&'a stube_sdk::BlobHash>,
     ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Ok(0) })
     }
 }

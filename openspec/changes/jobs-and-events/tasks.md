@@ -77,19 +77,35 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 8. Household job admin REST
 
-- [ ] 8.1 Add the service functions and `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` with sealed cursors and `RouteMeta` `extra_scopes: [core:admin]` (D6). Prove with failing tests:
+- [x] 8.1 Add the service functions and `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` with sealed cursors and `RouteMeta` `extra_scopes: [core:admin]` (D6). Prove with failing tests:
   - `admin_lists_only_own_household_dead_jobs_without_payload`
   - `member_list_is_403_forbidden`
   - `token_without_household_is_403_household_required`
   - `other_household_job_is_404_not_found`
-  - `member_get_is_404_not_found`
+  - `member_get_is_403_without_core_admin_scope`
   - `cursor_from_other_filter_rejected`
-- [ ] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
+  - `household_job_listing_indexes_match_filter_and_order`
+- [x] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
   - `retry_dead_job_resets_attempts`
   - `retry_running_job_is_409_conflict`
   - `retry_replayed_with_same_idempotency_key_returns_first_response`
   - `cancel_replayed_with_same_idempotency_key_returns_first_response`
-  - `member_cancel_is_404_and_job_unchanged`
+  - `member_cancel_is_403_without_core_admin_scope_and_job_unchanged`
+  - `retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged`
+  - `retry_conflicts_when_newer_same_key_is_running`
+  - `retry_conflicts_with_older_scheduled_same_key_and_keeps_jobs_unchanged`
+  - `retry_conflicts_with_older_pending_same_key_and_keeps_jobs_unchanged`
+  - `retry_denied_for_member_leaves_job_metadata_unchanged`
+  - `newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled`
+  - `newer_retry_requests_cancellation_of_older_running_duplicate`
+  - `concurrent_same_key_retry_finalizers_do_not_deadlock`
+  - `rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key` (REST acquires the key lock first; runner-first conflict is covered by the older-scheduled duplicate test)
+  - `retry_locks_dedup_key_before_reloading_a_changed_target`
+  - `retry_locks_dedup_key_before_reloading_a_running_target`
+  - `keyed_enqueue_waits_for_retry_dedup_lock`
+  - `retry_rolls_back_when_replay_record_cannot_be_stored`
+  - `administrative_retry_notifies_the_job_queue_after_commit`
+  - `admin_can_manage_legacy_job_with_bc_run_at`
 
 ## 9. Instance job admin REST and client
 
@@ -243,10 +259,11 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 ## 21. Snapshot backfill
 
 - [x] 21.1 Add the backfill columns on `core.event_lanes` in a new forward-only migration `0004_event_backfill.sql`, plus the startup validation that every `backfill: true` subscriber has a `SnapshotSource` for each matched type (D12). Prove with failing tests `backfill_subscriber_without_snapshot_source_rejected` and `lane_loop_skips_lanes_in_backfill`.
-- [x] 21.2 Add triggers: eager lane creation at registration, `module.enabled` and own-module `module.purged`, each starting a backfill fenced on the lane. Prove with failing tests `new_backfill_subscriber_creates_lanes_for_enabled_households`, `module_reenabled_starts_backfill` and `own_module_purged_starts_backfill`.
+- [x] 21.2 Add triggers: eager lane creation at registration, `module.enabled` and own-module `module.purged`, each starting a backfill fenced on the lane. Prove with failing tests `new_backfill_subscriber_creates_lanes_for_enabled_households`, `router_schedules_initial_backfill_for_subscriber_registered_at_head`, `module_reenabled_starts_backfill` and `own_module_purged_starts_backfill`.
 - [x] 21.3 Add the `core.event-backfill` job: paging in a `HouseholdTx`, the stored cursor, and resuming live delivery from `backfill_from`. Prove with failing tests:
   - `snapshot_records_delivered_before_live_events`
   - `backfill_resumes_after_crash_at_stored_page`
   - `concurrent_backfill_deduplicated`
   - `rename_during_backfill_delivered_after_snapshot`
   - `module_disabled_mid_backfill_stops_job`
+- [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.

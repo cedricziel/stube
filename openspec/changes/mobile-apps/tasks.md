@@ -20,7 +20,7 @@ Requires: client-architecture group 2 ("Design tokens: source and generator"); c
 ## 3. stube_ui: state components (scope `ui`)
 
 - [x] 3.1 `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView` (by problem `type`, `title`, `detail`, `trace_id`, `Retry-After`); failing widget tests `problem_view_forbidden_has_no_retry`, `problem_view_rate_limited_enables_retry_after_delay`, `problem_view_shows_trace_id_for_internal`, `offline_banner_announces_to_screen_reader`.
-- [ ] 3.2 Golden tests for the four components in light and dark at text scale 1.0 and 2.0 (Linux CI only); failing goldens `state_components_light_1x`, `state_components_dark_2x`.
+- [x] 3.2 Golden tests for the four components in light and dark at text scale 1.0 and 2.0 (Linux CI only); failing goldens `state_components_light_1x`, `state_components_dark_2x`.
 
 ## 4. stube_ui: layout and list components (scope `ui`)
 

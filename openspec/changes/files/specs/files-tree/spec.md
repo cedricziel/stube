@@ -267,7 +267,7 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 ### Requirement: Copy
 
-`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without copying bytes; copies of external files SHALL store the bytes as a new blob. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same.
+`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without reading or writing blob bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. External-file copies are specified under External mounts and use the safe opener in task 24.3.
 
 #### Scenario: Copy a file
 
@@ -294,6 +294,15 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 - **WHEN** the same member copies one file with REST and the same file with `files_copy` into two folders
 - **THEN** both copies have the same name, size and media type and share the source's blob
 
+### Requirement: Folder copies with external descendants
+
+Until task 24.3, copying a managed folder with any external descendant SHALL fail with 403 `urn:stube:problem:files:read-only` without creating a destination. Task 24.3 adds support through the safe opener.
+
+#### Scenario: Folder copy with external descendants before safe opener support
+
+- **WHEN** a member copies a managed folder containing an attached mount or external file before task 24.3
+- **THEN** the response is 403 with problem type `urn:stube:problem:files:read-only` and no destination folder is created
+
 ### Requirement: Large folder copies run as jobs
 
 A folder copy of at most 500 nodes SHALL complete in the request with 201; a larger one SHALL create the top folder at once and answer 202 with the folder and a job that copies the rest in batches of at most 500 nodes per transaction.
@@ -302,6 +311,18 @@ A folder copy of at most 500 nodes SHALL complete in the request with 201; a lar
 
 - **WHEN** a member copies a folder holding 2 000 files
 - **THEN** the response is 202 with the new folder and a job ID, and when the job is done the new folder holds 2 000 files
+
+#### Scenario: Authorization of a queued batch
+
+- **WHEN** a queued copy resumes after the source tree or sharing changes
+- **THEN** it copies only live managed descendants recorded and authorized in the acceptance transaction
+- **AND** the requesting household member must still have view on the source root and copied objects and edit on the destination root and actual destination parents for the batch to commit
+- **AND** loss of access stops the job and preserves its previously committed batches
+
+#### Scenario: Legacy queued copy
+
+- **WHEN** a worker receives an old payload lacking the requesting account and accepted source scope
+- **THEN** the job fails permanently before copying any more nodes
 
 ### Requirement: Skip identical uploads
 

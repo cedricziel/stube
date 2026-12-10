@@ -1,10 +1,10 @@
 //! The server's life (design D11): load and validate the configuration of the core and
 //! every compiled-in module, then bind, start, serve and stop.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::{Future, IntoFuture as _};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -13,8 +13,8 @@ use stube_jobs::events::ModuleEvents;
 use stube_sdk::contributions::{self, AllContributions, Validators};
 use stube_sdk::{
     Capability, CompiledInstanceSettings, CompiledSettings, Contribution, ContributionError,
-    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SettingsSchema,
-    SharedMetrics,
+    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Registry,
+    SettingsSchema, SharedMetrics,
 };
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
@@ -38,6 +38,8 @@ pub struct Loaded {
     modules_config: ModulesConfig,
     /// The core and every compiled-in module, checked to fit together.
     registry: Registry,
+    /// Validated module contributions used by started modules and snapshot sources.
+    contributions: Arc<AllContributions>,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
     /// The `[identity]` section.
@@ -84,11 +86,12 @@ pub struct Loaded {
     jobs: stube_jobs::config::JobsConfig,
     /// Every declared event subscriber, with its module's default.
     subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
-    /// Every job kind, for the process loops: a worker starts no modules, so it builds
-    /// no `SharedServices` (D3, D11).
+    /// Every job kind, for the server and worker process loops (D3, D11).
     kinds: Arc<stube_jobs::KindRegistry>,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
+    /// The spaces with an actual query embedder, as discovery advertises.
+    query_spaces: Vec<stube_sdk::search::EmbeddingSpace>,
     /// The search service's handle, filled once the core started.
     search: stube_search::ApiHandle,
     /// Every contributed MCP tool, by its full name.
@@ -139,6 +142,129 @@ impl Loaded {
         let order = self.registry.resolve(&self.modules_config)?;
         Ok(module_migrations(&order))
     }
+
+    /// Builds service contexts for owners of the worker's queues without starting module
+    /// lifecycle services or migrating the database.
+    pub(crate) async fn initialize_worker_modules(
+        self,
+        queues: &[String],
+        health: &Health,
+        metrics: &Metrics,
+    ) -> Result<WorkerServices, WorkerContextError> {
+        let Loaded {
+            core,
+            modules_config,
+            registry,
+            sections,
+            web,
+            blobs,
+            scratch: scratch_config,
+            search_config,
+            jobs,
+            subscriptions,
+            kinds,
+            schemas,
+            ..
+        } = self;
+        let order = registry.resolve(&modules_config)?;
+        let selected = kinds.modules_on_queues(queues.iter().map(String::as_str));
+        let (_, engines, _, _) = route_table_and_authz(&order, web.shell());
+        let reads: BTreeSet<_> = order
+            .iter()
+            .filter(|(manifest, _)| selected.contains(manifest.id))
+            .flat_map(|(manifest, _)| manifest.content_reads.iter().copied())
+            .collect();
+        let mut context_modules = selected.clone();
+        context_modules.extend(
+            engines
+                .contributions
+                .get::<Box<dyn stube_sdk::ContentSource>>()
+                .filter(|(_, source)| reads.contains(source.object_type()))
+                .map(|(owner, _)| owner),
+        );
+        let scratch_modules = order
+            .iter()
+            .filter(|(manifest, _)| {
+                context_modules.contains(manifest.id)
+                    && manifest
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability.name() == Capability::Scratch.name())
+            })
+            .map(|(manifest, _)| manifest.id)
+            .collect::<Vec<_>>();
+        let scratch = Arc::new(
+            ScratchRoot::prepare_worker(&scratch_config, &core.server.data_dir, scratch_modules)
+                .await?,
+        );
+        let started =
+            startup::start_current(&core, health, module_migrations(&order), &blobs).await?;
+        let services = shared_services(
+            started,
+            &registry,
+            &modules_config,
+            metrics,
+            engines,
+            Arc::clone(&kinds),
+            Arc::clone(&scratch),
+            schemas,
+            &search_config,
+        );
+
+        let mut handlers = Vec::new();
+        for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
+            let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
+            let context = crate::ctx::module_ctx(manifest, section, &services)?;
+            if selected.contains(manifest.id) {
+                handlers.push((manifest.id, module, context));
+            }
+        }
+        for (id, module, context) in handlers {
+            module
+                .worker_context_ready(context)
+                .map_err(|source| WorkerContextError::Module { module: id, source })?;
+        }
+
+        Ok(WorkerServices {
+            db: services.db.clone(),
+            kinds,
+            subscriptions,
+            jobs,
+            _scratch: scratch,
+        })
+    }
+}
+
+pub(crate) struct WorkerServices {
+    pub(crate) db: stube_db::Db,
+    pub(crate) kinds: Arc<stube_jobs::KindRegistry>,
+    pub(crate) subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
+    pub(crate) jobs: stube_jobs::config::JobsConfig,
+    _scratch: Arc<ScratchRoot>,
+}
+
+#[derive(Debug, thiserror::Error)]
+/// Why a worker could not initialize its selected modules.
+#[non_exhaustive]
+pub enum WorkerContextError {
+    /// The database or its schema failed startup checks.
+    #[error(transparent)]
+    Startup(#[from] StartupError),
+    /// Enabled modules do not fit the public SDK contract.
+    #[error(transparent)]
+    Registry(#[from] stube_sdk::RegistryError),
+    /// The worker-only scratch root could not be prepared.
+    #[error(transparent)]
+    Scratch(#[from] ScratchStartupError),
+    /// A module rejected its capability-bound worker context.
+    #[error("module `{module}` worker context: {source}")]
+    Module {
+        /// Module identifier from the loaded registry.
+        module: &'static str,
+        #[source]
+        /// Error returned by the module's worker-context hook.
+        source: ModuleError,
+    },
 }
 
 /// Loads the configuration and starts telemetry: what the server and `stube worker` do
@@ -289,12 +415,29 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     };
     let subscriptions = subscriptions(&collected.contributions, &registry)?;
     let kinds = Arc::new(kind_registry(&collected.contributions, &registry));
-    jobs.validate_queues(kinds.queues())
-        .map_err(|error| ConfigError::Invalid {
-            origin: config.origin(&error.key, None),
-            key: error.key,
-            reason: error.reason.to_owned(),
-        })?;
+    let has_backfill = subscriptions.iter().any(|info| info.subscriber.backfill);
+    jobs.validate_queues(
+        kinds
+            .queues()
+            .chain(has_backfill.then_some(stube_jobs::backfill::QUEUE)),
+    )
+    .map_err(|error| ConfigError::Invalid {
+        origin: config.origin(&error.key, None),
+        key: error.key,
+        reason: error.reason.to_owned(),
+    })?;
+    if has_backfill
+        && jobs.queue(stube_jobs::backfill::QUEUE).run_in != stube_jobs::config::RunIn::Serve
+    {
+        let key = format!("jobs.queues.{}.run_in", stube_jobs::backfill::QUEUE);
+        return Err(ConfigError::Invalid {
+            origin: config.origin(&key, None),
+            key,
+            reason: "snapshot backfill needs server module contexts and must run in the server"
+                .into(),
+        }
+        .into());
+    }
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
@@ -308,11 +451,17 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     ));
     let search_spaces = stube_search::Spaces::from_contributions(&collected.contributions)
         .map_err(LoadError::Search)?;
+    let query_spaces = collected
+        .contributions
+        .get::<Box<dyn stube_sdk::search::QueryEmbedder>>()
+        .map(|(_, embedder)| embedder.space())
+        .collect();
     Ok(Loaded {
         core,
         secrets,
         modules_config,
         registry,
+        contributions: Arc::new(collected.contributions),
         sections: module_sections,
         identity,
         identity_api,
@@ -334,6 +483,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         subscriptions,
         kinds,
         search_spaces,
+        query_spaces,
         search,
         mcp_catalog,
         openapi,
@@ -652,14 +802,17 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("household-jobs", crate::household_jobs::contribute)
         .with_part("settings", crate::settings::contribute(settings))
         .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("search", stube_search::contribute(search))
+        .with_part("search-rest", crate::search::contribute(search, objects))
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
             identity_api.clone(),
             objects.clone(),
+            search.clone(),
         ))
 }
 
@@ -756,6 +909,7 @@ pub async fn serve(
         core,
         modules_config,
         registry,
+        contributions,
         sections,
         identity: identity_config,
         identity_api,
@@ -778,6 +932,7 @@ pub async fn serve(
         subscriptions,
         kinds,
         search_spaces,
+        query_spaces,
         search,
         mcp_catalog,
         schemas,
@@ -785,7 +940,7 @@ pub async fn serve(
     } = loaded;
     let order = registry.resolve(&modules_config)?;
     let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
-    let discovery = discovery(&core, &order, &mcp)?;
+    let discovery = discovery(&core, &order, &mcp, &query_spaces)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
     let readiness = Readiness::new();
@@ -883,6 +1038,7 @@ pub async fn serve(
     search.set(Arc::clone(&services.search));
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
+    let snapshot_contexts = Arc::new(OnceLock::new());
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let mcp_late_ref = mcp
         .enabled
@@ -894,7 +1050,10 @@ pub async fn serve(
         identity,
         (&table, &gateway, &limits),
         mcp_late_ref,
-        &mut started,
+        ModuleStartupState {
+            snapshot_contexts: Arc::clone(&snapshot_contexts),
+            started: &mut started,
+        },
     );
     let start_result = tokio::select! {
         result = starting => result,
@@ -923,10 +1082,26 @@ pub async fn serve(
         );
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
+    let snapshot_pager = Arc::new(ContributionSnapshotPager {
+        contributions: Arc::clone(&contributions),
+        contexts: snapshot_contexts,
+    });
+    let backfill = stube_jobs::backfill::BackfillWorker::new(
+        services.db.clone(),
+        subscriptions.iter().cloned(),
+        contributions
+            .get::<Box<dyn stube_sdk::SnapshotSource>>()
+            .map(|(module, source)| (module.to_owned(), source.event_type_prefix().to_owned())),
+        subscriptions.default_off_modules().map(str::to_owned),
+        snapshot_pager,
+    );
+    let mut runtime_kinds = (*services.kind_registry).clone();
+    runtime_kinds.register(stube_sdk::CORE_ID, backfill.kind());
+    let runtime_kinds = Arc::new(runtime_kinds);
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(
         services.db.clone(),
-        &services.kind_registry,
+        &runtime_kinds,
         subscriptions,
         &services.metrics,
         &jobs_config,
@@ -962,6 +1137,37 @@ impl stube_authz::shares::ShareObjects for ShareCatalog {
         Box::pin(async move {
             let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
             Ok(summaries)
+        })
+    }
+}
+
+struct ContributionSnapshotPager {
+    contributions: Arc<AllContributions>,
+    contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
+}
+
+impl stube_jobs::backfill::SnapshotPager for ContributionSnapshotPager {
+    fn page<'a>(
+        &'a self,
+        module: &'a str,
+        prefix: &'a str,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        after: Option<&'a str>,
+        limit: u32,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::SnapshotPage, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let source = self
+                .contributions
+                .get::<Box<dyn stube_sdk::SnapshotSource>>()
+                .find(|(owner, source)| *owner == module && source.event_type_prefix() == prefix)
+                .map(|(_, source)| source)
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady))?;
+            let context = self
+                .contexts
+                .get()
+                .and_then(|contexts| contexts.get(module))
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady))?;
+            source.page(context, tx, after, limit).await
         })
     }
 }
@@ -1020,6 +1226,11 @@ fn spawn_server(
     )
 }
 
+struct ModuleStartupState<'module, 'run> {
+    snapshot_contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
+    started: &'run mut Vec<(&'static str, &'module dyn Module)>,
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1044,7 +1255,7 @@ async fn start_identity_and_modules<'a>(
         &[&'static str],
         &McpCatalog,
     )>,
-    started: &mut Vec<(&'static str, &'a dyn Module)>,
+    startup_state: ModuleStartupState<'a, '_>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
         .ids()
@@ -1055,7 +1266,10 @@ async fn start_identity_and_modules<'a>(
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
-    let contexts = start_modules(order, sections, services, started).await?;
+    let contexts = start_modules(order, sections, services, startup_state.started).await?;
+    startup_state
+        .snapshot_contexts
+        .get_or_init(|| contexts.clone());
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
     let verifiers = crate::verifiers::verifiers(
@@ -1229,6 +1443,7 @@ fn discovery(
     core: &CoreConfig,
     order: &stube_sdk::StartupOrder<'_>,
     mcp: &stube_mcp::config::McpConfig,
+    query_spaces: &[stube_sdk::search::EmbeddingSpace],
 ) -> Result<Discovery, ServeError> {
     let mut builder = Discovery::builder(core.public_url.clone(), order);
     for (name, url) in stube_identity::oauth::metadata::discovery_links(&core.public_url) {
@@ -1237,6 +1452,16 @@ fn discovery(
     if mcp.enabled {
         builder = builder.capability("mcp", serde_json::json!({"endpoint": "/mcp"}))?;
     }
+    builder = builder.capability(
+        "search",
+        serde_json::json!({
+            "full_text": true,
+            "languages": stube_search::language::LANGUAGES,
+            "semantic_spaces": query_spaces.iter().map(|space| {
+                serde_json::json!({"name": space.name, "dimension": space.dimension})
+            }).collect::<Vec<_>>(),
+        }),
+    )?;
     Ok(builder.build()?)
 }
 
@@ -1264,7 +1489,7 @@ async fn start_identity(
     core: &CoreConfig,
     config: &stube_identity::IdentityConfig,
     pages: &LateRouter,
-    modules: std::collections::BTreeSet<String>,
+    modules: BTreeSet<String>,
 ) -> Result<(stube_identity::Identity, stube_web::BffServices), StartupError> {
     let mut server =
         stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
@@ -1307,7 +1532,7 @@ async fn start_identity(
 /// first).
 #[derive(Clone)]
 struct LateRouter {
-    router: Arc<std::sync::OnceLock<axum::Router>>,
+    router: Arc<OnceLock<axum::Router>>,
     unset: stube_sdk::problem::CoreProblem,
 }
 

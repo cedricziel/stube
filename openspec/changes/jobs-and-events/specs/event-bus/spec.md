@@ -214,6 +214,14 @@ The system SHALL, for a subscriber declaring backfill, deliver snapshot records 
 - **WHEN** the process crashes after 2 of 3 snapshot pages were delivered
 - **THEN** the backfill resumes at page 3 and no second backfill runs in parallel
 
+#### Scenario: Restart fences an older backfill page
+- **WHEN** generation 1 pauses before its page transaction locks the lane, and a restart creates generation 2
+- **THEN** generation 1 exits without delivering snapshot records, advancing the cursor, or clearing generation 2's pending state
+
+#### Scenario: Restart fences an older completion
+- **WHEN** generation 1 reaches its completion update after generation 2 has restarted the lane
+- **THEN** generation 1 cannot clear generation 2's pending state
+
 #### Scenario: Module re-enabled
 - **WHEN** household H re-enables a module whose subscriber declares backfill
 - **THEN** that subscriber receives a fresh snapshot for H before further live events

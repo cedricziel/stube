@@ -4,11 +4,23 @@
 use stube_sdk::Migration;
 
 /// The migrations of schema `m_music`.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "music",
-    sql: include_str!("../migrations/0001_music.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "music",
+        sql: include_str!("../migrations/0001_music.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "index-tag-metadata",
+        sql: include_str!("../migrations/0002_index_tag_metadata.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "artwork-status",
+        sql: include_str!("../migrations/0003_artwork_status.sql"),
+    },
+];
 
 #[cfg(test)]
 mod tests {

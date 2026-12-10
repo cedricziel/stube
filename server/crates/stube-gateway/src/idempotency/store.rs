@@ -262,35 +262,31 @@ impl Idempotency for PgIdempotency {
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
             let lock = foreign_ticket(ticket)?;
-            let status = i16::try_from(response.status).map_err(|e| Problem::internal(&e))?;
-            let headers =
-                serde_json::to_string(&response.headers).map_err(|e| Problem::internal(&e))?;
-            let body = match &lock.seal {
-                Some(seal) => seal
-                    .seal(&lock.record.aad(), &response.body)
-                    .map_err(|e| Problem::internal(&e))?,
-                None => response.body.to_vec(),
-            };
             let mut tx = self.source.begin(&lock.scope).await?;
-            // Zero rows: a takeover superseded this ticket, and the record is the
-            // newer request's.
-            lock.record
-                .bind(
-                    "UPDATE core.idempotency_keys \
-                     SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
-                       sealed = $9, lock_token = NULL, locked_until = NULL \
-                     WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                       AND key_hash = $4 AND lock_token = $5",
-                )
-                .bind(lock.token)
-                .bind(status)
-                .bind(headers)
-                .bind(body)
-                .bind(lock.seal.is_some())
-                .execute(tx.conn())
-                .await
-                .map_err(|e| Problem::internal(&e))?;
+            // A takeover may have superseded this ticket; in that case the update is
+            // intentionally a no-op and the newer request owns the record.
+            store_response(&lock, tx.conn(), response).await?;
             tx.commit().await
+        })
+    }
+
+    fn complete_in_transaction<'a>(
+        &'a self,
+        ticket: &'a IdemTicket,
+        conn: &'a mut PgConnection,
+        response: &'a StoredResponse,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            let lock = ticket.downcast_ref::<Lock>().ok_or_else(|| {
+                tracing::error!("an idempotency ticket from another service reached PgIdempotency");
+                Problem::core(CoreProblem::Internal)
+            })?;
+            if store_response(lock, conn, response).await? {
+                Ok(())
+            } else {
+                // A stale ticket must not let the route commit its associated mutation.
+                Err(Problem::core(CoreProblem::Conflict))
+            }
         })
     }
 
@@ -310,6 +306,40 @@ impl Idempotency for PgIdempotency {
             }
         })
     }
+}
+
+async fn store_response(
+    lock: &Lock,
+    conn: &mut PgConnection,
+    response: &StoredResponse,
+) -> Result<bool, Problem> {
+    let status = i16::try_from(response.status).map_err(|error| Problem::internal(&error))?;
+    let headers =
+        serde_json::to_string(&response.headers).map_err(|error| Problem::internal(&error))?;
+    let body = match &lock.seal {
+        Some(seal) => seal
+            .seal(&lock.record.aad(), &response.body)
+            .map_err(|error| Problem::internal(&error))?,
+        None => response.body.to_vec(),
+    };
+    let result = lock
+        .record
+        .bind(
+            "UPDATE core.idempotency_keys \
+             SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
+               sealed = $9, lock_token = NULL, locked_until = NULL \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND lock_token = $5",
+        )
+        .bind(lock.token)
+        .bind(status)
+        .bind(headers)
+        .bind(body)
+        .bind(lock.seal.is_some())
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(result.rows_affected() == 1)
 }
 
 fn execute(scope: TxScope, record: RecordKey, token: Uuid, seal: Option<DerivedKey>) -> IdemBegin {

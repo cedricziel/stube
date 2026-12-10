@@ -88,17 +88,17 @@ pub async fn trash(
 ) -> Result<(), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    trash_in(ctx, &mut tx, principal, id, if_match).await?;
+    trash_in(ctx, &mut tx, principal, id, Some(if_match)).await?;
     tx.commit().await?;
     Ok(())
 }
 
-async fn trash_in(
+pub(crate) async fn trash_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
     id: Uuid,
-    if_match: &IfMatch,
+    if_match: Option<&IfMatch>,
 ) -> Result<(), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let Some(chain) = Chain::load(tx, id).await? else {
@@ -132,7 +132,9 @@ async fn trash_in(
     if trashed.is_some() {
         return Err(not_found());
     }
-    if_match.check(&ETag::strong(u64::try_from(version).unwrap_or_default()))?;
+    if let Some(if_match) = if_match {
+        if_match.check(&ETag::strong(u64::try_from(version).unwrap_or_default()))?;
+    }
     let account = principal.account_id().map(|account| account.uuid());
     sqlx::query(
         "UPDATE m_files.nodes SET trashed_at = now(), trashed_by = $2, \
