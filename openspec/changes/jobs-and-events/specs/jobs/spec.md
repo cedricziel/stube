@@ -271,7 +271,7 @@ The system SHALL let principals with `manage` on their household and scope `core
 
 ### Requirement: Retry and cancel over REST
 
-The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job; other transitions fail with 409. Retrying a job returns 409 and leaves it unchanged when a newer job with the same household, kind and deduplication key is `scheduled`, `pending` or `running`. Both accept `Idempotency-Key`.
+The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job; other transitions fail with 409. Retrying a job returns 409 and leaves it unchanged when any other job with the same household, kind and deduplication key is `scheduled` or `pending`, or when a newer matching job is `running`. Both accept `Idempotency-Key`.
 
 #### Scenario: Retry dead job
 
@@ -286,6 +286,11 @@ The system SHALL let household admins retry a `dead` or `cancelled` job (attempt
 #### Scenario: Retry conflicts with a newer live deduplication key
 
 - **WHEN** a household admin retries a dead job whose deduplication key is already used by a newer scheduled, pending or running job of the same kind in the same household
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
+
+#### Scenario: Retry conflicts with an older scheduled deduplication key
+
+- **WHEN** a household admin retries a dead job whose deduplication key is already used by an older scheduled or pending job of the same kind in the same household
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
 
 #### Scenario: Retry replayed with same Idempotency-Key
