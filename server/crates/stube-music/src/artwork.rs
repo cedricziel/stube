@@ -948,6 +948,43 @@ type AlbumArtworkSnapshot = (
     Option<Vec<FolderSnapshot>>,
 );
 
+fn selected_images_by_hash<'a>(
+    albums: &'a [AlbumArtworkSnapshot],
+    artists: &'a [ArtistArtworkSnapshot],
+) -> HashMap<&'a str, &'a StagedImage> {
+    let mut images = HashMap::new();
+    for (_, selected, _) in albums {
+        if let Some(image) = selected.as_ref() {
+            prefer_selected_image(&mut images, image);
+        }
+    }
+    for artist in artists {
+        if let Some(ArtistArtwork::Folder(image)) = artist.artwork.as_ref() {
+            prefer_selected_image(&mut images, image);
+        }
+    }
+    images
+}
+
+fn prefer_selected_image<'a>(
+    images: &mut HashMap<&'a str, &'a StagedImage>,
+    image: &'a StagedImage,
+) {
+    let hash = image.template.content_hash.as_str();
+    images
+        .entry(hash)
+        .and_modify(|previous| {
+            if is_embedded(&image.source) && !is_embedded(&previous.source) {
+                *previous = image;
+            }
+        })
+        .or_insert(image);
+}
+
+fn is_embedded(source: &Candidate) -> bool {
+    matches!(source, Candidate::Embedded { .. })
+}
+
 async fn persist_artwork(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -963,26 +1000,36 @@ async fn persist_artwork(
     if let Err(outcome) = validate_artist_snapshots(&mut tx, &artists).await {
         return outcome;
     }
+    for (_, selected, _) in &albums {
+        if let Some(image) = selected
+            && !source_is_current(&mut tx, &image.source, image.version, image.space_id).await
+        {
+            return retry("library-changed");
+        }
+    }
+    for artist in &artists {
+        if let Some(ArtistArtwork::Folder(image)) = artist.artwork.as_ref()
+            && !source_is_current(&mut tx, &image.source, image.version, image.space_id).await
+        {
+            return retry("library-changed");
+        }
+    }
+    let mut artwork_by_hash = HashMap::new();
+    for (hash, image) in selected_images_by_hash(&albums, &artists) {
+        match store_image(ctx, scope, &mut tx, image).await {
+            Ok(id) => {
+                artwork_by_hash.insert(hash, id);
+            }
+            Err(outcome) => return outcome,
+        }
+    }
     let mut album_artwork = HashMap::<Uuid, Option<Uuid>>::new();
-    for (album, selected, _) in albums {
-        let artwork_id = if let Some(selected) = selected {
-            if !source_is_current(
-                &mut tx,
-                &selected.source,
-                selected.version,
-                selected.space_id,
-            )
-            .await
-            {
-                return retry("library-changed");
-            }
-            match store_image(ctx, scope, &mut tx, &selected).await {
-                Ok(id) => Some(id),
-                Err(outcome) => return outcome,
-            }
-        } else {
-            None
-        };
+    for (album, selected, _) in &albums {
+        let artwork_id = selected.as_ref().and_then(|image| {
+            artwork_by_hash
+                .get(image.template.content_hash.as_str())
+                .copied()
+        });
         album_artwork.insert(album.id, artwork_id);
         if sqlx::query(
             "UPDATE m_music.albums SET artwork_id=$1 WHERE household_id=core.current_household() AND id=$2",
@@ -996,22 +1043,14 @@ async fn persist_artwork(
             return retry("database-unavailable");
         }
     }
-    for artist in artists {
+    for artist in &artists {
         let artist_id = artist.artist_id;
-        let artwork_id = if let Some(image) = artist.artwork {
+        let artwork_id = if let Some(image) = artist.artwork.as_ref() {
             match image {
-                ArtistArtwork::Folder(image) => {
-                    if !source_is_current(&mut tx, &image.source, image.version, image.space_id)
-                        .await
-                    {
-                        return retry("library-changed");
-                    }
-                    match store_image(ctx, scope, &mut tx, &image).await {
-                        Ok(id) => Some(id),
-                        Err(outcome) => return outcome,
-                    }
-                }
-                ArtistArtwork::Album(album_id) => album_artwork.get(&album_id).copied().flatten(),
+                ArtistArtwork::Folder(image) => artwork_by_hash
+                    .get(image.template.content_hash.as_str())
+                    .copied(),
+                ArtistArtwork::Album(album_id) => album_artwork.get(album_id).copied().flatten(),
             }
         } else {
             None
@@ -1520,7 +1559,7 @@ async fn upsert_artwork(
          VALUES (core.current_household(),$1,$2,$3,$4,$5,$6,$7,$8,$9) \
          ON CONFLICT (household_id,content_hash) DO UPDATE SET \
            origin=EXCLUDED.origin,origin_file_id=EXCLUDED.origin_file_id, \
-           original_blob=COALESCE(EXCLUDED.original_blob,m_music.artwork.original_blob), \
+           original_blob=EXCLUDED.original_blob, \
            mime=EXCLUDED.mime,width=EXCLUDED.width,height=EXCLUDED.height, \
            error_code=CASE WHEN EXCLUDED.error_code IS NULL THEN NULL ELSE COALESCE(m_music.artwork.error_code,EXCLUDED.error_code) END \
          RETURNING id",
@@ -1962,8 +2001,73 @@ mod tests {
         assert_eq!(first.album_id, second.album_id);
     }
 
+    #[test]
+    fn shared_hash_prefers_embedded_original_for_persistence() {
+        let template = test_template("shared-content");
+        let folder = StagedImage {
+            source: Candidate::Folder {
+                file_id: Uuid::from_u128(1),
+                folder_path: "Music/Album".to_owned(),
+                name: "cover.png".to_owned(),
+            },
+            version: 1,
+            space_id: Uuid::from_u128(2),
+            template: Arc::clone(&template),
+            original_blob: None,
+            original: None,
+        };
+        let embedded = StagedImage {
+            source: Candidate::Embedded {
+                file_id: Uuid::from_u128(3),
+                disc: None,
+                track: None,
+                front_cover: true,
+            },
+            version: 1,
+            space_id: Uuid::from_u128(2),
+            template,
+            original_blob: Some("embedded-original".to_owned()),
+            original: None,
+        };
+        let albums = vec![
+            (
+                AlbumSnapshot {
+                    id: Uuid::from_u128(4),
+                    revision: 1,
+                    folder_path: "Music/Album".to_owned(),
+                    year: None,
+                    release_date: None,
+                    tracks: Vec::new(),
+                    artist_ids: Vec::new(),
+                },
+                Some(folder),
+                None,
+            ),
+            (
+                AlbumSnapshot {
+                    id: Uuid::from_u128(5),
+                    revision: 1,
+                    folder_path: "Music/Other".to_owned(),
+                    year: None,
+                    release_date: None,
+                    tracks: Vec::new(),
+                    artist_ids: Vec::new(),
+                },
+                Some(embedded),
+                None,
+            ),
+        ];
+
+        let selected = selected_images_by_hash(&albums, &[]);
+
+        assert_eq!(selected.len(), 1);
+        let selected = selected["shared-content"];
+        assert!(is_embedded(&selected.source));
+        assert_eq!(selected.original_blob.as_deref(), Some("embedded-original"));
+    }
+
     #[tokio::test]
-    async fn same_embedded_picture_stored_once() {
+    async fn artwork_upsert_replaces_obsolete_original_reference() {
         let db = common::migrated().await;
         let household = common::household(db.db(), "Artwork deduplication").await;
         let mut tx = common::begin(db.db(), household).await;
@@ -1975,7 +2079,7 @@ mod tests {
                 content_hash: &hash,
                 origin: "embedded",
                 file_id: Uuid::from_u128(1),
-                original_blob: None,
+                original_blob: Some("obsolete-original"),
                 mime: "image/jpeg",
                 width: 1,
                 height: 1,
@@ -1988,7 +2092,7 @@ mod tests {
             &mut tx,
             ArtworkRow {
                 content_hash: &hash,
-                origin: "embedded",
+                origin: "folder",
                 file_id: Uuid::from_u128(2),
                 original_blob: None,
                 mime: "image/jpeg",
@@ -2005,10 +2109,19 @@ mod tests {
         .fetch_one(tx.conn())
         .await
         .unwrap();
+        let provenance = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT origin, original_blob FROM m_music.artwork \
+             WHERE household_id=core.current_household() AND content_hash=$1",
+        )
+        .bind(&hash)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         assert_eq!(first, second);
         assert_eq!(count, 1);
+        assert_eq!(provenance, ("folder".into(), None));
     }
 
     #[tokio::test]
