@@ -93,7 +93,12 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
     let catalog = Catalog::embedded().unwrap();
     let model = entry(&catalog, key);
     assert_eq!(model.task, Task::ImageText);
-    let (inference, errors) = InferenceSet::load(&[model], &model_dir());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (inference, errors) =
+        runtime.block_on(async { InferenceSet::load(&[model], &model_dir()) });
     assert!(errors.is_empty(), "could not load {key}: {errors:?}");
 
     let images: Vec<_> = data
@@ -129,10 +134,6 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         })
         .collect();
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
     let actual_texts = runtime
         .block_on(inference.texts(&model.key, &texts))
         .unwrap();
@@ -184,13 +185,14 @@ fn face_result(key: &str, file: &str) -> (Vec<f32>, f32, FaceThresholds) {
     let catalog = Catalog::embedded().unwrap();
     let model = entry(&catalog, key);
     let thresholds = model.thresholds.unwrap();
-    let (inference, errors) = InferenceSet::load(&[model], &model_dir());
-    assert!(errors.is_empty(), "could not load {key}: {errors:?}");
-    let bytes = Bytes::from(fs::read(fixture_root().join(file)).unwrap());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
+    let (inference, errors) =
+        runtime.block_on(async { InferenceSet::load(&[model], &model_dir()) });
+    assert!(errors.is_empty(), "could not load {key}: {errors:?}");
+    let bytes = Bytes::from(fs::read(fixture_root().join(file)).unwrap());
     let result = runtime
         .block_on(inference.face_images(&model.key, vec![bytes]))
         .unwrap()
