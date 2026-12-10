@@ -1251,7 +1251,7 @@ fn parse_synced_lyrics(value: &str) -> Result<Vec<SyncedLyric>, std::io::Error> 
         }
         append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
         timestamps = line_timestamps;
-        text = remaining.to_owned();
+        remaining.clone_into(&mut text);
     }
     append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
     lines.sort_by_key(|line| line.start_ms);
@@ -1267,7 +1267,7 @@ fn append_synced_lyrics(
     if timestamps.is_empty() || text.is_empty() {
         return Ok(());
     }
-    let line_bytes = std::mem::size_of::<SyncedLyric>()
+    let line_bytes = size_of::<SyncedLyric>()
         .checked_add(text.len())
         .ok_or_else(|| std::io::Error::other("synchronized lyrics exceed response limit"))?;
     let next_output_bytes = line_bytes
