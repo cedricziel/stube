@@ -376,52 +376,73 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
         return model_state_problem(state);
     }
     let mut results = Vec::with_capacity(form.images.len());
-    for bytes in form.images {
-        let Some(bytes) = bytes else {
-            results.push(FaceResult::Failed {
-                error: WireImageError::TooLarge,
-            });
-            continue;
-        };
-        let inference_result = inference.faces(&key, &bytes);
-        sync_model_states(&app);
-        let result = match inference_result {
-            Ok((width, height, faces)) => FaceResult::Faces {
-                width,
-                height,
-                faces,
-            },
-            Err(crate::faces::FaceError::Image(
-                crate::preprocess::ImageError::TooLarge
-                | crate::preprocess::ImageError::TooManyBytes,
-            )) => FaceResult::Failed {
-                error: WireImageError::TooLarge,
-            },
-            Err(crate::faces::FaceError::Image(crate::preprocess::ImageError::Invalid)) => {
+    let mut images = Vec::with_capacity(form.images.len());
+    let mut positions = Vec::with_capacity(form.images.len());
+    for (position, bytes) in form.images.into_iter().enumerate() {
+        if let Some(bytes) = bytes {
+            positions.push(position);
+            images.push(bytes);
+        } else {
+            results.push((
+                position,
                 FaceResult::Failed {
-                    error: WireImageError::Invalid,
-                }
-            }
-            Err(crate::faces::FaceError::Image(
-                crate::preprocess::ImageError::Unsupported
-                | crate::preprocess::ImageError::InvalidConfig,
-            )) => FaceResult::Failed {
-                error: WireImageError::Unsupported,
-            },
-            Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
-            Err(crate::faces::FaceError::MemoryLimit) => return memory_limit_problem(),
-            Err(crate::faces::FaceError::Runtime(_)) => {
-                return problem_response(
-                    problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                );
-            }
-        };
-        results.push(result);
+                    error: WireImageError::TooLarge,
+                },
+            ));
+        }
     }
+    if !images.is_empty() {
+        let inference_results = inference.face_images(&key, images).await;
+        sync_model_states(&app);
+        let inference_results = match inference_results {
+            Ok(results) => results,
+            Err(crate::batch::BatchError::Overloaded) => return overloaded_problem(),
+            Err(crate::batch::BatchError::BatchTooLarge) => {
+                return validation_problem("/images", "images exceed the model batch limit");
+            }
+            Err(crate::batch::BatchError::MemoryLimit) => return memory_limit_problem(),
+            Err(crate::batch::BatchError::Closed) => return model_unavailable(),
+        };
+        for (position, inference_result) in positions.into_iter().zip(inference_results) {
+            let result = match inference_result {
+                Ok((width, height, faces)) => FaceResult::Faces {
+                    width,
+                    height,
+                    faces,
+                },
+                Err(crate::faces::FaceError::Image(
+                    crate::preprocess::ImageError::TooLarge
+                    | crate::preprocess::ImageError::TooManyBytes,
+                )) => FaceResult::Failed {
+                    error: WireImageError::TooLarge,
+                },
+                Err(crate::faces::FaceError::Image(crate::preprocess::ImageError::Invalid)) => {
+                    FaceResult::Failed {
+                        error: WireImageError::Invalid,
+                    }
+                }
+                Err(crate::faces::FaceError::Image(
+                    crate::preprocess::ImageError::Unsupported
+                    | crate::preprocess::ImageError::InvalidConfig,
+                )) => FaceResult::Failed {
+                    error: WireImageError::Unsupported,
+                },
+                Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
+                Err(crate::faces::FaceError::MemoryLimit) => return memory_limit_problem(),
+                Err(crate::faces::FaceError::Runtime(_)) => {
+                    return problem_response(
+                        problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                    );
+                }
+            };
+            results.push((position, result));
+        }
+    }
+    results.sort_by_key(|(position, _)| *position);
     Json(Faces {
         model: key,
-        results,
+        results: results.into_iter().map(|(_, result)| result).collect(),
     })
     .into_response()
 }

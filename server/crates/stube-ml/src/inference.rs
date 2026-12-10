@@ -21,6 +21,8 @@ use crate::state::ModelSet;
 
 type ImageQueue = BatchQueue<Bytes, Vec<f32>, InferenceError>;
 type TextQueue = BatchQueue<String, Vec<f32>, InferenceError>;
+type FaceOutput = (u32, u32, Vec<stube_ml_proto::wire::Face>);
+type FaceQueue = BatchQueue<Bytes, FaceOutput, crate::faces::FaceError>;
 
 #[derive(Clone, Copy)]
 struct InferencePolicy {
@@ -52,9 +54,10 @@ pub struct InferenceSet {
     models: RwLock<BTreeMap<ModelKey, Arc<ImageTextModel>>>,
     image_queues: RwLock<BTreeMap<ModelKey, ImageQueue>>,
     text_queues: RwLock<BTreeMap<ModelKey, TextQueue>>,
+    face_queues: RwLock<BTreeMap<ModelKey, FaceQueue>>,
     max_batch: usize,
     memory: crate::memory::MemoryManager,
-    faces: RwLock<crate::faces::InferenceSet>,
+    faces: Arc<RwLock<crate::faces::InferenceSet>>,
     entries: BTreeMap<ModelKey, CatalogEntry>,
     model_dir: PathBuf,
     policy: InferencePolicy,
@@ -192,14 +195,32 @@ impl InferenceSet {
             memory.unload(key);
         }
         errors.extend(face_errors);
+        let faces = Arc::new(RwLock::new(faces));
+        let face_queues = eligible
+            .iter()
+            .filter(|entry| {
+                entry.task == Task::Face
+                    && faces
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&entry.key)
+            })
+            .map(|entry| {
+                (
+                    entry.key.clone(),
+                    make_face_queue(Arc::clone(&faces), entry.key.clone(), policy),
+                )
+            })
+            .collect();
         (
             Self {
                 models: RwLock::new(models),
                 image_queues: RwLock::new(image_queues),
                 text_queues: RwLock::new(text_queues),
+                face_queues: RwLock::new(face_queues),
                 max_batch: policy.max_batch,
                 memory,
-                faces: RwLock::new(faces),
+                faces,
                 entries: entries
                     .iter()
                     .map(|entry| (entry.key.clone(), (*entry).clone()))
@@ -321,19 +342,23 @@ impl InferenceSet {
     /// # Errors
     ///
     /// Returns an image error or an ONNX/model output error.
-    pub fn faces(
+    pub async fn face_images(
         &self,
         key: &ModelKey,
-        bytes: &[u8],
-    ) -> Result<(u32, u32, Vec<stube_ml_proto::wire::Face>), crate::faces::FaceError> {
+        images: Vec<Bytes>,
+    ) -> Result<Vec<Result<FaceOutput, crate::faces::FaceError>>, BatchError> {
         let _model_use = self.ensure_loaded(key).map_err(|error| match error {
-            EnsureLoadedError::MemoryLimit => crate::faces::FaceError::MemoryLimit,
-            EnsureLoadedError::Unavailable => crate::faces::FaceError::Unavailable,
+            EnsureLoadedError::MemoryLimit => BatchError::MemoryLimit,
+            EnsureLoadedError::Unavailable => BatchError::Closed,
         })?;
-        self.faces
+        let queue = self
+            .face_queues
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .faces(key, bytes)
+            .get(key)
+            .cloned()
+            .ok_or(BatchError::Closed)?;
+        queue.submit(images).await
     }
 
     fn ensure_loaded(&self, key: &ModelKey) -> Result<ModelUse<'_>, EnsureLoadedError> {
@@ -387,12 +412,24 @@ impl InferenceSet {
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(key.clone(), model);
             }),
-            Task::Face => self
-                .faces
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .load_one(entry, &self.model_dir)
-                .map_err(|_| InferenceError::Runtime),
+            Task::Face => {
+                let result = self
+                    .faces
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .load_one(entry, &self.model_dir)
+                    .map_err(|_| InferenceError::Runtime);
+                if result.is_ok() {
+                    self.face_queues
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(
+                            key.clone(),
+                            make_face_queue(Arc::clone(&self.faces), key.clone(), self.policy),
+                        );
+                }
+                result
+            }
         };
         if result.is_err() {
             self.memory.unload(key);
@@ -417,11 +454,16 @@ impl InferenceSet {
             .text_queues
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        let mut face_queues = self
+            .face_queues
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut models = self.models.write().unwrap_or_else(PoisonError::into_inner);
         let mut faces = self.faces.write().unwrap_or_else(PoisonError::into_inner);
         for key in keys {
             image_queues.remove(key);
             text_queues.remove(key);
+            face_queues.remove(key);
             models.remove(key);
             faces.unload(key);
         }
@@ -543,6 +585,40 @@ fn make_text_queue(model: &Arc<ImageTextModel>, policy: InferencePolicy) -> Text
         move |texts: Vec<String>| {
             let model = Arc::clone(&model);
             async move { infer_text_batch(&model, &texts) }
+        },
+    )
+}
+
+fn make_face_queue(
+    faces: Arc<RwLock<crate::faces::InferenceSet>>,
+    key: ModelKey,
+    policy: InferencePolicy,
+) -> FaceQueue {
+    BatchQueue::new(
+        policy.max_batch,
+        policy.max_queue,
+        policy.batch_wait,
+        move |images| {
+            let faces = Arc::clone(&faces);
+            let key = key.clone();
+            async move {
+                let count = images.len();
+                tokio::task::spawn_blocking(move || {
+                    let faces = faces.read().unwrap_or_else(PoisonError::into_inner);
+                    images
+                        .into_iter()
+                        .map(|bytes| faces.faces(&key, &bytes))
+                        .collect()
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    std::iter::repeat_with(|| {
+                        Err(crate::faces::FaceError::Runtime("face inference task"))
+                    })
+                    .take(count)
+                    .collect()
+                })
+            }
         },
     )
 }
@@ -718,6 +794,7 @@ pub enum InferenceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder as _;
 
     fn copy_model_file(source_root: &Path, target_root: &Path, key: &ModelKey, name: &str) {
         let source = ModelSet::model_file(source_root, key, name);
@@ -756,8 +833,6 @@ mod tests {
                 .unwrap()[0]
                 .is_ok()
         );
-        use image::ImageEncoder as _;
-
         let pixels = image::RgbImage::from_pixel(32, 32, image::Rgb([255, 0, 0]));
         let mut bytes = Vec::new();
         image::codecs::png::PngEncoder::new(&mut bytes)
