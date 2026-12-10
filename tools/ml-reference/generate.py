@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate checked-in ML vectors from the pinned worker assets and image pipeline."""
+"""Generate ML reference vectors from checksum-pinned worker assets."""
 
+import hashlib
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "server/crates/stube-ml/tests/fixtures"
 OUTPUT = FIXTURES / "golden-vectors.json"
 MODEL_DIR = Path(os.environ.get("STUBE_ML_MODELS_DIR", "/models"))
+MODEL_LOCK = ROOT / "server/crates/stube-ml-proto/models.lock"
+LOCK_ENTRIES = {
+    model["key"]: model for model in tomllib.loads(MODEL_LOCK.read_text())["model"]
+}
 IMAGES = [
     {"file": "golden/dog-bo.jpg", "labels": ["dog"]},
     {"file": "golden/dog-fala.jpg", "labels": ["dog"]},
@@ -37,9 +43,31 @@ TEXTS = [
     {"text": "a portrait of a person", "label": "person"},
 ]
 MODELS = {
-    "clip-xlmr-b32@1": {"edge": 224, "context": 128, "resize": "shortest-edge", "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711], "tolerance": 0.01},
-    "siglip2-b16@1": {"edge": 224, "context": 64, "resize": "exact", "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5], "tolerance": 0.01},
+    model["key"]: {
+        "edge": model["input"],
+        "context": model["context_length"],
+        "resize": model["resize"],
+        "mean": model["mean"],
+        "std": model["std"],
+    }
+    for model in LOCK_ENTRIES.values()
+    if model["task"] == "image-text" and not model["key"].startswith("test-")
 }
+
+
+def verify_assets():
+    for key, model in LOCK_ENTRIES.items():
+        if key.startswith("test-"):
+            continue
+        for asset in model["files"]:
+            path = MODEL_DIR / key / asset["name"]
+            hasher = hashlib.sha256()
+            with path.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
+            if path.stat().st_size != asset["size"] or digest != asset["sha256"]:
+                raise ValueError(f"{path} does not match the pinned catalog size and SHA-256")
 
 
 def unit(values):
@@ -51,7 +79,8 @@ def unit(values):
 
 
 def preprocess(path, config):
-    image = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    with Image.open(path) as source:
+        image = ImageOps.exif_transpose(source).convert("RGB")
     edge = config["edge"]
     if config["resize"] == "shortest-edge":
         scale = edge / min(image.size)
@@ -63,7 +92,9 @@ def preprocess(path, config):
     else:
         image = image.resize((edge, edge), Image.Resampling.BICUBIC)
     pixels = np.asarray(image, dtype=np.float32) / 255.0
-    pixels = (pixels - np.asarray(config["mean"])) / np.asarray(config["std"])
+    mean = np.asarray(config["mean"], dtype=np.float32)
+    std = np.asarray(config["std"], dtype=np.float32)
+    pixels = ((pixels - mean) / std).astype(np.float32)
     return np.transpose(pixels, (2, 0, 1))[None, ...]
 
 
@@ -96,13 +127,14 @@ def vectors_for_model(key, config):
         text_vectors[item["text"]] = unit(textual.run(None, feed)[0])
     return {
         "image_cosine_tolerance": 0.001,
-        "text_cosine_tolerance": config["tolerance"],
+        "text_cosine_tolerance": 0.01,
         "images": image_vectors,
         "texts": text_vectors,
     }
 
 
 def main():
+    verify_assets()
     models = {key: vectors_for_model(key, config) for key, config in MODELS.items()}
     OUTPUT.write_text(json.dumps({"images": IMAGES, "texts": TEXTS, "models": models}, indent=2) + "\n")
 
