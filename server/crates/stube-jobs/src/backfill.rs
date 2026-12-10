@@ -414,6 +414,9 @@ pub enum BackfillError {
     /// The backfill's job kind is not registered in this process.
     #[error("the backfill job kind is not registered")]
     Unregistered,
+    /// No queued backfill job could adopt the new lane generation.
+    #[error("no queued backfill job accepted the new generation")]
+    GenerationNotQueued,
     /// A household transaction failed; the cause is logged.
     #[error("household transaction failed: {}", .0.type_uri())]
     Household(stube_sdk::problem::Problem),
@@ -438,7 +441,8 @@ impl From<sqlx::Error> for BackfillError {
 ///
 /// # Errors
 ///
-/// The database failed, or the backfill kind is registered nowhere.
+/// The database failed, the backfill kind is registered nowhere, or no queued job
+/// accepted the new generation.
 pub async fn start(
     tx: &mut InstanceTx,
     registry: &KindRegistry,
@@ -478,7 +482,8 @@ pub async fn start(
 ///
 /// # Errors
 ///
-/// The database failed, or the backfill kind is not registered.
+/// The database failed, the backfill kind is not registered, or no queued job accepted
+/// the new generation.
 pub async fn start_if_missing(
     tx: &mut InstanceTx,
     registry: &KindRegistry,
@@ -532,7 +537,8 @@ async fn enqueue(
             BackfillError::Unregistered
         })?;
     let updated = sqlx::query(
-        "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true) \
+        "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true), \
+           attempt = 0, run_at = now(), error_code = NULL, updated_at = now() \
          WHERE id = $1 AND state IN ('scheduled', 'pending')",
     )
     .bind(id)
@@ -546,15 +552,23 @@ async fn enqueue(
                 tracing::warn!(%error, "enqueuing a replacement backfill job failed");
                 BackfillError::Unregistered
             })?;
-        sqlx::query(
-            "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true) \
+        let replacement_updated = sqlx::query(
+            "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true), \
+               attempt = 0, run_at = now(), error_code = NULL, updated_at = now() \
              WHERE id = $1 AND state IN ('scheduled', 'pending')",
         )
         .bind(replacement)
         .bind(generation)
         .execute(tx.conn())
         .await?;
+        if replacement_updated.rows_affected() == 0 {
+            return Err(BackfillError::GenerationNotQueued);
+        }
     }
+    sqlx::query("SELECT pg_notify('core_jobs', $1)")
+        .bind(QUEUE)
+        .execute(tx.conn())
+        .await?;
     Ok(())
 }
 
@@ -564,7 +578,8 @@ async fn enqueue(
 ///
 /// # Errors
 ///
-/// The database failed, or the backfill kind is registered nowhere.
+/// The database failed, the backfill kind is registered nowhere, or no queued job
+/// accepted the new generation.
 pub async fn start_for_new_lanes(
     tx: &mut InstanceTx,
     registry: &KindRegistry,
@@ -599,7 +614,8 @@ pub async fn start_for_new_lanes(
 ///
 /// # Errors
 ///
-/// The database failed, or the backfill kind is registered nowhere.
+/// The database failed, the backfill kind is registered nowhere, or no queued job
+/// accepted the new generation.
 pub async fn on_lifecycle(
     db: &Db,
     registry: &KindRegistry,
@@ -634,7 +650,8 @@ pub async fn on_lifecycle(
 ///
 /// # Errors
 ///
-/// The database failed, or the backfill kind is not registered.
+/// The database failed, the backfill kind is not registered, or no queued job accepted
+/// the new generation.
 pub async fn on_lifecycle_in_tx(
     tx: &mut InstanceTx,
     registry: &KindRegistry,
