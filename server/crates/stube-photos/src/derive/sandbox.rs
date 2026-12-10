@@ -66,7 +66,7 @@ pub(super) async fn run(
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
     let process_group = child.id().and_then(|id| i32::try_from(id).ok());

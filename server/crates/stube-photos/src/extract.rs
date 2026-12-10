@@ -30,7 +30,7 @@ impl JobPayload for ExtractPayload {
 
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(
-        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context)))
+        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context.clone())))
             .queue("photos")
             .lease(Duration::from_secs(120))
             .max_attempts(8),
