@@ -197,7 +197,8 @@ fn apply_landlock(request: &Request) -> bool {
         let executable = request.executable.canonicalize()?;
         if let Some(toolchain) = toolchain_root(&executable) {
             if toolchain != Path::new("/usr/local") {
-                ruleset.add_rule(PathBeneath::new(PathFd::new(toolchain)?, read_execute))?;
+                ruleset =
+                    ruleset.add_rule(PathBeneath::new(PathFd::new(toolchain)?, read_execute))?;
             }
         }
         let status = ruleset.restrict_self()?;
