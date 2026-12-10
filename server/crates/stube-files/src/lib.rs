@@ -70,6 +70,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "copy_scope",
         sql: include_str!("../migrations/0005_copy_scope.sql"),
     },
+    Migration {
+        version: 6,
+        name: "content_modified_at",
+        sql: include_str!("../migrations/0006_content_modified_at.sql"),
+    },
 ];
 
 /// The Files module.
@@ -109,6 +114,7 @@ impl Module for Files {
         for route in copy::routes() {
             contributions.add(route);
         }
+        contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
             contributions.add(route);
         }

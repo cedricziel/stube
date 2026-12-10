@@ -541,3 +541,109 @@ async fn worker_prepares_named_scratch_and_propagates_hook_rejection() {
     );
     assert!(retained.lock().unwrap().as_ref().unwrap().scratch().is_ok());
 }
+
+struct FilesWithEvents(stube_testkit::fake_files::FakeFiles);
+
+impl Module for FilesWithEvents {
+    fn manifest(&self) -> Manifest {
+        self.0.manifest().capabilities(&[Capability::Events])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        self.0.contribute(contributions)?;
+        contributions.add(stube_sdk::events::EventType::new(
+            "dev.stube.files.file.created",
+        ));
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone)]
+struct MediaWorker(Arc<Mutex<Option<ModuleCtx>>>);
+
+impl JobHandler for MediaWorker {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+impl stube_sdk::events::EventHandler for MediaWorker {
+    fn handle<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::events::DeliveryTx,
+        _: &'a stube_sdk::events::EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::ErrorCode>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Module for MediaWorker {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("music", "1.0.0")
+            .contract("^1")
+            .capabilities(&[Capability::Jobs, Capability::Blobs, Capability::Events])
+            .content_reads(&["files/file"])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(JobKind::new("music.artwork", Arc::new(self.clone())).queue("media"));
+        contributions.add(stube_sdk::events::EventSubscriber::new(
+            "music.files",
+            ["dev.stube.files.file.*"],
+            Arc::new(self.clone()),
+        ));
+        Ok(())
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        *self.0.lock().unwrap() = Some(ctx);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_worker_reads_source_without_a_files_queue() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let config = sources(&base_env(&db, &addr), &dir);
+    let files = stube_testkit::fake_files::FakeFiles::new();
+    let household = HouseholdId::new();
+    let file = files.add(household, "cover.jpg", "image/jpeg", b"picture".to_vec());
+    let music = MediaWorker::default();
+    let load = || {
+        server::load(
+            &config,
+            vec![
+                Box::new(FilesWithEvents(files.clone())),
+                Box::new(music.clone()),
+            ],
+        )
+        .unwrap()
+    };
+    let running = serve(load(), Router::new());
+    wait_ready(&addr).await;
+    running.shutdown().await.unwrap();
+
+    let loaded = load();
+    let worker = stube::worker::Worker {
+        queues: vec!["media".into()],
+        concurrency: Some(1),
+    };
+    stube::worker::serve(loaded, &worker, async move {
+        let ctx = music.0.lock().unwrap().clone().unwrap();
+        let scope = stube_sdk::scope::TxScope::for_job(household, "music.artwork");
+        let read = ctx
+            .content()
+            .unwrap()
+            .read(&scope, &file.id, stube_sdk::ByteRange::Full)
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(axum::body::Body::from_stream(read.body), 7)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], b"picture");
+    })
+    .await
+    .unwrap();
+}
