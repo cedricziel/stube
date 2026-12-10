@@ -9,6 +9,7 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use stube_sdk::contributions::{AllContributions, Collected, ContributionError, collect};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::db::sqlx;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
@@ -474,7 +475,7 @@ impl stube_sdk::Idempotency for PassThrough {
     fn complete_in_transaction<'a>(
         &'a self,
         _: &'a stube_sdk::IdemTicket,
-        _: &'a mut stube_sdk::db::sqlx::PgConnection,
+        _: &'a mut sqlx::PgConnection,
         _: &'a stube_sdk::StoredResponse,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async { Ok(()) })
