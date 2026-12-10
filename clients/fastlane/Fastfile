@@ -81,6 +81,7 @@ platform :ios do
       build_number: options[:build_number],
     )
 
+    setup_ci if ENV["CI"]
     match(
       type: "appstore",
       readonly: true,
@@ -102,15 +103,6 @@ platform :ios do
           app[:bundle_id] => "match AppStore #{app[:bundle_id]}",
         },
       },
-      xcargs: [
-        "DEVELOPMENT_TEAM=#{TEAM_ID}",
-        "PRODUCT_BUNDLE_IDENTIFIER=#{app[:bundle_id]}",
-        "CODE_SIGN_STYLE=Manual",
-        "CODE_SIGN_IDENTITY='Apple Distribution'",
-        "PROVISIONING_PROFILE_SPECIFIER='match AppStore #{app[:bundle_id]}'",
-        ("FLUTTER_BUILD_NAME=#{options[:version]}" if options[:version]),
-        ("FLUTTER_BUILD_NUMBER=#{options[:build_number]}" if options[:build_number]),
-      ].compact.join(" "),
     )
   end
 

@@ -43,7 +43,10 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertIn('CLIENTS_DIR = File.expand_path("..", __dir__)', fastfile)
         self.assertIn('FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")', fastfile)
         self.assertIn('Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}"))', fastfile)
-        self.assertIn("CODE_SIGN_IDENTITY='Apple Distribution'", fastfile)
+        self.assertNotIn("PROVISIONING_PROFILE_SPECIFIER=", fastfile)
+        for app, bundle_id in APPS.items():
+            project = ROOT / "clients/apps" / app / "ios/Runner.xcodeproj/project.pbxproj"
+            self.assertIn(f'"match AppStore {bundle_id}"', project.read_text())
 
     def test_ios_config_only_generation_does_not_require_a_development_certificate(
         self,
