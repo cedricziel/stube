@@ -713,10 +713,10 @@ mod tests {
             .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
             .unwrap();
         let contributions = collect(&order, &validators).unwrap();
-        let derive = contributions
+        let (_, derive) = contributions
             .contributions
             .get::<JobKind>()
-            .find(|kind| kind.kind == "photos.derive")
+            .find(|(_, kind)| kind.kind == "photos.derive")
             .expect("Photos contributes the derivative worker");
 
         let outcome = derive
