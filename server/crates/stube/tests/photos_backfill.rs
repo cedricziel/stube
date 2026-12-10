@@ -468,11 +468,11 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
             let queued: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
                  AND kind = 'photos.extract' \
-                 AND payload->>'file_id' IN ($2, $3)",
+                 AND payload->>'asset' IN ($2, $3)",
             )
             .bind(household)
-            .bind(photo_file.to_string())
-            .bind(video_file.to_string())
+            .bind(photo_asset.to_string())
+            .bind(video_asset.to_string())
             .fetch_one(&mut admin)
             .await
             .unwrap();
@@ -492,11 +492,11 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
     let extraction_jobs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
          AND kind = 'photos.extract' \
-         AND payload->>'file_id' IN ($2, $3)",
+         AND payload->>'asset' IN ($2, $3)",
     )
     .bind(household)
-    .bind(photo_file.to_string())
-    .bind(video_file.to_string())
+    .bind(photo_asset.to_string())
+    .bind(video_asset.to_string())
     .fetch_one(&mut admin)
     .await
     .unwrap();
