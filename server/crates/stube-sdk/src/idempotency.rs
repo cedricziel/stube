@@ -8,7 +8,7 @@ use axum::body::Bytes;
 
 use crate::BoxFuture;
 use crate::principal::Principal;
-use crate::problem::Problem;
+use crate::problem::{CoreProblem, Problem};
 
 /// One request under a key. `Debug` leaves out the key value, which only the client
 /// holds.
