@@ -1,7 +1,9 @@
 //! Scope checks (design §3, layer 10): an authenticated principal needs
 //! `<owner>:read` or `<owner>:write`, as the route's metadata says, plus the route's
 //! extra scopes such as `core:admin`. Missing scopes are `403 forbidden` with an
-//! RFC 6750 `insufficient_scope` challenge naming them, before the handler runs.
+//! RFC 6750 `insufficient_scope` challenge naming them, before the handler runs. A
+//! household-admin route reports `household-required` before checking `core:admin` for
+//! an unbound principal.
 //! Anonymous requests pass: whether a route serves them is its extractor's decision.
 
 use std::sync::Arc;
@@ -59,6 +61,16 @@ async fn require_scope(request: Request, next: Next) -> Response {
         }
         return next.run(request).await;
     };
+    if !entry.instance_admin
+        && principal.household_id().is_none()
+        && entry
+            .meta
+            .extra_scopes
+            .iter()
+            .any(|scope| scope == "core:admin")
+    {
+        return rejection(Problem::core(CoreProblem::HouseholdRequired));
+    }
     let missing: Vec<String> = required(entry, request.method())
         .into_iter()
         .filter(|scope| !principal.scopes().has(scope))
