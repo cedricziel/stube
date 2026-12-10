@@ -136,9 +136,9 @@ fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "v",
             "The derivative hash prefix for immutable caching",
         ))
-        .parameter(query_parameter(
+        .parameter(boolean_query_parameter(
             "include_hidden",
-            "Allow a hidden asset after recent authentication",
+            "Allow a hidden asset after recent authentication; defaults to false",
         ))
         .response("200", thumbnail_response())
         .response("304", ApiResponse::new("The derivative has not changed"))
@@ -479,6 +479,13 @@ fn query_parameter(name: &str, description: &str) -> Parameter {
     parameter.required = Required::False;
     parameter.description = Some(description.to_owned());
     parameter.schema = Some(string_schema());
+    parameter
+}
+
+fn boolean_query_parameter(name: &str, description: &str) -> Parameter {
+    let mut parameter = query_parameter(name, description);
+    parameter.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build()).into());
     parameter
 }
 
