@@ -1,14 +1,257 @@
-//! Opt-in production-model quality gates; the tiny models keep `make check` fast.
+//! Opt-in production-model quality gates; tiny models keep `make check` fast.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "golden data failures should identify the broken vector"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "opt-in calibration tests report the observed distances"
+)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use axum::body::Bytes;
+use serde::Deserialize;
+use stube_ml::inference::InferenceSet;
+use stube_ml_proto::catalog::{Catalog, CatalogEntry, FaceThresholds, ModelKey, Task};
+
+#[derive(Debug, Deserialize)]
+struct GoldenVectors {
+    images: Vec<GoldenImage>,
+    texts: Vec<GoldenText>,
+    models: BTreeMap<String, ModelVectors>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoldenImage {
+    file: String,
+    labels: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoldenText {
+    text: String,
+    label: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelVectors {
+    image_cosine_tolerance: f32,
+    text_cosine_tolerance: f32,
+    images: BTreeMap<String, Vec<f32>>,
+    texts: BTreeMap<String, Vec<f32>>,
+}
+
+fn fixture_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+fn vectors() -> GoldenVectors {
+    let path = fixture_root().join("golden-vectors.json");
+    let contents = fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!("cannot read {}: {error}", path.display());
+    });
+    serde_json::from_str(&contents).unwrap_or_else(|error| {
+        panic!("cannot parse {}: {error}", path.display());
+    })
+}
+
+fn model_dir() -> PathBuf {
+    std::env::var_os("STUBE_ML_MODELS_DIR")
+        .map(PathBuf::from)
+        .expect("STUBE_ML_MODELS_DIR must name fetched production model assets")
+}
+
+fn cosine_distance(left: &[f32], right: &[f32]) -> f32 {
+    assert_eq!(left.len(), right.len());
+    1.0 - left.iter().zip(right).map(|(a, b)| a * b).sum::<f32>()
+}
+
+fn entry<'a>(catalog: &'a Catalog, key: &str) -> &'a CatalogEntry {
+    let key: ModelKey = key.parse().unwrap();
+    catalog
+        .get(&key)
+        .unwrap_or_else(|| panic!("missing catalog entry {key}"))
+}
+
+fn check_model_vectors(key: &str, data: &GoldenVectors) {
+    let expected = data
+        .models
+        .get(key)
+        .unwrap_or_else(|| panic!("no vectors for {key}"));
+    let catalog = Catalog::embedded().unwrap();
+    let model = entry(&catalog, key);
+    assert_eq!(model.task, Task::ImageText);
+    let (inference, errors) = InferenceSet::load(&[model], &model_dir());
+    assert!(errors.is_empty(), "could not load {key}: {errors:?}");
+
+    let images: Vec<_> = data
+        .images
+        .iter()
+        .map(|image| {
+            let path = fixture_root().join(&image.file);
+            let bytes = fs::read(&path).unwrap_or_else(|error| {
+                panic!("cannot read {}: {error}", path.display());
+            });
+            (image, bytes)
+        })
+        .collect();
+    let texts: Vec<_> = data.texts.iter().map(|text| text.text.clone()).collect();
+
+    let actual_images: Vec<_> = images
+        .iter()
+        .map(|(image, bytes)| {
+            let actual = inference.image(&model.key, bytes).unwrap_or_else(|error| {
+                panic!("image {} failed for {key}: {error}", image.file);
+            });
+            let vector = expected.images.get(&image.file).unwrap_or_else(|| {
+                panic!("no golden image vector for {key}/{}", image.file);
+            });
+            let distance = cosine_distance(&actual, vector);
+            assert!(
+                distance <= expected.image_cosine_tolerance,
+                "{key}/{} cosine distance {distance} exceeds {}",
+                image.file,
+                expected.image_cosine_tolerance
+            );
+            actual
+        })
+        .collect();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let actual_texts = runtime
+        .block_on(inference.texts(&model.key, &texts))
+        .unwrap();
+    let actual_texts: Vec<_> = actual_texts
+        .into_iter()
+        .zip(&data.texts)
+        .map(|(result, text)| {
+            let actual = result
+                .unwrap_or_else(|error| panic!("text {:?} failed for {key}: {error}", text.text));
+            let vector = expected.texts.get(&text.text).unwrap_or_else(|| {
+                panic!("no golden text vector for {key}/{:?}", text.text);
+            });
+            let distance = cosine_distance(&actual, vector);
+            assert!(
+                distance <= expected.text_cosine_tolerance,
+                "{key}/{:?} cosine distance {distance} exceeds {}",
+                text.text,
+                expected.text_cosine_tolerance
+            );
+            actual
+        })
+        .collect();
+
+    let dog_text = data
+        .texts
+        .iter()
+        .position(|text| text.label == "dog")
+        .unwrap();
+    let dog_images: Vec<_> = data
+        .images
+        .iter()
+        .enumerate()
+        .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
+        .map(|(index, _)| index)
+        .collect();
+    let ranked = actual_images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .unwrap();
+    assert!(
+        dog_images.contains(&ranked.0),
+        "the dog prompt must retrieve a dog fixture for {key}"
+    );
+}
+
+fn face_result(key: &str, file: &str) -> (Vec<f32>, f32, FaceThresholds) {
+    let catalog = Catalog::embedded().unwrap();
+    let model = entry(&catalog, key);
+    let thresholds = model.thresholds.unwrap();
+    let (inference, errors) = InferenceSet::load(&[model], &model_dir());
+    assert!(errors.is_empty(), "could not load {key}: {errors:?}");
+    let bytes = Bytes::from(fs::read(fixture_root().join(file)).unwrap());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = runtime
+        .block_on(inference.face_images(&model.key, vec![bytes]))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let face = result
+        .2
+        .into_iter()
+        .max_by(|left, right| left.score.total_cmp(&right.score))
+        .unwrap_or_else(|| panic!("no face detected in {file} by {key}"));
+    (face.embedding, face.quality, thresholds)
+}
+
+fn distance(left: &[f32], right: &[f32]) -> f32 {
+    cosine_distance(left, right)
+}
 
 #[test]
-#[ignore = "requires the pinned production models in STUBE_ML_MODELS_DIR"]
+#[ignore = "requires pinned production models in STUBE_ML_MODELS_DIR"]
 fn golden_vectors_match() {
-    let vectors = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/golden-vectors.json");
+    let data = vectors();
+    assert_eq!(data.images.len(), 12, "the fixture set must contain all 12 photographs");
+    assert_eq!(data.texts.len(), 6, "the fixture set must contain all 6 prompts");
+    for key in ["clip-xlmr-b32@1", "siglip2-b16@1"] {
+        assert!(data.models.contains_key(key), "golden vectors are missing {key}");
+    }
+    for key in data.models.keys() {
+        check_model_vectors(key, &data);
+    }
+}
 
-    assert!(
-        vectors.is_file(),
-        "production golden vectors are missing at {}",
-        vectors.display()
-    );
+#[test]
+#[ignore = "requires pinned production models in STUBE_ML_MODELS_DIR"]
+fn same_person_pairs_below_assign_distance() {
+    for key in ["faces-yunet-sface@1", "faces-yunet-auraface@1"] {
+        let (first, first_quality, thresholds) = face_result(key, "golden/obama-senate.jpg");
+        let (second, second_quality, _) = face_result(key, "golden/obama-profile.jpg");
+        let pair_distance = distance(&first, &second);
+        eprintln!(
+            "{key} same-person distance={pair_distance:.6} assign={} min_quality={} observed_quality={first_quality:.4},{second_quality:.4}",
+            thresholds.assign_distance, thresholds.min_quality
+        );
+        assert!(first_quality >= thresholds.min_quality);
+        assert!(second_quality >= thresholds.min_quality);
+        assert!(
+            pair_distance < thresholds.assign_distance,
+            "{key} same-person distance {pair_distance} must be below {}",
+            thresholds.assign_distance
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires pinned production models in STUBE_ML_MODELS_DIR"]
+fn different_people_above_cluster_distance() {
+    for key in ["faces-yunet-sface@1", "faces-yunet-auraface@1"] {
+        let (obama, _, thresholds) = face_result(key, "golden/obama-senate.jpg");
+        let (trump, _, _) = face_result(key, "golden/trump-2017.jpg");
+        let pair_distance = distance(&obama, &trump);
+        eprintln!(
+            "{key} different-person distance={pair_distance:.6} cluster={}",
+            thresholds.cluster_distance
+        );
+        assert!(
+            pair_distance > thresholds.cluster_distance,
+            "{key} different-person distance {pair_distance} must exceed {}",
+            thresholds.cluster_distance
+        );
+    }
 }
