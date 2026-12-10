@@ -385,7 +385,8 @@ impl stube_sdk::Module for SearchNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        contribute_search_notes(contributions, Arc::new(EmptyNotes))
+        contribute_search_notes(contributions, Arc::new(EmptyNotes));
+        Ok(())
     }
 }
 
@@ -395,7 +396,7 @@ pub struct SearchNotesWithGate {
 }
 
 impl SearchNotesWithGate {
-    /// A gated SearchSource module and its synchronization gate.
+    /// A gated `SearchSource` module and its synchronization gate.
     #[must_use]
     pub fn new() -> (Self, Arc<ReindexGate>) {
         let gate = Arc::new(ReindexGate::default());
@@ -422,7 +423,8 @@ impl stube_sdk::Module for SearchNotesWithGate {
             Arc::new(BlockingNotes {
                 gate: Arc::clone(&self.gate),
             }),
-        )
+        );
+        Ok(())
     }
 }
 
@@ -448,7 +450,7 @@ impl ReindexGate {
 fn contribute_search_notes(
     contributions: &mut stube_sdk::Contributions,
     source: Arc<dyn stube_sdk::search::DocumentSource>,
-) -> Result<(), stube_sdk::ModuleError> {
+) {
     use stube_sdk::authz::{AuthzTypeDef, SubjectType};
     use stube_sdk::search::SearchSource;
 
@@ -461,7 +463,6 @@ fn contribute_search_notes(
     contributions.add(SearchSource::new("notes/note", source));
     let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
     contributions.add(resolver);
-    Ok(())
 }
 
 /// A search-capable fixture module with a registered `clip-vit-b32` query embedder.
