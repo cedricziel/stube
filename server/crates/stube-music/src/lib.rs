@@ -92,6 +92,11 @@ impl Module for Music {
             config.check_scratch_quota(scratch.usage().quota)
         })
     }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        index::remember_context(&ctx);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

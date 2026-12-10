@@ -595,7 +595,7 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store the content tests never call: they read through the content service.
+/// A blob store that accepts release of absent references but rejects blob writes.
 #[derive(Debug)]
 pub struct NoBlobs;
 
@@ -643,6 +643,6 @@ impl stube_sdk::Blobs for NoBlobs {
         _: &'a GlobalId,
         _: Option<&'a stube_sdk::BlobHash>,
     ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Ok(0) })
     }
 }
