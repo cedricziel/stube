@@ -293,6 +293,7 @@ mod tests {
     use stube_sdk::{HouseholdId, Principal};
     use uuid::Uuid;
 
+    use crate::index::IndexPayload;
     use crate::music_test_common as common;
 
     struct Fixture {
