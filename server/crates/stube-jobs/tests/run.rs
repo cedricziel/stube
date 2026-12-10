@@ -646,14 +646,23 @@ async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
         result
     });
     let runner_pid = pid_rx.await.unwrap();
+    wait_until_blocked_by(&mut rest, runner_pid, rest_pid).await;
+    rest.commit().await.unwrap();
+
+    assert_eq!(runner.await.unwrap().unwrap().as_deref(), Some("cancelled"));
+    assert_eq!(fx.job(older).await.0, "cancelled");
+    assert_eq!(fx.job(newer).await.0, "scheduled");
+}
+
+async fn wait_until_blocked_by(tx: &mut stube_db::InstanceTx, pid: i32, blocker: i32) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let blockers: Vec<i32> = sqlx::query_scalar("SELECT pg_blocking_pids($1)")
-            .bind(runner_pid)
-            .fetch_one(rest.conn())
+            .bind(pid)
+            .fetch_one(tx.conn())
             .await
             .unwrap();
-        if blockers.contains(&rest_pid) {
+        if blockers.contains(&blocker) {
             break;
         }
         assert!(
@@ -662,11 +671,6 @@ async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
         );
         tokio::task::yield_now().await;
     }
-    rest.commit().await.unwrap();
-
-    assert_eq!(runner.await.unwrap().unwrap().as_deref(), Some("cancelled"));
-    assert_eq!(fx.job(older).await.0, "cancelled");
-    assert_eq!(fx.job(newer).await.0, "scheduled");
 }
 
 #[tokio::test]
