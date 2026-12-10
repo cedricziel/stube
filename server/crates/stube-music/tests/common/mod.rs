@@ -69,6 +69,15 @@ pub async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
         .unwrap()
 }
 
+/// A job transaction of `household` in Files' module.
+pub async fn begin_files(db: &Db, household: HouseholdId) -> HouseholdTx {
+    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
+        .unwrap()
+        .begin(&TxScope::for_job(household, "files.test"))
+        .await
+        .unwrap()
+}
+
 /// A transaction of `household` for `scope`.
 pub async fn begin_as(db: &Db, scope: &TxScope) -> HouseholdTx {
     ModuleTxSource::new(db.clone(), stube_music::MODULE_ID)
@@ -358,9 +367,23 @@ pub struct World {
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
+    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs))
+}
+
+/// Builds the content service with the production Files module and its content source.
+#[must_use]
+pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
+    world_with_file_module(db, Box::new(stube_files::Files), blobs)
+}
+
+fn world_with_file_module(
+    db: &Db,
+    files: Box<dyn Module>,
+    file_blobs: Arc<dyn stube_sdk::Blobs>,
+) -> World {
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(files.clone())).unwrap();
+    registry.register(files).unwrap();
     registry.register(Box::new(stube_music::Music)).unwrap();
     for capability in [
         Capability::Db,
@@ -404,7 +427,7 @@ pub fn world(db: &Db, files: &Files) -> World {
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
     let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
-    register_files_content(&content, files_modules, &metrics, &sealer);
+    register_files_content(&content, db, files_modules, &metrics, &sealer, file_blobs);
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -450,17 +473,23 @@ pub fn world(db: &Db, files: &Files) -> World {
 
 fn register_files_content(
     content: &ContentService,
+    db: &Db,
     household_modules: Arc<dyn HouseholdModules>,
     metrics: &Arc<SharedMetrics>,
     sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
 ) {
-    let files = Files::default();
+    let files = stube_files::Files;
     let manifest = files.manifest();
     let ctx = ModuleCtxBuilder::new(
         &manifest,
         serde_json::Value::Null,
         ModuleMetrics::new("files", Arc::clone(metrics)),
     )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
+    ))
+    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
