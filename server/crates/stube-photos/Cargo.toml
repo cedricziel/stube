@@ -18,6 +18,7 @@ blake3.workspace = true
 bytes = { workspace = true }
 http.workspace = true
 chrono = { workspace = true, default-features = false, features = ["std"] }
+futures-util.workspace = true
 nom-exif = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

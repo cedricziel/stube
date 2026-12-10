@@ -4,6 +4,7 @@
 
 pub mod authz;
 pub mod config;
+mod extract;
 pub mod http;
 pub mod ingest;
 mod lifecycle;
@@ -39,6 +40,7 @@ impl Module for Photos {
             contributions.add(route);
         }
         ingest::contribute(contributions, self.0.clone());
+        extract::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())

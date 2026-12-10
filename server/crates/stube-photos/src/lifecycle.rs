@@ -18,7 +18,7 @@ mod tests {
     };
     use uuid::Uuid;
 
-    use crate::ingest::tests::{EventRecorder, deliver, file_event, handler};
+    use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
     use crate::test_support::{begin, household, migrated};
 
     const FILE_CREATED: &str = "dev.stube.files.file.created";
@@ -137,6 +137,7 @@ mod tests {
             Capability::Events,
             Capability::Authz,
             Capability::Blobs,
+            Capability::Jobs,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
@@ -145,10 +146,12 @@ mod tests {
         ));
         let events: Arc<dyn Events> = events;
         let blobs: Arc<dyn Blobs> = blobs;
+        let jobs: Arc<dyn stube_sdk::jobs::Jobs> = Arc::new(JobsRecorder::default());
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events)
             .service(Capability::Blobs, blobs)
+            .service(Capability::Jobs, jobs)
             .content(Arc::new(NoContent))
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(Enabled))

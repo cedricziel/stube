@@ -39,7 +39,7 @@ Requires: files group 34 ("Core: writes from job and event scopes")
 
 Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 2 ("Core: object content service").
 
-- [ ] 6.1 Implement `photos.extract` reading headers with `ctx.content().read` in the job scope, applying D4, pairing sidecar files, handing named MWG regions to the hook; prove with `extract::tests::sets_metadata_and_enqueues_derive`, `late_sidecar_reextracts_image`, `offline_mount_retries`, `changed_etag_restarts`, `oversized_xmp_truncated_not_failed`, `mwg_regions_passed_to_hook`.
+- [ ] 6.1 Implement `photos.extract` reading headers with `ctx.content().read` in the job scope, applying D4, pairing sidecar files, and parsing named MWG regions for the intelligence hook added in 14.1. Add an independent snapshot recovery subscriber for existing pending assets after upgrade; prove with `server::tests::startup_recovery_extracts_existing_pending_photo_and_video_without_reupload`, `extract::tests::sets_metadata_and_enqueues_derive`, `ingest::tests::late_sidecar_reextracts_image`, `ingest::tests::content_update_requeues_extraction_for_new_version`, `offline_mount_retries`, `changed_etag_restarts`, `oversized_xmp_truncated_not_failed`, `extract::tests::mwg_regions_are_parsed_for_hook`. Task 14.1 connects the parsed regions to the hook once that interface exists.
 - [ ] 6.2 Implement Live Photo pairing and `GET /assets/{id}/motion` (through `Content::read_for` with the photo asset as `via`); prove with `pairing::tests::heic_mov_pair_by_stem_and_time`, `pair_by_content_identifier`, `long_video_not_paired`, `unpair_on_move`, `http::tests::motion_denied_is_404_problem`.
 
 ## 7. Sandboxed decoding and derivatives
