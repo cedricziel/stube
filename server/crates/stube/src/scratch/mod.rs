@@ -42,10 +42,10 @@ impl WorkerRoot {
             let entry = entry?;
             let name = entry.file_name();
             // UUID-only roots from older workers have no ownership signal.
-            if !name
+            if name
                 .to_str()
                 .and_then(|s| s.strip_prefix("locked-"))
-                .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+                .is_none_or(|id| uuid::Uuid::try_parse(id).is_err())
             {
                 continue;
             }
