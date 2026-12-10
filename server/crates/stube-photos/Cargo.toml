@@ -35,6 +35,7 @@ uuid.workspace = true
 tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true
+stube-gateway.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }

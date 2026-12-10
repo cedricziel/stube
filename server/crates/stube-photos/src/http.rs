@@ -1,7 +1,7 @@
 //! REST routes for the Photos timeline.
 
 use axum::Json;
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, Method, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -9,6 +9,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use stube_sdk::ModuleCtx;
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
+use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::{
@@ -217,7 +218,7 @@ fn contents_components() -> Components {
 
 async fn bucket_list_route(
     State(ctx): State<ModuleCtx>,
-    Extension(principal): Extension<Principal>,
+    principal: HouseholdPrincipal,
     Query(query): Query<TimelineQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
@@ -260,7 +261,7 @@ async fn bucket_list_route(
 
 async fn bucket_contents_route(
     State(ctx): State<ModuleCtx>,
-    Extension(principal): Extension<Principal>,
+    principal: HouseholdPrincipal,
     Path(key): Path<String>,
     Query(query): Query<TimelineQuery>,
     if_none_match: IfNoneMatch,
@@ -460,10 +461,18 @@ mod tests {
     use axum::extract::Extension;
     use stube_db::{Db, ModuleTxSource};
     use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::contributions::{
+        AllContributions, ContributionError, ContributionValidator, collect,
+    };
     use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
+    use stube_sdk::principal::{AppPasswordVerifier, TokenVerifier};
     use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
+    use stube_sdk::problem::{CoreProblem, Problem};
     use stube_sdk::scope::HouseholdTx;
-    use stube_sdk::{Capability, Manifest, Principal};
+    use stube_sdk::{
+        BoxFuture, Capability, Manifest, ModulesConfig, Principal, Registry, Validators,
+    };
     use tower::ServiceExt as _;
     use uuid::Uuid;
 
@@ -537,14 +546,123 @@ mod tests {
         app.layer(Extension(principal)).with_state(ctx)
     }
 
+    struct AuthzTypes;
+
+    impl ContributionValidator for AuthzTypes {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
+    struct FixtureVerifier(Principal);
+
+    impl TokenVerifier for FixtureVerifier {
+        fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+            Box::pin(async move {
+                if bearer == "timeline-test" {
+                    Ok(self.0.clone())
+                } else {
+                    Err(Problem::core(CoreProblem::Unauthenticated))
+                }
+            })
+        }
+    }
+
+    impl AppPasswordVerifier for FixtureVerifier {
+        fn verify<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Principal, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Unauthenticated)) })
+        }
+    }
+
+    struct NoIdempotency;
+
+    impl Idempotency for NoIdempotency {
+        fn begin<'a>(&'a self, _: IdemKey<'a>) -> BoxFuture<'a, Result<IdemBegin, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
+
+        fn complete<'a>(
+            &'a self,
+            _: IdemTicket,
+            _: &'a StoredResponse,
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
+
+        fn abandon(&self, _: IdemTicket) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    fn gateway_app(db: &Db, principal: Principal) -> Router {
+        let manifest = crate::Photos::default().manifest();
+        let mut registry = Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(crate::Photos::default()))
+            .unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_gateway::register_validators(&mut validators);
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        let collected = collect(&order, &validators).unwrap();
+        let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
+        let verifiers = stube_gateway::Verifiers::builder()
+            .token(Arc::new(FixtureVerifier(principal.clone())))
+            .app_password(Arc::new(FixtureVerifier(principal)))
+            .build()
+            .unwrap();
+        let binding = stube_gateway::HouseholdBinding::new(
+            db.clone(),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+        );
+        let limits = stube_gateway::RateLimits::new(
+            &stube_gateway::RateLimitConfig::default(),
+            Arc::new(|extensions, _| {
+                Some(
+                    extensions
+                        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                        .map_or(std::net::Ipv4Addr::LOCALHOST.into(), |peer| peer.0.ip()),
+                )
+            }),
+        );
+        stube_gateway::with_error_rendering(table.router(
+            &|_| context(db),
+            &verifiers,
+            &binding,
+            &limits,
+            &Arc::new(NoIdempotency),
+        ))
+    }
+
     async fn get(
         app: &Router,
         uri: &str,
         if_none_match: Option<&str>,
     ) -> (http::StatusCode, http::HeaderMap, serde_json::Value) {
+        get_with_auth(app, uri, if_none_match, None).await
+    }
+
+    async fn get_with_auth(
+        app: &Router,
+        uri: &str,
+        if_none_match: Option<&str>,
+        bearer: Option<&str>,
+    ) -> (http::StatusCode, http::HeaderMap, serde_json::Value) {
         let mut request = http::Request::builder().method(http::Method::GET).uri(uri);
         if let Some(value) = if_none_match {
             request = request.header(http::header::IF_NONE_MATCH, value);
+        }
+        if let Some(value) = bearer {
+            request = request.header(http::header::AUTHORIZATION, format!("Bearer {value}"));
         }
         let response = app
             .clone()
@@ -562,6 +680,54 @@ mod tests {
             serde_json::from_slice(&bytes).unwrap()
         };
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn gateway_anonymous_timeline_is_401_and_household_member_can_read_it() {
+        let db = migrated().await;
+        let home = household(db.db(), "Timeline gateway").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let id = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), alice);
+
+        for path in [
+            "/api/photos/v1/timeline/buckets",
+            "/api/photos/v1/timeline/buckets/2026-07",
+        ] {
+            let (status, headers, body) = get(&app, path, None).await;
+            assert_eq!(status, http::StatusCode::UNAUTHORIZED, "{path}: {body}");
+            assert_eq!(headers[http::header::WWW_AUTHENTICATE], "Bearer");
+            assert_eq!(body["type"], "urn:stube:problem:unauthenticated");
+        }
+
+        let (status, _, list) = get_with_auth(
+            &app,
+            "/api/photos/v1/timeline/buckets",
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(list["buckets"].as_array().unwrap().len(), 1);
+        assert_eq!(list["buckets"][0]["key"], "2026-07");
+
+        let (status, _, contents) = get_with_auth(
+            &app,
+            "/api/photos/v1/timeline/buckets/2026-07",
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(contents["items"].as_array().unwrap().len(), 1);
+        assert!(
+            contents["items"][0]["id"]
+                .as_str()
+                .unwrap()
+                .ends_with(&id.to_string())
+        );
     }
 
     fn assert_problem(
