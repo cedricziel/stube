@@ -341,3 +341,70 @@ async fn folder_has_no_content() {
 
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn managed_content_reads_the_authorized_revision() {
+    use stube_sdk::ctx::SharedMetrics;
+    use stube_sdk::db::sqlx;
+    use stube_sdk::scope::TxScope;
+    use stube_sdk::{ByteRange, Manifest};
+
+    let (db, alice, bob, blobs, _, id) = owned_file("cover.jpg", "image/jpeg", b"first").await;
+    let service = stube_blobs::ContentService::new(
+        Arc::new(common::contributions()),
+        &[Manifest::new("reader", "0.1.0").content_reads(&["files/file"])],
+        Arc::new(common::AllModules),
+        Arc::new(common::engine()),
+        db.db().clone(),
+        &SharedMetrics::default(),
+    );
+    service.register(&context_with(db.db(), blobs.clone()));
+    let reader = service.bind("reader");
+    let object = format!("stube:files:file:{id}").parse().unwrap();
+    let scope = TxScope::from_principal(&alice).unwrap();
+    let other = household(db.db(), "B").await;
+    let outsider = member(db.db(), other, "member").await;
+    for denied in [bob, outsider] {
+        let denied = TxScope::from_principal(&denied).unwrap();
+        let problem = reader
+            .read(&denied, &object, ByteRange::Full)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    let read = reader
+        .read(&scope, &object, ByteRange::Bounded { first: 1, last: 3 })
+        .await
+        .unwrap();
+    assert_eq!(read.range, 1..4);
+    assert_eq!(read.meta.size, 5);
+    assert_eq!(read.meta.media_type.as_deref(), Some("image/jpeg"));
+    let first_tag = read.meta.etag;
+    assert_eq!(first_tag, "\"c1-0707070707070707\"");
+    let bytes = axum::body::to_bytes(axum::body::Body::from_stream(read.body), 5)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"irs");
+
+    let mut tx = begin(db.db(), scope.household()).await;
+    sqlx::query("UPDATE m_files.nodes SET name = 'front.jpg', name_key = 'front.jpg', version = version + 1 WHERE id = $1")
+        .bind(id).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    let renamed = reader.read(&scope, &object, ByteRange::Full).await.unwrap();
+    assert_eq!(renamed.meta.etag, first_tag);
+
+    let hash = blobs.store([8; 32], b"second", Some("image/png"));
+    let mut tx = begin(db.db(), scope.household()).await;
+    sqlx::query("UPDATE m_files.nodes SET blob_hash = $2, size = 6, media_type = 'image/png', content_version = content_version + 1, version = version + 1 WHERE id = $1")
+        .bind(id).bind(hash).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    let replaced = reader.read(&scope, &object, ByteRange::Full).await.unwrap();
+    assert_eq!(replaced.range, 0..6);
+    assert_eq!(replaced.meta.media_type.as_deref(), Some("image/png"));
+    assert_eq!(replaced.meta.etag, "\"c2-0808080808080808\"");
+    let bytes = axum::body::to_bytes(axum::body::Body::from_stream(replaced.body), 6)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"second");
+}
