@@ -393,22 +393,6 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(
             1,
             Method::GET,
-            "/tracks",
-            get(list_tracks_route),
-            OperationBuilder::new()
-                .operation_id(Some("listTracks"))
-                .tag("music")
-                .parameter(query_parameter("cursor", Type::String))
-                .parameter(query_parameter("limit", Type::Integer))
-                .parameter(query_parameter("file", Type::String))
-                .response("200", json_response("TrackPage"))
-                .response("400", problem_response("The file filter is invalid"))
-                .build(),
-        )
-        .with_components(track_components()),
-        RouteSpec::new(
-            1,
-            Method::GET,
             "/artists",
             get(list_artists_route),
             OperationBuilder::new()
@@ -453,6 +437,30 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(artist_components()),
+    ];
+    routes.extend(track_routes());
+    routes.extend(album_routes());
+    routes
+}
+
+fn track_routes() -> [RouteSpec; 3] {
+    [
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/tracks",
+            get(list_tracks_route),
+            OperationBuilder::new()
+                .operation_id(Some("listTracks"))
+                .tag("music")
+                .parameter(query_parameter("cursor", Type::String))
+                .parameter(query_parameter("limit", Type::Integer))
+                .parameter(query_parameter("file", Type::String))
+                .response("200", json_response("TrackPage"))
+                .response("400", problem_response("The file filter is invalid"))
+                .build(),
+        )
+        .with_components(track_components()),
         RouteSpec::new(
             1,
             Method::GET,
@@ -487,9 +495,7 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(lyrics_components()),
-    ];
-    routes.extend(album_routes());
-    routes
+    ]
 }
 
 fn album_routes() -> [RouteSpec; 2] {
