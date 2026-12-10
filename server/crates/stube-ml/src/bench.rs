@@ -1,10 +1,5 @@
 //! JSON output for the opt-in ML worker benchmark.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "the report contract test should panic on failure"
-)]
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -194,7 +189,8 @@ mod tests {
 
     #[test]
     fn report_contains_every_configured_model() {
-        let catalog = stube_ml_proto::catalog::Catalog::embedded().unwrap();
+        let catalog =
+            stube_ml_proto::catalog::Catalog::embedded().expect("the embedded catalog is valid");
         let configured: Vec<_> = catalog
             .profile("default")
             .into_iter()
