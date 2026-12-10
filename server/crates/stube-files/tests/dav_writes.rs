@@ -14,6 +14,7 @@ use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_files::{tree::OnConflict, uploads};
 use stube_sdk::authz::{ObjectRef, SubjectRef};
+use stube_sdk::db::sqlx;
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
 
@@ -382,4 +383,227 @@ async fn put_if_match_rejects_stale_content_tag() {
         "{}",
         String::from_utf8_lossy(&body)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn move_overwrite_f_onto_existing_is_412() {
+    let world = World::new(None).await;
+    world.seed_file("source.txt", b"source").await;
+    world.seed_file("target.txt", b"target").await;
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"MOVE").unwrap(),
+        "/dav/files/home/source.txt",
+        OWNER,
+        &[
+            ("destination", "/dav/files/home/target.txt"),
+            ("overwrite", "F"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(world.children(world.root).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn move_overwrite_t_trashes_target() {
+    let world = World::new(None).await;
+    world.seed_file("source.txt", b"source").await;
+    world.seed_file("target.txt", b"target").await;
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"MOVE").unwrap(),
+        "/dav/files/home/source.txt",
+        OWNER,
+        &[
+            ("destination", "/dav/files/home/target.txt"),
+            ("overwrite", "T"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(world.children(world.root).await.len(), 1);
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/target.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::GET,
+        "/api/files/v1/spaces",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn foreign_destination_is_502() {
+    let world = World::new(None).await;
+    world.seed_file("source.txt", b"source").await;
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"MOVE").unwrap(),
+        "/dav/files/home/source.txt",
+        OWNER,
+        &[(
+            "destination",
+            "https://elsewhere.invalid/dav/files/home/target.txt",
+        )],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(world.children(world.root).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_over_10000_nodes_is_refused_before_copying() {
+    let world = World::new(None).await;
+    let (space, _) = common::home(&world.ctx, &world.owner).await;
+    let household = world.household;
+    let mut tx = common::begin(world.db.db(), household).await;
+    let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
+    let children: Vec<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key) \
+         SELECT gen_random_uuid(), core.current_household(), 'file', space_id, $1, \
+                'child-' || n::text, 'child-' || n::text \
+         FROM m_files.nodes, generate_series(1, 10001) n WHERE id = $1 RETURNING id",
+    )
+    .bind(source)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    common::grant(
+        &mut tx,
+        &world.owner,
+        children
+            .into_iter()
+            .map(|(id,)| {
+                (
+                    ObjectRef::new("files/file", id),
+                    "parent",
+                    SubjectRef::new("files/folder", source),
+                )
+            })
+            .collect(),
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/large/",
+        OWNER,
+        &[("destination", "/dav/files/home/copied/")],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        world
+            .children(world.root)
+            .await
+            .iter()
+            .all(|item| item["name"] != "copied")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proppatch_stores_dead_property_and_refuses_live() {
+    let world = World::new(None).await;
+    world.seed_file("property.txt", b"body").await;
+    let body = br#"<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:test">
+        <D:set><D:prop><X:color>blue</X:color></D:prop></D:set>
+        <D:remove><D:prop><D:getetag/></D:prop></D:remove>
+    </D:propertyupdate>"#;
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"PROPPATCH").unwrap(),
+        "/dav/files/home/property.txt",
+        OWNER,
+        &[("content-type", "application/xml")],
+        Some(body),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::MULTI_STATUS,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    assert!(String::from_utf8_lossy(&response).contains("blue"));
+    assert!(String::from_utf8_lossy(&response).contains("403"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proppatch_over_64_properties_is_refused() {
+    let world = World::new(None).await;
+    world.seed_file("property.txt", b"body").await;
+    let properties = (0..65)
+        .map(|index| format!("<X:p{index}>v</X:p{index}>"))
+        .collect::<String>();
+    let body = format!(
+        "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:X=\"urn:test\"><D:set><D:prop>{properties}</D:prop></D:set></D:propertyupdate>"
+    );
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"PROPPATCH").unwrap(),
+        "/dav/files/home/property.txt",
+        OWNER,
+        &[("content-type", "application/xml")],
+        Some(body.as_bytes()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_put_with_idempotency_key_header_is_ignored() {
+    let world = World::new(None).await;
+    for contents in [b"first".as_slice(), b"second".as_slice()] {
+        let (status, _, _) = common::send(
+            world.app(),
+            Method::PUT,
+            "/dav/files/home/retry.txt",
+            OWNER,
+            &[("idempotency-key", "same-key")],
+            Some(contents),
+        )
+        .await;
+        assert!([StatusCode::CREATED, StatusCode::NO_CONTENT].contains(&status));
+    }
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/retry.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_ref(), b"second");
 }
