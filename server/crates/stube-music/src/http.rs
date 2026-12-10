@@ -25,6 +25,7 @@ const ALBUMS_OP: &str = "albums";
 const TRACKS_OP: &str = "tracks";
 const ARTISTS_OP: &str = "artists";
 const GENRES_OP: &str = "genres";
+const MAX_PARSED_SYNCED_LYRICS_BYTES: usize = 65_536;
 
 stube_sdk::id_kind!(Album, "music", "album");
 stube_sdk::id_kind!(Artist, "music", "artist");
@@ -1191,6 +1192,8 @@ pub async fn get_lyrics_in(
         .and_then(|fields| fields.get("synced"))
         .and_then(serde_json::Value::as_str)
         .map(parse_synced_lyrics)
+        .transpose()
+        .map_err(|error| Problem::internal(&error))?
         .filter(|lines| !lines.is_empty());
     let lang = fields
         .and_then(|fields| fields.get("lang"))
@@ -1220,11 +1223,15 @@ async fn require_track_view(
     Ok(())
 }
 
-fn parse_synced_lyrics(value: &str) -> Vec<SyncedLyric> {
+fn parse_synced_lyrics(value: &str) -> Result<Vec<SyncedLyric>, std::io::Error> {
     let mut lines = Vec::new();
-    for line in value.lines() {
+    let mut output_bytes = 0;
+    let mut timestamps = Vec::new();
+    let mut text = String::new();
+    for line in value.split_terminator('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
         let mut remaining = line.trim();
-        let mut timestamps = Vec::new();
+        let mut line_timestamps = Vec::new();
         while let Some(timestamp) = remaining.strip_prefix('[') {
             let Some((timestamp, text)) = timestamp.split_once(']') else {
                 break;
@@ -1232,19 +1239,55 @@ fn parse_synced_lyrics(value: &str) -> Vec<SyncedLyric> {
             let Some(start_ms) = parse_lyric_timestamp(timestamp) else {
                 break;
             };
-            timestamps.push(start_ms);
+            line_timestamps.push(start_ms);
             remaining = text;
         }
-        if timestamps.is_empty() || remaining.is_empty() {
+        if line_timestamps.is_empty() {
+            if !timestamps.is_empty() {
+                text.push('\n');
+                text.push_str(line);
+            }
             continue;
         }
-        lines.extend(timestamps.into_iter().map(|start_ms| SyncedLyric {
-            start_ms,
-            text: remaining.to_owned(),
-        }));
+        append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
+        timestamps = line_timestamps;
+        text = remaining.to_owned();
     }
+    append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
     lines.sort_by_key(|line| line.start_ms);
+    Ok(lines)
+}
+
+fn append_synced_lyrics(
+    lines: &mut Vec<SyncedLyric>,
+    output_bytes: &mut usize,
+    timestamps: &[u64],
+    text: &str,
+) -> Result<(), std::io::Error> {
+    if timestamps.is_empty() || text.is_empty() {
+        return Ok(());
+    }
+    let line_bytes = std::mem::size_of::<SyncedLyric>()
+        .checked_add(text.len())
+        .ok_or_else(|| std::io::Error::other("synchronized lyrics exceed response limit"))?;
+    let next_output_bytes = line_bytes
+        .checked_mul(timestamps.len())
+        .and_then(|bytes| output_bytes.checked_add(bytes))
+        .ok_or_else(|| std::io::Error::other("synchronized lyrics exceed response limit"))?;
+    if next_output_bytes > MAX_PARSED_SYNCED_LYRICS_BYTES {
+        return Err(std::io::Error::other(
+            "synchronized lyrics exceed response limit",
+        ));
+    }
     lines
+        .try_reserve_exact(timestamps.len())
+        .map_err(std::io::Error::other)?;
+    lines.extend(timestamps.iter().copied().map(|start_ms| SyncedLyric {
+        start_ms,
+        text: text.to_owned(),
+    }));
+    *output_bytes = next_output_bytes;
+    Ok(())
 }
 
 fn parse_lyric_timestamp(value: &str) -> Option<u64> {
@@ -1906,7 +1949,7 @@ mod tests {
 
     #[test]
     fn synced_lyrics_parse_multiple_lrc_timestamps() {
-        let lines = super::parse_synced_lyrics("[00:00.05][01:02.345]Line");
+        let lines = super::parse_synced_lyrics("[00:00.05][01:02.345]Line").unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].start_ms, 50);
         assert_eq!(lines[1].start_ms, 62_345);
@@ -1916,7 +1959,8 @@ mod tests {
 
     #[test]
     fn synced_lyrics_preserve_newlines_in_entry_text() {
-        let lines = super::parse_synced_lyrics("[00:00.00]Hello\nworld\n[00:01.00]\nLofty");
+        let lines =
+            super::parse_synced_lyrics("[00:00.00]Hello\nworld\n[00:01.00]\nLofty").unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "Hello\nworld");
         assert_eq!(lines[1].text, "\nLofty");
@@ -1924,12 +1968,9 @@ mod tests {
 
     #[test]
     fn synced_lyrics_bound_expanded_output_bytes() {
-        const MAX_OUTPUT_BYTES: usize = 65_536;
-        let text = "x".repeat(MAX_OUTPUT_BYTES / 2 + 1);
+        let text = "x".repeat(super::MAX_PARSED_SYNCED_LYRICS_BYTES / 2 + 1);
         let value = format!("[00:00.00][00:01.00]{text}");
-        let lines = super::parse_synced_lyrics(&value);
-        let output_bytes = lines.iter().map(|line| line.text.len()).sum::<usize>();
-        assert!(output_bytes <= MAX_OUTPUT_BYTES);
+        assert!(super::parse_synced_lyrics(&value).is_err());
     }
 
     struct Fixture {
