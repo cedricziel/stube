@@ -560,9 +560,11 @@ async fn proppatch_stores_dead_property_and_refuses_live() {
 async fn proppatch_over_64_properties_is_refused() {
     let world = World::new(None).await;
     world.seed_file("property.txt", b"body").await;
-    let properties = (0..65)
-        .map(|index| format!("<X:p{index}>v</X:p{index}>"))
-        .collect::<String>();
+    use std::fmt::Write as _;
+    let mut properties = String::new();
+    for index in 0..65 {
+        write!(&mut properties, "<X:p{index}>v</X:p{index}>").unwrap();
+    }
     let body = format!(
         "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:X=\"urn:test\"><D:set><D:prop>{properties}</D:prop></D:set></D:propertyupdate>"
     );
