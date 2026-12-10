@@ -329,11 +329,12 @@ async fn lock_and_load_mutation_job(
     id: Uuid,
     mutation: Mutation,
 ) -> Result<(String, String, Option<String>), Problem> {
+    let household = tx.household();
     let initial: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
         "SELECT state::text, kind, dedup_key FROM core.jobs \
          WHERE household_id = $1 AND id = $2",
     )
-    .bind(tx.household())
+    .bind(household)
     .bind(id)
     .fetch_optional(tx.conn())
     .await
@@ -346,7 +347,7 @@ async fn lock_and_load_mutation_job(
     {
         stube_jobs::runner::lock_retry_dedup(
             tx.conn(),
-            Some(tx.household()),
+            Some(household),
             &initial_kind,
             &dedup_key,
         )
@@ -358,7 +359,7 @@ async fn lock_and_load_mutation_job(
         "SELECT state::text, kind, dedup_key FROM core.jobs \
          WHERE household_id = $1 AND id = $2 FOR UPDATE",
     )
-    .bind(tx.household())
+    .bind(household)
     .bind(id)
     .fetch_optional(tx.conn())
     .await
