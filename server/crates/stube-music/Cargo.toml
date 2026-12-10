@@ -21,7 +21,9 @@ bytes = { workspace = true }
 caseless = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 http = { workspace = true }
+image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = { workspace = true }
+blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = { workspace = true }
@@ -30,7 +32,7 @@ tokio = { workspace = true, features = ["rt", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 unicode-normalization = { workspace = true }
-uuid.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 uuid = { workspace = true, features = ["v7"] }

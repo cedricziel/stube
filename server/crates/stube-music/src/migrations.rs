@@ -15,6 +15,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "index-tag-metadata",
         sql: include_str!("../migrations/0002_index_tag_metadata.sql"),
     },
+    Migration {
+        version: 3,
+        name: "artwork-status",
+        sql: include_str!("../migrations/0003_artwork_status.sql"),
+    },
 ];
 
 #[cfg(test)]
