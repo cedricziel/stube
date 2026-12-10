@@ -322,6 +322,11 @@ Retries SHALL return 409 and leave the target unchanged when any same-household,
 - **WHEN** a household admin repeats `POST /api/v1/jobs/{id}/cancel` with the same `Idempotency-Key`
 - **THEN** the stored first response is returned and no 409 is produced for the already-cancelled job
 
+#### Scenario: Job admin replay record cannot be stored
+
+- **WHEN** storing the successful response for an idempotent retry or cancellation fails
+- **THEN** the transaction rolls back both the replay record and the job mutation, so a later request may safely execute the retry once
+
 #### Scenario: Member cannot cancel
 
 - **WHEN** a household member with role `member` calls `POST /api/v1/jobs/{id}/cancel`

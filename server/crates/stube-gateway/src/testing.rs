@@ -471,6 +471,15 @@ impl stube_sdk::Idempotency for PassThrough {
         Box::pin(async { Ok(()) })
     }
 
+    fn complete_in_transaction<'a>(
+        &'a self,
+        _: &'a stube_sdk::IdemTicket,
+        _: &'a mut stube_sdk::db::sqlx::PgConnection,
+        _: &'a stube_sdk::StoredResponse,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn abandon(&self, _: stube_sdk::IdemTicket) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }

@@ -22,6 +22,7 @@ use futures_util::{FutureExt, StreamExt};
 use http::header::{CONTENT_TYPE, ETAG, LOCATION};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use http_body_util::BodyExt;
+use sqlx::PgConnection;
 use stube_sdk::{
     CoreProblem, IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyMode, Principal, Problem,
     StoredResponse,
@@ -48,6 +49,72 @@ const STORED_HEADERS: [HeaderName; 3] = [CONTENT_TYPE, LOCATION, ETAG];
 const MAX_KEY_LEN: usize = 255;
 
 type Service = Arc<dyn Idempotency>;
+
+/// Completes a keyed request's replay record inside a route-owned transaction.
+#[derive(Clone)]
+pub struct IdempotencyCompletion {
+    service: Service,
+    ticket: Arc<tokio::sync::Mutex<Option<IdemTicket>>>,
+    completed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl IdempotencyCompletion {
+    /// Commits the stored response with the route's database changes.
+    ///
+    /// # Errors
+    ///
+    /// `internal` if the idempotency service cannot store the response on this
+    /// transaction, the response exceeds the storage limit, or this ticket has already
+    /// been completed; `conflict` if a newer request took over this ticket.
+    pub async fn complete(
+        &self,
+        conn: &mut PgConnection,
+        response: &StoredResponse,
+    ) -> Result<(), Problem> {
+        use std::sync::atomic::Ordering;
+
+        if response.body.len() > MAX_STORED_BODY {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        let ticket = self.ticket.lock().await;
+        let Some(ticket) = ticket.as_ref() else {
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        if self.completed.load(Ordering::Acquire) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        self.service
+            .complete_in_transaction(ticket, conn, response)
+            .await?;
+        self.completed.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn complete_after_response(&self, response: &StoredResponse) -> Result<(), Problem> {
+        if self.is_completed() {
+            return Ok(());
+        }
+        let ticket = self.ticket.lock().await.take();
+        let Some(ticket) = ticket else {
+            return if self.is_completed() {
+                Ok(())
+            } else {
+                Err(Problem::core(CoreProblem::Internal))
+            };
+        };
+        self.service.complete(ticket, response).await
+    }
+
+    async fn abandon(&self) {
+        if let Some(ticket) = self.ticket.lock().await.take() {
+            self.service.abandon(ticket).await;
+        }
+    }
+
+    fn is_completed(&self) -> bool {
+        self.completed.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
 
 /// Puts the idempotency layer around `routes`, which must already carry the timeout
 /// layer. The route lookup and household binding layers must wrap the result.
@@ -114,8 +181,15 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         Err(problem) => return rejection(problem),
     };
 
-    let request = Request::from_parts(parts, Body::from(body));
-    let run = execute(service, ticket, next, request, timeout).in_current_span();
+    let completion = IdempotencyCompletion {
+        service: Arc::clone(&service),
+        ticket: Arc::new(tokio::sync::Mutex::new(Some(ticket))),
+        completed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+
+    let mut request = Request::from_parts(parts, Body::from(body));
+    request.extensions_mut().insert(completion.clone());
+    let run = execute(completion, next, request, timeout).in_current_span();
     match tokio::spawn(run).await {
         Ok(response) => response,
         // The record was abandoned; the outer catcher answers the panic.
@@ -130,8 +204,7 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
 /// Runs the request and completes or abandons its ticket: 5xx (timeouts included),
 /// panics and bodies over 1 MiB are abandoned, so a retry runs again.
 async fn execute(
-    service: Service,
-    ticket: IdemTicket,
+    completion: IdempotencyCompletion,
     next: Next,
     request: Request,
     timeout: Duration,
@@ -139,7 +212,7 @@ async fn execute(
     let response = match AssertUnwindSafe(next.run(request)).catch_unwind().await {
         Ok(response) => response,
         Err(panic) => {
-            service.abandon(ticket).await;
+            completion.abandon().await;
             std::panic::resume_unwind(panic);
         }
     };
@@ -147,21 +220,21 @@ async fn execute(
     let body = match tokio::time::timeout(timeout, read_capped(body)).await {
         Ok(Ok(Capped::Whole(body))) => body,
         Ok(Ok(Capped::Over(body))) => {
-            service.abandon(ticket).await;
+            completion.abandon().await;
             return Response::from_parts(parts, body);
         }
         Ok(Err(error)) => {
-            service.abandon(ticket).await;
+            completion.abandon().await;
             tracing::error!(%error, "reading a response to store failed");
             return rejection(Problem::core(CoreProblem::Internal));
         }
         Err(_) => {
-            service.abandon(ticket).await;
+            completion.abandon().await;
             return timed_out();
         }
     };
     if parts.status.is_server_error() {
-        service.abandon(ticket).await;
+        completion.abandon().await;
     } else {
         let mut headers = Vec::new();
         for name in &STORED_HEADERS {
@@ -180,7 +253,7 @@ async fn execute(
             body: body.clone(),
         };
         // The request ran: its response goes out even when it cannot be stored.
-        if let Err(problem) = service.complete(ticket, &stored).await {
+        if let Err(problem) = completion.complete_after_response(&stored).await {
             tracing::error!(?problem, "storing an idempotent response failed");
         }
     }

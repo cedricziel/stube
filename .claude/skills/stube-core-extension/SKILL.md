@@ -19,6 +19,10 @@ The core stays thin: it owns identity, authorization, blobs, jobs, events, searc
 The contract is defined in `openspec/changes/core-foundation/design.md` (or `openspec/specs/` once archived). Follow the existing patterns rather than inventing new ones:
 
 - **Service** (D4): define the trait in `stube-sdk`, and add a typed accessor on `ModuleCtx` that reads the services map and returns `CapabilityError::NotDeclared` unless the manifest declares the capability. Implement it in a `kind = "core"` crate and register it with `ModuleCtxBuilder::service::<dyn Trait>(arc)`.
+- **Transactional idempotency**: when a route mutation and its replay response must
+  be atomic, complete the gateway-issued idempotency ticket on the route's existing
+  transaction connection before commit. If storing the response fails, return an error
+  and let the transaction roll back; do not treat replay storage as best-effort.
 - **Contribution kind** (D3): add a type implementing `Contribution` (`kind`, optional `key` for uniqueness, optional `required_capability`) plus a `ContributionValidator`. A kind without a validator aborts startup on purpose.
 - **Capability** (D2): add it to `Capability`. Startup fails when a module declares a capability that no provider serves.
 - **Problem type** (D8): core slugs live in the problem-details registry with a fixed status. Module-specific errors use `Problem::module`, not new core slugs.

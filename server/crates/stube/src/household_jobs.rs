@@ -1,7 +1,8 @@
 //! Household job administration over REST (jobs-and-events D6).
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::Method;
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,9 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, SchemaFormat, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
-use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
+use stube_sdk::{
+    CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, StoredResponse, TxScope,
+};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
@@ -278,7 +281,7 @@ pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result
 /// Returns `not-found` for a job outside the household and `conflict` when its state or
 /// deduplication key prevents retrying.
 pub async fn retry(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
-    mutate(ctx, principal, id, Mutation::Retry).await
+    mutate(ctx, principal, id, Mutation::Retry, None).await
 }
 
 /// Cancel a scheduled, pending or running job.
@@ -288,7 +291,7 @@ pub async fn retry(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<J
 /// Returns `not-found` for a job outside the household and `conflict` when its state
 /// does not allow cancellation.
 pub async fn cancel(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
-    mutate(ctx, principal, id, Mutation::Cancel).await
+    mutate(ctx, principal, id, Mutation::Cancel, None).await
 }
 
 async fn household_tx(
@@ -392,6 +395,7 @@ async fn mutate(
     principal: &Principal,
     id: Uuid,
     mutation: Mutation,
+    completion: Option<&stube_gateway::IdempotencyCompletion>,
 ) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
@@ -457,6 +461,19 @@ async fn mutate(
             .await
             .map_err(|error| Problem::internal(&error))?;
     }
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&item).map_err(|error| Problem::internal(&error))?;
+        completion
+            .complete(
+                tx.conn(),
+                &StoredResponse {
+                    status: 200,
+                    headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                    body: Bytes::from(body),
+                },
+            )
+            .await?;
+    }
     tx.commit().await?;
     Ok(item)
 }
@@ -493,16 +510,34 @@ async fn retry_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
+    completion: Option<Extension<stube_gateway::IdempotencyCompletion>>,
 ) -> Result<Json<JobItem>, Problem> {
-    Ok(Json(retry(&ctx, &principal, id).await?))
+    let item = mutate(
+        &ctx,
+        &principal,
+        id,
+        Mutation::Retry,
+        completion.as_ref().map(|Extension(value)| value),
+    )
+    .await?;
+    Ok(Json(item))
 }
 
 async fn cancel_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
+    completion: Option<Extension<stube_gateway::IdempotencyCompletion>>,
 ) -> Result<Json<JobItem>, Problem> {
-    Ok(Json(cancel(&ctx, &principal, id).await?))
+    let item = mutate(
+        &ctx,
+        &principal,
+        id,
+        Mutation::Cancel,
+        completion.as_ref().map(|Extension(value)| value),
+    )
+    .await?;
+    Ok(Json(item))
 }
 
 /// The household-admin job endpoints of `/api/v1`.

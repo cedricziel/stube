@@ -8,7 +8,7 @@ mod sweep;
 
 pub use fingerprint::rest_fingerprint;
 pub(crate) use layer::with_idempotency;
-pub use layer::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED};
+pub use layer::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencyCompletion};
 pub use store::PgIdempotency;
 pub use sweep::sweep_expired;
 

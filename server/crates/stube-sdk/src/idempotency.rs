@@ -86,6 +86,12 @@ impl IdemTicket {
     pub fn downcast<T: Any + Send + Sync>(self) -> Result<T, Self> {
         self.0.downcast::<T>().map(|state| *state).map_err(Self)
     }
+
+    /// Borrows the implementation's record when it holds a `T`.
+    #[doc(hidden)]
+    pub fn downcast_ref<T: Any + Send + Sync>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
 }
 
 impl std::fmt::Debug for IdemTicket {
@@ -115,6 +121,25 @@ pub trait Idempotency: Send + Sync {
         ticket: IdemTicket,
         response: &'a StoredResponse,
     ) -> BoxFuture<'a, Result<(), Problem>>;
+
+    /// Stores a successful response on the caller's transaction connection.
+    ///
+    /// Core routes use this when the response record must commit atomically with a
+    /// mutation. Implementations that cannot participate in that transaction retain
+    /// the default error; those routes must not commit their mutation in that case.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when this implementation cannot store the response on `conn`, or
+    /// `conflict` when the ticket no longer owns the key.
+    fn complete_in_transaction<'a>(
+        &'a self,
+        _ticket: &'a IdemTicket,
+        _conn: &'a mut sqlx::PgConnection,
+        _response: &'a StoredResponse,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+    }
 
     /// Drops the record of a request that failed, so a retry runs again.
     fn abandon(&self, ticket: IdemTicket) -> BoxFuture<'_, ()>;

@@ -103,6 +103,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `retry_locks_dedup_key_before_reloading_a_changed_target`
   - `retry_locks_dedup_key_before_reloading_a_running_target`
   - `keyed_enqueue_waits_for_retry_dedup_lock`
+  - `retry_rolls_back_when_replay_record_cannot_be_stored`
   - `administrative_retry_notifies_the_job_queue_after_commit`
   - `admin_can_manage_legacy_job_with_bc_run_at`
 
