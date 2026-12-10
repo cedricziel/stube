@@ -173,7 +173,7 @@ impl Loaded {
                     && manifest
                         .capabilities
                         .iter()
-                        .any(|capability| capability == &Capability::Scratch)
+                        .any(|capability| capability.name() == Capability::Scratch.name())
             })
             .map(|(manifest, _)| manifest.id)
             .collect::<Vec<_>>();

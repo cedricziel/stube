@@ -114,7 +114,9 @@ mod tests {
                 .iter()
                 .any(|name| name == "module-lifecycle")
         );
-        assert!(source.contains("worker-context-ready"));
+        assert!(source.contains(
+            "worker-context-ready: func(ctx: own<module-context>) -> result<_, string>;"
+        ));
     }
 
     #[test]

@@ -24,7 +24,61 @@ pub(crate) use self::config::ScratchConfig;
 /// The root of every module's scratch directory.
 pub(crate) struct ScratchRoot {
     modules: BTreeMap<&'static str, Arc<ModuleScratch>>,
-    worker_root: Option<PathBuf>,
+    _worker_root: Option<WorkerRoot>,
+}
+
+struct WorkerRoot {
+    path: PathBuf,
+    _lease: std::fs::File,
+}
+
+impl WorkerRoot {
+    fn create(workers: &Path) -> io::Result<Self> {
+        // Serialize publication with sweeping so a new root cannot be reclaimed
+        // between mkdir and acquisition of its lifetime lock.
+        let namespace = std::fs::File::from(open_dir(workers, &[])?);
+        namespace.lock()?;
+        for entry in std::fs::read_dir(workers)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            // UUID-only roots from older workers have no ownership signal.
+            if !name
+                .to_str()
+                .and_then(|s| s.strip_prefix("locked-"))
+                .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+            {
+                continue;
+            }
+            let path = entry.path();
+            let lease = match open_dir(&path, &[]) {
+                Ok(fd) => std::fs::File::from(fd),
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            match lease.try_lock() {
+                Ok(()) => match std::fs::remove_dir_all(&path) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    result => result?,
+                },
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+        let path = workers.join(format!("locked-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir(&path)?;
+        let lease = std::fs::File::from(open_dir(&path, &[])?);
+        lease.lock()?;
+        Ok(Self {
+            path,
+            _lease: lease,
+        })
+    }
+}
+
+impl Drop for WorkerRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
 }
 
 impl ScratchRoot {
@@ -53,26 +107,29 @@ impl ScratchRoot {
     ) -> Result<Self, ScratchStartupError> {
         let workers = config.dir(data_dir).join(".workers");
         prepare_root(&workers).await?;
-        let root = workers.join(uuid::Uuid::now_v7().to_string());
-        Self::prepare_under(config, root.clone(), modules, Some(root)).await
+        let dir = workers.clone();
+        let root = tokio::task::spawn_blocking(move || WorkerRoot::create(&dir))
+            .await
+            .map_err(io::Error::other)
+            .and_then(|result| result)
+            .map_err(|source| ScratchStartupError::Io {
+                path: workers,
+                source,
+            })?;
+        Self::prepare_under(config, root.path.clone(), modules, Some(root)).await
     }
 
     async fn prepare_under(
         config: &ScratchConfig,
         root: PathBuf,
         modules: impl IntoIterator<Item = &'static str>,
-        worker_root: Option<PathBuf>,
+        worker_root: Option<WorkerRoot>,
     ) -> Result<Self, ScratchStartupError> {
         prepare_root(&root).await?;
         let mut prepared = BTreeMap::new();
         for id in modules {
             let dir = root.join(id);
-            if let Err(error) = reset_dir(&dir).await {
-                if let Some(worker_root) = &worker_root {
-                    let _ = std::fs::remove_dir_all(worker_root);
-                }
-                return Err(error);
-            }
+            reset_dir(&dir).await?;
             prepared.insert(
                 id,
                 Arc::new(ModuleScratch {
@@ -84,7 +141,7 @@ impl ScratchRoot {
         }
         Ok(Self {
             modules: prepared,
-            worker_root,
+            _worker_root: worker_root,
         })
     }
 
@@ -93,7 +150,7 @@ impl ScratchRoot {
     pub(crate) fn empty() -> Self {
         Self {
             modules: BTreeMap::new(),
-            worker_root: None,
+            _worker_root: None,
         }
     }
 
@@ -103,14 +160,6 @@ impl ScratchRoot {
             let scratch: Arc<dyn Scratch> = Arc::<ModuleScratch>::clone(module);
             scratch
         })
-    }
-}
-
-impl Drop for ScratchRoot {
-    fn drop(&mut self) {
-        if let Some(root) = &self.worker_root {
-            let _ = std::fs::remove_dir_all(root);
-        }
     }
 }
 
@@ -407,6 +456,30 @@ mod tests {
 
         let worker_root = config.dir(data.path()).join(".workers");
         assert_eq!(std::fs::read_dir(worker_root).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn worker_reclaims_abandoned_root_and_preserves_active_worker() {
+        let data = tempfile::tempdir().unwrap();
+        let config = config(64);
+        let workers = config.dir(data.path()).join(".workers");
+        let active = ScratchRoot::prepare_worker(&config, data.path(), ["music"])
+            .await
+            .unwrap();
+        let file = active.for_module("music").unwrap().dir().join("live");
+        std::fs::write(&file, b"live").unwrap();
+        let abandoned = workers.join(format!("locked-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir(&abandoned).unwrap();
+        std::fs::write(abandoned.join("old"), b"abandoned").unwrap();
+        let legacy = workers.join(uuid::Uuid::now_v7().to_string());
+        std::fs::create_dir(&legacy).unwrap();
+
+        let _other = ScratchRoot::prepare_worker(&config, data.path(), ["music"])
+            .await
+            .unwrap();
+        assert!(!abandoned.exists());
+        assert_eq!(std::fs::read(file).unwrap(), b"live");
+        assert!(legacy.exists());
     }
 
     #[tokio::test]
