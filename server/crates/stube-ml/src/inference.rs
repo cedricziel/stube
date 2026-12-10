@@ -337,16 +337,22 @@ impl InferenceSet {
         queue.submit(texts.to_vec()).await
     }
 
-    /// Detects and embeds faces in an image using the selected face model.
+    /// Detects and embeds faces in images using the selected face model.
     ///
     /// # Errors
     ///
-    /// Returns an image error or an ONNX/model output error.
+    /// Returns [`BatchError::Overloaded`] when the queue is full,
+    /// [`BatchError::BatchTooLarge`] when `images` exceeds the batch limit,
+    /// [`BatchError::MemoryLimit`] when the model cannot fit in memory, or
+    /// [`BatchError::Closed`] when no queue is available for the model.
     pub async fn face_images(
         &self,
         key: &ModelKey,
         images: Vec<Bytes>,
-    ) -> Result<Vec<Result<FaceOutput, crate::faces::FaceError>>, BatchError> {
+    ) -> Result<
+        Vec<Result<(u32, u32, Vec<stube_ml_proto::wire::Face>), crate::faces::FaceError>>,
+        BatchError,
+    > {
         let _model_use = self.ensure_loaded(key).map_err(|error| match error {
             EnsureLoadedError::MemoryLimit => BatchError::MemoryLimit,
             EnsureLoadedError::Unavailable => BatchError::Closed,
