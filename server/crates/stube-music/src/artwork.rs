@@ -1302,7 +1302,7 @@ mod tests {
     #[test]
     fn decompression_bomb_is_skipped() {
         assert!(!dimensions_allowed(50_000, 50_000));
-        assert!(matches!(process_image(&png(8, 4)), Ok(_)));
+        assert!(process_image(&png(8, 4)).is_ok());
     }
 
     #[test]
