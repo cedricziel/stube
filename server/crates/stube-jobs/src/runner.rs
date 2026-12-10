@@ -106,12 +106,18 @@ pub async fn finish_to(
         .fetch_optional(&mut *conn)
         .await?;
         if let Some((Some(dedup_key),)) = current {
-            // The newer running job wins when a concurrent retry reactivates an older row.
+            // Running duplicates stay leased, but their next non-success outcome must not
+            // schedule after this retry claims the key.
             sqlx::query(
-                "UPDATE core.jobs SET state = 'cancelled', error_code = 'superseded', \
-                     updated_at = now(), finished_at = now() \
+                "UPDATE core.jobs SET \
+                     state = CASE WHEN state = 'running' THEN state ELSE 'cancelled' END, \
+                     error_code = CASE WHEN state = 'running' THEN error_code ELSE 'superseded' END, \
+                     cancel_requested = CASE WHEN state = 'running' THEN true ELSE cancel_requested END, \
+                     updated_at = now(), \
+                     finished_at = CASE WHEN state = 'running' THEN finished_at ELSE now() END \
                  WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 \
-                   AND dedup_key = $3 AND id < $4 AND state IN ('scheduled', 'pending')",
+                   AND dedup_key = $3 AND id < $4 \
+                   AND state IN ('scheduled', 'pending', 'running')",
             )
             .bind(job.household)
             .bind(&job.kind)
