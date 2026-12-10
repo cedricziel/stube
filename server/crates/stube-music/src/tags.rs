@@ -11,7 +11,7 @@ use lofty::{
 };
 
 const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
-const MAX_METADATA_BYTES: usize = MAX_ALLOCATION * 3 / 8;
+pub(crate) const MAX_METADATA_BYTES: usize = MAX_ALLOCATION * 3 / 8;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
 const MAX_SYNCED_LYRICS_BYTES: usize = 65_536;
 const MAX_SYNCED_LYRICS_ENTRIES: usize = 8_192;

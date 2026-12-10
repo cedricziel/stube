@@ -475,15 +475,22 @@ mod tests {
         deliver(&fixture, &fixture.event).await.unwrap();
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        let image = sqlx::query_as::<_, (String, i16)>(
-            "SELECT role, priority FROM m_music.folder_images \
+        let image = sqlx::query_as::<_, (String, i16, Option<String>)>(
+            "SELECT role, priority, content_etag FROM m_music.folder_images \
              WHERE household_id = core.current_household() AND file_id = $1",
         )
         .bind(fixture.file_id)
         .fetch_one(tx.conn())
         .await
         .unwrap();
-        assert_eq!(image, ("album".into(), 0));
+        assert_eq!(
+            image,
+            (
+                "album".into(),
+                0,
+                Some(format!("\"c1-{}\"", &"07".repeat(32)[..16]))
+            )
+        );
         tx.commit().await.unwrap();
         assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
         assert_eq!(
@@ -493,6 +500,20 @@ mod tests {
                 .of_kind(crate::artwork::ARTWORK_JOB)
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn managed_content_etag_requires_a_valid_snapshot_hash() {
+        let hash = "ab".repeat(32);
+        assert_eq!(
+            super::managed_content_etag(Some(7), Some(hash.as_str())),
+            Some("\"c7-abababababababab\"".to_owned())
+        );
+        assert_eq!(super::managed_content_etag(Some(7), None), None);
+        assert_eq!(
+            super::managed_content_etag(Some(0), Some(hash.as_str())),
+            None
         );
     }
 
@@ -526,7 +547,7 @@ mod tests {
                 .jobs
                 .of_kind(crate::artwork::ARTWORK_JOB)
                 .len(),
-            1
+            2
         );
     }
 
@@ -1010,6 +1031,10 @@ struct FileData {
     media_type: Option<String>,
     size: i64,
     live: bool,
+    #[serde(default)]
+    content_version: Option<i64>,
+    #[serde(default)]
+    blake3: Option<String>,
     #[serde(default)]
     changed: Vec<String>,
 }
@@ -1631,16 +1656,18 @@ async fn upsert_folder_image(
         image,
     } = file;
     let folder_path = data.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let content_etag = managed_content_etag(data.content_version, data.blake3.as_deref());
     let written = sqlx::query(
         "INSERT INTO m_music.folder_images \
            (household_id, file_id, file_version, space_id, folder_id, folder_path, \
-            role, priority, size, trashed_at) \
-         VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, \
-                 CASE WHEN $9 THEN NULL ELSE now() END) \
+            role, priority, content_etag, size, trashed_at) \
+         VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, \
+                 CASE WHEN $10 THEN NULL ELSE now() END) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            file_version = EXCLUDED.file_version, space_id = EXCLUDED.space_id, \
            folder_id = EXCLUDED.folder_id, folder_path = EXCLUDED.folder_path, \
-           role = EXCLUDED.role, priority = EXCLUDED.priority, size = EXCLUDED.size, \
+           role = EXCLUDED.role, priority = EXCLUDED.priority, \
+           content_etag = EXCLUDED.content_etag, size = EXCLUDED.size, \
            trashed_at = EXCLUDED.trashed_at \
          WHERE folder_images.file_version < EXCLUDED.file_version",
     )
@@ -1651,6 +1678,7 @@ async fn upsert_folder_image(
     .bind(folder_path)
     .bind(image.role)
     .bind(image.priority)
+    .bind(content_etag)
     .bind(data.size)
     .bind(data.live)
     .execute(tx.conn())
@@ -1688,6 +1716,17 @@ async fn retire_folder_image(
         crate::artwork::enqueue(ctx, tx).await?;
     }
     Ok(())
+}
+
+fn managed_content_etag(content_version: Option<i64>, hash: Option<&str>) -> Option<String> {
+    let version = content_version.filter(|version| *version > 0)?;
+    let hash = hash.filter(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })?;
+    Some(format!("\"c{version}-{}\"", &hash[..16]))
 }
 
 fn is_audio(media_type: Option<&str>) -> bool {
