@@ -35,7 +35,7 @@ IMAGES = [
     {"file": "faces/two-people.jpg", "labels": ["person"]},
 ]
 TEXTS = [
-    {"text": "a photo of a dog", "label": "dog"},
+    {"text": "ein Hund", "label": "dog"},
     {"text": "a photograph of a cat", "label": "cat"},
     {"text": "a portrait of Barack Obama", "label": "obama"},
     {"text": "a portrait of Joe Biden", "label": "biden"},
