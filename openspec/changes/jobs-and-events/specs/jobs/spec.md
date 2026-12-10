@@ -240,9 +240,14 @@ The system SHALL cancel a `scheduled` or `pending` job immediately and SHALL req
 - **WHEN** a cancel request arrives after the handler returned success but before the result was recorded
 - **THEN** the job ends `succeeded`
 
+#### Scenario: Running-job cancellation response
+
+- **WHEN** a household admin cancels a running job before its handler observes the request
+- **THEN** the response is 200 with the job still `running` and cancellation requested; the job becomes `cancelled` when the handler stops
+
 ### Requirement: Household job administration
 
-The system SHALL let principals with `manage` on their household and scope `core:admin` list jobs of their household (filtered by state, queue and kind, with sealed cursors) and read one job, showing kind, queue, state, attempts, timestamps and error code, never the payload.
+The system SHALL let principals with `manage` on their household and scope `core:admin` list jobs of their household (filtered by state, queue and kind, with sealed cursors) and read one job, showing kind, queue, state, attempts, timestamps and error code, never the payload. Timestamps use RFC 3339 where representable; otherwise they use a signed expanded-year ISO 8601 UTC form so existing rows remain administrable.
 
 #### Scenario: Admin lists dead jobs
 
@@ -267,21 +272,45 @@ The system SHALL let principals with `manage` on their household and scope `core
 #### Scenario: Member reads one job
 
 - **WHEN** a household member with role `member` calls `GET /api/v1/jobs/{id}` for a job of their household
-- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` because the member token lacks `core:admin`
 
 ### Requirement: Retry and cancel over REST
 
-The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `pending`) and cancel a `scheduled`, `pending` or `running` job; other transitions fail with 409. Both accept `Idempotency-Key`.
+The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job. Other transitions fail with 409. Both accept `Idempotency-Key`.
 
 #### Scenario: Retry dead job
 
 - **WHEN** a household admin calls `POST /api/v1/jobs/{id}/retry` on a dead job
-- **THEN** the response is 200 with the job in state `pending` and attempt 0
+- **THEN** the response is 200 with the job in state `scheduled` and attempt 0
 
 #### Scenario: Retry a running job
 
 - **WHEN** a household admin calls `POST /api/v1/jobs/{id}/retry` on a running job
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+### Requirement: Deduplication-safe retries
+
+Retries SHALL return 409 and leave the target unchanged when any same-household, same-kind job with the same deduplication key is scheduled or pending, or a newer matching job is running. REST retries and runner retry finalizers SHALL serialize on that key before locking job rows.
+
+#### Scenario: Retry conflicts with a newer live deduplication key
+
+- **WHEN** a household admin retries a dead job whose deduplication key is already used by a newer scheduled, pending or running job of the same kind in the same household
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
+
+#### Scenario: Retry conflicts with an older scheduled deduplication key
+
+- **WHEN** a household admin retries a dead job whose deduplication key is already used by an older scheduled or pending job of the same kind in the same household
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
+
+#### Scenario: REST-first retry serializes with an older running job finalizer
+
+- **WHEN** a household admin acquires the deduplication lock to retry a newer dead job before an older matching running job finalizes with a retry
+- **THEN** the REST retry schedules the newer job and the older job is cancelled as superseded
+
+#### Scenario: Runner-first retry finalizer keeps the older job
+
+- **WHEN** an older matching running job acquires the deduplication lock and schedules itself before a household admin retries a newer dead job
+- **THEN** the REST retry returns 409 with problem type `urn:stube:problem:conflict` and leaves the newer dead job unchanged
 
 #### Scenario: Retry replayed with same Idempotency-Key
 
@@ -293,10 +322,15 @@ The system SHALL let household admins retry a `dead` or `cancelled` job (attempt
 - **WHEN** a household admin repeats `POST /api/v1/jobs/{id}/cancel` with the same `Idempotency-Key`
 - **THEN** the stored first response is returned and no 409 is produced for the already-cancelled job
 
+#### Scenario: Job admin replay record cannot be stored
+
+- **WHEN** storing the successful response for an idempotent retry or cancellation fails
+- **THEN** the transaction rolls back both the replay record and the job mutation, so a later request may safely execute the retry once
+
 #### Scenario: Member cannot cancel
 
 - **WHEN** a household member with role `member` calls `POST /api/v1/jobs/{id}/cancel`
-- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and the job is unchanged
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` because the member token lacks `core:admin`, and the job is unchanged
 
 ### Requirement: Job administration over MCP
 

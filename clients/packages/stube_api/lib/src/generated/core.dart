@@ -34,6 +34,62 @@ class CoreApi {
   /// checkBlobs
   Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
 
+  /// coreCancelJob
+  Future<JobItem> coreCancelJob({required String id}) => _client.post<JobItem>(
+    '/api/v1/jobs/${id}/cancel',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreGetJob
+  Future<JobItem> coreGetJob({required String id}) => _client.get<JobItem>(
+    '/api/v1/jobs/${id}',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreListJobs
+  Future<JobPage> coreListJobs({
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.get<JobPage>(
+    '/api/v1/jobs',
+    query: {
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => JobPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreListJobs, all pages.
+  Stream<JobItem> coreListJobsAll({
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/jobs',
+    query: {
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreRetryJob
+  Future<JobItem> coreRetryJob({required String id}) => _client.post<JobItem>(
+    '/api/v1/jobs/${id}/retry',
+    decode: (json) => JobItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createAppPassword
   Future<void> createAppPassword() =>
       _client.post<void>('/api/v1/me/app-passwords');

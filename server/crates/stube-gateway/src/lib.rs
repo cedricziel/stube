@@ -37,7 +37,8 @@ pub use cursors::SealedCursors;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, PgIdempotency, rest_fingerprint, sweep_expired,
+    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencyCompletion, PgIdempotency, rest_fingerprint,
+    sweep_expired,
 };
 pub use migrations::migrations;
 pub use openapi::compose;

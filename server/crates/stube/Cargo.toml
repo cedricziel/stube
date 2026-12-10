@@ -44,6 +44,7 @@ stube-search.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-web.workspace = true
 thiserror = { workspace = true }
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["catch-panic", "trace"] }

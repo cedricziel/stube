@@ -30,7 +30,7 @@ The MCP job tools are specified here but land after mcp-host (tasks group 10).
 
 ### D1. Tables and ownership (schema `core`)
 
-`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, `core.event_household_heads`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql`, `0002_jobs_finished.sql` (the partial index `core.prune` deletes through) and `0003_events.sql` (R23).
+`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, `core.event_household_heads`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql`, `0002_jobs_finished.sql` (the partial index `core.prune` deletes through), `0003_events.sql`, `0004_event_backfill.sql`, `0005_event_backfill_generation.sql` and `0006_jobs_admin_listing.sql` (R23).
 
 ```sql
 CREATE TYPE core.job_state AS ENUM
@@ -63,7 +63,8 @@ CREATE INDEX jobs_claim   ON core.jobs (queue, vstart, priority DESC, id) WHERE 
 CREATE INDEX jobs_bucket  ON core.jobs (queue, household_id, priority, vstart DESC NULLS LAST) WHERE state = 'pending'; -- NULLS LAST: see D4
 CREATE INDEX jobs_due     ON core.jobs (run_at) WHERE state = 'scheduled';
 CREATE INDEX jobs_running ON core.jobs (queue) WHERE state = 'running';
-CREATE INDEX jobs_admin   ON core.jobs (household_id, state, created_at DESC);
+CREATE INDEX jobs_admin_list ON core.jobs (household_id, id DESC);
+CREATE INDEX jobs_admin_state_list ON core.jobs (household_id, state, id DESC);
 CREATE UNIQUE INDEX jobs_dedup ON core.jobs (household_id, kind, dedup_key) NULLS NOT DISTINCT
   WHERE dedup_key IS NOT NULL AND state IN ('scheduled','pending');
 
@@ -334,7 +335,9 @@ Maintenance loop, every process, every 1 s, each step in its own `InstanceTx` in
 - **Error text** is never stored. `error_code` is a slug the handler chose, such as `payload-invalid`, `exif-unreadable` or `lease-expired`. Free text, which may contain file names, goes only to logs and traces, joined by `job.id`. That makes `error_code` safe to show to household and instance admins alike.
 - **Household access** goes through `Authz::check(principal, "manage", core/household:<hh>)`. A denied list returns 403 `forbidden`, because the endpoint is not secret. A denied single job returns 404 `not-found`. A token without a household, such as an instance-admin token (R20), gets 403 `household-required`.
 - **Cursors** are AEAD-sealed through the gateway helper and bound to principal, household, endpoint and filter (R30).
-- **Retry** is allowed from `dead` or `cancelled`. The job goes to `pending` with `attempt = 0`, a fresh `vstart` and the `error_code` cleared.
+- **Household job history indexes** match the list query's household filter and descending id order, with a second index for state-filtered pages. The query adds only active filters so PostgreSQL can use each index. Migration `0006_jobs_admin_listing.sql` replaces the unused `(household_id, state, created_at DESC)` index; indexes increase write cost but keep page reads bounded by the matching household rows.
+- **Retry** is allowed from `dead` or `cancelled`. The job returns to `scheduled` with `run_at = now()`, `attempt = 0` and the `error_code` cleared; promotion moves it to `pending` with a fair `vstart` without bypassing tenant RLS.
+- **Retry deduplication conflict** is scoped to the same household, kind and key. Retrying a dead or cancelled job returns 409 `conflict` without changing it when any other job with that key is scheduled or pending, or a newer job is running. When a newer running job returns `Retry`, it cancels older scheduled or pending duplicates as `superseded` and requests cancellation of older running duplicates before it schedules. This closes the race where an older running job might otherwise schedule after the duplicate cleanup and collide on `jobs_dedup`; its next non-success outcome becomes cancelled, preserving the newer job's payload.
 - **Cancel:** from `scheduled` or `pending` the job goes directly to `cancelled`. From `running`, `cancel_requested` is set and D5 decides the end state. Any other transition returns 409 `conflict`.
 - **Route metadata:** `RouteMeta { idempotency: Replay, extra_scopes: [core:admin] }` for household routes, and `extra_scopes: [instance:admin]` for instance routes.
 
@@ -595,7 +598,7 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
 
 ## Migration Plan
 
-1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_jobs_finished.sql` adds the prune index. `0003_events.sql` creates the event tables (including `household_position` and `core.event_household_heads`), the sequence and the lanes, and calls the RLS helpers. All are additive, forward-only and schema-only (R23).
+1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_jobs_finished.sql` adds the prune index. `0003_events.sql` creates the event tables (including `household_position` and `core.event_household_heads`), the sequence and the lanes, and calls the RLS helpers. `0004_event_backfill.sql` adds the snapshot cursor columns. `0005_event_backfill_generation.sql` fences restarted snapshot jobs. `0006_jobs_admin_listing.sql` replaces the household job index with indexes matching the list filters and order. All are forward-only and schema-only (R23).
 2. Deploy: migrations run at startup through the core-foundation runner. `stube worker` refuses to start while `core` migrations are behind.
 3. Rollback: restore the pre-upgrade database backup and run the previous binary (R23). Jobs queued since the backup are lost, but modules re-derive them; clients receive `reset` and resync through `/changes`. Later schema changes to these tables use expand/contract across two releases.
 
