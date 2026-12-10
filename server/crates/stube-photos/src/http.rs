@@ -554,6 +554,14 @@ mod tests {
         }
     }
 
+    struct WebBundles;
+
+    impl ContributionValidator for WebBundles {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
     struct FixtureVerifier(Principal);
 
     impl TokenVerifier for FixtureVerifier {
@@ -612,6 +620,9 @@ mod tests {
         stube_gateway::register_validators(&mut validators);
         validators
             .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
             .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
