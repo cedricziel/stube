@@ -367,19 +367,20 @@ pub struct World {
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
-    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs))
+    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false)
 }
 
 /// Builds the content service with the production Files module and its content source.
 #[must_use]
 pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
-    world_with_file_module(db, Box::new(stube_files::Files), blobs)
+    world_with_file_module(db, Box::new(stube_files::Files), blobs, true)
 }
 
 fn world_with_file_module(
     db: &Db,
     files: Box<dyn Module>,
     file_blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
 ) -> World {
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
@@ -400,6 +401,9 @@ fn world_with_file_module(
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    if production_files {
+        stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    }
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -427,7 +431,18 @@ fn world_with_file_module(
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
     let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
-    register_files_content(&content, db, files_modules, &metrics, &sealer, file_blobs);
+    if production_files {
+        register_production_files_content(
+            &content,
+            db,
+            files_modules,
+            &metrics,
+            &sealer,
+            file_blobs,
+        );
+    } else {
+        register_files_content(&content, files_modules, &metrics, &sealer);
+    }
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -473,6 +488,27 @@ fn world_with_file_module(
 
 fn register_files_content(
     content: &ContentService,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+) {
+    let files = Files::default();
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .sealer(Arc::clone(sealer))
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .build()
+    .unwrap();
+    content.register(&ctx);
+}
+
+fn register_production_files_content(
+    content: &ContentService,
     db: &Db,
     household_modules: Arc<dyn HouseholdModules>,
     metrics: &Arc<SharedMetrics>,
@@ -489,6 +525,15 @@ fn register_files_content(
     .tx_source(Arc::new(
         ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
     ))
+    .service::<dyn stube_sdk::authz::Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(engine()),
+            stube_files::MODULE_ID,
+        )),
+    )
+    .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
+    .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)

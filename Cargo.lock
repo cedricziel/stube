@@ -5097,6 +5097,7 @@ dependencies = [
  "stube-jobs",
  "stube-sdk",
  "stube-search",
+ "stube-web",
  "tokio",
  "tracing",
  "unicode-normalization",

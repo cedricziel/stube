@@ -45,6 +45,7 @@ stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true
 stube-search.workspace = true
+stube-web.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 
