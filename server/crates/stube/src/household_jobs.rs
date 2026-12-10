@@ -133,9 +133,16 @@ impl TryFrom<JobRecord> for JobItem {
     }
 }
 
-fn format_time(time: time::OffsetDateTime) -> Result<String, Problem> {
-    time.format(&Rfc3339)
-        .map_err(|error| Problem::internal(&error))
+fn format_time(at: time::OffsetDateTime) -> Result<String, Problem> {
+    match at.format(&Rfc3339) {
+        Ok(formatted) => Ok(formatted),
+        Err(_) => at
+            .to_offset(time::UtcOffset::UTC)
+            .format(&time::macros::format_description!(
+                "[year sign:automatic]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]Z"
+            ))
+            .map_err(|error| Problem::internal(&error)),
+    }
 }
 
 /// The household's jobs, without their private payloads.
@@ -330,8 +337,8 @@ async fn lock_and_load_mutation_job(
     mutation: Mutation,
 ) -> Result<(String, String, Option<String>), Problem> {
     let household = tx.household();
-    let initial: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
-        "SELECT state::text, kind, dedup_key FROM core.jobs \
+    let initial: Option<(String, Option<String>)> = stube_sdk::db::sqlx::query_as(
+        "SELECT kind, dedup_key FROM core.jobs \
          WHERE household_id = $1 AND id = $2",
     )
     .bind(household)
@@ -339,10 +346,9 @@ async fn lock_and_load_mutation_job(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let (initial_state, initial_kind, initial_dedup_key) =
+    let (initial_kind, initial_dedup_key) =
         initial.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     if matches!(mutation, Mutation::Retry)
-        && (initial_state == "dead" || initial_state == "cancelled")
         && let Some(dedup_key) = initial_dedup_key
     {
         stube_jobs::runner::lock_retry_dedup(tx.conn(), Some(household), &initial_kind, &dedup_key)
@@ -394,10 +400,9 @@ async fn mutate(
     if matches!(mutation, Mutation::Retry)
         && (state == "dead" || state == "cancelled")
         && let Some(dedup_key) = dedup_key
+        && retry_conflicts_with_active_duplicate(&mut tx, id, &kind, &dedup_key).await?
     {
-        if retry_conflicts_with_active_duplicate(&mut tx, id, &kind, &dedup_key).await? {
-            return Err(Problem::core(CoreProblem::Conflict));
-        }
+        return Err(Problem::core(CoreProblem::Conflict));
     }
     let result: Option<JobRecord> = match mutation {
         Mutation::Retry if state == "dead" || state == "cancelled" => {
@@ -446,6 +451,13 @@ async fn mutate(
         .map(JobItem::try_from)
         .transpose()?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if matches!(mutation, Mutation::Retry) {
+        stube_sdk::db::sqlx::query("SELECT pg_notify('core_jobs', $1)")
+            .bind(&item.queue)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
     tx.commit().await?;
     Ok(item)
 }
@@ -565,7 +577,13 @@ pub fn routes() -> Vec<RouteSpec> {
                 .operation_id(Some("coreCancelJob"))
                 .tag("jobs")
                 .parameter(id)
-                .response("200", described("The cancelled job", "JobItem"))
+                .response(
+                    "200",
+                    described(
+                        "The cancelled job, or a running job with cancellation requested",
+                        "JobItem",
+                    ),
+                )
                 .response("400", problem_response("Invalid job id"))
                 .response("404", problem_response("Job not found"))
                 .response("409", problem_response("Job cannot be cancelled"))
@@ -695,5 +713,11 @@ mod tests {
         assert_problem_response(&cancel, "400");
         assert_problem_response(&cancel, "404");
         assert_problem_response(&cancel, "409");
+        assert!(
+            cancel["responses"]["200"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("cancellation requested")
+        );
     }
 }

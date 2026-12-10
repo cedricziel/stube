@@ -190,6 +190,11 @@ pub(crate) async fn insert(
     if let Some(household) = household {
         module_enabled(conn, registry, household, info.module).await?;
     }
+    if let Some(dedup_key) = req.dedup_key.as_deref() {
+        crate::runner::lock_retry_dedup(conn, household, &info.kind.kind, dedup_key)
+            .await
+            .map_err(internal)?;
+    }
 
     // A duplicate of a scheduled or pending job is a no-op that returns that job: it
     // changes nothing, so it cannot move the household in the fair order (D3, D4). The

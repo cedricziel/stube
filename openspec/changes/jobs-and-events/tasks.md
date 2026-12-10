@@ -82,7 +82,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `member_list_is_403_forbidden`
   - `token_without_household_is_403_household_required`
   - `other_household_job_is_404_not_found`
-  - `member_get_is_404_not_found`
+  - `member_get_is_403_without_core_admin_scope`
   - `cursor_from_other_filter_rejected`
   - `household_job_listing_indexes_match_filter_and_order`
 - [x] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
@@ -90,7 +90,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `retry_running_job_is_409_conflict`
   - `retry_replayed_with_same_idempotency_key_returns_first_response`
   - `cancel_replayed_with_same_idempotency_key_returns_first_response`
-  - `member_cancel_is_404_and_job_unchanged`
+  - `member_cancel_is_403_without_core_admin_scope_and_job_unchanged`
   - `retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged`
   - `retry_conflicts_when_newer_same_key_is_running`
   - `retry_conflicts_with_older_scheduled_same_key_and_keeps_jobs_unchanged`
@@ -99,8 +99,12 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled`
   - `newer_retry_requests_cancellation_of_older_running_duplicate`
   - `concurrent_same_key_retry_finalizers_do_not_deadlock`
-  - `rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key`
-  - `cancel_does_not_commit_when_job_response_cannot_be_formatted`
+  - `rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key` (REST acquires the key lock first; runner-first conflict is covered by the older-scheduled duplicate test)
+  - `retry_locks_dedup_key_before_reloading_a_changed_target`
+  - `retry_locks_dedup_key_before_reloading_a_running_target`
+  - `keyed_enqueue_waits_for_retry_dedup_lock`
+  - `administrative_retry_notifies_the_job_queue_after_commit`
+  - `admin_can_manage_legacy_job_with_bc_run_at`
 
 ## 9. Instance job admin REST and client
 
