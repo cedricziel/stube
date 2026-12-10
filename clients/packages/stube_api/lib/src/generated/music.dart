@@ -32,6 +32,13 @@ class MusicApi {
         decode: (json) => TrackDetail.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getTrackLyrics
+  Future<LyricsResponse> getTrackLyrics({required String id}) =>
+      _client.get<LyricsResponse>(
+        '/api/music/v1/tracks/${id}/lyrics',
+        decode: (json) => LyricsResponse.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listAlbums
   Future<AlbumPage> listAlbums({String? cursor, int? limit}) =>
       _client.get<AlbumPage>(

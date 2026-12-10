@@ -1125,6 +1125,36 @@
         ],
         "type": "object"
       },
+      "LyricsResponse": {
+        "description": "Embedded lyrics for a caller-visible track.",
+        "properties": {
+          "lang": {
+            "description": "Language tag, when present in the source.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "synced": {
+            "description": "Timestamped lines, when the source contains synchronized lyrics.",
+            "items": {
+              "$ref": "#/components/schemas/SyncedLyric"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "unsynced": {
+            "description": "Plain lyric text, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ModuleItem": {
         "description": "One item of `GET /household/modules` (design D14).",
         "properties": {
@@ -1994,6 +2024,26 @@
           "icon",
           "updated_at",
           "deep_link"
+        ],
+        "type": "object"
+      },
+      "SyncedLyric": {
+        "description": "One synchronized lyric line.",
+        "properties": {
+          "start_ms": {
+            "description": "Offset from the start of the track in milliseconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Lyric text at this offset.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_ms",
+          "text"
         ],
         "type": "object"
       },
@@ -4466,6 +4516,83 @@
               }
             },
             "description": "The caller-visible album data"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The track is missing or not visible"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/tracks/{id}/lyrics": {
+      "get": {
+        "operationId": "getTrackLyrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            },
+            "description": "Embedded lyrics for the track"
           },
           "401": {
             "content": {

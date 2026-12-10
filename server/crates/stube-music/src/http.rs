@@ -25,6 +25,7 @@ const ALBUMS_OP: &str = "albums";
 const TRACKS_OP: &str = "tracks";
 const ARTISTS_OP: &str = "artists";
 const GENRES_OP: &str = "genres";
+const MAX_PARSED_SYNCED_LYRICS_BYTES: usize = 65_536;
 
 stube_sdk::id_kind!(Album, "music", "album");
 stube_sdk::id_kind!(Artist, "music", "artist");
@@ -112,6 +113,29 @@ pub struct TrackDetail {
     pub album: Option<AlbumCredit>,
     /// Ordered artist credits.
     pub artists: Vec<ArtistCredit>,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// Embedded lyrics for a caller-visible track.
+pub struct LyricsResponse {
+    /// Timestamped lines, when the source contains synchronized lyrics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced: Option<Vec<SyncedLyric>>,
+    /// Plain lyric text, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsynced: Option<String>,
+    /// Language tag, when present in the source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// One synchronized lyric line.
+pub struct SyncedLyric {
+    /// Offset from the start of the track in milliseconds.
+    pub start_ms: u64,
+    /// Lyric text at this offset.
+    pub text: String,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -370,22 +394,6 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(
             1,
             Method::GET,
-            "/tracks",
-            get(list_tracks_route),
-            OperationBuilder::new()
-                .operation_id(Some("listTracks"))
-                .tag("music")
-                .parameter(query_parameter("cursor", Type::String))
-                .parameter(query_parameter("limit", Type::Integer))
-                .parameter(query_parameter("file", Type::String))
-                .response("200", json_response("TrackPage"))
-                .response("400", problem_response("The file filter is invalid"))
-                .build(),
-        )
-        .with_components(track_components()),
-        RouteSpec::new(
-            1,
-            Method::GET,
             "/artists",
             get(list_artists_route),
             OperationBuilder::new()
@@ -430,6 +438,30 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(artist_components()),
+    ];
+    routes.extend(track_routes());
+    routes.extend(album_routes());
+    routes
+}
+
+fn track_routes() -> [RouteSpec; 3] {
+    [
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/tracks",
+            get(list_tracks_route),
+            OperationBuilder::new()
+                .operation_id(Some("listTracks"))
+                .tag("music")
+                .parameter(query_parameter("cursor", Type::String))
+                .parameter(query_parameter("limit", Type::Integer))
+                .parameter(query_parameter("file", Type::String))
+                .response("200", json_response("TrackPage"))
+                .response("400", problem_response("The file filter is invalid"))
+                .build(),
+        )
+        .with_components(track_components()),
         RouteSpec::new(
             1,
             Method::GET,
@@ -447,9 +479,30 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(track_components()),
-    ];
-    routes.extend(album_routes());
-    routes
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/tracks/{id}/lyrics",
+            get(track_lyrics_route),
+            OperationBuilder::new()
+                .operation_id(Some("getTrackLyrics"))
+                .tag("music")
+                .parameter(path_parameter("id"))
+                .response(
+                    "200",
+                    json_response_with_description(
+                        "LyricsResponse",
+                        "Embedded lyrics for the track",
+                    ),
+                )
+                .response(
+                    "404",
+                    problem_response("The track is missing or not visible"),
+                )
+                .build(),
+        )
+        .with_components(lyrics_components()),
+    ]
 }
 
 fn album_routes() -> [RouteSpec; 2] {
@@ -502,6 +555,14 @@ async fn detail_track_route(
     IdPath(id): IdPath<Track>,
 ) -> Result<Json<TrackDetail>, Problem> {
     Ok(Json(detail_track(&ctx, &principal, id.uuid()).await?))
+}
+
+async fn track_lyrics_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    IdPath(id): IdPath<Track>,
+) -> Result<Json<LyricsResponse>, Problem> {
+    Ok(Json(get_lyrics(&ctx, &principal, id.uuid()).await?))
 }
 
 async fn list_artists_route(
@@ -1047,14 +1108,7 @@ pub async fn detail_track_in(
     principal: &Principal,
     id: Uuid,
 ) -> Result<TrackDetail, Problem> {
-    if principal.household_id() != Some(tx.household()) {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
-    ctx.authz()?
-        .access(tx, principal, "view", &ObjectRef::new("music/track", id))
-        .await
-        .map_err(Problem::from)?
-        .require()?;
+    require_track_view(ctx, tx, principal, id).await?;
     let row = sqlx::query_as::<_, (String, Uuid, String, String, i64, Option<i32>, Option<i16>, Vec<String>, Option<String>, Option<i32>, Option<i16>, Option<i16>, i64, Option<Uuid>, Option<String>)>(
         "SELECT t.title,t.file_id,t.file_name,t.mime,t.size,t.duration_ms,t.year,t.genres,t.codec,t.bitrate_kbps,t.disc_no,t.track_no,t.revision,a.id,a.title \
          FROM m_music.tracks t LEFT JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id \
@@ -1088,6 +1142,183 @@ pub async fn detail_track_in(
         album,
         artists: artists.get(&id).cloned().unwrap_or_default(),
     })
+}
+
+/// Returns embedded lyrics only when the caller can view the track's Files source.
+///
+/// # Errors
+///
+/// Returns `not-found` for a missing, pending, trashed, or invisible track.
+pub async fn get_lyrics(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<LyricsResponse, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let lyrics = get_lyrics_in(ctx, &mut tx, principal, id).await?;
+    tx.commit().await?;
+    Ok(lyrics)
+}
+
+/// [`get_lyrics`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Returns `not-found` for a missing, pending, trashed, or invisible track.
+pub async fn get_lyrics_in(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<LyricsResponse, Problem> {
+    require_track_view(ctx, tx, principal, id).await?;
+    let stored = sqlx::query_scalar::<_, Option<serde_json::Value>>(
+        "SELECT lyrics FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND id=$1 \
+           AND state='indexed' AND trashed_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let fields = stored.as_ref().and_then(serde_json::Value::as_object);
+    let unsynced = fields
+        .and_then(|fields| fields.get("lyrics"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let synced = fields
+        .and_then(|fields| fields.get("synced"))
+        .and_then(serde_json::Value::as_str)
+        .map(parse_synced_lyrics)
+        .transpose()
+        .map_err(|error| Problem::internal(&error))?
+        .filter(|lines| !lines.is_empty());
+    let lang = fields
+        .and_then(|fields| fields.get("lang"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    Ok(LyricsResponse {
+        synced,
+        unsynced,
+        lang,
+    })
+}
+
+async fn require_track_view(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    if principal.household_id() != Some(tx.household()) {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    ctx.authz()?
+        .access(tx, principal, "view", &ObjectRef::new("music/track", id))
+        .await
+        .map_err(Problem::from)?
+        .require()?;
+    Ok(())
+}
+
+fn parse_synced_lyrics(value: &str) -> Result<Vec<SyncedLyric>, std::io::Error> {
+    let mut lines = Vec::new();
+    let mut output_bytes = 0;
+    let mut timestamps = Vec::new();
+    let mut text = String::new();
+    for line in value.split_terminator('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut remaining = line.trim();
+        let mut line_timestamps = Vec::new();
+        while let Some(timestamp) = remaining.strip_prefix('[') {
+            let Some((timestamp, text)) = timestamp.split_once(']') else {
+                break;
+            };
+            let Some(start_ms) = parse_lyric_timestamp(timestamp) else {
+                break;
+            };
+            line_timestamps.push(start_ms);
+            remaining = text;
+        }
+        if line_timestamps.is_empty() {
+            if !timestamps.is_empty() {
+                text.push('\n');
+                text.push_str(line);
+            }
+            continue;
+        }
+        append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
+        timestamps = line_timestamps;
+        remaining.clone_into(&mut text);
+    }
+    append_synced_lyrics(&mut lines, &mut output_bytes, &timestamps, &text)?;
+    lines.sort_by_key(|line| line.start_ms);
+    Ok(lines)
+}
+
+fn append_synced_lyrics(
+    lines: &mut Vec<SyncedLyric>,
+    output_bytes: &mut usize,
+    timestamps: &[u64],
+    text: &str,
+) -> Result<(), std::io::Error> {
+    if timestamps.is_empty() || text.is_empty() {
+        return Ok(());
+    }
+    let line_bytes = size_of::<SyncedLyric>()
+        .checked_add(text.len())
+        .ok_or_else(|| std::io::Error::other("synchronized lyrics exceed response limit"))?;
+    let next_output_bytes = line_bytes
+        .checked_mul(timestamps.len())
+        .and_then(|bytes| output_bytes.checked_add(bytes))
+        .ok_or_else(|| std::io::Error::other("synchronized lyrics exceed response limit"))?;
+    if next_output_bytes > MAX_PARSED_SYNCED_LYRICS_BYTES {
+        return Err(std::io::Error::other(
+            "synchronized lyrics exceed response limit",
+        ));
+    }
+    lines
+        .try_reserve_exact(timestamps.len())
+        .map_err(std::io::Error::other)?;
+    lines.extend(timestamps.iter().copied().map(|start_ms| SyncedLyric {
+        start_ms,
+        text: text.to_owned(),
+    }));
+    *output_bytes = next_output_bytes;
+    Ok(())
+}
+
+fn parse_lyric_timestamp(value: &str) -> Option<u64> {
+    let (minutes, seconds) = value.split_once(':')?;
+    let minutes = minutes.parse::<u64>().ok()?;
+    let (seconds, fraction) = seconds
+        .split_once('.')
+        .map_or((seconds, None), |(seconds, fraction)| {
+            (seconds, Some(fraction))
+        });
+    let seconds = seconds.parse::<u64>().ok()?;
+    if seconds >= 60 {
+        return None;
+    }
+    let millis = match fraction {
+        Some(fraction) if !fraction.is_empty() && fraction.len() <= 3 => {
+            let precision = fraction.len();
+            let fraction = fraction.parse::<u64>().ok()?;
+            match precision {
+                1 => fraction * 100,
+                2 => fraction * 10,
+                _ => fraction,
+            }
+        }
+        Some(_) => return None,
+        None => 0,
+    };
+    minutes
+        .checked_mul(60_000)?
+        .checked_add(seconds.checked_mul(1_000)?)?
+        .checked_add(millis)
 }
 
 /// Returns one caller-visible artist, albums and appearances.
@@ -1302,6 +1533,18 @@ fn track_components() -> Components {
     components
 }
 
+fn lyrics_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("LyricsResponse".to_owned(), LyricsResponse::schema());
+    components
+        .schemas
+        .insert("SyncedLyric".to_owned(), SyncedLyric::schema());
+    components
+}
+
 fn artist_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
     let mut components = Components::new();
@@ -1469,7 +1712,11 @@ pub async fn list_in(
 }
 
 fn json_response(name: &str) -> ApiResponse {
-    let mut response = ApiResponse::new("The caller-visible album data");
+    json_response_with_description(name, "The caller-visible album data")
+}
+
+fn json_response_with_description(name: &str, description: &str) -> ApiResponse {
+    let mut response = ApiResponse::new(description);
     response.content.insert(
         "application/json".to_owned(),
         Content::new(Some(Ref::from_schema_name(name))).into(),
@@ -1672,7 +1919,7 @@ mod tests {
 
     use super::{
         AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, detail_artist_in, detail_in,
-        detail_track_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
+        detail_track_in, get_lyrics_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
     };
     use crate::music_test_common as common;
 
@@ -1681,6 +1928,11 @@ mod tests {
         let routes = super::routes();
         assert!(routes.iter().any(|route| route.path == "/tracks"));
         assert!(routes.iter().any(|route| route.path == "/tracks/{id}"));
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.path == "/tracks/{id}/lyrics")
+        );
     }
 
     #[test]
@@ -1693,6 +1945,32 @@ mod tests {
     #[test]
     fn genre_list_route_is_registered() {
         assert!(super::routes().iter().any(|route| route.path == "/genres"));
+    }
+
+    #[test]
+    fn synced_lyrics_parse_multiple_lrc_timestamps() {
+        let lines = super::parse_synced_lyrics("[00:00.05][01:02.345]Line").unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, 50);
+        assert_eq!(lines[1].start_ms, 62_345);
+        assert_eq!(lines[0].text, "Line");
+        assert_eq!(lines[1].text, "Line");
+    }
+
+    #[test]
+    fn synced_lyrics_preserve_newlines_in_entry_text() {
+        let lines =
+            super::parse_synced_lyrics("[00:00.00]Hello\nworld\n[00:01.00]\nLofty").unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Hello\nworld");
+        assert_eq!(lines[1].text, "\nLofty");
+    }
+
+    #[test]
+    fn synced_lyrics_bound_expanded_output_bytes() {
+        let text = "x".repeat(super::MAX_PARSED_SYNCED_LYRICS_BYTES / 2 + 1);
+        let value = format!("[00:00.00][00:01.00]{text}");
+        assert!(super::parse_synced_lyrics(&value).is_err());
     }
 
     struct Fixture {
@@ -2316,6 +2594,50 @@ mod tests {
             .unwrap_err();
         assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
         assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn invisible_track_lyrics_are_404() {
+        let fixture = fixture().await;
+        let (track, _) = seed_track(&fixture, "Private lyrics", false).await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let problem = get_lyrics_in(&fixture.world.music, &mut tx, &fixture.caller, track)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
+        assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn visible_track_lyrics_return_embedded_synced_and_unsynced_text() {
+        let fixture = fixture().await;
+        let (track, _) = seed_track(&fixture, "Visible lyrics", true).await;
+        let mut seed_tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET lyrics=$2 \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track)
+        .bind(serde_json::json!({
+            "lyrics": "Plain lyric",
+            "synced": "[00:00.50]Timed line",
+        }))
+        .execute(seed_tx.conn())
+        .await
+        .unwrap();
+        seed_tx.commit().await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let lyrics = get_lyrics_in(&fixture.world.music, &mut tx, &fixture.caller, track)
+            .await
+            .unwrap();
+        assert_eq!(lyrics.unsynced.as_deref(), Some("Plain lyric"));
+        let synced = lyrics.synced.unwrap();
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].start_ms, 500);
+        assert_eq!(synced[0].text, "Timed line");
+        assert_eq!(lyrics.lang, None);
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
