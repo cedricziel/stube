@@ -15,7 +15,7 @@ use stube_jobs::runner::{
 };
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
-use stube_sdk::scope::TxSource;
+use stube_sdk::scope::{TxScope, TxSource};
 use tokio::sync::{Barrier, Notify, oneshot, watch};
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
@@ -289,6 +289,74 @@ async fn retry_superseded_by_reenqueued_dedup_key_is_cancelled() {
 
     assert_eq!(fx.job(first).await.0, "cancelled");
     assert_eq!(fx.job(second).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn keyed_enqueue_waits_for_retry_dedup_lock() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut retry = fx.db().instance_tx().await.unwrap();
+    let retry_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(retry.conn())
+        .await
+        .unwrap();
+    lock_retry_dedup(
+        retry.conn(),
+        Some(household),
+        "files.thumbnail",
+        "photo:serialized-enqueue",
+    )
+    .await
+    .unwrap();
+
+    let db = fx.db().clone();
+    let kinds = Arc::clone(&fx.registry);
+    let (pid_tx, pid_rx) = oneshot::channel();
+    let enqueue = tokio::spawn(async move {
+        let source = ModuleTxSource::new(db, "files").unwrap();
+        let mut tx = source
+            .begin(&TxScope::for_job(household, "test"))
+            .await
+            .unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        pid_tx.send(pid).unwrap();
+        let id = ModuleJobs::new("files", kinds)
+            .enqueue(
+                &mut tx,
+                EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:serialized-enqueue"),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        id
+    });
+    let enqueue_pid = pid_rx.await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let blocked = loop {
+        let blockers: Vec<i32> = sqlx::query_scalar("SELECT pg_blocking_pids($1)")
+            .bind(enqueue_pid)
+            .fetch_one(retry.conn())
+            .await
+            .unwrap();
+        if blockers.contains(&retry_pid) {
+            break true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    if !blocked {
+        retry.rollback().await.unwrap();
+        let _ = enqueue.await.unwrap();
+        panic!("keyed enqueue did not wait for the retry dedup lock");
+    }
+    retry.commit().await.unwrap();
+    let id = enqueue.await.unwrap();
+    assert_eq!(fx.job(id).await.0, "scheduled");
 }
 
 #[tokio::test]
