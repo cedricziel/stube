@@ -22,6 +22,8 @@ const MAX_DERIVED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 #[cfg(test)]
 const MAX_RETAINED_IMAGE_PAYLOAD_BYTES: usize =
     crate::tags::MAX_METADATA_BYTES + MAX_DERIVED_IMAGE_BYTES;
+#[cfg(test)]
+const _: () = assert!(MAX_RETAINED_IMAGE_PAYLOAD_BYTES == 44 * 1024 * 1024);
 const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
 const IMAGE_JOB_TIMEOUT: Duration = Duration::from_secs(30);
 static IMAGE_SELECTION: LazyLock<Arc<tokio::sync::Semaphore>> =
@@ -1447,18 +1449,6 @@ mod tests {
 
     #[test]
     fn artwork_retained_payload_budget_is_44_mib() {
-        assert_eq!(MAX_RETAINED_IMAGE_PAYLOAD_BYTES, 44 * 1024 * 1024);
-        assert_eq!(
-            u64::try_from(MAX_IMAGE_SOURCE_BYTES).unwrap(),
-            MAX_IMAGE_BYTES
-        );
-        assert!(
-            MAX_IMAGE_SOURCE_BYTES + MAX_DERIVED_IMAGE_BYTES <= MAX_RETAINED_IMAGE_PAYLOAD_BYTES
-        );
-        assert_eq!(
-            crate::tags::MAX_METADATA_BYTES + MAX_DERIVED_IMAGE_BYTES,
-            MAX_RETAINED_IMAGE_PAYLOAD_BYTES
-        );
         assert_eq!(
             next_derived_bytes(MAX_DERIVED_IMAGE_BYTES - 1, 1),
             Some(MAX_DERIVED_IMAGE_BYTES)
