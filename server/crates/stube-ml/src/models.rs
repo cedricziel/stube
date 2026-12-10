@@ -51,7 +51,7 @@ pub fn verify(model_dir: &Path, entries: &[&CatalogEntry]) -> ModelSet {
         .iter()
         .map(|entry| crate::state::ModelEntry::from(*entry))
         .collect();
-    ModelSet::with_states(entries, states)
+    ModelSet::with_verified_states(entries, states)
 }
 
 /// The state of one entry.

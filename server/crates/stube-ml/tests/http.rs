@@ -16,7 +16,7 @@ use stube_ml::http::{App, router};
 use stube_ml::inference::InferenceSet;
 use stube_ml::metrics::Metrics;
 use stube_ml::state::{ModelEntry, ModelSet};
-use stube_ml_proto::catalog::Task;
+use stube_ml_proto::catalog::{ModelKey, Task};
 use stube_ml_proto::wire::{FileDigest, ModelState, TextEmbeddingsRequest};
 use tower::ServiceExt as _;
 
@@ -101,6 +101,22 @@ async fn post(
 }
 
 fn tiny_app() -> Router {
+    tiny_app_with_limits(16, 64, std::time::Duration::from_millis(20))
+}
+
+fn tiny_app_with_limits(
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Router {
+    router(tiny_app_state_with_limits(max_batch, max_queue, batch_wait))
+}
+
+fn tiny_app_state_with_limits(
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Arc<App> {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -110,18 +126,32 @@ fn tiny_app() -> Router {
         .collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
     let models = stube_ml::models::verify(&root, &entries);
-    let (inference, errors) = InferenceSet::load(&entries, &root);
+    let (inference, errors) =
+        InferenceSet::load_with_limits(&entries, &root, max_batch, max_queue, batch_wait);
     assert!(errors.is_empty(), "{errors:?}");
-    router(Arc::new(App {
+    Arc::new(App {
         models,
-        inference: Some(inference),
+        inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
-    }))
+    })
 }
 
 fn tiny_face_app(include_face: bool) -> Router {
+    router(tiny_face_app_state(include_face))
+}
+
+fn tiny_face_app_state(include_face: bool) -> Arc<App> {
+    tiny_face_app_state_with_limits(include_face, 16, 64, std::time::Duration::from_millis(20))
+}
+
+fn tiny_face_app_state_with_limits(
+    include_face: bool,
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Arc<App> {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -131,15 +161,21 @@ fn tiny_face_app(include_face: bool) -> Router {
         .collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
     let models = stube_ml::models::verify(&root, &entries);
-    let (inference, errors) = InferenceSet::load(&entries, &root);
+    let (inference, errors) =
+        InferenceSet::load_with_limits(&entries, &root, max_batch, max_queue, batch_wait);
     assert!(errors.is_empty(), "{errors:?}");
-    router(Arc::new(App {
+    for entry in &entries {
+        if inference.is_loaded(&entry.key) {
+            models.set_state(&entry.key, ModelState::Ready);
+        }
+    }
+    Arc::new(App {
         models,
-        inference: Some(inference),
+        inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
-    }))
+    })
 }
 
 fn png(color: [u8; 3]) -> Vec<u8> {
@@ -189,6 +225,17 @@ async fn ready_is_503_when_configured_model_missing() {
 #[tokio::test]
 async fn ready_is_503_while_loading() {
     let (status, _, body) = get(app(ModelState::Loading), "/readyz", None).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:models-loading"
+    );
+}
+
+#[tokio::test]
+async fn ready_is_503_when_model_has_not_loaded_once() {
+    let (status, _, body) = get(app(ModelState::Unloaded), "/readyz", None).await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
@@ -334,6 +381,33 @@ async fn face_model_required_for_faces_route() {
 }
 
 #[tokio::test]
+async fn full_face_queue_is_503_with_retry_after() {
+    let app = router(tiny_face_app_state_with_limits(
+        true,
+        16,
+        1,
+        std::time::Duration::from_millis(250),
+    ));
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
+    let first_app = app.clone();
+    let first =
+        tokio::spawn(async move { post(first_app, "/v1/faces", &content_type, body).await });
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([0, 0, 255])]);
+    let (status, headers, body) = post(app, "/v1/faces", &content_type, body).await;
+    let first_result = first.await.unwrap();
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "5");
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:overloaded"
+    );
+    assert_eq!(first_result.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn image_batch_returns_one_result_per_image() {
     let (content_type, body) = multipart("test-tiny-clip@1", &[png([255, 0, 0]), png([0, 0, 255])]);
     let (status, _, body) = post(tiny_app(), "/v1/image-embeddings", &content_type, body).await;
@@ -348,6 +422,96 @@ async fn image_batch_returns_one_result_per_image() {
         let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-3);
     }
+}
+
+#[tokio::test]
+async fn configured_max_batch_is_enforced_and_reported() {
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([255, 0, 0]), png([0, 0, 255])]);
+    let (status, _, body) = post(
+        tiny_app_with_limits(1, 64, std::time::Duration::from_millis(20)),
+        "/v1/image-embeddings",
+        &content_type,
+        body,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json(&body)["max_batch"], 1);
+}
+
+#[tokio::test]
+async fn full_queue_is_503_with_retry_after() {
+    let app = tiny_app_with_limits(16, 1, std::time::Duration::from_millis(250));
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([255, 0, 0])]);
+    let first_app = app.clone();
+    let first =
+        tokio::spawn(
+            async move { post(first_app, "/v1/image-embeddings", &content_type, body).await },
+        );
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([0, 0, 255])]);
+    let (status, headers, body) = post(app, "/v1/image-embeddings", &content_type, body).await;
+    let first_result = first.await.unwrap();
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "5");
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:overloaded"
+    );
+    assert_eq!(first_result.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn unloaded_model_reloads_on_next_request() {
+    let app = tiny_face_app_state(true);
+    let text_key: ModelKey = "test-tiny-clip@1".parse().unwrap();
+    let key: ModelKey = "test-tiny-face@1".parse().unwrap();
+    let unloaded = app
+        .inference
+        .as_ref()
+        .unwrap()
+        .unload_idle(std::time::Instant::now() + std::time::Duration::from_secs(16 * 60));
+    assert_eq!(unloaded.len(), 2, "unloaded inference models: {unloaded:?}");
+    assert!(
+        unloaded.contains(&text_key),
+        "visual tower was not unloaded"
+    );
+    assert!(unloaded.contains(&key), "face model was not unloaded");
+    app.models.set_state(&text_key, ModelState::Unloaded);
+    app.models.set_state(&key, ModelState::Unloaded);
+    assert!(app.models.ready().is_ok());
+
+    let text_request = TextEmbeddingsRequest {
+        model: text_key.clone(),
+        texts: vec!["warm text query".to_owned()],
+    };
+    let (status, _, _) = post(
+        router(Arc::clone(&app)),
+        "/v1/text-embeddings",
+        "application/json",
+        serde_json::to_vec(&text_request).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = get(router(Arc::clone(&app)), "/v1/models", Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    let response = json(&body);
+    let statuses = response["models"].as_array().unwrap();
+    let text_model = statuses
+        .iter()
+        .find(|model| model["key"] == text_key.to_string())
+        .unwrap();
+    assert_eq!(text_model["state"], "unloaded");
+
+    let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
+    let (status, _, body) = post(router(Arc::clone(&app)), "/v1/faces", &content_type, body).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(json(&body)["results"][0]["faces"].is_array());
+    assert_eq!(app.models.state(&key), ModelState::Ready);
 }
 
 #[tokio::test]

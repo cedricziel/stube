@@ -1,7 +1,7 @@
 //! What the worker knows about its models (photo-intelligence design D3): which are
 //! configured, where their files are and whether they are missing, loading or ready.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -33,6 +33,7 @@ pub struct ModelEntry {
 pub struct ModelSet {
     entries: Vec<ModelEntry>,
     states: Mutex<BTreeMap<stube_ml_proto::catalog::ModelKey, ModelState>>,
+    loaded_once: Mutex<BTreeSet<stube_ml_proto::catalog::ModelKey>>,
 }
 
 impl ModelSet {
@@ -101,6 +102,7 @@ impl ModelSet {
         Self {
             entries,
             states: Mutex::new(states),
+            loaded_once: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -110,9 +112,27 @@ impl ModelSet {
         entries: Vec<ModelEntry>,
         states: BTreeMap<stube_ml_proto::catalog::ModelKey, ModelState>,
     ) -> Self {
+        let loaded_once = states
+            .iter()
+            .filter(|(_, state)| **state == ModelState::Ready)
+            .map(|(key, _)| key.clone())
+            .collect();
         Self {
             entries,
             states: Mutex::new(states),
+            loaded_once: Mutex::new(loaded_once),
+        }
+    }
+
+    /// A set whose file digests are verified but whose sessions have not loaded yet.
+    pub(crate) fn with_verified_states(
+        entries: Vec<ModelEntry>,
+        states: BTreeMap<stube_ml_proto::catalog::ModelKey, ModelState>,
+    ) -> Self {
+        Self {
+            entries,
+            states: Mutex::new(states),
+            loaded_once: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -135,6 +155,12 @@ impl ModelSet {
 
     /// Records `key`'s state.
     pub fn set_state(&self, key: &stube_ml_proto::catalog::ModelKey, state: ModelState) {
+        if state == ModelState::Ready {
+            self.loaded_once
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key.clone());
+        }
         self.states
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -155,6 +181,11 @@ impl ModelSet {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let loaded_once = self
+            .loaded_once
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut missing = Vec::new();
         let mut mismatched = Vec::new();
         let mut loading = Vec::new();
@@ -165,9 +196,10 @@ impl ModelSet {
                 .unwrap_or(ModelState::Missing)
             {
                 ModelState::Ready => {}
+                ModelState::Unloaded if loaded_once.contains(&entry.key) => {}
+                ModelState::Unloaded | ModelState::Loading => loading.push(entry.key.clone()),
                 ModelState::Missing => missing.push(entry.key.clone()),
                 ModelState::ChecksumMismatch => mismatched.push(entry.key.clone()),
-                ModelState::Loading => loading.push(entry.key.clone()),
             }
         }
         if !missing.is_empty() {
