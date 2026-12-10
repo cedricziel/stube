@@ -999,7 +999,9 @@ mod tests {
         path: String,
         title: String,
         album: String,
+        release_mbid: Option<String>,
         artists: Vec<String>,
+        composers: Vec<String>,
         album_artists: Vec<String>,
         artist_mbids: Vec<String>,
         disc: Option<i16>,
@@ -1011,7 +1013,9 @@ mod tests {
                 path: path.to_owned(),
                 title: title.to_owned(),
                 album: album.to_owned(),
+                release_mbid: None,
                 artists: artists.iter().map(|value| (*value).to_owned()).collect(),
+                composers: Vec::new(),
                 album_artists: Vec::new(),
                 artist_mbids: Vec::new(),
                 disc: None,
@@ -1020,6 +1024,16 @@ mod tests {
 
         fn album_artists(mut self, names: &[&str]) -> Self {
             self.album_artists = names.iter().map(|value| (*value).to_owned()).collect();
+            self
+        }
+
+        fn release_mbid(mut self, id: &str) -> Self {
+            self.release_mbid = Some(id.to_owned());
+            self
+        }
+
+        fn composers(mut self, names: &[&str]) -> Self {
+            self.composers = names.iter().map(|value| (*value).to_owned()).collect();
             self
         }
 
@@ -1057,10 +1071,10 @@ mod tests {
             "artist_sorts": seed.artists,
             "artist_credit": seed.artists.join(", "),
             "artists_from_credit": false,
-            "composers": [],
+            "composers": seed.composers,
             "compilation": false,
             "mbid_artists": seed.artist_mbids,
-            "mbid_release": null,
+            "mbid_release": seed.release_mbid,
             "mbid_release_group": null,
             "mbid_album_artists": [],
             "release_types": [],
@@ -1146,6 +1160,54 @@ mod tests {
         id
     }
 
+    async fn album_revision(fixture: &Fixture, album_id: Uuid) -> i64 {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let revision = sqlx::query_scalar(
+            "SELECT revision FROM m_music.albums WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(album_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        revision
+    }
+
+    async fn track_revision(fixture: &Fixture, track_id: Uuid) -> i64 {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let revision = sqlx::query_scalar(
+            "SELECT revision FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        revision
+    }
+
+    async fn set_track_credits(
+        fixture: &Fixture,
+        track_id: Uuid,
+        album_artists: &[&str],
+        composers: &[&str],
+    ) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET tag_metadata=jsonb_set(\
+                jsonb_set(jsonb_set(tag_metadata, '{album_artists}', $2::jsonb), \
+                          '{album_artist_sorts}', $2::jsonb), '{composers}', $3::jsonb) \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track_id)
+        .bind(json!(album_artists))
+        .bind(json!(composers))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     async fn track_artist_id(fixture: &Fixture, track_id: Uuid) -> Option<Uuid> {
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let id = sqlx::query_scalar(
@@ -1203,6 +1265,48 @@ mod tests {
         let albums = album_rows(&fixture).await;
         assert_eq!(albums.len(), 1);
         assert_eq!(albums[0].4, 2);
+    }
+
+    #[tokio::test]
+    async fn album_artist_change_advances_album_revision_without_changing_release_identity() {
+        let fixture = fixture().await;
+        let track_id = track(
+            &fixture,
+            TrackSeed::new("A", "Song", "Release", &["Band"])
+                .album_artists(&["Alpha"])
+                .release_mbid("33333333-3333-4333-8333-333333333333"),
+        )
+        .await;
+        refresh(&fixture).await;
+        let album_id = album_rows(&fixture).await[0].0;
+        let original_revision = album_revision(&fixture, album_id).await;
+        let original_artist = album_artist_id(&fixture, album_id).await;
+
+        set_track_credits(&fixture, track_id, &["Beta"], &[]).await;
+        refresh(&fixture).await;
+
+        assert_eq!(album_rows(&fixture).await[0].0, album_id);
+        assert_ne!(album_artist_id(&fixture, album_id).await, original_artist);
+        assert!(album_revision(&fixture, album_id).await > original_revision);
+    }
+
+    #[tokio::test]
+    async fn unchanged_refresh_does_not_churn_track_revision_but_credit_change_does() {
+        let fixture = fixture().await;
+        let track_id = track(
+            &fixture,
+            TrackSeed::new("A", "Song", "Album", &["Artist"]).composers(&["Composer A"]),
+        )
+        .await;
+        refresh(&fixture).await;
+        let initial_revision = track_revision(&fixture, track_id).await;
+
+        refresh(&fixture).await;
+        assert_eq!(track_revision(&fixture, track_id).await, initial_revision);
+
+        set_track_credits(&fixture, track_id, &[], &["Composer B"]).await;
+        refresh(&fixture).await;
+        assert!(track_revision(&fixture, track_id).await > initial_revision);
     }
 
     #[tokio::test]
