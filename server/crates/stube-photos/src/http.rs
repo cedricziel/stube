@@ -546,6 +546,14 @@ mod tests {
         app.layer(Extension(principal)).with_state(ctx)
     }
 
+    #[test]
+    fn thumbnail_route_is_registered() {
+        assert!(super::routes().iter().any(|route| {
+            route.method == http::Method::GET
+                && route.path == "/assets/{id}/thumbnail/{variant}"
+        }));
+    }
+
     struct AuthzTypes;
 
     impl ContributionValidator for AuthzTypes {
