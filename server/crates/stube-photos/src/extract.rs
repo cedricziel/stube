@@ -566,11 +566,6 @@ fn to_f32(value: f64) -> Option<f32> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "test setup failures should stop at the fixture operation"
-)]
 mod tests {
     use std::sync::{Arc, Mutex, OnceLock};
 
