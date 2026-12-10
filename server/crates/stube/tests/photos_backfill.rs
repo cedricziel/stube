@@ -17,7 +17,7 @@ use stube_db::ModuleTxSource;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
-use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx::{self, Connection as _};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{TxScope, TxSource as _};
@@ -63,8 +63,10 @@ async fn startup_backfill_exposes_existing_managed_file_in_photos_timeline() {
         env,
         cwd: dir.path().to_path_buf(),
     };
-    let modules: Vec<Box<dyn Module>> =
-        vec![Box::new(stube_files::Files), Box::new(stube_photos::Photos)];
+    let modules: Vec<Box<dyn Module>> = vec![
+        Box::new(stube_files::Files),
+        Box::new(stube_photos::Photos::default()),
+    ];
     let loaded = server::load(&sources, modules).unwrap();
 
     // Seed a database that already contains the enabled household and file before the
