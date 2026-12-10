@@ -32,6 +32,8 @@ tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 uuid.workspace = true
+tokio = { workspace = true, features = ["process", "time"] }
+nix = { workspace = true, features = ["process", "signal"] }
 
 [build-dependencies]
 stube-web-embed.workspace = true
