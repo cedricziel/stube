@@ -83,24 +83,19 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
     let mut failed_artist_ids = std::collections::BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
-        let selected = match select_album_image(ctx, scope, &album).await {
-            Ok(selected) => selected,
-            Err(_) => {
-                retry_pending = true;
-                failed_artist_ids.extend(album.artist_ids.iter().copied());
-                continue;
-            }
+        let Ok(selected) = select_album_image(ctx, scope, &album).await else {
+            retry_pending = true;
+            failed_artist_ids.extend(album.artist_ids.iter().copied());
+            continue;
         };
         let has_artwork = selected.is_some();
         let staged = if let Some(selected) = selected {
-            match stage_image(ctx, scope, selected.into_image()).await {
-                Ok(image) => Some(image),
-                Err(_) => {
-                    retry_pending = true;
-                    failed_artist_ids.extend(album.artist_ids.iter().copied());
-                    continue;
-                }
-            }
+            let Ok(image) = stage_image(ctx, scope, selected.into_image()).await else {
+                retry_pending = true;
+                failed_artist_ids.extend(album.artist_ids.iter().copied());
+                continue;
+            };
+            Some(image)
         } else {
             None
         };
@@ -126,14 +121,14 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
         albums_to_persist.push((album, staged));
     }
     artist_albums.retain(|artist_id, _| !failed_artist_ids.contains(artist_id));
-    let artist_results =
-        match select_artist_images(&artist_albums, &folder_images, ctx, scope).await {
-            Ok(results) => results,
-            Err(_) => {
-                retry_pending = true;
-                Vec::new()
-            }
-        };
+    let artist_results = if let Ok(results) =
+        select_artist_images(&artist_albums, &folder_images, ctx, scope).await
+    {
+        results
+    } else {
+        retry_pending = true;
+        Vec::new()
+    };
     match persist_artwork(ctx, scope, albums_to_persist, artist_results).await {
         JobOutcome::Done if retry_pending => retry("source-unavailable"),
         outcome => outcome,
@@ -309,7 +304,7 @@ enum SelectedImage {
 }
 
 enum ArtistArtwork {
-    Folder(StagedImage),
+    Folder(Box<StagedImage>),
     Album(Uuid),
 }
 
@@ -573,7 +568,10 @@ async fn select_artist_images(
             }
         }
         if selected_folder.is_some() {
-            results.push((*artist_id, selected_folder.map(ArtistArtwork::Folder)));
+            results.push((
+                *artist_id,
+                selected_folder.map(|image| ArtistArtwork::Folder(Box::new(image))),
+            ));
             continue;
         }
         let mut latest = albums.iter().collect::<Vec<_>>();
