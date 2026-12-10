@@ -315,7 +315,7 @@ mod tests {
         for (key, name, bytes, url) in entries {
             let _ = write!(
                 models,
-                "[[model]]\nkey = \"{key}\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [\"default\"]\nfiles = [{{ name = \"{name}\", url = \"{url}/{name}\", size = {}, sha256 = \"{}\" }}]\n",
+                "[[model]]\nkey = \"{key}\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\nmax_distance = 0.9\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [\"default\"]\nfiles = [{{ name = \"{name}\", url = \"{url}/{name}\", size = {}, sha256 = \"{}\" }}]\n",
                 bytes.len(),
                 sha(bytes)
             );
@@ -363,7 +363,7 @@ mod tests {
         )]))
         .await;
         let catalog = Catalog::parse(&format!(
-            "[[model]]\nkey = \"demo@1\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [\"default\"]\nfiles = [{{ name = \"weights.onnx\", url = \"{}/weights.onnx\", size = 9, sha256 = \"{}\" }}]\n",
+            "[[model]]\nkey = \"demo@1\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\nmax_distance = 0.9\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [\"default\"]\nfiles = [{{ name = \"weights.onnx\", url = \"{}/weights.onnx\", size = 9, sha256 = \"{}\" }}]\n",
             stub.url,
             sha(expected)
         ))

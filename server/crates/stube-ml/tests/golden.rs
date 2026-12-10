@@ -198,18 +198,25 @@ fn face_result(key: &str, file: &str) -> (Vec<f32>, f32, FaceThresholds) {
     (face.embedding, face.quality, thresholds)
 }
 
-fn distance(left: &[f32], right: &[f32]) -> f32 {
-    cosine_distance(left, right)
-}
-
 #[test]
 #[ignore = "requires pinned production models in STUBE_ML_MODELS_DIR"]
 fn golden_vectors_match() {
     let data = vectors();
-    assert_eq!(data.images.len(), 12, "the fixture set must contain all 12 photographs");
-    assert_eq!(data.texts.len(), 6, "the fixture set must contain all 6 prompts");
+    assert_eq!(
+        data.images.len(),
+        12,
+        "the fixture set must contain all 12 photographs"
+    );
+    assert_eq!(
+        data.texts.len(),
+        6,
+        "the fixture set must contain all 6 prompts"
+    );
     for key in ["clip-xlmr-b32@1", "siglip2-b16@1"] {
-        assert!(data.models.contains_key(key), "golden vectors are missing {key}");
+        assert!(
+            data.models.contains_key(key),
+            "golden vectors are missing {key}"
+        );
     }
     for key in data.models.keys() {
         check_model_vectors(key, &data);
@@ -222,7 +229,7 @@ fn same_person_pairs_below_assign_distance() {
     for key in ["faces-yunet-sface@1", "faces-yunet-auraface@1"] {
         let (first, first_quality, thresholds) = face_result(key, "golden/obama-senate.jpg");
         let (second, second_quality, _) = face_result(key, "golden/obama-profile.jpg");
-        let pair_distance = distance(&first, &second);
+        let pair_distance = cosine_distance(&first, &second);
         eprintln!(
             "{key} same-person distance={pair_distance:.6} assign={} min_quality={} observed_quality={first_quality:.4},{second_quality:.4}",
             thresholds.assign_distance, thresholds.min_quality
@@ -243,7 +250,7 @@ fn different_people_above_cluster_distance() {
     for key in ["faces-yunet-sface@1", "faces-yunet-auraface@1"] {
         let (obama, _, thresholds) = face_result(key, "golden/obama-senate.jpg");
         let (trump, _, _) = face_result(key, "golden/trump-2017.jpg");
-        let pair_distance = distance(&obama, &trump);
+        let pair_distance = cosine_distance(&obama, &trump);
         eprintln!(
             "{key} different-person distance={pair_distance:.6} cluster={}",
             thresholds.cluster_distance
