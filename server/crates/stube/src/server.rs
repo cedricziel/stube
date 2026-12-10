@@ -1049,8 +1049,10 @@ pub async fn serve(
         identity,
         (&table, &gateway, &limits),
         mcp_late_ref,
-        Arc::clone(&snapshot_contexts),
-        &mut started,
+        ModuleStartupState {
+            snapshot_contexts: Arc::clone(&snapshot_contexts),
+            started: &mut started,
+        },
     );
     let start_result = tokio::select! {
         result = starting => result,
@@ -1223,11 +1225,16 @@ fn spawn_server(
     )
 }
 
+struct ModuleStartupState<'module, 'run> {
+    snapshot_contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
+    started: &'run mut Vec<(&'static str, &'module dyn Module)>,
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
 /// shutdown (dropping them stops their background work).
-async fn start_identity_and_modules<'a>(
+async fn start_identity_and_modules<'a, 'run>(
     order: &'a stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
@@ -1247,8 +1254,7 @@ async fn start_identity_and_modules<'a>(
         &[&'static str],
         &McpCatalog,
     )>,
-    snapshot_contexts: Arc<OnceLock<BTreeMap<&'static str, ModuleCtx>>>,
-    started: &mut Vec<(&'static str, &'a dyn Module)>,
+    startup_state: ModuleStartupState<'a, 'run>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
         .ids()
@@ -1259,8 +1265,10 @@ async fn start_identity_and_modules<'a>(
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
-    let contexts = start_modules(order, sections, services, started).await?;
-    snapshot_contexts.get_or_init(|| contexts.clone());
+    let contexts = start_modules(order, sections, services, startup_state.started).await?;
+    startup_state
+        .snapshot_contexts
+        .get_or_init(|| contexts.clone());
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
     let verifiers = crate::verifiers::verifiers(
