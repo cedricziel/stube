@@ -127,7 +127,7 @@ mod tests {
             name: "artist.jpg".to_owned(),
         };
         assert_eq!(
-            select_artist_image(&[artist_file.clone()], &["Music/Band/Album"]),
+            select_artist_image(std::slice::from_ref(&artist_file), &["Music/Band/Album"]),
             Some(&artist_file)
         );
     }
