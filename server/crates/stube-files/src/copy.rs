@@ -139,6 +139,32 @@ enum CopyOutcome {
     Accepted(CopyAccepted),
 }
 
+pub(crate) async fn copy_dav_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source: Uuid,
+    parent: Uuid,
+    name: &str,
+) -> Result<(), Problem> {
+    let request = CopyRequest {
+        parent: crate::tree::global_id(Kind::Folder, parent),
+        name: Some(name.to_owned()),
+        on_conflict: OnConflict::Fail,
+    };
+    let plan = prepare(ctx, tx, principal, source, parent, &request).await?;
+    if plan.rows.len() > 10_000 {
+        return Err(Problem::module(
+            "files",
+            "copy-too-large",
+            StatusCode::FORBIDDEN,
+            "This folder is too large to copy over WebDAV",
+        ));
+    }
+    copy_rows(ctx, tx, principal, plan).await?;
+    Ok(())
+}
+
 /// Copies a visible managed file or a folder of at most 500 nodes.
 ///
 /// # Errors

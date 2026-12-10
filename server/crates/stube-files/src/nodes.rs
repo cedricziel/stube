@@ -229,6 +229,21 @@ pub async fn patch(
     if_match: &IfMatch,
     request: PatchNode,
 ) -> Result<NodeItem, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let item = patch_in(ctx, &mut tx, principal, id, if_match, request).await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+pub(crate) async fn patch_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    if_match: &IfMatch,
+    request: PatchNode,
+) -> Result<NodeItem, Problem> {
     if request.name.is_none() && request.parent.is_none() {
         return Err(Problem::validation([FieldError::new(
             "",
@@ -244,11 +259,7 @@ pub async fn patch(
             .transpose()?,
         on_conflict: request.on_conflict,
     };
-    let scope = TxScope::from_principal(principal)?;
-    let mut tx = ctx.begin(&scope).await?;
-    let item = patch_in(ctx, &mut tx, principal, id, if_match, change).await?;
-    tx.commit().await?;
-    Ok(item)
+    patch_change_in(ctx, tx, principal, id, if_match, change).await
 }
 
 /// The requested rename and/or move of [`patch`].
@@ -259,7 +270,7 @@ struct Change {
 }
 
 /// [`patch`] in `tx`.
-async fn patch_in(
+async fn patch_change_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,

@@ -40,7 +40,7 @@ pub fn protocols() -> Vec<ProtocolSpec> {
 }
 
 /// The methods this module serves.
-const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL";
+const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH";
 
 /// The conditional headers of a `WebDAV` download.
 #[derive(Debug, Clone)]
@@ -113,6 +113,13 @@ async fn handle(
             write::put(&ctx, &principal, &segments, media_type, &conditions, body).await
         }
         "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
+        "DELETE" => write::delete(&ctx, &principal, &segments, &conditions).await,
+        "MOVE" => write::move_node(&ctx, &principal, &uri, &headers, &segments, &conditions).await,
+        "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments).await,
+        "PROPPATCH" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
+            Ok(body) => write::proppatch(&ctx, &principal, &segments, &body).await,
+            Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
+        },
         _ => {
             let mut response = raw(StatusCode::METHOD_NOT_ALLOWED);
             response
