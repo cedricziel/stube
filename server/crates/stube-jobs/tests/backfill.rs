@@ -639,6 +639,133 @@ async fn concurrent_backfill_deduplicated() {
 }
 
 #[tokio::test]
+async fn restart_resets_adopted_backfill_job_retry_state() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let subscriptions = backfill_subscriptions();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut setup = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut setup, &subscriptions)
+        .await
+        .unwrap();
+    start(&mut setup, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    let job: JobId = sqlx::query_scalar(
+        "SELECT id FROM core.jobs WHERE kind = 'core.event-backfill' AND dedup_key = $1",
+    )
+    .bind(stube_jobs::backfill::dedup_key("files.indexer", household))
+    .fetch_one(setup.conn())
+    .await
+    .unwrap();
+    setup.commit().await.unwrap();
+
+    let mut retry = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET attempt = 9, run_at = now() + interval '1 hour', \
+           error_code = 'backfill-failed' WHERE id = $1",
+    )
+    .bind(job)
+    .execute(retry.conn())
+    .await
+    .unwrap();
+    retry.commit().await.unwrap();
+
+    let mut restart = fx.db().instance_tx().await.unwrap();
+    start(&mut restart, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    restart.commit().await.unwrap();
+
+    let mut inspect = fx.db().instance_tx().await.unwrap();
+    let state: (i64, i32, bool, Option<String>, String) = sqlx::query_as(
+        "SELECT (payload->>'generation')::bigint, attempt, run_at <= now(), \
+           error_code, state::text FROM core.jobs WHERE id = $1",
+    )
+    .bind(job)
+    .fetch_one(inspect.conn())
+    .await
+    .unwrap();
+    inspect.commit().await.unwrap();
+    assert_eq!(state, (2, 0, true, None, "scheduled".to_owned()));
+}
+
+#[tokio::test]
+async fn restart_rolls_back_when_no_queued_job_accepts_new_generation() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let subscriptions = backfill_subscriptions();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut setup = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut setup, &subscriptions)
+        .await
+        .unwrap();
+    start(&mut setup, &fx.registry, &subscriber, household, &[])
+        .await
+        .unwrap();
+    setup.commit().await.unwrap();
+
+    let mut trigger = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "CREATE FUNCTION core.test_skip_backfill_generation_update() \
+         RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+           IF NEW.kind = 'core.event-backfill' AND NEW.payload->>'generation' = '2' THEN \
+             RETURN NULL; \
+           END IF; \
+           RETURN NEW; \
+         END $$",
+    )
+    .execute(trigger.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER test_skip_backfill_generation_update \
+         BEFORE UPDATE OF payload ON core.jobs FOR EACH ROW \
+         EXECUTE FUNCTION core.test_skip_backfill_generation_update()",
+    )
+    .execute(trigger.conn())
+    .await
+    .unwrap();
+    trigger.commit().await.unwrap();
+
+    let mut restart = fx.db().instance_tx().await.unwrap();
+    let result = start(&mut restart, &fx.registry, &subscriber, household, &[]).await;
+    let committed = result.is_ok();
+    if committed {
+        restart.commit().await.unwrap();
+    } else {
+        drop(restart);
+    }
+
+    let mut inspect = fx.db().instance_tx().await.unwrap();
+    let lane_generation: i64 = sqlx::query_scalar(
+        "SELECT backfill_generation FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(inspect.conn())
+    .await
+    .unwrap();
+    let queued_generations: Vec<i64> = sqlx::query_scalar(
+        "SELECT (payload->>'generation')::bigint FROM core.jobs \
+         WHERE kind = 'core.event-backfill' AND dedup_key = $1 \
+           AND state IN ('scheduled', 'pending')",
+    )
+    .bind(stube_jobs::backfill::dedup_key("files.indexer", household))
+    .fetch_all(inspect.conn())
+    .await
+    .unwrap();
+    inspect.commit().await.unwrap();
+
+    assert!(!committed, "restart succeeded without a queued generation");
+    assert_eq!(
+        lane_generation, 1,
+        "failed restart must roll back its lane update"
+    );
+    assert_eq!(queued_generations, [1]);
+}
+
+#[tokio::test]
 async fn restart_fences_an_older_backfill_completion() {
     let (fx, household, subscriber, old_job) = running_backfill_at_terminal_cursor().await;
 

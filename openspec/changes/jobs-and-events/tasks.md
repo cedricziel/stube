@@ -250,4 +250,4 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `concurrent_backfill_deduplicated`
   - `rename_during_backfill_delivered_after_snapshot`
   - `module_disabled_mid_backfill_stops_job`
-- [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress` and `restart_fences_an_older_backfill_completion`.
+- [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.
