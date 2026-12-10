@@ -65,6 +65,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "copy_nodes",
         sql: include_str!("../migrations/0004_copy_nodes.sql"),
     },
+    Migration {
+        version: 5,
+        name: "copy_scope",
+        sql: include_str!("../migrations/0005_copy_scope.sql"),
+    },
 ];
 
 /// The Files module.
