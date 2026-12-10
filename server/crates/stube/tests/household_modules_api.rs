@@ -1354,11 +1354,11 @@ async fn retry_rolls_back_when_replay_record_cannot_be_stored() {
     .execute(tx.conn())
     .await
     .unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER fail_one_idempotency_completion BEFORE UPDATE \
          ON core.idempotency_keys FOR EACH ROW EXECUTE FUNCTION \
          core.fail_idempotency_completion('{key_hash}')"
-    ))
+    )))
     .execute(tx.conn())
     .await
     .unwrap();
