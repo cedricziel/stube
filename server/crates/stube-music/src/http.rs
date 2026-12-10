@@ -447,6 +447,23 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(track_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/tracks/{id}/lyrics",
+            get(track_lyrics_route),
+            OperationBuilder::new()
+                .operation_id(Some("getTrackLyrics"))
+                .tag("music")
+                .parameter(path_parameter("id"))
+                .response("200", json_response("LyricsResponse"))
+                .response(
+                    "404",
+                    problem_response("The track is missing or not visible"),
+                )
+                .build(),
+        )
+        .with_components(lyrics_components()),
     ];
     routes.extend(album_routes());
     routes
@@ -1672,7 +1689,7 @@ mod tests {
 
     use super::{
         AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, detail_artist_in, detail_in,
-        detail_track_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
+        detail_track_in, get_lyrics_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
     };
     use crate::music_test_common as common;
 
@@ -1681,6 +1698,11 @@ mod tests {
         let routes = super::routes();
         assert!(routes.iter().any(|route| route.path == "/tracks"));
         assert!(routes.iter().any(|route| route.path == "/tracks/{id}"));
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.path == "/tracks/{id}/lyrics")
+        );
     }
 
     #[test]
@@ -2316,6 +2338,50 @@ mod tests {
             .unwrap_err();
         assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
         assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn invisible_track_lyrics_are_404() {
+        let fixture = fixture().await;
+        let (track, _) = seed_track(&fixture, "Private lyrics", false).await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let problem = get_lyrics_in(&fixture.world.music, &mut tx, &fixture.caller, track)
+            .await
+            .unwrap_err();
+        assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
+        assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn visible_track_lyrics_return_embedded_synced_and_unsynced_text() {
+        let fixture = fixture().await;
+        let (track, _) = seed_track(&fixture, "Visible lyrics", true).await;
+        let mut seed_tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET lyrics=$2 \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track)
+        .bind(serde_json::json!({
+            "lyrics": "Plain lyric",
+            "synced": "[00:00.50]Timed line",
+        }))
+        .execute(seed_tx.conn())
+        .await
+        .unwrap();
+        seed_tx.commit().await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let lyrics = get_lyrics_in(&fixture.world.music, &mut tx, &fixture.caller, track)
+            .await
+            .unwrap();
+        assert_eq!(lyrics.unsynced.as_deref(), Some("Plain lyric"));
+        let synced = lyrics.synced.unwrap();
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].start_ms, 500);
+        assert_eq!(synced[0].text, "Timed line");
+        assert_eq!(lyrics.lang, None);
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
