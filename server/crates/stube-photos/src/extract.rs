@@ -639,7 +639,7 @@ mod tests {
         let (asset, _) = insert_asset(
             db,
             home,
-            Some("source-v1"),
+            Some("etag-v1"),
             "image/jpeg",
             "IMG_1.jpg",
             original.len(),
@@ -666,56 +666,8 @@ mod tests {
             Arc::new(EventRecorder::default()),
             Arc::new(MemoryBlobs::default()),
         );
-        let module_context = Arc::new(OnceLock::new());
-        module_context.set(ctx.clone()).unwrap();
-        struct AuthzTypes;
-        impl ContributionValidator for AuthzTypes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct RestRoutes;
-        impl ContributionValidator for RestRoutes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct WebBundles;
-        impl ContributionValidator for WebBundles {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        let manifest = crate::manifest::manifest();
-        let mut registry = stube_sdk::Registry::default();
-        for capability in manifest.capabilities {
-            registry.provide(*capability);
-        }
-        registry
-            .register(Box::new(crate::Photos(module_context)))
-            .unwrap();
-        let order = registry
-            .resolve(&stube_sdk::ModulesConfig::default())
-            .unwrap();
-        let mut validators = stube_sdk::Validators::new();
-        validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
-            .unwrap();
-        let contributions = collect(&order, &validators).unwrap();
-        let (_, derive) = contributions
-            .contributions
-            .get::<JobKind>()
-            .find(|(_, kind)| kind.kind == "photos.derive")
-            .expect("Photos contributes the derivative worker");
-
-        let outcome = derive
-            .handler
+        let derive_handler = registered_derive_handler(ctx.clone());
+        let outcome = derive_handler
             .run(
                 JobCtx::new(
                     JobId::new(),
@@ -782,6 +734,195 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_persists_decodable_thumbnail_for_pending_video() {
+        use tokio::process::Command;
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let media_dir = tempfile::tempdir().unwrap();
+        let video_path = media_dir.path().join("fixture.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x48:d=1",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                "-y",
+            ])
+            .arg(&video_path)
+            .status()
+            .await
+            .expect("ffmpeg is available in the media validation environment");
+        assert!(status.success(), "ffmpeg must create the video fixture");
+        let original = tokio::fs::read(&video_path).await.unwrap();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "video/mp4",
+            "VID_1.mp4",
+            original.len(),
+        )
+        .await;
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', width = 64, height = 48, duration_ms = 1000 \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ctx = context_with_content(
+            db,
+            FixtureContent {
+                bytes: original,
+                etag: "etag-v1".to_owned(),
+                media_type: "video/mp4".to_owned(),
+                offline: false,
+            },
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let outcome = registered_derive_handler(ctx.clone())
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            outcome,
+            JobOutcome::Done,
+            "pending video derivation must finish"
+        );
+
+        let scope = TxScope::for_job(home, "photos.test");
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let preview: (String, i32, i32, i64, String) = sqlx::query_as(
+            "SELECT format, width, height, bytes, blob_hash FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2 AND variant = 'preview'",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
+        assert_eq!(preview.0, "jpeg");
+        assert_eq!((preview.1, preview.2), (64, 48));
+        assert!(preview.3 > 0);
+
+        let owner = GlobalId::from_parts("photos", "asset", asset).unwrap();
+        let hash = preview.4.parse::<BlobHash>().unwrap();
+        let read = ctx
+            .blobs()
+            .unwrap()
+            .read(&scope, &owner, &hash, ByteRange::Full)
+            .await
+            .unwrap();
+        let mut body = Vec::new();
+        let mut stream = read.body;
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        let decoded = image::load_from_memory(&body).expect("stored video preview decodes");
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (preview.1 as u32, preview.2 as u32)
+        );
+    }
+
+    fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
+        struct AuthzTypes;
+        impl ContributionValidator for AuthzTypes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct RestRoutes;
+        impl ContributionValidator for RestRoutes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct WebBundles;
+        impl ContributionValidator for WebBundles {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+
+        let module_context = Arc::new(OnceLock::new());
+        module_context.set(ctx).unwrap();
+        let manifest = crate::manifest::manifest();
+        let mut registry = stube_sdk::Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(crate::Photos(module_context)))
+            .unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let mut validators = stube_sdk::Validators::new();
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .unwrap();
+        let contributions = collect(&order, &validators).unwrap();
+        contributions
+            .contributions
+            .get::<JobKind>()
+            .find(|(_, kind)| kind.kind == "photos.derive")
+            .map(|(_, kind)| kind.handler.clone())
+            .expect("Photos contributes the derivative worker")
+    }
+
     #[test]
     fn ranged_video_reader_reaches_a_tail_moov_without_media_payload() {
         let mut spec = stube_testkit::media::Movie::default();
@@ -806,6 +947,7 @@ mod tests {
     struct FixtureContent {
         bytes: Vec<u8>,
         etag: String,
+        media_type: String,
         offline: bool,
     }
 
@@ -827,7 +969,7 @@ mod tests {
                 let body = Bytes::copy_from_slice(&self.bytes[range.clone()]);
                 let meta = ContentMeta::new(
                     self.bytes.len() as u64,
-                    Some("image/jpeg".to_owned()),
+                    Some(self.media_type.clone()),
                     self.etag.clone(),
                     time::macros::datetime!(2026-03-04 05:06 UTC),
                 );
@@ -1158,6 +1300,7 @@ mod tests {
             FixtureContent {
                 bytes: content,
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs,
@@ -1450,6 +1593,7 @@ mod tests {
             FixtureContent {
                 bytes: b"offline".to_vec(),
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: true,
             },
             jobs.clone(),
@@ -1478,6 +1622,7 @@ mod tests {
             FixtureContent {
                 bytes: exif_jpeg(),
                 etag: "new-etag".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs.clone(),
@@ -1509,6 +1654,7 @@ mod tests {
             FixtureContent {
                 bytes: packet,
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs,
