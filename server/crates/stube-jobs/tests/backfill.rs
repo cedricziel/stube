@@ -12,11 +12,11 @@ use stube_jobs::KindRegistry;
 use stube_jobs::backfill::{
     BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
 };
-use stube_jobs::events::{EventType, EventTypes, ModuleEvents};
+use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::sequencer::sequence;
 use stube_jobs::subscriptions::{Subscriptions, register_subscriptions, run_router};
 use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent,
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, Events, NewEvent,
 };
 use stube_sdk::jobs::JobKind;
 use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId, SnapshotPage, SnapshotRecord};
