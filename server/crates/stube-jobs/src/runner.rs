@@ -14,6 +14,7 @@ use sqlx::postgres::{PgListener, PgPoolOptions};
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::BoxFuture;
 use stube_sdk::CORE_ID;
+use stube_sdk::HouseholdId;
 use stube_sdk::jobs::{ErrorCode, JobControl, JobCtx, JobError, JobId, JobOutcome};
 use stube_sdk::problem::Problem;
 use stube_sdk::scope::HouseholdTx;
@@ -31,6 +32,28 @@ pub const POLL: Duration = Duration::from_secs(1);
 
 /// How long a claim loop polls before it tries to LISTEN again after a failure.
 const LISTEN_RETRY: Duration = Duration::from_secs(5);
+
+/// Serializes a retry for a deduplication key with other retry finalizers and REST retries.
+///
+/// # Errors
+///
+/// The database failed to acquire the transaction-scoped lock.
+pub async fn lock_retry_dedup(
+    conn: &mut PgConnection,
+    household: Option<HouseholdId>,
+    kind: &str,
+    dedup_key: &str,
+) -> Result<(), sqlx::Error> {
+    let lock_key = serde_json::json!([household, kind, dedup_key]).to_string();
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock( \
+           hashtextextended('stube/jobs/retry/' || $1, 0))",
+    )
+    .bind(lock_key)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 /// Extends the lease of attempt `token` of job `id` by `lease`. Returns the job's
 /// `cancel_requested`, or `None` when the attempt lost its claim. Touches only the
@@ -110,14 +133,7 @@ pub async fn finish_to(
         .await?
         .flatten();
         if let Some(dedup_key) = dedup_key {
-            let lock_key = serde_json::json!([job.household, job.kind, dedup_key]).to_string();
-            sqlx::query(
-                "SELECT pg_advisory_xact_lock( \
-                   hashtextextended('stube/jobs/retry/' || $1, 0))",
-            )
-            .bind(lock_key)
-            .execute(&mut *conn)
-            .await?;
+            lock_retry_dedup(conn, job.household, &job.kind, &dedup_key).await?;
         }
         let current: Option<(Option<String>,)> = sqlx::query_as(
             "SELECT dedup_key FROM core.jobs \

@@ -332,6 +332,26 @@ async fn mutate(
 ) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
+    let initial: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
+        "SELECT state::text, kind, dedup_key FROM core.jobs \
+         WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let (initial_state, initial_kind, initial_dedup_key) =
+        initial.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if matches!(mutation, Mutation::Retry)
+        && (initial_state == "dead" || initial_state == "cancelled")
+        && let Some(dedup_key) = initial_dedup_key
+    {
+        let household = tx.household();
+        stube_jobs::runner::lock_retry_dedup(tx.conn(), Some(household), &initial_kind, &dedup_key)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
     let job: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
         "SELECT state::text, kind, dedup_key FROM core.jobs \
          WHERE household_id = $1 AND id = $2 FOR UPDATE",
