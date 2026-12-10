@@ -12,7 +12,6 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, SchemaFormat, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
-use stube_sdk::time;
 use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
