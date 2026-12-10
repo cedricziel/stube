@@ -96,6 +96,29 @@ pub async fn finish_to(
         _ => ("dead", Some(&ErrorCode::PANICKED), None),
     };
     if state == "scheduled" {
+        // Finalizers for duplicate keys can otherwise lock their own rows first and
+        // then deadlock while cancelling one another. Serialize those retries before
+        // taking any job-row lock.
+        let dedup_key: Option<String> = sqlx::query_scalar(
+            "SELECT dedup_key FROM core.jobs \
+             WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+               AND NOT cancel_requested",
+        )
+        .bind(job.id)
+        .bind(job.claim_token)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+        if let Some(dedup_key) = dedup_key {
+            let lock_key = serde_json::json!([job.household, job.kind, dedup_key]).to_string();
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock( \
+                   hashtextextended('stube/jobs/retry/' || $1, 0))",
+            )
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await?;
+        }
         let current: Option<(Option<String>,)> = sqlx::query_as(
             "SELECT dedup_key FROM core.jobs \
              WHERE id = $1 AND claim_token = $2 AND state = 'running' \
