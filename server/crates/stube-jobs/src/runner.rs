@@ -33,7 +33,7 @@ pub const POLL: Duration = Duration::from_secs(1);
 /// How long a claim loop polls before it tries to LISTEN again after a failure.
 const LISTEN_RETRY: Duration = Duration::from_secs(5);
 
-/// Serializes a retry for a deduplication key with other retry finalizers and REST retries.
+/// Serializes keyed enqueues and retries for a deduplication key across runners and REST.
 ///
 /// # Errors
 ///

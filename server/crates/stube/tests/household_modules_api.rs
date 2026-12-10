@@ -293,12 +293,17 @@ fn core_context(
 /// The fixture's tokens by name.
 fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
     let user = |account: AccountId, role: Role| {
+        let scopes = if role == Role::Admin {
+            ["core:read", "core:write", "core:admin"]
+                .into_iter()
+                .collect()
+        } else {
+            ["core:read", "core:write"].into_iter().collect()
+        };
         Principal::mint(
             PrincipalKind::User,
             Jti::new(format!("{account}-{role:?}")),
-            ["core:read", "core:write", "core:admin"]
-                .into_iter()
-                .collect(),
+            scopes,
         )
         .with_account_id(account)
         .with_household_id(a)
@@ -836,7 +841,7 @@ async fn other_household_job_is_404_not_found() {
 }
 
 #[tokio::test]
-async fn member_get_is_404_not_found() {
+async fn member_get_is_403_without_core_admin_scope() {
     let fx = fixture().await;
     let own = insert_job(&fx.db, fx.household, "dead").await;
 
@@ -861,8 +866,8 @@ async fn member_get_is_404_not_found() {
     )
     .await;
 
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
-    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
 }
 
 #[tokio::test]
@@ -945,6 +950,32 @@ async fn retry_dead_job_resets_attempts() {
     assert_eq!(answer.json()["state"], "scheduled");
     assert_eq!(answer.json()["attempt"], 0);
     assert!(answer.json()["error_code"].is_null());
+}
+
+#[tokio::test]
+async fn administrative_retry_notifies_the_job_queue_after_commit() {
+    let fx = fixture().await;
+    let mut listener = sqlx::postgres::PgListener::connect_with(fx.db.pool())
+        .await
+        .unwrap();
+    listener.listen("core_jobs").await.unwrap();
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-notify\"")],
+        None,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let notification = tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(notification.payload(), "default");
 }
 
 #[tokio::test]
@@ -1140,9 +1171,27 @@ async fn retry_waits_for_dedup_lock(fx: &Fixture, blocker_pid: i32) -> bool {
 
 #[tokio::test]
 async fn retry_locks_dedup_key_before_reloading_a_changed_target() {
+    assert_retry_takes_dedup_lock_before_row_reload("scheduled", "cancelled", "retry-state-change")
+        .await;
+}
+
+#[tokio::test]
+async fn retry_locks_dedup_key_before_reloading_a_running_target() {
+    assert_retry_takes_dedup_lock_before_row_reload(
+        "running",
+        "dead",
+        "retry-running-state-change",
+    )
+    .await;
+}
+
+async fn assert_retry_takes_dedup_lock_before_row_reload(
+    initial_state: &str,
+    final_state: &str,
+    key: &str,
+) {
     let fx = fixture().await;
-    let key = "retry-state-change";
-    let target = insert_job_with_dedup(&fx.db, fx.household, "scheduled", Some(key)).await;
+    let target = insert_job_with_dedup(&fx.db, fx.household, initial_state, Some(key)).await;
 
     let mut key_lock = fx.db.instance_tx().await.unwrap();
     let key_lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -1166,13 +1215,14 @@ async fn retry_locks_dedup_key_before_reloading_a_changed_target() {
         .unwrap();
 
     let api = fx.api.clone();
+    let idempotency_key = format!("\"{key}\"");
     let retry = tokio::spawn(async move {
         send_api(
             &api,
             Method::POST,
             &format!("/api/v1/jobs/{target}/retry"),
             "alice",
-            &[("idempotency-key", "\"retry-state-change\"")],
+            &[("idempotency-key", idempotency_key.as_str())],
             None,
         )
         .await
@@ -1186,11 +1236,14 @@ async fn retry_locks_dedup_key_before_reloading_a_changed_target() {
         panic!("retry did not acquire the dedup lock before waiting on the target row");
     }
 
-    sqlx::query("UPDATE core.jobs SET state = 'cancelled', finished_at = now() WHERE id = $1")
-        .bind(target)
-        .execute(row_lock.conn())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = $2::core.job_state, finished_at = now() WHERE id = $1",
+    )
+    .bind(target)
+    .bind(final_state)
+    .execute(row_lock.conn())
+    .await
+    .unwrap();
     let newer = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO core.jobs \
@@ -1226,8 +1279,8 @@ async fn retry_denied_for_member_leaves_job_metadata_unchanged() {
     )
     .await;
 
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
-    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
     let mut tx = fx.db.instance_tx().await.unwrap();
     let row: (String, i32, Option<String>) =
         sqlx::query_as("SELECT state::text, attempt, error_code FROM core.jobs WHERE id = $1")
@@ -1247,11 +1300,34 @@ async fn retry_replayed_with_same_idempotency_key_returns_first_response() {
     let key = [("idempotency-key", "\"retry-replay\"")];
 
     let first = send(&fx, Method::POST, &path, "alice", &key, None).await;
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'dead', attempt = 9, error_code = 'second-failure', \
+         finished_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
     let replay = send(&fx, Method::POST, &path, "alice", &key, None).await;
 
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
     assert_eq!(replay.json(), first.json());
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let (state, attempt, error_code): (String, i32, Option<String>) =
+        sqlx::query_as("SELECT state::text, attempt, error_code FROM core.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        (state.as_str(), attempt, error_code.as_deref()),
+        ("dead", 9, Some("second-failure"))
+    );
 }
 
 #[tokio::test]
@@ -1299,7 +1375,7 @@ async fn cancel_running_job_sets_request_without_changing_state() {
 }
 
 #[tokio::test]
-async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
+async fn admin_can_manage_legacy_job_with_bc_run_at() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "pending").await;
     let mut tx = fx.db.instance_tx().await.unwrap();
@@ -1309,6 +1385,33 @@ async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+
+    let page = send(
+        &fx,
+        Method::GET,
+        "/api/v1/jobs?state=pending",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(
+        page.json()["items"][0]["run_at"],
+        "-0001-01-01T00:00:00.000000000Z"
+    );
+
+    let read = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{id}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.json()["run_at"], "-0001-01-01T00:00:00.000000000Z");
 
     let answer = send(
         &fx,
@@ -1320,12 +1423,8 @@ async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
     )
     .await;
 
-    assert_eq!(
-        answer.status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "{}",
-        answer.body
-    );
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["state"], "cancelled");
     let mut tx = fx.db.instance_tx().await.unwrap();
     let (state, cancel_requested): (String, bool) =
         sqlx::query_as("SELECT state::text, cancel_requested FROM core.jobs WHERE id = $1")
@@ -1334,12 +1433,12 @@ async fn cancel_does_not_commit_when_job_response_cannot_be_formatted() {
             .await
             .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(state, "pending");
+    assert_eq!(state, "cancelled");
     assert!(!cancel_requested);
 }
 
 #[tokio::test]
-async fn member_cancel_is_404_and_job_unchanged() {
+async fn member_cancel_is_403_without_core_admin_scope_and_job_unchanged() {
     let fx = fixture().await;
     let id = insert_job(&fx.db, fx.household, "pending").await;
 
@@ -1364,8 +1463,8 @@ async fn member_cancel_is_404_and_job_unchanged() {
     )
     .await;
 
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
-    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
     let mut tx = fx.db.instance_tx().await.unwrap();
     let state: String = sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1")
         .bind(id)
