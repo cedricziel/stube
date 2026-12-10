@@ -737,6 +737,53 @@ async fn persist_album(
         .zip(plan.album_artists.iter().map(|artist| artist.name.clone()))
         .collect();
     let album_artists_changed = old_album_id.is_some() && old_album_artists != new_album_artists;
+    let (album_id, changed) = upsert_album(tx, plan, album_artists_changed).await?;
+    sqlx::query("DELETE FROM m_music.album_artists WHERE household_id=core.current_household() AND album_id=$1")
+        .bind(album_id).execute(tx.conn()).await.map_err(|_| ())?;
+    for (position, artist_id) in album_artist_ids.into_iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
+             VALUES (core.current_household(),$1,$2,$3)",
+        )
+        .bind(album_id)
+        .bind(i16::try_from(position).unwrap_or(i16::MAX))
+        .bind(artist_id)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| ())?;
+    }
+    if let Some((revision, inserted)) = changed {
+        let type_ = if inserted {
+            crate::events::ALBUM_CREATED
+        } else {
+            crate::events::ALBUM_UPDATED
+        };
+        crate::events::publish_album(ctx, tx, type_, album_id, revision)
+            .await
+            .map_err(|_| ())?;
+    }
+    for track in &plan.tracks {
+        persist_plan_track(
+            ctx,
+            tx,
+            plan,
+            track,
+            album_id,
+            previous_tracks,
+            config,
+            artist_cache,
+            relations,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn upsert_album(
+    tx: &mut HouseholdTx,
+    plan: &AlbumPlan,
+    album_artists_changed: bool,
+) -> Result<(Uuid, Option<(i64, bool)>), ()> {
     let changed = sqlx::query_as::<_, (Uuid, i64, bool)>(
         "INSERT INTO m_music.albums \
          (household_id,id,album_key,title,sort_title,title_key,mbid_release,mbid_release_group,year,release_date,original_date, \
@@ -782,7 +829,7 @@ async fn persist_album(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| ())?;
-    let (album_id, changed) = match changed {
+    Ok(match changed {
         Some((id, revision, inserted)) => (id, Some((revision, inserted))),
         None => (
             sqlx::query_scalar::<_, Uuid>(
@@ -795,46 +842,7 @@ async fn persist_album(
             .map_err(|_| ())?,
             None,
         ),
-    };
-    sqlx::query("DELETE FROM m_music.album_artists WHERE household_id=core.current_household() AND album_id=$1")
-        .bind(album_id).execute(tx.conn()).await.map_err(|_| ())?;
-    for (position, artist_id) in album_artist_ids.into_iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
-             VALUES (core.current_household(),$1,$2,$3)",
-        )
-        .bind(album_id)
-        .bind(i16::try_from(position).unwrap_or(i16::MAX))
-        .bind(artist_id)
-        .execute(tx.conn())
-        .await
-        .map_err(|_| ())?;
-    }
-    if let Some((revision, inserted)) = changed {
-        let type_ = if inserted {
-            crate::events::ALBUM_CREATED
-        } else {
-            crate::events::ALBUM_UPDATED
-        };
-        crate::events::publish_album(ctx, tx, type_, album_id, revision)
-            .await
-            .map_err(|_| ())?;
-    }
-    for track in &plan.tracks {
-        persist_plan_track(
-            ctx,
-            tx,
-            plan,
-            track,
-            album_id,
-            previous_tracks,
-            config,
-            artist_cache,
-            relations,
-        )
-        .await?;
-    }
-    Ok(())
+    })
 }
 
 /// Assigns one plan track its album and credits, publishing only changed records.

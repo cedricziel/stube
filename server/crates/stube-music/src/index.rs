@@ -568,6 +568,36 @@ fn audio_columns(audio: Option<crate::tags::AudioProps>) -> AudioColumns {
     )
 }
 
+fn refreshed_fallback_values(
+    file_name: &str,
+    folder_path: &str,
+    title: String,
+    sort_title: String,
+    title_key: String,
+    metadata_json: &str,
+    ignored_articles: &[String],
+) -> Result<(String, String, String, serde_json::Value), serde_json::Error> {
+    let mut metadata: serde_json::Value = serde_json::from_str(metadata_json)?;
+    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
+    let title_is_fallback = metadata["_fallback_title"] == true;
+    if metadata["_fallback_album"] == true {
+        metadata["album"] = serde_json::Value::String(fallback.album.clone());
+        metadata["album_sort"] = serde_json::Value::String(crate::normalise::sort_name(
+            &fallback.album,
+            ignored_articles,
+        ));
+    }
+    let (title, sort_title, title_key) = if title_is_fallback {
+        let title = fallback.title;
+        let sort_title = crate::normalise::sort_name(&title, ignored_articles);
+        let title_key = crate::normalise::key(&title);
+        (title, sort_title, title_key)
+    } else {
+        (title, sort_title, title_key)
+    };
+    Ok((title, sort_title, title_key, metadata))
+}
+
 async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
@@ -576,37 +606,27 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             return retry("database-unavailable");
         }
     };
-    let row =
-        match sqlx::query_as::<_, (Uuid, String, String, String, String, String, String, bool)>(
-            "SELECT id, file_name, folder_path, title, sort_title, title_key, tag_metadata::text, \
+    let row = match sqlx::query_as::<_, (String, String, String, String, String, String, bool)>(
+        "SELECT file_name, folder_path, title, sort_title, title_key, tag_metadata::text, \
                 trashed_at IS NOT NULL \
          FROM m_music.tracks WHERE household_id = core.current_household() \
            AND file_id = $1 FOR UPDATE",
-        )
-        .bind(file_id)
-        .fetch_optional(tx.conn())
-        .await
-        {
-            Ok(Some(row)) => row,
-            Ok(None) => return JobOutcome::Done,
-            Err(error) => {
-                tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
-                return retry("database-unavailable");
-            }
-        };
-    let (track_id, file_name, folder_path, title, sort_title, title_key, metadata_json, trashed) =
-        row;
-    let mut metadata: serde_json::Value = match serde_json::from_str(&metadata_json) {
-        Ok(metadata) => metadata,
+    )
+    .bind(file_id)
+    .fetch_optional(tx.conn())
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return JobOutcome::Done,
         Err(error) => {
-            tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
+            tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
             return retry("database-unavailable");
         }
     };
+    let (file_name, folder_path, title, sort_title, title_key, metadata_json, trashed) = row;
     if trashed {
         return JobOutcome::Done;
     }
-    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
     let config = match ctx.config::<MusicConfig>() {
         Ok(config) => config,
         Err(error) => {
@@ -616,21 +636,20 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             };
         }
     };
-    let title_is_fallback = metadata["_fallback_title"] == true;
-    if metadata["_fallback_album"] == true {
-        metadata["album"] = serde_json::Value::String(fallback.album.clone());
-        metadata["album_sort"] = serde_json::Value::String(crate::normalise::sort_name(
-            &fallback.album,
-            &config.ignored_articles,
-        ));
-    }
-    let (effective_title, effective_sort, effective_key) = if title_is_fallback {
-        let title = fallback.title;
-        let sort = crate::normalise::sort_name(&title, &config.ignored_articles);
-        let key = crate::normalise::key(&title);
-        (title, sort, key)
-    } else {
-        (title, sort_title, title_key)
+    let (effective_title, effective_sort, effective_key, metadata) = match refreshed_fallback_values(
+        &file_name,
+        &folder_path,
+        title,
+        sort_title,
+        title_key,
+        &metadata_json,
+        &config.ignored_articles,
+    ) {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
+            return retry("database-unavailable");
+        }
     };
     let result = sqlx::query_as::<_, (Uuid, i64)>(
         "UPDATE m_music.tracks SET title = $1, sort_title = $2, title_key = $3, \
