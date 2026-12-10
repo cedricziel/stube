@@ -313,13 +313,12 @@ async fn select_album_image(
                 front_cover: front,
             };
             let content_hash = blake3::hash(&picture.data).to_hex().to_string();
-            let decoded = match decoded_images.get(&content_hash) {
-                Some(result) => result.clone(),
-                None => {
-                    let result = decode_image(picture.data.clone()).await;
-                    decoded_images.insert(content_hash, result.clone());
-                    result
-                }
+            let decoded = if let Some(result) = decoded_images.get(&content_hash) {
+                result.clone()
+            } else {
+                let result = decode_image(picture.data.clone()).await;
+                decoded_images.insert(content_hash, result.clone());
+                result
             };
             let processed = match decoded {
                 Ok(processed) => processed,
@@ -327,20 +326,22 @@ async fn select_album_image(
                     record_unreadable(
                         ctx,
                         scope,
-                        Candidate::Embedded {
-                            file_id: track.file_id,
-                            disc: track.disc,
-                            track: track.track,
-                            front_cover: front,
+                        UnreadableImage {
+                            source: Candidate::Embedded {
+                                file_id: track.file_id,
+                                disc: track.disc,
+                                track: track.track,
+                                front_cover: front,
+                            },
+                            version: track.version,
+                            space_id: track.space_id,
+                            bytes: &picture.data,
+                            mime: picture
+                                .mime
+                                .as_deref()
+                                .unwrap_or("application/octet-stream"),
+                            error,
                         },
-                        track.version,
-                        track.space_id,
-                        &picture.data,
-                        picture
-                            .mime
-                            .as_deref()
-                            .unwrap_or("application/octet-stream"),
-                        error,
                     )
                     .await?;
                     continue;
@@ -452,19 +453,22 @@ async fn read_folder_image(
             record_unreadable(
                 ctx,
                 scope,
-                Candidate::Folder {
-                    file_id: folder.file_id,
-                    folder_path: folder.folder_path.clone(),
-                    name: folder_name(folder.priority),
+                UnreadableImage {
+                    source: Candidate::Folder {
+                        file_id: folder.file_id,
+                        folder_path: folder.folder_path.clone(),
+                        name: folder_name(folder.priority),
+                    },
+                    version: folder.version,
+                    space_id: folder.space_id,
+                    bytes: &bytes,
+                    mime: read
+                        .meta
+                        .media_type
+                        .as_deref()
+                        .unwrap_or("application/octet-stream"),
+                    error,
                 },
-                folder.version,
-                folder.space_id,
-                &bytes,
-                read.meta
-                    .media_type
-                    .as_deref()
-                    .unwrap_or("application/octet-stream"),
-                error,
             )
             .await?;
             return Ok(None);
@@ -486,7 +490,6 @@ async fn read_folder_image(
 fn folder_name(priority: i16) -> String {
     let stem = match priority {
         0 => "cover",
-        1 => "folder",
         2 => "front",
         3 => "album",
         4 => "albumart",
@@ -533,11 +536,10 @@ async fn select_artist_images(
             if let Some(folder) = folder_images
                 .iter()
                 .find(|folder| folder.file_id == file_id)
+                && let Some(image) = read_folder_image(ctx, scope, folder).await?
             {
-                if let Some(image) = read_folder_image(ctx, scope, folder).await? {
-                    selected_folder = Some(image);
-                    break;
-                }
+                selected_folder = Some(image);
+                break;
             }
         }
         if selected_folder.is_some() {
@@ -566,9 +568,8 @@ async fn persist_artwork(
     albums: Vec<(AlbumSnapshot, Option<SelectedImage>)>,
     artists: Vec<(Uuid, Option<StoredImage>)>,
 ) -> JobOutcome {
-    let mut tx = match ctx.begin(scope).await {
-        Ok(tx) => tx,
-        Err(_) => return retry("database-unavailable"),
+    let Ok(mut tx) = ctx.begin(scope).await else {
+        return retry("database-unavailable");
     };
     if let Err(outcome) = validate_album_snapshots(&mut tx, &albums).await {
         return outcome;
@@ -690,7 +691,7 @@ async fn validate_album_snapshots(
 }
 
 async fn cleanup_unused_artwork(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), JobOutcome> {
-    let unused = match sqlx::query_scalar::<_, Uuid>(
+    let Ok(unused) = sqlx::query_scalar::<_, Uuid>(
         "SELECT a.id FROM m_music.artwork a WHERE a.household_id=core.current_household() \
          AND NOT EXISTS(SELECT 1 FROM m_music.albums al WHERE al.household_id=a.household_id AND al.artwork_id=a.id) \
          AND NOT EXISTS(SELECT 1 FROM m_music.artists ar WHERE ar.household_id=a.household_id AND ar.artwork_id=a.id) \
@@ -699,13 +700,11 @@ async fn cleanup_unused_artwork(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result
     )
     .fetch_all(tx.conn())
     .await
-    {
-        Ok(unused) => unused,
-        Err(_) => return Err(retry("database-unavailable")),
+    else {
+        return Err(retry("database-unavailable"));
     };
-    let blobs = match ctx.blobs() {
-        Ok(blobs) => blobs,
-        Err(_) => return Err(retry("blob-store-unavailable")),
+    let Ok(blobs) = ctx.blobs() else {
+        return Err(retry("blob-store-unavailable"));
     };
     for id in unused {
         let Ok(owner) = GlobalId::from_parts("music", "artwork", id) else {
@@ -760,16 +759,28 @@ async fn source_is_current(tx: &mut HouseholdTx, image: &StoredImage) -> bool {
     matches!(current, Ok(true))
 }
 
-async fn record_unreadable(
-    ctx: &ModuleCtx,
-    scope: &TxScope,
+struct UnreadableImage<'a> {
     source: Candidate,
     version: i64,
     space_id: Uuid,
-    bytes: &[u8],
-    mime: &str,
+    bytes: &'a [u8],
+    mime: &'a str,
     error: ImageError,
+}
+
+async fn record_unreadable(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    unreadable: UnreadableImage<'_>,
 ) -> Result<(), JobOutcome> {
+    let UnreadableImage {
+        source,
+        version,
+        space_id,
+        bytes,
+        mime,
+        error,
+    } = unreadable;
     let (width, height) = match error {
         ImageError::TooLarge { width, height } => (width, height),
         ImageError::Unsupported | ImageError::Unreadable => (0, 0),
@@ -796,18 +807,20 @@ async fn record_unreadable(
     let hash = blake3::hash(bytes).to_hex().to_string();
     upsert_artwork(
         &mut tx,
-        &hash,
-        if matches!(&source, Candidate::Embedded { .. }) {
-            "embedded"
-        } else {
-            "folder"
+        ArtworkRow {
+            content_hash: &hash,
+            origin: if matches!(&source, Candidate::Embedded { .. }) {
+                "embedded"
+            } else {
+                "folder"
+            },
+            file_id: candidate_file_id(&source),
+            original_blob: None,
+            mime,
+            width,
+            height,
+            error_code: Some("artwork-unreadable"),
         },
-        candidate_file_id(&source),
-        None,
-        mime,
-        width,
-        height,
-        Some("artwork-unreadable"),
     )
     .await
     .map_err(|_| retry("database-unavailable"))?;
@@ -838,14 +851,16 @@ async fn store_image(
     let original_blob = original.as_ref().map(|value| value.0.to_string());
     let id = upsert_artwork(
         tx,
-        &hash,
-        if embedded { "embedded" } else { "folder" },
-        candidate_file_id(&image.source),
-        original_blob.as_deref(),
-        image.processed.mime,
-        image.processed.width,
-        image.processed.height,
-        None,
+        ArtworkRow {
+            content_hash: &hash,
+            origin: if embedded { "embedded" } else { "folder" },
+            file_id: candidate_file_id(&image.source),
+            original_blob: original_blob.as_deref(),
+            mime: image.processed.mime,
+            width: image.processed.width,
+            height: image.processed.height,
+            error_code: None,
+        },
     )
     .await
     .map_err(|_| retry("database-unavailable"))?;
@@ -918,16 +933,20 @@ fn extension(mime: &str) -> &'static str {
     }
 }
 
-async fn upsert_artwork(
-    tx: &mut HouseholdTx,
-    content_hash: &str,
-    origin: &str,
+struct ArtworkRow<'a> {
+    content_hash: &'a str,
+    origin: &'a str,
     file_id: Uuid,
-    original_blob: Option<&str>,
-    mime: &str,
+    original_blob: Option<&'a str>,
+    mime: &'a str,
     width: u32,
     height: u32,
-    error_code: Option<&str>,
+    error_code: Option<&'a str>,
+}
+
+async fn upsert_artwork(
+    tx: &mut HouseholdTx,
+    artwork: ArtworkRow<'_>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO m_music.artwork (household_id,id,content_hash,origin,origin_file_id,original_blob,mime,width,height,error_code) \
@@ -940,14 +959,14 @@ async fn upsert_artwork(
          RETURNING id",
     )
     .bind(Uuid::now_v7())
-    .bind(content_hash)
-    .bind(origin)
-    .bind(file_id)
-    .bind(original_blob)
-    .bind(mime)
-    .bind(i32::try_from(width).unwrap_or(i32::MAX))
-    .bind(i32::try_from(height).unwrap_or(i32::MAX))
-    .bind(error_code)
+    .bind(artwork.content_hash)
+    .bind(artwork.origin)
+    .bind(artwork.file_id)
+    .bind(artwork.original_blob)
+    .bind(artwork.mime)
+    .bind(i32::try_from(artwork.width).unwrap_or(i32::MAX))
+    .bind(i32::try_from(artwork.height).unwrap_or(i32::MAX))
+    .bind(artwork.error_code)
     .fetch_one(tx.conn())
     .await
 }
@@ -1020,7 +1039,7 @@ fn candidate_key(candidate: &Candidate) -> (u8, i16, i16, u8, Uuid) {
             track,
             front_cover,
         } => (
-            if *front_cover { 0 } else { 1 },
+            u8::from(!*front_cover),
             disc.unwrap_or(i16::MAX),
             track.unwrap_or(i16::MAX),
             0,
@@ -1216,27 +1235,31 @@ mod tests {
 
         let first = upsert_artwork(
             &mut tx,
-            &hash,
-            "embedded",
-            Uuid::from_u128(1),
-            None,
-            "image/jpeg",
-            1,
-            1,
-            None,
+            ArtworkRow {
+                content_hash: &hash,
+                origin: "embedded",
+                file_id: Uuid::from_u128(1),
+                original_blob: None,
+                mime: "image/jpeg",
+                width: 1,
+                height: 1,
+                error_code: None,
+            },
         )
         .await
         .unwrap();
         let second = upsert_artwork(
             &mut tx,
-            &hash,
-            "embedded",
-            Uuid::from_u128(2),
-            None,
-            "image/jpeg",
-            1,
-            1,
-            None,
+            ArtworkRow {
+                content_hash: &hash,
+                origin: "embedded",
+                file_id: Uuid::from_u128(2),
+                original_blob: None,
+                mime: "image/jpeg",
+                width: 1,
+                height: 1,
+                error_code: None,
+            },
         )
         .await
         .unwrap();
