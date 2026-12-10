@@ -131,11 +131,29 @@ fn contributions_pass_startup_validation() {
         ]),
         "Music contributes its index, assembly and artwork jobs"
     );
-    assert!(jobs.iter().all(|job| {
-        job.queue == "media"
-            && job.lease == std::time::Duration::from_secs(300)
-            && job.max_attempts == 5
-    }));
+    assert!(
+        jobs.iter()
+            .all(|job| job.queue == "media" && job.max_attempts == 5)
+    );
+    for (kind, lease) in [
+        (
+            stube_music::assemble::ALBUM_REFRESH_JOB,
+            std::time::Duration::from_secs(300),
+        ),
+        (
+            stube_music::artwork::ARTWORK_JOB,
+            std::time::Duration::from_secs(120),
+        ),
+        (
+            stube_music::index::INDEX_JOB,
+            std::time::Duration::from_secs(300),
+        ),
+    ] {
+        assert!(
+            jobs.iter()
+                .any(|job| job.kind == kind && job.lease == lease)
+        );
+    }
 
     let subscribers: Vec<_> = collected
         .contributions
