@@ -42,6 +42,8 @@ pub trait SnapshotPager: Send + Sync {
 struct Payload {
     subscriber: String,
     household: HouseholdId,
+    #[serde(default)]
+    generation: i64,
 }
 
 /// The runtime adapter for `core.event-backfill`.
@@ -127,10 +129,24 @@ impl BackfillWorker {
         subscriber: &str,
         household: HouseholdId,
     ) -> Result<BackfillResult, stube_db::DbError> {
+        let mut tx = self.db.instance_tx().await?;
+        let generation: Option<i64> = sqlx::query_scalar(
+            "SELECT backfill_generation FROM core.event_lanes \
+             WHERE subscriber = $1 AND household_id = $2",
+        )
+        .bind(subscriber)
+        .bind(household)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        let Some(generation) = generation else {
+            return Ok(BackfillResult::Complete);
+        };
         self.run_payload(
             Payload {
                 subscriber: subscriber.to_owned(),
                 household,
+                generation,
             },
             std::future::pending(),
         )
@@ -153,8 +169,8 @@ impl BackfillWorker {
         let mut cancelled = std::pin::pin!(cancelled);
         loop {
             let mut state_tx = self.db.instance_tx().await?;
-            let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
-                "SELECT backfill_state, backfill_from, backfill_cursor \
+            let row: Option<(String, i64, Option<String>, i64)> = sqlx::query_as(
+                "SELECT backfill_state, backfill_from, backfill_cursor, backfill_generation \
                  FROM core.event_lanes WHERE subscriber = $1 AND household_id = $2",
             )
             .bind(&payload.subscriber)
@@ -162,9 +178,12 @@ impl BackfillWorker {
             .fetch_optional(state_tx.conn())
             .await?;
             state_tx.commit().await?;
-            let Some((state, backfill_from, cursor)) = row else {
+            let Some((state, backfill_from, cursor, generation)) = row else {
                 return Ok(BackfillResult::Complete);
             };
+            if generation != payload.generation {
+                return Ok(BackfillResult::Complete);
+            }
             if state == "none" {
                 return Ok(BackfillResult::Complete);
             }
@@ -177,11 +196,13 @@ impl BackfillWorker {
                 sqlx::query(
                     "UPDATE core.event_lanes SET backfill_state = 'none', backfill_cursor = NULL, \
                        position = $3, target = greatest(target, $3) \
-                     WHERE subscriber = $1 AND household_id = $2",
+                     WHERE subscriber = $1 AND household_id = $2 \
+                       AND backfill_generation = $4 AND backfill_state <> 'none'",
                 )
                 .bind(&payload.subscriber)
                 .bind(payload.household)
                 .bind(backfill_from)
+                .bind(payload.generation)
                 .execute(tx.conn())
                 .await?;
                 tx.commit().await?;
@@ -204,7 +225,9 @@ impl BackfillWorker {
                 biased;
                 () = &mut cancelled => return Ok(BackfillResult::Cancelled),
                 result = self.process_page(&payload, subscriber, source_index, after, backfill_from) => {
-                    result?;
+                    if !result? {
+                        return Ok(BackfillResult::Complete);
+                    }
                 }
             }
         }
@@ -217,7 +240,7 @@ impl BackfillWorker {
         source_index: usize,
         after: Option<String>,
         backfill_from: i64,
-    ) -> Result<(), stube_db::DbError> {
+    ) -> Result<bool, stube_db::DbError> {
         let sources = self
             .sources
             .get(&payload.subscriber)
@@ -229,6 +252,23 @@ impl BackfillWorker {
             tracing::warn!(problem = %problem.type_uri(), "opening snapshot household transaction failed");
             stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
         })?;
+        let lane: Option<(String, i64)> = sqlx::query_as(
+            "SELECT backfill_state, backfill_generation FROM core.event_lanes \
+             WHERE subscriber = $1 AND household_id = $2 FOR UPDATE",
+        )
+        .bind(&payload.subscriber)
+        .bind(payload.household)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(stube_db::DbError::from)?;
+        if !lane
+            .is_some_and(|(state, generation)| generation == payload.generation && state != "none")
+        {
+            tx.rollback().await.map_err(|problem| {
+                stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+            })?;
+            return Ok(false);
+        }
         let page = self
             .pager
             .page(module, prefix, &mut tx, after.as_deref(), PAGE)
@@ -276,21 +316,29 @@ impl BackfillWorker {
         };
         let cursor = serde_json::to_string(&(next_index, next_cursor)).unwrap_or_default();
         let Some(mut tx) = delivery.into_household() else {
-            return Ok(());
+            return Ok(false);
         };
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE core.event_lanes SET backfill_state = 'running', backfill_cursor = $3 \
-             WHERE subscriber = $1 AND household_id = $2",
+             WHERE subscriber = $1 AND household_id = $2 \
+               AND backfill_generation = $4 AND backfill_state <> 'none'",
         )
         .bind(&payload.subscriber)
         .bind(payload.household)
         .bind(cursor)
+        .bind(payload.generation)
         .execute(tx.conn())
         .await?;
+        if updated.rows_affected() == 0 {
+            tx.rollback().await.map_err(|problem| {
+                stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+            })?;
+            return Ok(false);
+        }
         tx.commit().await.map_err(|problem| {
             stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
         })?;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -401,25 +449,27 @@ pub async fn start(
     if !module_enabled(tx.conn(), household, &subscriber.module, default_off).await? {
         return Ok(false);
     }
-    sqlx::query(
+    let generation: i64 = sqlx::query_scalar(
         "WITH head AS ( \
            SELECT coalesce(max(position), 0) AS position FROM core.events \
            WHERE household_id = $2) \
          INSERT INTO core.event_lanes \
-           (subscriber, household_id, position, target, backfill_state, backfill_from) \
-         SELECT $1, $2, head.position, head.position, 'pending', head.position FROM head \
+           (subscriber, household_id, position, target, backfill_state, backfill_from, backfill_generation) \
+         SELECT $1, $2, head.position, head.position, 'pending', head.position, 1 FROM head \
          ON CONFLICT (subscriber, household_id) DO UPDATE SET \
            backfill_state = 'pending', \
            backfill_from = EXCLUDED.backfill_from, \
+           backfill_generation = core.event_lanes.backfill_generation + 1, \
            position = EXCLUDED.position, \
            target = greatest(core.event_lanes.target, EXCLUDED.target), \
-           backfill_cursor = NULL, claim_token = NULL, lease_expires_at = NULL",
+           backfill_cursor = NULL, claim_token = NULL, lease_expires_at = NULL \
+         RETURNING backfill_generation",
     )
     .bind(&subscriber.subscriber.name)
     .bind(household)
-    .execute(tx.conn())
+    .fetch_one(tx.conn())
     .await?;
-    enqueue(tx, registry, subscriber, household).await?;
+    enqueue(tx, registry, subscriber, household, generation).await?;
     Ok(true)
 }
 
@@ -439,24 +489,24 @@ pub async fn start_if_missing(
     if !module_enabled(tx.conn(), household, &subscriber.module, default_off).await? {
         return Ok(false);
     }
-    let inserted: Option<bool> = sqlx::query_scalar(
+    let generation: Option<i64> = sqlx::query_scalar(
         "WITH head AS ( \
            SELECT coalesce(max(position), 0) AS position FROM core.events \
            WHERE household_id = $2) \
          INSERT INTO core.event_lanes \
-           (subscriber, household_id, position, target, backfill_state, backfill_from) \
-         SELECT $1, $2, head.position, head.position, 'pending', head.position FROM head \
+           (subscriber, household_id, position, target, backfill_state, backfill_from, backfill_generation) \
+         SELECT $1, $2, head.position, head.position, 'pending', head.position, 1 FROM head \
          ON CONFLICT (subscriber, household_id) DO NOTHING \
-         RETURNING true",
+         RETURNING backfill_generation",
     )
     .bind(&subscriber.subscriber.name)
     .bind(household)
     .fetch_optional(tx.conn())
     .await?;
-    if inserted.is_none() {
+    let Some(generation) = generation else {
         return Ok(false);
-    }
-    enqueue(tx, registry, subscriber, household).await?;
+    };
+    enqueue(tx, registry, subscriber, household, generation).await?;
     Ok(true)
 }
 
@@ -465,23 +515,46 @@ async fn enqueue(
     registry: &KindRegistry,
     subscriber: &SubscriberInfo,
     household: HouseholdId,
+    generation: i64,
 ) -> Result<(), BackfillError> {
     let payload = serde_json::json!({
         "subscriber": subscriber.subscriber.name,
         "household": household,
+        "generation": generation,
     })
     .to_string();
-    enqueue_instance(
-        tx,
-        registry,
-        EnqueueRequest::new(KIND, payload)
-            .dedup_key(dedup_key(&subscriber.subscriber.name, household)),
+    let request = EnqueueRequest::new(KIND, payload)
+        .dedup_key(dedup_key(&subscriber.subscriber.name, household));
+    let id = enqueue_instance(tx, registry, request.clone())
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "enqueuing the backfill job failed");
+            BackfillError::Unregistered
+        })?;
+    let updated = sqlx::query(
+        "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true) \
+         WHERE id = $1 AND state IN ('scheduled', 'pending')",
     )
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, "enqueuing the backfill job failed");
-        BackfillError::Unregistered
-    })?;
+    .bind(id)
+    .bind(generation)
+    .execute(tx.conn())
+    .await?;
+    if updated.rows_affected() == 0 {
+        let replacement = enqueue_instance(tx, registry, request)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "enqueuing a replacement backfill job failed");
+                BackfillError::Unregistered
+            })?;
+        sqlx::query(
+            "UPDATE core.jobs SET payload = jsonb_set(payload, '{generation}', to_jsonb($2::bigint), true) \
+             WHERE id = $1 AND state IN ('scheduled', 'pending')",
+        )
+        .bind(replacement)
+        .bind(generation)
+        .execute(tx.conn())
+        .await?;
+    }
     Ok(())
 }
 
