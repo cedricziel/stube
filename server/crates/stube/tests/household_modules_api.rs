@@ -1233,8 +1233,11 @@ async fn assert_retry_takes_dedup_lock_before_row_reload(
         row_lock.rollback().await.unwrap();
         key_lock.rollback().await.unwrap();
         let _ = retry.await.unwrap();
-        panic!("retry did not acquire the dedup lock before waiting on the target row");
     }
+    assert!(
+        waited_for_key,
+        "retry did not acquire the dedup lock before waiting on the target row"
+    );
 
     sqlx::query(
         "UPDATE core.jobs SET state = $2::core.job_state, finished_at = now() WHERE id = $1",
