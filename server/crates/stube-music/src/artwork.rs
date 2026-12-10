@@ -299,12 +299,11 @@ impl ArtworkTemplateCache {
 
     fn insert(&mut self, template: Arc<ArtworkTemplate>) {
         let content_hash = template.content_hash.clone();
-        if !self.entries.contains_key(&content_hash) {
-            if self.entries.len() >= MAX_CACHED_ARTWORK_TEMPLATES
-                && let Some(oldest) = self.recency.pop_front()
-            {
-                drop(self.entries.remove(&oldest));
-            }
+        if !self.entries.contains_key(&content_hash)
+            && self.entries.len() >= MAX_CACHED_ARTWORK_TEMPLATES
+            && let Some(oldest) = self.recency.pop_front()
+        {
+            drop(self.entries.remove(&oldest));
         }
         self.touch(&content_hash);
         self.known.retain(|_, template| template.strong_count() > 0);
