@@ -310,6 +310,15 @@ fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
         .with_household_id(a)
         .with_membership_role(role)
     };
+    let instance_admin = |name: &'static str, auth_time: time::OffsetDateTime| {
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new(name),
+            ["core:read", "instance:admin"].into_iter().collect(),
+        )
+        .with_account_id(AccountId::new())
+        .with_auth_time(auth_time)
+    };
     Tokens(HashMap::from([
         ("alice", user(alice, Role::Admin)),
         ("bob", user(bob, Role::Member)),
@@ -324,10 +333,13 @@ fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
         ),
         (
             "instance-admin",
-            Principal::mint(
-                PrincipalKind::User,
-                Jti::new("instance-admin"),
-                ["core:read", "instance:admin"].into_iter().collect(),
+            instance_admin("instance-admin", time::OffsetDateTime::now_utc()),
+        ),
+        (
+            "stale-instance-admin",
+            instance_admin(
+                "stale-instance-admin",
+                time::OffsetDateTime::now_utc() - time::Duration::minutes(30),
             ),
         ),
     ]))
@@ -749,6 +761,125 @@ async fn admin_lists_only_own_household_dead_jobs_without_payload() {
     assert_eq!(items[0]["id"], own_dead.to_string());
     assert_eq!(items[0]["state"], "dead");
     assert!(items[0].get("payload").is_none(), "{}", answer.body);
+}
+
+#[tokio::test]
+async fn instance_admin_sees_all_households_without_payload() {
+    let fx = fixture().await;
+    let household_b = Households::new(fx.db.clone()).create("B").await.unwrap().id;
+    insert_job(&fx.db, fx.household, "dead").await;
+    insert_job(&fx.db, household_b, "dead").await;
+    insert_job(&fx.db, fx.household, "pending").await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/admin/jobs?state=dead",
+        "instance-admin",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let items = answer.json()["items"].as_array().cloned().unwrap();
+    assert_eq!(items.len(), 2, "{}", answer.body);
+    let households: Vec<_> = items
+        .iter()
+        .map(|item| item["household_id"].as_str().unwrap())
+        .collect();
+    assert!(households.contains(&fx.household.to_string().as_str()));
+    assert!(households.contains(&household_b.to_string().as_str()));
+    assert!(items.iter().all(|item| item.get("payload").is_none()));
+}
+
+#[tokio::test]
+async fn household_owner_on_instance_endpoint_is_403() {
+    let fx = fixture().await;
+
+    let answer = send(&fx, Method::GET, "/api/v1/admin/jobs", "alice", &[], None).await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+}
+
+#[tokio::test]
+async fn stale_auth_time_retry_is_401_step_up_required() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/admin/jobs/{id}/retry"),
+        "stale-instance-admin",
+        &[("idempotency-key", "\"stale-retry\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:step-up-required");
+}
+
+#[tokio::test]
+async fn instance_retry_idempotent() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+    let path = format!("/api/v1/admin/jobs/{id}/retry");
+
+    let first = send(
+        &fx,
+        Method::POST,
+        &path,
+        "instance-admin",
+        &[("idempotency-key", "\"retry-once\"")],
+        None,
+    )
+    .await;
+    let replay = send(
+        &fx,
+        Method::POST,
+        &path,
+        "instance-admin",
+        &[("idempotency-key", "\"retry-once\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
+    assert_eq!(replay.json(), first.json());
+}
+
+#[tokio::test]
+async fn instance_cancel_idempotent() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "pending").await;
+    let path = format!("/api/v1/admin/jobs/{id}/cancel");
+
+    let first = send(
+        &fx,
+        Method::POST,
+        &path,
+        "instance-admin",
+        &[("idempotency-key", "\"cancel-once\"")],
+        None,
+    )
+    .await;
+    let replay = send(
+        &fx,
+        Method::POST,
+        &path,
+        "instance-admin",
+        &[("idempotency-key", "\"cancel-once\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
+    assert_eq!(replay.json(), first.json());
 }
 
 #[tokio::test]
