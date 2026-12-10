@@ -1408,7 +1408,7 @@ async fn start_identity(
     core: &CoreConfig,
     config: &stube_identity::IdentityConfig,
     pages: &LateRouter,
-    modules: std::collections::BTreeSet<String>,
+    modules: BTreeSet<String>,
 ) -> Result<(stube_identity::Identity, stube_web::BffServices), StartupError> {
     let mut server =
         stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
