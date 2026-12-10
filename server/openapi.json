@@ -7395,7 +7395,7 @@
                 }
               }
             },
-            "description": "The cancelled job"
+            "description": "The cancelled job, or a running job with cancellation requested"
           },
           "400": {
             "content": {
