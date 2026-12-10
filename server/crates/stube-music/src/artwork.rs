@@ -2428,7 +2428,7 @@ mod tests {
         let household = common::household(db.db(), "Production Files artwork source").await;
         let bytes = png(8, 4);
         let raw_hash = *blake3::hash(&bytes).as_bytes();
-        let blob_hash = stube_sdk::BlobHash::from_bytes(raw_hash);
+        let blob_hash = BlobHash::from_bytes(raw_hash);
         let content_hash = blake3::Hash::from_bytes(raw_hash).to_hex().to_string();
         let etag = format!("\"c7-{}\"", &content_hash[..16]);
         let space_id = Uuid::now_v7();
