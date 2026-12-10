@@ -954,6 +954,20 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_hidden_query_is_optional_boolean() {
+        let operation = serde_json::to_value(super::thumbnail_operation()).unwrap();
+        let parameter = operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == "include_hidden")
+            .unwrap();
+
+        assert_eq!(parameter["required"], false);
+        assert_eq!(parameter["schema"]["type"], "boolean");
+    }
+
+    #[test]
     fn accept_avif_served() {
         let rows = vec![
             ("webp".to_owned(), "11".repeat(32)),
