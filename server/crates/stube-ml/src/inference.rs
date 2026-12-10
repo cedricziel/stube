@@ -604,7 +604,7 @@ fn make_face_queue(
         policy.max_batch,
         policy.max_queue,
         policy.batch_wait,
-        move |images| {
+        move |images: Vec<Bytes>| {
             let faces = Arc::clone(&faces);
             let key = key.clone();
             async move {
