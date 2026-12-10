@@ -466,13 +466,20 @@ async fn full_queue_is_503_with_retry_after() {
 #[tokio::test]
 async fn unloaded_model_reloads_on_next_request() {
     let app = tiny_face_app_state(true);
+    let text_key: ModelKey = "test-tiny-clip@1".parse().unwrap();
     let key: ModelKey = "test-tiny-face@1".parse().unwrap();
     let unloaded = app
         .inference
         .as_ref()
         .unwrap()
         .unload_idle(std::time::Instant::now() + std::time::Duration::from_secs(16 * 60));
-    assert_eq!(unloaded, vec![key.clone()]);
+    assert_eq!(unloaded.len(), 2, "unloaded inference models: {unloaded:?}");
+    assert!(
+        unloaded.contains(&text_key),
+        "visual tower was not unloaded"
+    );
+    assert!(unloaded.contains(&key), "face model was not unloaded");
+    app.models.set_state(&text_key, ModelState::Unloaded);
     app.models.set_state(&key, ModelState::Unloaded);
     assert!(app.models.ready().is_ok());
 
