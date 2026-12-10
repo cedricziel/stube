@@ -793,7 +793,10 @@ impl JobHandler for TestJob {
 #[must_use]
 pub fn production_music_jobs() -> Arc<dyn Jobs> {
     let mut registry = stube_jobs::KindRegistry::default();
-    for kind in [crate::index::INDEX_JOB, crate::library::RESCAN_JOB] {
+    for kind in [
+        stube_music::index::INDEX_JOB,
+        stube_music::library::RESCAN_JOB,
+    ] {
         registry.register(
             stube_music::MODULE_ID,
             JobKind::new(kind, Arc::new(TestJob)).queue("media"),
