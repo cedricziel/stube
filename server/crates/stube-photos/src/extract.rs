@@ -1328,7 +1328,7 @@ mod tests {
         let events_service: Arc<dyn Events> = events;
         let content_service: Arc<dyn Content> = Arc::new(content);
         let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
-        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
@@ -1339,7 +1339,12 @@ mod tests {
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
-            .unwrap()
+            .unwrap();
+        assert!(
+            ctx.scratch().is_ok(),
+            "Photos test manifest declares and registers scratch"
+        );
+        ctx
     }
 
     fn exif_jpeg() -> Vec<u8> {

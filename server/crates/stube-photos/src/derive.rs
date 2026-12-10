@@ -203,7 +203,7 @@ async fn derive(
 
     let scratch = ctx
         .scratch()
-        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+        .map_err(|_| scratch_failure("service", "capability"))?;
     let job_name = format!(
         "{}-{}-{}",
         payload.asset,
@@ -215,11 +215,15 @@ async fn derive(
         source_extension(&row.media_type)
     );
     let output_rel = format!("photos-derive-{job_name}/output");
+    stube_sdk::scratch::validate_rel_path(&input_rel)
+        .map_err(|error| scratch_failure("input-relative-path", scratch_error_kind(&error)))?;
+    stube_sdk::scratch::validate_rel_path(&output_rel)
+        .map_err(|error| scratch_failure("output-relative-path", scratch_error_kind(&error)))?;
     let input_path = scratch.dir().join(&input_rel);
     let output_dir = scratch.dir().join(&output_rel);
     tokio::fs::create_dir_all(&output_dir)
         .await
-        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+        .map_err(|error| scratch_failure("output-directory-create", io_error_kind(error.kind())))?;
     let (source_hash, copy_result) = write_source(scratch, &input_rel, original.body).await;
     if let Err(failure) = copy_result {
         let _ = scratch.remove(&input_rel).await;
@@ -390,24 +394,73 @@ async fn write_source(
         let mut file = scratch
             .create(path)
             .await
-            .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+            .map_err(|error| scratch_failure("source-create", scratch_error_kind(&error)))?;
         let mut hasher = blake3::Hasher::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|_| DeriveFailure::Retry("source-unavailable"))?;
             hasher.update(&chunk);
             file.write_all(&chunk)
                 .await
-                .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+                .map_err(|error| scratch_failure("source-write", io_error_kind(error.kind())))?;
         }
         file.flush()
             .await
-            .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+            .map_err(|error| scratch_failure("source-flush", io_error_kind(error.kind())))?;
         Ok(hasher.finalize())
     }
     .await;
     match result {
         Ok(hash) => (hash, Ok(())),
         Err(failure) => (blake3::hash(&[]), Err(failure)),
+    }
+}
+
+fn scratch_failure(stage: &'static str, error_kind: &'static str) -> DeriveFailure {
+    tracing::warn!(
+        stage,
+        error_kind,
+        "photos derivative scratch operation failed"
+    );
+    let code = match stage {
+        "service" => "scratch-service-unavailable",
+        "input-relative-path" => "scratch-input-path-invalid",
+        "output-relative-path" => "scratch-output-path-invalid",
+        "output-directory-create" => "scratch-output-directory-unavailable",
+        "source-create" => "scratch-source-create-failed",
+        "source-write" => "scratch-source-write-failed",
+        "source-flush" => "scratch-source-flush-failed",
+        "input-canonicalize" => "scratch-input-canonicalize-failed",
+        "output-canonicalize" => "scratch-output-canonicalize-failed",
+        "output-read" => "scratch-output-read-failed",
+        "thumbhash-read" => "scratch-thumbhash-read-failed",
+        _ => "scratch-unavailable",
+    };
+    DeriveFailure::Retry(code)
+}
+
+fn scratch_error_kind(error: &stube_sdk::scratch::ScratchError) -> &'static str {
+    use stube_sdk::scratch::ScratchError;
+
+    match error {
+        ScratchError::InvalidPath => "invalid-path",
+        ScratchError::QuotaExceeded { .. } => "quota",
+        ScratchError::Io(error) => io_error_kind(error.kind()),
+        _ => "other",
+    }
+}
+
+fn io_error_kind(kind: std::io::ErrorKind) -> &'static str {
+    use std::io::ErrorKind;
+
+    match kind {
+        ErrorKind::NotFound => "not-found",
+        ErrorKind::PermissionDenied => "permission-denied",
+        ErrorKind::AlreadyExists => "already-exists",
+        ErrorKind::InvalidInput => "invalid-input",
+        ErrorKind::InvalidData => "invalid-data",
+        ErrorKind::WriteZero => "write-zero",
+        ErrorKind::StorageFull => "storage-full",
+        _ => "other",
     }
 }
 
@@ -579,7 +632,7 @@ async fn process_outputs(
             }
             let bytes = tokio::fs::read(&path)
                 .await
-                .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+                .map_err(|error| scratch_failure("output-read", io_error_kind(error.kind())))?;
             if variant == "thumb" && thumbhash.is_none() {
                 let hash = tokio::fs::read(
                     hash_path
@@ -587,7 +640,7 @@ async fn process_outputs(
                         .ok_or(DeriveFailure::Retry("scratch-unavailable"))?,
                 )
                 .await
-                .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+                .map_err(|error| scratch_failure("thumbhash-read", io_error_kind(error.kind())))?;
                 if hash.is_empty() || hash.len() > 25 {
                     return Err(DeriveFailure::Permanent("decode-failed"));
                 }

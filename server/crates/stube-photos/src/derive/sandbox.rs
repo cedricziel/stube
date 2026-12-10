@@ -33,12 +33,12 @@ pub(super) async fn run(
     let executable = executable
         .canonicalize()
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
-    let input = input
-        .canonicalize()
-        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
-    let output_dir = output_dir
-        .canonicalize()
-        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+    let input = input.canonicalize().map_err(|error| {
+        super::scratch_failure("input-canonicalize", super::io_error_kind(error.kind()))
+    })?;
+    let output_dir = output_dir.canonicalize().map_err(|error| {
+        super::scratch_failure("output-canonicalize", super::io_error_kind(error.kind()))
+    })?;
     let request = Request {
         executable: &executable,
         arguments,
