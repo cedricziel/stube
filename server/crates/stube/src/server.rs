@@ -38,6 +38,8 @@ pub struct Loaded {
     modules_config: ModulesConfig,
     /// The core and every compiled-in module, checked to fit together.
     registry: Registry,
+    /// Validated module contributions used by started modules and snapshot sources.
+    contributions: Arc<AllContributions>,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
     /// The `[identity]` section.
@@ -431,7 +433,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         return Err(ConfigError::Invalid {
             origin: config.origin(&key, None),
             key,
-            reason: "snapshot backfill needs server module contexts and must run in the server",
+            reason: "snapshot backfill needs server module contexts and must run in the server"
+                .into(),
         }
         .into());
     }
@@ -458,6 +461,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         secrets,
         modules_config,
         registry,
+        contributions: Arc::new(collected.contributions),
         sections: module_sections,
         identity,
         identity_api,
@@ -904,6 +908,7 @@ pub async fn serve(
         core,
         modules_config,
         registry,
+        contributions,
         sections,
         identity: identity_config,
         identity_api,
@@ -1075,14 +1080,13 @@ pub async fn serve(
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
     let snapshot_pager = Arc::new(ContributionSnapshotPager {
-        contributions: Arc::clone(&services.contributions),
+        contributions: Arc::clone(&contributions),
         contexts: snapshot_contexts,
     });
     let backfill = stube_jobs::backfill::BackfillWorker::new(
         services.db.clone(),
         subscriptions.iter().cloned(),
-        services
-            .contributions
+        contributions
             .get::<Box<dyn stube_sdk::SnapshotSource>>()
             .map(|(module, source)| (module.to_owned(), source.event_type_prefix().to_owned())),
         subscriptions.default_off_modules().map(str::to_owned),
@@ -1519,7 +1523,7 @@ async fn start_identity(
 /// first).
 #[derive(Clone)]
 struct LateRouter {
-    router: Arc<std::sync::OnceLock<axum::Router>>,
+    router: Arc<OnceLock<axum::Router>>,
     unset: stube_sdk::problem::CoreProblem,
 }
 
