@@ -917,9 +917,13 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn hidden_and_trashed_sibling_labels_are_not_searchable_or_snippeted() {
-        let fixture = fixture().await;
+    struct SiblingTracks {
+        visible: Seeded,
+        hidden: Seeded,
+        trashed: Seeded,
+    }
+
+    async fn seed_sibling_tracks(fixture: &Fixture) -> SiblingTracks {
         let visible = seed(
             &fixture,
             "Visible Track",
@@ -951,23 +955,45 @@ mod tests {
         set_label(&fixture, hidden.track, "Hidden Sibling Label").await;
         set_label(&fixture, trashed.track, "Trashed Sibling Label").await;
         mark_trashed(&fixture, trashed.track).await;
+        SiblingTracks {
+            visible,
+            hidden,
+            trashed,
+        }
+    }
 
+    async fn authorize_sibling_tracks(
+        fixture: &Fixture,
+        tracks: &SiblingTracks,
+    ) -> stube_sdk::Principal {
         let caller = common::member(fixture.db.db(), fixture.household, "member").await;
-        for track in [&visible, &trashed] {
+        for track in [&tracks.visible, &tracks.trashed] {
             let file = GlobalId::from_parts("files", "file", track.file).unwrap();
             common::grant(fixture.db.db(), fixture.household, &caller, &file).await;
         }
-        add_track_sources(&fixture, &caller, &[&visible, &hidden, &trashed]).await;
-        refresh(&fixture).await;
+        add_track_sources(
+            fixture,
+            &caller,
+            &[&tracks.visible, &tracks.hidden, &tracks.trashed],
+        )
+        .await;
+        refresh(fixture).await;
+        caller
+    }
 
-        let album = album_id(&fixture, "Shared Album").await;
+    async fn assert_partial_album_visibility(
+        fixture: &Fixture,
+        caller: &stube_sdk::Principal,
+        album: Uuid,
+        tracks: &SiblingTracks,
+    ) {
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let authz = common::engine();
         assert!(
             authz
                 .check(
                     &mut tx,
-                    &caller,
+                    caller,
                     "view",
                     &ObjectRef::new("music/album", album),
                 )
@@ -978,9 +1004,9 @@ mod tests {
             authz
                 .check(
                     &mut tx,
-                    &caller,
+                    caller,
                     "view",
-                    &ObjectRef::new("music/track", visible.track),
+                    &ObjectRef::new("music/track", tracks.visible.track),
                 )
                 .await
                 .unwrap()
@@ -989,28 +1015,39 @@ mod tests {
             !authz
                 .check(
                     &mut tx,
-                    &caller,
+                    caller,
                     "view",
-                    &ObjectRef::new("music/track", hidden.track),
+                    &ObjectRef::new("music/track", tracks.hidden.track),
                 )
                 .await
                 .unwrap()
         );
         tx.commit().await.unwrap();
+    }
 
-        let stored_labels = {
-            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-            let labels = sqlx::query_scalar::<_, Vec<String>>(
-                "SELECT record_labels FROM m_music.albums \
-                 WHERE household_id=core.current_household() AND id=$1",
-            )
-            .bind(album)
-            .fetch_one(tx.conn())
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
-            labels
-        };
+    async fn stored_album_labels(fixture: &Fixture, album: Uuid) -> Vec<String> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let labels = sqlx::query_scalar::<_, Vec<String>>(
+            "SELECT record_labels FROM m_music.albums \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(album)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        labels
+    }
+
+    #[tokio::test]
+    async fn hidden_and_trashed_sibling_labels_are_not_searchable_or_snippeted() {
+        let fixture = fixture().await;
+        let tracks = seed_sibling_tracks(&fixture).await;
+        let caller = authorize_sibling_tracks(&fixture, &tracks).await;
+        let album = album_id(&fixture, "Shared Album").await;
+        assert_partial_album_visibility(&fixture, &caller, album, &tracks).await;
+
+        let stored_labels = stored_album_labels(&fixture, album).await;
         assert!(stored_labels.contains(&"Hidden Sibling Label".to_owned()));
         assert!(stored_labels.contains(&"Trashed Sibling Label".to_owned()));
 
