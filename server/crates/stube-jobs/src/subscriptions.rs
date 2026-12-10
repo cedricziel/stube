@@ -319,7 +319,7 @@ async fn route_batch(
     let events: Vec<(i64, stube_sdk::HouseholdId, String, Option<Value>)> = sqlx::query_as(
         "SELECT position, household_id, type, \
            CASE WHEN type IN ('dev.stube.core.module.enabled', \
-                              'dev.stube.core.module.purged') THEN data END \
+                              'dev.stube.core.module.purged') THEN envelope -> 'data' END \
          FROM core.events \
          WHERE position > $1 ORDER BY position LIMIT $2",
     )
