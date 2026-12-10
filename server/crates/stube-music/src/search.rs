@@ -331,7 +331,6 @@ type AlbumRow = (
     i64,
     Option<i16>,
     Vec<String>,
-    Vec<String>,
     OffsetDateTime,
     OffsetDateTime,
 );
@@ -341,7 +340,7 @@ async fn album_document(
     id: Uuid,
 ) -> Result<Option<IndexDocument>, ErrorCode> {
     let row = sqlx::query_as::<_, AlbumRow>(
-        "SELECT a.title, a.revision, a.year, a.record_labels, \
+        "SELECT a.title, a.revision, a.year, \
                 (SELECT coalesce(array_agg(ar.name ORDER BY aa.position), '{}') \
                    FROM m_music.album_artists aa JOIN m_music.artists ar \
                      ON ar.household_id=aa.household_id AND ar.id=aa.artist_id \
@@ -357,15 +356,11 @@ async fn album_document(
         tracing::warn!(%error, %id, "Music album document read failed");
         error_code("database-unavailable")
     })?;
-    let Some((title, revision, year, labels, artists, created_at, updated_at)) = row else {
+    let Some((title, revision, year, artists, created_at, updated_at)) = row else {
         return Ok(None);
     };
     let year = year.map(|year| year.to_string());
-    let body = body_of([
-        artists.join(", "),
-        year.clone().unwrap_or_default(),
-        labels.join(", "),
-    ]);
+    let body = body_of([artists.join(", "), year.clone().unwrap_or_default()]);
     let mut document = IndexDocument::new(
         GlobalId::from_parts(crate::MODULE_ID, "album", id)
             .map_err(|_| error_code("search-id-invalid"))?,
