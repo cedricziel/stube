@@ -17,7 +17,9 @@ use uuid::Uuid;
 
 const FILE_SUBSCRIBER: &str = "photos.files";
 const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
+const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
+const ASSET_UPDATED: &str = "dev.stube.photos.asset.updated";
 const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
 
 const FILE_UPDATED: &str = "dev.stube.files.file.updated";
@@ -34,8 +36,10 @@ const FOLDER_DELETED: &str = "dev.stube.files.folder.deleted";
 /// Contributes the Files event subscriber and the asset creation event type.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(EventType::new(ASSET_CREATED));
+    contributions.add(EventType::new(ASSET_UPDATED));
     contributions.add(EventType::new(ASSET_DELETED));
     contributions.add(file_subscriber(Arc::clone(&context)));
+    contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
 }
 
@@ -66,6 +70,69 @@ fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
         ],
         Arc::new(FilesEvents(context)),
     )
+}
+
+fn extraction_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        EXTRACT_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(ExtractionRecovery(context)),
+    )
+    .backfill()
+}
+
+#[derive(Debug)]
+struct ExtractionRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for ExtractionRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            if delivery.household_scope().is_none() {
+                return Err(error_code("wrong-scope"));
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let content_version = event
+                .subject_version
+                .or_else(|| {
+                    event
+                        .data
+                        .get("content_version")
+                        .and_then(serde_json::Value::as_i64)
+                })
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let asset: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+                 AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(content_version)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some(asset) = asset {
+                crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -107,6 +174,9 @@ impl EventHandler for FilesEvents {
                     error_code("photos-storage")
                 })?
             else {
+                if event_is_sidecar(event) {
+                    reextract_sidecar_asset(ctx, tx, event).await?;
+                }
                 return Ok(());
             };
             let tuple = TupleWrite::permanent(TupleKey::new(
@@ -136,6 +206,16 @@ impl EventHandler for FilesEvents {
                     tracing::warn!(%error, "Photos could not publish asset.created");
                     error_code("event-publish")
                 })?;
+            let content_version: i64 = sqlx::query_scalar(
+                "SELECT content_version FROM m_photos.assets \
+                 WHERE household_id = $1 AND id = $2",
+            )
+            .bind(tx.household())
+            .bind(asset_id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            crate::extract::enqueue_extract(ctx, tx, asset_id, content_version).await?;
             Ok(())
         })
     }
@@ -148,7 +228,7 @@ async fn handle_lifecycle(
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
     match event.type_.as_str() {
-        FILE_UPDATED | FILE_MOVED => update_file(tx, event).await,
+        FILE_UPDATED | FILE_MOVED => update_file(ctx, tx, event).await,
         FILE_TRASHED | FILE_RESTORED => {
             let trashed = event.type_ == FILE_TRASHED;
             sqlx::query(
@@ -216,7 +296,11 @@ async fn handle_lifecycle(
     }
 }
 
-async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
+async fn update_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
     let data: FileData =
         serde_json::from_value(event.data.clone()).map_err(|_| error_code("invalid-event"))?;
     let changed = event
@@ -239,15 +323,16 @@ async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
         .transpose()
         .map_err(|_| error_code("invalid-event"))?
         .map(|hash| hash.as_bytes().to_vec());
-    sqlx::query(
+    let updated: Option<(Uuid, i64)> = sqlx::query_as(
         "UPDATE m_photos.assets SET \
          content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
          content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+         file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
          state = CASE WHEN $3 THEN 'pending' ELSE state END, \
          file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
          folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
          revision = revision + 1, updated_at = now() \
-         WHERE household_id = $1 AND file_id = $2",
+         WHERE household_id = $1 AND file_id = $2 RETURNING id, content_version",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -257,7 +342,7 @@ async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .bind(name_changed)
     .bind(&data.name)
     .bind(folder)
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     sqlx::query(
@@ -276,7 +361,61 @@ async fn update_file(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
+    if content_changed {
+        if let Some((asset, content_version)) = updated {
+            crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+        } else if event_is_sidecar(event) {
+            reextract_sidecar_asset(ctx, tx, event).await?;
+        }
+    }
     Ok(())
+}
+
+fn event_is_sidecar(event: &EventEnvelope) -> bool {
+    event
+        .data
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|name| {
+            name.to_ascii_lowercase().ends_with(".xmp")
+                || event
+                    .data
+                    .get("media_type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("application/rdf+xml")
+        })
+}
+
+async fn reextract_sidecar_asset(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    let paired: Option<(Uuid, i64, String)> = sqlx::query_as(
+        "SELECT a.id, a.content_version, a.state FROM m_photos.sidecar_files s \
+         JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
+         WHERE s.household_id = $1 AND s.file_id = $2 AND a.trashed_at IS NULL",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    let Some((asset, content_version, state)) = paired else {
+        return Ok(());
+    };
+    if state != "pending" {
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'pending', revision = revision + 1, \
+             updated_at = now() WHERE household_id = $1 AND id = $2",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+    }
+    crate::extract::enqueue_extract(ctx, tx, asset, content_version).await
 }
 
 async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
@@ -567,6 +706,7 @@ pub(crate) mod tests {
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::events::{EventId, Events, NewEvent};
     use stube_sdk::household_modules::HouseholdModules;
+    use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
     use stube_sdk::{
         BoxFuture, Capability, EventEnvelope, Manifest, ModuleCtx, Problem, time::OffsetDateTime,
     };
@@ -580,6 +720,46 @@ pub(crate) mod tests {
 
     #[derive(Debug, Default)]
     pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
+
+    #[derive(Debug, Default)]
+    pub(crate) struct JobsRecorder(pub(crate) Mutex<Vec<EnqueueRequest>>);
+
+    impl Jobs for JobsRecorder {
+        fn enqueue<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            request: EnqueueRequest,
+        ) -> BoxFuture<'a, Result<JobId, JobError>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push(request);
+                Ok(JobId::new())
+            })
+        }
+
+        fn cancel<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: JobId,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn upsert_schedule<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: ScheduleRequest,
+        ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+            Box::pin(async { Ok(ScheduleId::new()) })
+        }
+
+        fn delete_schedule<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -627,17 +807,30 @@ pub(crate) mod tests {
         enabled: bool,
         events: Arc<EventRecorder>,
     ) -> Arc<dyn super::EventHandler> {
-        let manifest =
-            Manifest::new("photos", "0.1.0").capabilities(&[Capability::Events, Capability::Authz]);
+        handler_with_jobs(enabled, events, Arc::new(JobsRecorder::default()))
+    }
+
+    fn handler_with_jobs(
+        enabled: bool,
+        events: Arc<EventRecorder>,
+        jobs: Arc<JobsRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Events,
+            Capability::Authz,
+            Capability::Jobs,
+        ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
         ));
         let events_service: Arc<dyn Events> = events;
+        let jobs_service: Arc<dyn Jobs> = jobs;
         let ctx: ModuleCtx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events_service)
+            .service(Capability::Jobs, jobs_service)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(TestModules(enabled)))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -728,7 +921,8 @@ pub(crate) mod tests {
         let home = household(db, "Photos").await;
         let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let recorder = Arc::new(EventRecorder::default());
-        let handler = handler(true, recorder.clone());
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, recorder.clone(), jobs.clone());
         let event = file_event(
             home,
             &file,
@@ -774,6 +968,115 @@ pub(crate) mod tests {
         let created = recorder.0.lock().unwrap();
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].type_, super::ASSET_CREATED);
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, "photos.extract");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
+            json!({"asset": created[0].subject.uuid(), "content_version": 1})
+        );
+    }
+
+    #[tokio::test]
+    async fn content_update_requeues_extraction_for_new_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let asset = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+              size, file_name, folder_path, state, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'old-etag', 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time')",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let events = Arc::new(EventRecorder::default());
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, events, jobs.clone());
+        let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
+        event.data["changed"] = json!(["content"]);
+        event.data["content_version"] = json!(2);
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (String, i64, Option<String>) = sqlx::query_as(
+            "SELECT state, content_version, file_etag FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(row, ("pending".to_owned(), 2, None));
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, "photos.extract");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
+            json!({"asset": asset, "content_version": 2})
+        );
+    }
+
+    #[tokio::test]
+    async fn late_sidecar_reextracts_image() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let asset = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time')",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let events = Arc::new(EventRecorder::default());
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, events, jobs.clone());
+        let event = sidecar_event(home, &sidecar);
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "pending");
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, "photos.extract");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
+            json!({"asset": asset, "content_version": 1})
+        );
     }
 
     #[tokio::test]

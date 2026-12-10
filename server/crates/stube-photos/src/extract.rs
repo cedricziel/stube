@@ -1,0 +1,1195 @@
+use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::{Arc, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use stube_sdk::blobs::ByteRange;
+use stube_sdk::db::sqlx;
+use stube_sdk::events::NewEvent;
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
+};
+use stube_sdk::scope::TxScope;
+use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
+use uuid::Uuid;
+
+const EXTRACT_KIND: &str = "photos.extract";
+const DERIVE_KIND: &str = "photos.derive";
+const HEADER_BYTES: u64 = 4 * 1024 * 1024;
+const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct ExtractPayload {
+    asset: Uuid,
+    content_version: i64,
+}
+
+impl JobPayload for ExtractPayload {
+    const KIND: &'static str = EXTRACT_KIND;
+}
+
+pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(
+        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context)))
+            .queue("photos")
+            .lease(Duration::from_secs(120))
+            .max_attempts(8),
+    );
+    contributions.add(
+        JobKind::new(DERIVE_KIND, Arc::new(DeriveUnavailable))
+            .queue("photos")
+            .lease(Duration::from_secs(120))
+            .max_attempts(8),
+    );
+}
+
+pub(crate) async fn enqueue_extract(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    asset: Uuid,
+    content_version: i64,
+) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed(&ExtractPayload {
+        asset,
+        content_version,
+    })
+    .map_err(|_| error_code("extract-payload"))?
+    .dedup_key(format!("extract:{asset}:{content_version}"));
+    ctx.jobs()
+        .map_err(|_| error_code("jobs-unavailable"))?
+        .enqueue(tx, request)
+        .await
+        .map(|_| ())
+        .map_err(|_| error_code("extract-enqueue"))
+}
+
+pub(crate) struct ExtractJob(Arc<OnceLock<ModuleCtx>>);
+
+#[derive(Debug)]
+struct DeriveUnavailable;
+
+impl JobHandler for DeriveUnavailable {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async {
+            JobOutcome::Retry {
+                after: Some(Duration::from_secs(60)),
+                code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
+            }
+        })
+    }
+}
+
+impl ExtractJob {
+    #[cfg(test)]
+    fn new(context: Arc<OnceLock<ModuleCtx>>) -> Self {
+        Self(context)
+    }
+}
+
+impl JobHandler for ExtractJob {
+    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.0.clone();
+        Box::pin(async move {
+            let Ok(payload) = serde_json::from_str::<ExtractPayload>(&payload) else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            let Some(ctx) = context.get() else {
+                return JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
+                };
+            };
+            let Some(scope) = job.scope() else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::new("wrong-scope").unwrap_or(ErrorCode::PANICKED),
+                };
+            };
+            match extract(ctx, &job, scope, payload.asset, payload.content_version).await {
+                Ok(()) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            }
+        })
+    }
+}
+
+#[derive(Debug)]
+struct AssetRow {
+    file_id: Uuid,
+    file_name: String,
+    media_type: String,
+    content_version: i64,
+    file_etag: Option<String>,
+    taken_at: OffsetDateTime,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
+)]
+async fn extract(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: TxScope,
+    asset: Uuid,
+    expected_version: i64,
+) -> Result<(), JobOutcome> {
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>, OffsetDateTime)>(
+        "SELECT file_id, file_name, media_type, content_version, file_etag, taken_at \
+         FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
+         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .bind(expected_version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    let Some((file_id, file_name, media_type, content_version, file_etag, taken_at)) = row else {
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| retry("lease-lost"))?;
+        tx.commit().await.map_err(|_| retry("database"))?;
+        return Ok(());
+    };
+    let row = AssetRow {
+        file_id,
+        file_name,
+        media_type,
+        content_version,
+        file_etag,
+        taken_at,
+    };
+    drop(tx);
+
+    let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
+        .map_err(|_| permanent("invalid-file-id"))?;
+    let content = ctx.content().map_err(|_| retry("content-unavailable"))?;
+    let read = content
+        .read(
+            &scope,
+            &file,
+            ByteRange::Bounded {
+                first: 0,
+                last: HEADER_BYTES.saturating_sub(1),
+            },
+        )
+        .await
+        .map_err(|problem| {
+            if problem.status().is_server_error() {
+                retry("source-unavailable")
+            } else {
+                permanent("source-missing")
+            }
+        })?;
+    if row
+        .file_etag
+        .as_deref()
+        .is_some_and(|etag| etag != read.meta.etag)
+    {
+        return Err(retry("source-changed"));
+    }
+    let etag = read.meta.etag.clone();
+    let source_size = read.meta.size;
+    let original = collect(read.body, HEADER_LIMIT)
+        .await
+        .map_err(|_| retry("source-unavailable"))?;
+
+    let parsed = crate::meta::exif::parse(&original).ok();
+    let video = if row.media_type.starts_with("video/") {
+        let tail = if source_size > HEADER_BYTES {
+            let first = source_size.saturating_sub(HEADER_BYTES);
+            let tail_read = content
+                .read(
+                    &scope,
+                    &file,
+                    ByteRange::Bounded {
+                        first,
+                        last: source_size.saturating_sub(1),
+                    },
+                )
+                .await
+                .map_err(|problem| {
+                    if problem.status().is_server_error() {
+                        retry("source-unavailable")
+                    } else {
+                        retry("source-changed")
+                    }
+                })?;
+            if tail_read.meta.etag != etag {
+                return Err(retry("source-changed"));
+            }
+            collect(tail_read.body, HEADER_LIMIT)
+                .await
+                .map_err(|_| retry("source-unavailable"))?
+        } else {
+            Vec::new()
+        };
+        crate::meta::video::parse(RangedMedia {
+            head: &original,
+            tail: &tail,
+            size: source_size,
+            position: 0,
+        })
+        .ok()
+    } else {
+        None
+    };
+    let embedded_xmp = embedded_xmp(&original);
+    let sidecar = load_sidecar(ctx, &scope, asset).await?;
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    let override_row = sqlx::query_as::<
+        _,
+        (
+            Option<String>,
+            Option<PrimitiveDateTime>,
+            Option<i16>,
+            Option<f64>,
+            Option<f64>,
+            bool,
+        ),
+    >(
+        "SELECT description, taken_local, tz_offset_min, latitude, longitude, location_cleared \
+         FROM m_photos.asset_overrides WHERE household_id = $1 AND asset_id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    let overrides = override_row.map(
+        |(description, taken_local, tz_offset_min, latitude, longitude, location_cleared)| {
+            crate::meta::precedence::Overrides {
+                description,
+                taken_local,
+                tz_offset_min,
+                location: latitude.zip(longitude).and_then(|(latitude, longitude)| {
+                    crate::meta::Geo::checked(latitude, longitude, None)
+                }),
+                location_cleared,
+            }
+        },
+    );
+    let xmp_meta = embedded_xmp.as_ref();
+    let resolved = crate::meta::precedence::resolve(&crate::meta::precedence::Sources {
+        overrides: overrides.as_ref(),
+        sidecar: sidecar.as_ref(),
+        embedded: xmp_meta,
+        exif: parsed.as_ref(),
+        video: video.as_ref(),
+        file_name: &row.file_name,
+        file_time: row.taken_at,
+    });
+    let revision: Option<i64> = sqlx::query_scalar(
+        "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
+         tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
+         altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
+         camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
+         iso = $22, focal_mm = $23, rating = $24, revision = revision + 1, updated_at = now() \
+         WHERE household_id = $1 AND id = $2 AND content_version = $25 \
+           AND state = 'pending' AND trashed_at IS NULL RETURNING revision",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .bind(&etag)
+    .bind(resolved.taken.local)
+    .bind(resolved.taken.instant())
+    .bind(resolved.taken.offset.map(UtcOffset::whole_minutes))
+    .bind(resolved.taken.tz_known())
+    .bind(resolved.taken.source.as_str())
+    .bind(resolved.geo.map(|geo| geo.latitude))
+    .bind(resolved.geo.map(|geo| geo.longitude))
+    .bind(resolved.geo.and_then(|geo| geo.altitude).and_then(to_f32))
+    .bind(resolved.width.and_then(|value| i32::try_from(value).ok()))
+    .bind(resolved.height.and_then(|value| i32::try_from(value).ok()))
+    .bind(
+        resolved
+            .orientation
+            .map(i16::try_from)
+            .transpose()
+            .ok()
+            .flatten(),
+    )
+    .bind(
+        video
+            .as_ref()
+            .and_then(|meta| meta.duration_ms)
+            .and_then(|value| i32::try_from(value).ok()),
+    )
+    .bind(resolved.description)
+    .bind(parsed.as_ref().and_then(|meta| meta.make.as_deref()))
+    .bind(parsed.as_ref().and_then(|meta| meta.model.as_deref()))
+    .bind(parsed.as_ref().and_then(|meta| meta.lens.as_deref()))
+    .bind(
+        parsed
+            .as_ref()
+            .and_then(|meta| meta.f_number)
+            .and_then(to_f32),
+    )
+    .bind(
+        parsed
+            .as_ref()
+            .and_then(|meta| meta.exposure_s)
+            .and_then(to_f32),
+    )
+    .bind(
+        parsed
+            .as_ref()
+            .and_then(|meta| meta.iso)
+            .and_then(|value| i32::try_from(value).ok()),
+    )
+    .bind(
+        parsed
+            .as_ref()
+            .and_then(|meta| meta.focal_mm)
+            .and_then(to_f32),
+    )
+    .bind(
+        sidecar
+            .as_ref()
+            .and_then(|metadata| metadata.rating)
+            .or_else(|| embedded_xmp.as_ref().and_then(|metadata| metadata.rating))
+            .map(i16::from),
+    )
+    .bind(expected_version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    let Some(revision) = revision else {
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| retry("lease-lost"))?;
+        tx.commit().await.map_err(|_| retry("database"))?;
+        return Ok(());
+    };
+    let derive = EnqueueRequest::new(
+        DERIVE_KIND,
+        serde_json::json!({"asset": asset, "content_version": row.content_version}).to_string(),
+    )
+    .dedup_key(format!("derive:{asset}:{}:{etag}", row.content_version));
+    ctx.jobs()
+        .map_err(|_| retry("jobs-unavailable"))?
+        .enqueue(&mut tx, derive)
+        .await
+        .map_err(|_| retry("derive-enqueue"))?;
+    let subject = stube_sdk::GlobalId::from_parts("photos", "asset", asset)
+        .map_err(|_| permanent("invalid-asset-id"))?;
+    ctx.events()
+        .map_err(|_| retry("events-unavailable"))?
+        .publish(
+            &mut tx,
+            NewEvent::new(
+                "dev.stube.photos.asset.updated",
+                subject,
+                serde_json::json!({"revision": revision, "change": "metadata"}).to_string(),
+            )
+            .subject_version(revision),
+        )
+        .await
+        .map_err(|_| retry("event-publish"))?;
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| retry("lease-lost"))?;
+    tx.commit().await.map_err(|_| retry("database"))?;
+    Ok(())
+}
+
+async fn collect(
+    mut stream: stube_sdk::blobs::ByteStream,
+    limit: usize,
+) -> Result<Vec<u8>, std::io::Error> {
+    use futures_util::StreamExt as _;
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            bytes.extend_from_slice(&chunk[..limit.saturating_sub(bytes.len())]);
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// A bounded view of a media file: its first and last 4 MiB with a sparse gap.
+/// Container parsers seek over media payloads to reach metadata near EOF.
+struct RangedMedia<'a> {
+    head: &'a [u8],
+    tail: &'a [u8],
+    size: u64,
+    position: u64,
+}
+
+impl Read for RangedMedia<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() || self.position >= self.size {
+            return Ok(0);
+        }
+        let tail_len = u64::try_from(self.tail.len()).unwrap_or(u64::MAX);
+        let head_len = u64::try_from(self.head.len()).unwrap_or(u64::MAX);
+        let tail_start = self.size.saturating_sub(tail_len);
+        if self.position < head_len {
+            let start = usize::try_from(self.position).map_err(io::Error::other)?;
+            let count = buffer.len().min(self.head.len() - start);
+            buffer[..count].copy_from_slice(&self.head[start..start + count]);
+            self.position += u64::try_from(count).unwrap_or(u64::MAX);
+            return Ok(count);
+        }
+        if self.position >= tail_start {
+            let start = usize::try_from(self.position - tail_start).map_err(io::Error::other)?;
+            let count = buffer.len().min(self.tail.len() - start);
+            buffer[..count].copy_from_slice(&self.tail[start..start + count]);
+            self.position += u64::try_from(count).unwrap_or(u64::MAX);
+            return Ok(count);
+        }
+        let gap_end = tail_start.min(self.size);
+        let count = buffer
+            .len()
+            .min(usize::try_from(gap_end - self.position).unwrap_or(usize::MAX));
+        buffer[..count].fill(0);
+        self.position += u64::try_from(count).unwrap_or(u64::MAX);
+        Ok(count)
+    }
+}
+
+impl Seek for RangedMedia<'_> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let (base, offset) = match from {
+            SeekFrom::Start(position) => {
+                self.position = position;
+                return Ok(position);
+            }
+            SeekFrom::Current(offset) => (i128::from(self.position), i128::from(offset)),
+            SeekFrom::End(offset) => (i128::from(self.size), i128::from(offset)),
+        };
+        let position = base
+            .checked_add(offset)
+            .filter(|position| *position >= 0)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before start"))?;
+        self.position = u64::try_from(position)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        Ok(self.position)
+    }
+}
+
+async fn load_sidecar(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    asset: Uuid,
+) -> Result<Option<stube_xmp::Metadata>, JobOutcome> {
+    let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
+    let file_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT file_id FROM m_photos.sidecar_files \
+         WHERE household_id = $1 AND asset_id = $2 ORDER BY file_id LIMIT 1",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    tx.commit().await.map_err(|_| retry("database"))?;
+    let Some(file_id) = file_id else {
+        return Ok(None);
+    };
+    let file = stube_sdk::GlobalId::from_parts("files", "file", file_id)
+        .map_err(|_| permanent("invalid-sidecar-id"))?;
+    let read = ctx
+        .content()
+        .map_err(|_| retry("content-unavailable"))?
+        .read(
+            scope,
+            &file,
+            ByteRange::Bounded {
+                first: 0,
+                last: 1 << 20,
+            },
+        )
+        .await
+        .map_err(|problem| {
+            if problem.status().is_server_error() {
+                retry("sidecar-unavailable")
+            } else {
+                retry("sidecar-missing")
+            }
+        })?;
+    let bytes = collect(read.body, 1 << 20)
+        .await
+        .map_err(|_| retry("sidecar-unavailable"))?;
+    Ok(stube_xmp::parse(&bytes).ok())
+}
+
+fn embedded_xmp(bytes: &[u8]) -> Option<stube_xmp::Metadata> {
+    let start = bytes
+        .windows(b"<x:xmpmeta".len())
+        .position(|window| window == b"<x:xmpmeta")
+        .or_else(|| {
+            bytes
+                .windows(b"<xmpmeta".len())
+                .position(|window| window == b"<xmpmeta")
+        })?;
+    let bytes = &bytes[start..];
+    stube_xmp::parse(bytes).ok()
+}
+
+fn retry(code: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
+    }
+}
+
+fn permanent(code: &'static str) -> JobOutcome {
+    JobOutcome::Permanent {
+        code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
+    }
+}
+
+fn error_code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+fn to_f32(value: f64) -> Option<f32> {
+    if value.is_finite() && value.abs() <= f64::from(f32::MAX) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "The finite, in-range check above bounds the database's f32 conversion."
+        )]
+        let value = value as f32;
+        Some(value)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test setup failures should stop at the fixture operation"
+)]
+mod tests {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use bytes::Bytes;
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use stube_db::ModuleTxSource;
+    use stube_sdk::Principal;
+    use stube_sdk::blobs::{
+        BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
+    };
+    use stube_sdk::content::{Content, ContentMeta, ContentRead};
+    use stube_sdk::contributions::{
+        AllContributions, ContributionError, ContributionValidator, collect,
+    };
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::db::sqlx;
+    use stube_sdk::events::{EventId, Events, NewEvent};
+    use stube_sdk::jobs::{
+        EnqueueRequest, JobCtx, JobError, JobHandler, JobId, JobOutcome, Jobs, ScheduleId,
+        ScheduleRequest,
+    };
+    use stube_sdk::scope::{HouseholdTx, TxScope};
+    use stube_sdk::{BoxFuture, Capability, GlobalId, Manifest, ModuleCtx, Problem, TxSource};
+    use time::{OffsetDateTime, PrimitiveDateTime};
+    use uuid::Uuid;
+
+    use super::{ExtractJob, ExtractPayload, HEADER_BYTES, JobKind, RangedMedia, embedded_xmp};
+    use crate::test_support::{household, migrated};
+
+    #[test]
+    fn derive_job_kind_is_contributed() {
+        struct AuthzTypes;
+        impl ContributionValidator for AuthzTypes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+
+        let manifest = crate::manifest::manifest();
+        let mut registry = stube_sdk::Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(crate::Photos::default()))
+            .unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let mut validators = stube_sdk::Validators::new();
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        let collected = collect(&order, &validators).unwrap();
+
+        assert!(
+            collected
+                .contributions
+                .get::<JobKind>()
+                .any(|(_, kind)| kind.kind == "photos.derive")
+        );
+    }
+
+    #[test]
+    fn ranged_video_reader_reaches_a_tail_moov_without_media_payload() {
+        let mut spec = stube_testkit::media::Movie::default();
+        spec.filler = 5 * 1024 * 1024;
+        spec.duration = 30_000;
+        let bytes = stube_testkit::media::movie(&spec);
+        let size = u64::try_from(bytes.len()).unwrap();
+        let head_len = usize::try_from(HEADER_BYTES).unwrap();
+        let tail_start = usize::try_from(size - HEADER_BYTES).unwrap();
+        let meta = crate::meta::video::parse(RangedMedia {
+            head: &bytes[..head_len],
+            tail: &bytes[tail_start..],
+            size,
+            position: 0,
+        })
+        .unwrap();
+
+        assert_eq!(meta.duration_ms, Some(30_000));
+    }
+
+    #[derive(Debug)]
+    struct FixtureContent {
+        bytes: Vec<u8>,
+        etag: String,
+        offline: bool,
+    }
+
+    impl Content for FixtureContent {
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async move {
+                if self.offline {
+                    return Err(Problem::core(stube_sdk::CoreProblem::NotReady));
+                }
+                let selected = range.resolve(self.bytes.len() as u64).unwrap();
+                let range = usize::try_from(selected.start)
+                    .and_then(|start| usize::try_from(selected.end).map(|end| start..end))
+                    .map_err(|error| Problem::internal(&error))?;
+                let body = Bytes::copy_from_slice(&self.bytes[range.clone()]);
+                let meta = ContentMeta::new(
+                    self.bytes.len() as u64,
+                    Some("image/jpeg".to_owned()),
+                    self.etag.clone(),
+                    OffsetDateTime::UNIX_EPOCH,
+                );
+                let range = range.start as u64..range.end as u64;
+                let stream: ByteStream =
+                    futures_util::stream::once(async move { Ok(body) }).boxed();
+                Ok(ContentRead::new(meta, range, stream))
+            })
+        }
+
+        fn read_for<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: &'a GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct JobsRecorder(Mutex<Vec<EnqueueRequest>>);
+
+    #[derive(Debug)]
+    struct UnusedBlobs;
+
+    impl Blobs for UnusedBlobs {
+        fn put<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: ByteStream,
+            _: Option<BlobHash>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: &'a BlobHash,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn reference<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a Principal,
+            _: &'a BlobHash,
+            _: &'a GlobalId,
+            _: Grant<'a>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn release<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a GlobalId,
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
+
+    impl Jobs for JobsRecorder {
+        fn enqueue<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            request: EnqueueRequest,
+        ) -> BoxFuture<'a, Result<JobId, JobError>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push(request);
+                Ok(JobId::new())
+            })
+        }
+
+        fn cancel<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: JobId,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn upsert_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: ScheduleRequest,
+        ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+            Box::pin(async { Ok(ScheduleId::new()) })
+        }
+
+        fn delete_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct EventRecorder(Mutex<Vec<NewEvent>>);
+
+    impl Events for EventRecorder {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            event: NewEvent,
+        ) -> BoxFuture<'a, Result<EventId, stube_sdk::events::EventError>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push(event);
+                Ok(EventId::new())
+            })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: EventId,
+        ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    #[derive(Debug)]
+    struct JobControl;
+
+    impl stube_sdk::jobs::JobControl for JobControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(async {})
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn context(
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+    ) -> ModuleCtx {
+        context_with_content(
+            db,
+            FixtureContent {
+                bytes: content,
+                etag: "etag-v1".to_owned(),
+                offline: false,
+            },
+            jobs,
+            events,
+        )
+    }
+
+    fn context_with_content(
+        db: &stube_db::Db,
+        content: FixtureContent,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+    ) -> ModuleCtx {
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Jobs,
+            Capability::Events,
+        ]);
+        let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+        let jobs_service: Arc<dyn Jobs> = jobs;
+        let events_service: Arc<dyn Events> = events;
+        let content_service: Arc<dyn Content> = Arc::new(content);
+        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+            .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
+            .service(Capability::Blobs, Arc::new(UnusedBlobs))
+            .service(Capability::Jobs, jobs_service)
+            .service(Capability::Events, events_service)
+            .content(content_service)
+            .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+            .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
+            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .build()
+            .unwrap()
+    }
+
+    fn exif_jpeg() -> Vec<u8> {
+        use stube_testkit::media::{TiffValue, jpeg_with_exif, tiff};
+
+        let ifd0 = vec![
+            (
+                stube_testkit::media::tag::MAKE,
+                TiffValue::Ascii("Google".to_owned()),
+            ),
+            (
+                stube_testkit::media::tag::MODEL,
+                TiffValue::Ascii("Pixel 8".to_owned()),
+            ),
+        ];
+        let exif = vec![
+            (
+                stube_testkit::media::tag::DATE_TIME_ORIGINAL,
+                TiffValue::Ascii("2026:07:04 10:15:00".to_owned()),
+            ),
+            (
+                stube_testkit::media::tag::OFFSET_TIME_ORIGINAL,
+                TiffValue::Ascii("+02:00".to_owned()),
+            ),
+            (
+                stube_testkit::media::tag::EXIF_IMAGE_WIDTH,
+                TiffValue::Long(4032),
+            ),
+            (
+                stube_testkit::media::tag::EXIF_IMAGE_HEIGHT,
+                TiffValue::Long(3024),
+            ),
+        ];
+        jpeg_with_exif(&tiff(ifd0, exif, Vec::new()))
+    }
+
+    async fn insert_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file_etag: Option<&str>,
+        media_type: &str,
+        file_name: &str,
+        size: usize,
+    ) -> (Uuid, GlobalId) {
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let asset = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
+             VALUES ($1, $2, $3, 1, $4, 'managed', 'photo', $5, $6, \
+                     $7, 'Camera', 'pending', $8, $9, false, 'file-time')",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file.uuid())
+        .bind(file_etag)
+        .bind(media_type)
+        .bind(i64::try_from(size).unwrap())
+        .bind(file_name)
+        .bind(PrimitiveDateTime::new(
+            time::Date::from_calendar_date(2026, time::Month::January, 2).unwrap(),
+            time::Time::from_hms(3, 4, 5).unwrap(),
+        ))
+        .bind(OffsetDateTime::UNIX_EPOCH)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (asset, file)
+    }
+
+    async fn run_job(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        content: FixtureContent,
+        jobs: Arc<JobsRecorder>,
+    ) -> JobOutcome {
+        let ctx = context_with_content(db, content, jobs, Arc::new(EventRecorder::default()));
+        let module_context = Arc::new(OnceLock::new());
+        module_context.set(ctx).unwrap();
+        ExtractJob::new(module_context)
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.extract",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&ExtractPayload {
+                    asset,
+                    content_version: 1,
+                })
+                .unwrap(),
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn sets_metadata_and_enqueues_derive() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let asset = Uuid::now_v7();
+        let original = exif_jpeg();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', $4, \
+                     'IMG_0001.jpg', 'Camera', 'pending', $5, $6, false, 'file-time')",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file.uuid())
+        .bind(i64::try_from(original.len()).unwrap())
+        .bind(PrimitiveDateTime::new(
+            time::Date::from_calendar_date(2026, time::Month::January, 2).unwrap(),
+            time::Time::from_hms(3, 4, 5).unwrap(),
+        ))
+        .bind(OffsetDateTime::UNIX_EPOCH)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let jobs = Arc::new(JobsRecorder::default());
+        let events = Arc::new(EventRecorder::default());
+        let ctx = context(db, original, jobs.clone(), events);
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.extract",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = ExtractPayload {
+            asset,
+            content_version: 1,
+        };
+        let context = Arc::new(OnceLock::new());
+        context.set(ctx).unwrap();
+        let outcome = ExtractJob::new(context)
+            .run(job, serde_json::to_string(&payload).unwrap())
+            .await;
+        assert!(matches!(outcome, JobOutcome::Done));
+
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let row: (
+            String,
+            Option<i32>,
+            Option<i32>,
+            Option<String>,
+            Option<i16>,
+        ) = sqlx::query_as(
+            "SELECT taken_source, width, height, camera_make, tz_offset_min \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            row,
+            (
+                "exif".to_owned(),
+                Some(4032),
+                Some(3024),
+                Some("Google".to_owned()),
+                Some(120)
+            )
+        );
+
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, "photos.derive");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
+            json!({"asset": asset, "content_version": 1})
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_mount_retries() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 12).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: b"offline".to_vec(),
+                etag: "etag-v1".to_owned(),
+                offline: true,
+            },
+            jobs.clone(),
+        )
+        .await;
+
+        assert!(matches!(
+            outcome,
+            JobOutcome::Retry { ref code, .. } if code.as_str() == "source-unavailable"
+        ));
+        assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn changed_etag_restarts() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("old-etag"), "image/jpeg", "IMG_1.jpg", 12).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "new-etag".to_owned(),
+                offline: false,
+            },
+            jobs.clone(),
+        )
+        .await;
+
+        assert!(matches!(
+            outcome,
+            JobOutcome::Retry { ref code, .. } if code.as_str() == "source-changed"
+        ));
+        assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn oversized_xmp_truncated_not_failed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut xmp = stube_xmp::Metadata::default();
+        xmp.description = Some("x".repeat(stube_xmp::MAX_PACKET_BYTES + 128));
+        let packet = stube_xmp::render(&xmp).into_bytes();
+        let (asset, _) =
+            insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", packet.len()).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: packet,
+                etag: "etag-v1".to_owned(),
+                offline: false,
+            },
+            jobs,
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let description: String = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description.len(), stube_xmp::MAX_STRING_BYTES);
+    }
+
+    #[test]
+    fn mwg_regions_are_parsed_for_hook() {
+        let packet = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF
+          xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
+            xmlns:stDim="http://ns.adobe.com/xmp/sType/Dimensions#"
+            xmlns:stArea="http://ns.adobe.com/xmp/sType/Area#">
+            <mwg-rs:Regions rdf:parseType="Resource">
+              <mwg-rs:AppliedToDimensions stDim:w="100" stDim:h="100" stDim:unit="pixel"/>
+              <mwg-rs:RegionList><rdf:Bag><rdf:li rdf:parseType="Resource">
+                <mwg-rs:Type>Face</mwg-rs:Type><mwg-rs:Name>Alice</mwg-rs:Name>
+                <mwg-rs:Area stArea:x="0.5" stArea:y="0.4" stArea:w="0.1" stArea:h="0.12" stArea:unit="normalized"/>
+              </rdf:li></rdf:Bag></mwg-rs:RegionList>
+            </mwg-rs:Regions>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+        let regions = embedded_xmp(packet).unwrap().regions;
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].name.as_deref(), Some("Alice"));
+    }
+}
