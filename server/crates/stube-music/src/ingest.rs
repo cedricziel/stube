@@ -552,6 +552,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn image_file_becoming_audio_retires_folder_image() {
+        let fixture = fixture("cover.jpg", "image/jpeg").await;
+        deliver(&fixture, &fixture.event).await.unwrap();
+        let updated = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({
+                "name":"Rain.wav",
+                "path":"Music/Rain.wav",
+                "media_type":"audio/wav",
+                "changed":["content", "name"]
+            }),
+        );
+
+        deliver(&fixture, &updated).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let trashed = sqlx::query_scalar::<_, bool>(
+            "SELECT trashed_at IS NOT NULL FROM m_music.folder_images \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(trashed);
+        assert_eq!(fixture.world.jobs.of_kind(crate::index::INDEX_JOB).len(), 1);
+    }
+
+    #[tokio::test]
     async fn folder_event_is_rejected() {
         let fixture = fixture("Rain.flac", "audio/flac").await;
         let mut event = fixture.event.clone();
@@ -1112,6 +1144,7 @@ async fn handle_file_event(
     scope: &TxScope,
     file: FileEvent<'_>,
 ) -> Result<(), ErrorCode> {
+    crate::artwork::lock_source_set(tx).await?;
     if file.event.type_ == "dev.stube.files.file.deleted" {
         return delete_file(ctx, tx, scope, file.event, file.file_id, file.version).await;
     }
@@ -1122,6 +1155,7 @@ async fn handle_file_event(
         return handle_file_visibility(ctx, tx, scope, file).await;
     }
     if is_audio(file.data.media_type.as_deref()) {
+        retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
         return upsert_audio(ctx, tx, scope, file).await;
     }
     if let Some(image) = folder_image(&file.data.name) {
@@ -1155,6 +1189,7 @@ async fn handle_file_visibility(
         return Err(code("event-invalid"));
     }
     if is_audio(file.data.media_type.as_deref()) {
+        retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
         let existing = track_state(tx, file.file_id).await?;
         if existing.is_some_and(|(_, stored_version, _, _)| file.version <= stored_version) {
             return Ok(());
@@ -1453,6 +1488,7 @@ async fn handle_folder(
     {
         return Err(code("event-invalid"));
     }
+    crate::artwork::lock_source_set(tx).await?;
     let data: FolderData = serde_json::from_value(event.data.clone()).map_err(|error| {
         tracing::warn!(%error, event.id = %event.id, "Music Files folder event data is invalid");
         code("event-invalid")
