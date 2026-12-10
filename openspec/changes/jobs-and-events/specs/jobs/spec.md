@@ -271,7 +271,7 @@ The system SHALL let principals with `manage` on their household and scope `core
 
 ### Requirement: Retry and cancel over REST
 
-The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job; other transitions fail with 409. Retrying a job returns 409 and leaves it unchanged when any other job with the same household, kind and deduplication key is `scheduled` or `pending`, or when a newer matching job is `running`. REST retries and runner retry finalizers SHALL serialize on the same household, kind and deduplication key before locking job rows, so concurrent retries cannot violate the deduplication constraint or strand a running job. Both accept `Idempotency-Key`.
+The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job. Other transitions fail with 409. Both accept `Idempotency-Key`.
 
 #### Scenario: Retry dead job
 
@@ -282,6 +282,10 @@ The system SHALL let household admins retry a `dead` or `cancelled` job (attempt
 
 - **WHEN** a household admin calls `POST /api/v1/jobs/{id}/retry` on a running job
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+### Requirement: Deduplication-safe retries
+
+Retries SHALL return 409 and leave the target unchanged when any same-household, same-kind job with the same deduplication key is scheduled or pending, or a newer matching job is running. REST retries and runner retry finalizers SHALL serialize on that key before locking job rows.
 
 #### Scenario: Retry conflicts with a newer live deduplication key
 
