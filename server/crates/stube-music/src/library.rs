@@ -567,8 +567,7 @@ mod tests {
         let mut files = jobs
             .iter()
             .map(|request| {
-                let payload =
-                    serde_json::from_str::<crate::index::IndexPayload>(&request.payload).unwrap();
+                let payload = serde_json::from_str::<IndexPayload>(&request.payload).unwrap();
                 assert!(payload.reparse, "a rescan rereads the tags");
                 payload.file_id
             })
