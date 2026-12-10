@@ -23,46 +23,83 @@ WEB_ALLOWED = {
     "@stube/ui": {"@stube/sdk", "@stube/tokens"},
     "@stube/vite-plugin": {"@stube/sdk"},
 }
-IMPORT = re.compile(r"(?:import|export)\s+(?:type\s+)?(?:[^\"']*?\s+from\s+)?[\"']([^\"']+)[\"']")
+IMPORT = re.compile(
+    r"(?:\bimport\s*\(\s*[\"']([^\"']+)[\"']\s*\)"
+    r"|\b(?:import|export)\s+(?:type\s+)?[^\"']*?\bfrom\s+[\"']([^\"']+)[\"']"
+    r"|\b(?:import|export)\s+[\"']([^\"']+)[\"'])"
+)
+
+
+def dart_manifest(path: Path) -> tuple[str | None, dict[str, set[str]]]:
+    sections: dict[str, set[str]] = {}
+    section = None
+    name = None
+    for raw in (path / "pubspec.yaml").read_text().splitlines():
+        line = raw.split(" #", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if not line.startswith(" "):
+            key, sep, value = line.partition(":")
+            if not sep:
+                section = None
+                continue
+            section = key.strip()
+            if section == "name":
+                name = value.strip().strip("'\"")
+            elif section in {"dependencies", "dev_dependencies"}:
+                sections.setdefault(section, set())
+        elif section in {"dependencies", "dev_dependencies"} and raw.startswith("  "):
+            key, sep, _ = raw.strip().partition(":")
+            if sep:
+                sections.setdefault(section, set()).add(key.strip("'\""))
+    if "workspace" in sections or re.search(r"(?m)^workspace:\s*(?:#.*)?$", (path / "pubspec.yaml").read_text()):
+        return None, sections
+    return name, sections
 
 
 def dart_name(path: Path) -> str | None:
     manifest = path / "pubspec.yaml"
     if not manifest.exists():
         return None
-    text = manifest.read_text()
-    if re.search(r"(?m)^workspace:\s*$", text):
-        return None
-    match = re.search(r"(?m)^name:\s*([\w-]+)\s*$", text)
-    return match.group(1) if match else None
+    return dart_manifest(path)[0]
 
 
 def dart_dependencies(path: Path) -> set[str]:
-    text = (path / "pubspec.yaml").read_text()
-    section = None
-    result: set[str] = set()
-    for line in text.splitlines():
-        if not line.startswith(" ") and line.rstrip().endswith(":"):
-            section = line.strip()[:-1]
-        elif section == "dependencies" and re.match(r"^  [\w-]+:", line):
-            result.add(line.strip().split(":", 1)[0])
-    return result
+    return dart_manifest(path)[1].get("dependencies", set())
+
+
+def package_owner(source: Path, spec: str, packages: dict[str, Path]) -> str | None:
+    target = (source.parent / spec).resolve()
+    owners = [(name, path.resolve()) for name, path in packages.items() if target == path.resolve() or path.resolve() in target.parents]
+    return max(owners, key=lambda item: len(item[1].parts))[0] if owners else None
+
+
+def display_path(source: Path) -> str:
+    try:
+        return str(source.relative_to(ROOT))
+    except ValueError:
+        return str(source)
 
 
 def dart_errors(packages: dict[str, Path]) -> list[str]:
     errors = []
     for name, path in packages.items():
         allowed = DART_ALLOWED.get(name, set())
-        for dep in dart_dependencies(path) & packages.keys():
+        deps = dart_dependencies(path) & packages.keys()
+        for dep in deps:
             if dep != name and dep not in allowed:
                 errors.append(f"Dart manifest {name} -> {dep} is not allowed")
         for source in path.rglob("*.dart"):
-            if any(part in {"build", ".dart_tool"} for part in source.parts):
+            parts = source.relative_to(path).parts
+            if any(part in {"build", ".dart_tool", "test", "tests"} for part in parts):
                 continue
-            for match in re.finditer(r"package:([\w-]+)/", source.read_text()):
-                dep = match.group(1)
-                if dep in packages and dep != name and dep not in allowed:
-                    errors.append(f"{source.relative_to(ROOT)}: Dart import {name} -> {dep} is not allowed")
+            specs = re.findall(r"(?:import|export)\s+['\"]([^'\"]+)['\"]", source.read_text())
+            for spec in specs:
+                dep = re.match(r"package:([\w-]+)/", spec)
+                owner = dep.group(1) if dep else package_owner(source, spec, packages) if spec.startswith(".") else None
+                if owner in packages and owner != name:
+                    if owner not in allowed or owner not in deps:
+                        errors.append(f"{display_path(source)}: Dart import {name} -> {owner} is not allowed or declared")
     return errors
 
 
@@ -82,18 +119,24 @@ def web_errors(packages: dict[str, Path]) -> list[str]:
     for name, path in packages.items():
         allowed = WEB_ALLOWED.get(name, set())
         manifest = json.loads((path / "package.json").read_text())
-        deps = set().union(*(set(manifest.get(k, {})) for k in ("dependencies", "devDependencies", "peerDependencies")))
-        for dep in deps & packages.keys():
+        runtime_deps = set(manifest.get("dependencies", {})) | set(manifest.get("peerDependencies", {}))
+        all_deps = runtime_deps | set(manifest.get("devDependencies", {}))
+        for dep in all_deps & packages.keys():
             if dep != name and dep not in allowed:
                 errors.append(f"web manifest {name} -> {dep} is not allowed")
         for suffix in ("*.ts", "*.js", "*.svelte"):
             for source in path.rglob(suffix):
-                if any(part in {"node_modules", "dist", ".svelte-kit", "test", "tests"} for part in source.parts):
+                parts = source.relative_to(path).parts
+                if any(part in {"node_modules", "dist", ".svelte-kit", "test", "tests"} for part in parts):
                     continue
-                for spec in IMPORT.findall(source.read_text()):
+                is_tooling = source.name.startswith(("vite.config.", "vitest.config.")) or parts[0] == "vite"
+                source_deps = all_deps if is_tooling else runtime_deps
+                for groups in IMPORT.findall(source.read_text()):
+                    spec = next(value for value in groups if value)
                     dep = next((pkg for pkg in packages if spec == pkg or spec.startswith(pkg + "/")), None)
-                    if dep and dep != name and dep not in allowed:
-                        errors.append(f"{source.relative_to(ROOT)}: web import {name} -> {dep} is not allowed")
+                    dep = dep or (package_owner(source, spec, packages) if spec.startswith(".") else None)
+                    if dep and dep != name and (dep not in allowed or dep not in source_deps):
+                        errors.append(f"{display_path(source)}: web import {name} -> {dep} is not allowed or declared")
     return errors
 
 
