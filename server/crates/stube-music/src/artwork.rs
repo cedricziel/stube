@@ -78,7 +78,7 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _: ArtworkPayload) -> JobOutc
         Ok(images) => images,
         Err(outcome) => return outcome,
     };
-    let mut artist_albums = std::collections::BTreeMap::<Uuid, Vec<ArtistAlbum>>::new();
+    let mut artist_albums = BTreeMap::<Uuid, Vec<ArtistAlbum>>::new();
     let mut albums_to_persist = Vec::with_capacity(albums.len());
     let mut failed_artist_ids = std::collections::BTreeSet::new();
     let mut retry_pending = false;
@@ -534,7 +534,7 @@ fn folder_name(priority: i16) -> String {
 }
 
 async fn select_artist_images(
-    albums: &std::collections::BTreeMap<Uuid, Vec<ArtistAlbum>>,
+    albums: &BTreeMap<Uuid, Vec<ArtistAlbum>>,
     folder_images: &[FolderSnapshot],
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -637,7 +637,7 @@ async fn persist_artwork(
                 return retry("library-changed");
             }
             match store_image(ctx, scope, &mut tx, &selected).await {
-                Ok(id) => id,
+                Ok(id) => Some(id),
                 Err(outcome) => return outcome,
             }
         } else {
@@ -666,7 +666,7 @@ async fn persist_artwork(
                         return retry("library-changed");
                     }
                     match store_image(ctx, scope, &mut tx, &image).await {
-                        Ok(id) => id,
+                        Ok(id) => Some(id),
                         Err(outcome) => return outcome,
                     }
                 }
@@ -736,7 +736,7 @@ async fn validate_album_snapshots(
         .fetch_optional(tx.conn())
         .await
         .map_err(|_| retry("database-unavailable"))?;
-        if usize::try_from(live_count).ok() != Some(album.tracks.len()) {
+        if live_count.and_then(|count| usize::try_from(count).ok()) != Some(album.tracks.len()) {
             return Err(retry("library-changed"));
         }
         for track in &album.tracks {
