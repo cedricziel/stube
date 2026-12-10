@@ -1067,6 +1067,30 @@ class LinksPage {
   };
 }
 
+/// Embedded lyrics for a caller-visible track.
+class LyricsResponse {
+  const LyricsResponse({this.lang, this.synced, this.unsynced});
+
+  factory LyricsResponse.fromJson(Map<String, dynamic> json) => LyricsResponse(
+    lang: json['lang'] == null ? null : json['lang'] as String,
+    synced: json['synced'] == null
+        ? null
+        : (json['synced'] as List<dynamic>)
+              .map((item) => SyncedLyric.fromJson(item as Map<String, dynamic>))
+              .toList(),
+    unsynced: json['unsynced'] == null ? null : json['unsynced'] as String,
+  );
+
+  final String? lang;
+  final List<SyncedLyric>? synced;
+  final String? unsynced;
+  Map<String, dynamic> toJson() => {
+    if (lang != null) 'lang': lang!,
+    if (synced != null) 'synced': synced!.map((item) => item.toJson()).toList(),
+    if (unsynced != null) 'unsynced': unsynced!,
+  };
+}
+
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({
@@ -1843,6 +1867,20 @@ class SummaryDto {
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
   };
+}
+
+/// One synchronized lyric line.
+class SyncedLyric {
+  const SyncedLyric({required this.startMs, required this.text});
+
+  factory SyncedLyric.fromJson(Map<String, dynamic> json) => SyncedLyric(
+    startMs: json['start_ms'] as int,
+    text: json['text'] as String,
+  );
+
+  final int startMs;
+  final String text;
+  Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
 }
 
 /// The body of `PUT /household/modules/{id}`.
