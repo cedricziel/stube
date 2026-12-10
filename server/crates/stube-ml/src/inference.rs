@@ -342,22 +342,21 @@ impl InferenceSet {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut unloaded_sessions = Vec::new();
-        if let Some(key) = self.memory.unload_idle_visual(now) {
-            if let Some(model) = self
+        if let Some(key) = self.memory.unload_idle_visual(now)
+            && let Some(model) = self
                 .models
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&key)
-            {
-                let was_loaded = model
-                    .visual
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .is_some();
-                if was_loaded {
-                    unloaded_sessions.push(key);
-                }
+        {
+            let was_loaded = model
+                .visual
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .is_some();
+            if was_loaded {
+                unloaded_sessions.push(key);
             }
         }
         let fully_unloaded = self.memory.unload_idle(now);
