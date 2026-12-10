@@ -14,7 +14,7 @@ use stube_jobs::runner::{Running, finish, finish_to, heartbeat, run_claimed, run
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Barrier, Notify, watch};
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
     let mut registry = KindRegistry::default();
@@ -426,6 +426,61 @@ async fn newer_retry_requests_cancellation_of_older_running_duplicate() {
     tx.commit().await.unwrap();
     assert_eq!(fx.job(older).await.0, "cancelled");
     assert_eq!(fx.job(newer).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn concurrent_same_key_retry_finalizers_do_not_deadlock() {
+    let fx = Fixture::from_registry(6, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let mut jobs = Vec::new();
+    for _ in 0..4 {
+        let mut tx = fx.tx("files", household).await;
+        fx.jobs("files")
+            .enqueue(
+                &mut tx,
+                EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        fx.promote().await;
+        jobs.push(fx.claim("default", 1).await.remove(0));
+    }
+
+    let ids = jobs.iter().map(|job| job.id).collect::<Vec<_>>();
+    let barrier = Arc::new(Barrier::new(jobs.len()));
+    let tasks = jobs
+        .into_iter()
+        .map(|job| {
+            let db = fx.db().clone();
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                let retry = JobOutcome::Retry {
+                    after: None,
+                    code: stube_sdk::jobs::ErrorCode::new("overlapping-retry").unwrap(),
+                };
+                let mut tx = db.instance_tx().await.unwrap();
+                barrier.wait().await;
+                let state = finish_to(tx.conn(), &job, &retry).await.unwrap();
+                tx.commit().await.unwrap();
+                state
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for task in tasks {
+        assert!(task.await.unwrap().is_some());
+    }
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let scheduled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE id = ANY($1) AND state = 'scheduled'",
+    )
+    .bind(ids)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(scheduled, 1);
 }
 
 #[tokio::test]
