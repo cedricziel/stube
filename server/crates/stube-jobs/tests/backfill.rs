@@ -5,15 +5,19 @@
 pub mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
 use stube_jobs::backfill::{
     BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
 };
-use stube_jobs::subscriptions::Subscriptions;
-use stube_jobs::subscriptions::register_subscriptions;
-use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_jobs::events::{EventType, EventTypes, ModuleEvents};
+use stube_jobs::sequencer::sequence;
+use stube_jobs::subscriptions::{Subscriptions, register_subscriptions, run_router};
+use stube_sdk::events::{
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent,
+};
 use stube_sdk::jobs::JobKind;
 use stube_sdk::{Actor, BoxFuture, CORE_ID, GlobalId, HouseholdId, SnapshotPage, SnapshotRecord};
 use time::OffsetDateTime;
@@ -129,6 +133,31 @@ fn backfill_subscriptions() -> Subscriptions {
     subscriptions
 }
 
+fn source_events() -> Arc<EventTypes> {
+    let mut types = EventTypes::default();
+    types.register("files", EventType::new("dev.stube.files.file.created"));
+    Arc::new(types)
+}
+
+async fn publish_existing_file(fx: &Fixture, household: HouseholdId) {
+    let events = ModuleEvents::new("files", source_events());
+    let subject = format!("stube:files:file:{}", Uuid::now_v7())
+        .parse()
+        .unwrap();
+    let mut tx = fx.tx("files", household).await;
+    events
+        .publish(
+            &mut tx,
+            NewEvent::new("dev.stube.files.file.created", subject, "{}"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sequence(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn new_backfill_subscriber_creates_lanes_for_enabled_households() {
     let fx = Fixture::from_registry(5, registry()).await;
@@ -158,6 +187,61 @@ async fn new_backfill_subscriber_creates_lanes_for_enabled_households() {
 
     assert_eq!(started, 2);
     assert_eq!(pending, 2);
+}
+
+#[tokio::test]
+async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    publish_existing_file(&fx, household).await;
+    let subscriptions = Arc::new(backfill_subscriptions());
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let router = tokio::spawn(run_router(
+        fx.db().clone(),
+        subscriptions,
+        Duration::from_millis(10),
+        Duration::from_secs(60),
+        stopped,
+    ));
+    let mut scheduled = false;
+    for _ in 0..100 {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT backfill_state FROM core.event_lanes \
+             WHERE subscriber = 'files.indexer' AND household_id = $1",
+        )
+        .bind(household)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if state.as_deref() == Some("pending") {
+            scheduled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop.send_replace(true);
+    let _ = router.await;
+    assert!(
+        scheduled,
+        "router did not schedule the initial snapshot backfill"
+    );
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let (position, scanned): (i64, i64) = sqlx::query_as(
+        "SELECT l.position, s.scanned FROM core.event_lanes l \
+         JOIN core.event_subscriptions s USING (subscriber) \
+         WHERE l.subscriber = 'files.indexer' AND l.household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        position, scanned,
+        "subscriber was not registered at the current head"
+    );
 }
 
 #[tokio::test]
