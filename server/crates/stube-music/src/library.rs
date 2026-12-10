@@ -21,9 +21,13 @@ pub const RESCAN_JOB: &str = "music.rescan";
 /// The most tracks one rescan page carries.
 const PAGE: i64 = 500;
 
-/// The payload of a rescan: the household's whole library.
+/// A rescan page resumes after the last committed track ID.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RescanPayload {}
+pub struct RescanPayload {
+    /// The last track committed by the prior page.
+    #[serde(default)]
+    pub cursor: Option<Uuid>,
+}
 
 impl JobPayload for RescanPayload {
     const KIND: &'static str = RESCAN_JOB;
@@ -184,7 +188,7 @@ pub async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<JobId, Err
         })
 }
 
-async fn rescan_job(job: JobCtx, _: RescanPayload) -> JobOutcome {
+async fn rescan_job(job: JobCtx, payload: RescanPayload) -> JobOutcome {
     let Some(ctx) = crate::index::module_context() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
@@ -196,61 +200,78 @@ async fn rescan_job(job: JobCtx, _: RescanPayload) -> JobOutcome {
             code: error_code("not-household"),
         };
     };
-    run(ctx, &scope).await
+    run(ctx, &scope, payload).await
 }
 
-/// Re-reads the tags of every live track, one coalesced index job each.
-pub async fn run(ctx: &ModuleCtx, scope: &TxScope) -> JobOutcome {
-    let mut cursor: Option<Uuid> = None;
-    loop {
-        let Ok(mut tx) = ctx.begin(scope).await else {
+/// Re-reads one page of live tracks and queues the next page in the same commit.
+pub async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: RescanPayload) -> JobOutcome {
+    let Ok(mut tx) = ctx.begin(scope).await else {
+        return retry("database-unavailable");
+    };
+    let rows = match sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT id, file_id FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND trashed_at IS NULL \
+           AND ($1::uuid IS NULL OR id > $1) \
+         ORDER BY id LIMIT $2",
+    )
+    .bind(payload.cursor)
+    .bind(PAGE)
+    .fetch_all(tx.conn())
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "Music rescan page failed");
             return retry("database-unavailable");
+        }
+    };
+    if rows.is_empty() {
+        return JobOutcome::Done;
+    }
+    let Ok(jobs) = ctx.jobs() else {
+        return retry("jobs-unavailable");
+    };
+    for (_, file_id) in &rows {
+        let Ok(request) = EnqueueRequest::typed::<IndexPayload>(&IndexPayload::new(*file_id, true))
+        else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
         };
-        let rows = match sqlx::query_as::<_, (Uuid, Uuid)>(
-            "SELECT id, file_id FROM m_music.tracks \
-             WHERE household_id=core.current_household() AND trashed_at IS NULL \
-               AND ($1::uuid IS NULL OR id > $1) \
-             ORDER BY id LIMIT $2",
-        )
-        .bind(cursor)
-        .bind(PAGE)
-        .fetch_all(tx.conn())
-        .await
+        if jobs
+            .enqueue(
+                &mut tx,
+                request.dedup_key(format!("index:{file_id}:reparse")),
+            )
+            .await
+            .is_err()
         {
-            Ok(rows) => rows,
-            Err(error) => {
-                tracing::warn!(%error, "Music rescan page failed");
-                return retry("database-unavailable");
-            }
-        };
-        if rows.is_empty() {
-            return JobOutcome::Done;
-        }
-        for (_, file_id) in &rows {
-            let Ok(payload) =
-                EnqueueRequest::typed::<IndexPayload>(&IndexPayload::new(*file_id, true))
-            else {
-                return JobOutcome::Permanent {
-                    code: error_code("payload-invalid"),
-                };
-            };
-            let request = payload.dedup_key(format!("index:{file_id}"));
-            let Ok(jobs) = ctx.jobs() else {
-                return retry("jobs-unavailable");
-            };
-            if jobs.enqueue(&mut tx, request).await.is_err() {
-                return retry("index-enqueue-failed");
-            }
-        }
-        let page_len = i64::try_from(rows.len()).unwrap_or(PAGE);
-        cursor = rows.last().map(|(id, _)| *id);
-        if tx.commit().await.is_err() {
-            return retry("database-unavailable");
-        }
-        if page_len < PAGE {
-            return JobOutcome::Done;
+            return retry("index-enqueue-failed");
         }
     }
+    if i64::try_from(rows.len()).unwrap_or(PAGE) == PAGE {
+        let Some(cursor) = rows.last().map(|(id, _)| *id) else {
+            return JobOutcome::Done;
+        };
+        let Ok(request) = EnqueueRequest::typed::<RescanPayload>(&RescanPayload {
+            cursor: Some(cursor),
+        }) else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
+        };
+        if jobs
+            .enqueue(&mut tx, request.dedup_key(format!("rescan:{cursor}")))
+            .await
+            .is_err()
+        {
+            return retry("rescan-enqueue-failed");
+        }
+    }
+    if tx.commit().await.is_err() {
+        return retry("database-unavailable");
+    }
+    JobOutcome::Done
 }
 
 fn retry(slug: &'static str) -> JobOutcome {
@@ -297,6 +318,25 @@ mod tests {
         visible: Vec<(Uuid, Uuid)>,
         /// A track credited to another album and artist, invisible to the viewer.
         hidden: (Uuid, Uuid),
+    }
+
+    async fn add_tracks(fixture: &Fixture, count: usize) {
+        let tracks: Vec<_> = (0..count).map(|_| Uuid::now_v7()).collect();
+        let files: Vec<_> = (0..count).map(|_| Uuid::now_v7()).collect();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks (household_id, id, file_id, file_version, space_id, \
+             folder_id, size, mime, folder_path, file_name, state, title, sort_title, title_key) \
+             SELECT core.current_household(), t.id, t.file_id, 1, gen_random_uuid(), gen_random_uuid(), \
+                    1024, 'audio/flac', 'Music', 'bulk.flac', 'indexed', 'Bulk', 'Bulk', 'bulk' \
+             FROM unnest($1::uuid[], $2::uuid[]) AS t(id, file_id)",
+        )
+        .bind(tracks)
+        .bind(files)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn seed(fixture: &Fixture, owner: &Principal, viewer: &Principal) -> Seed {
@@ -516,6 +556,7 @@ mod tests {
         let outcome = super::run(
             &fixture.world.music,
             &TxScope::for_job(fixture.household, "music.rescan"),
+            super::RescanPayload::default(),
         )
         .await;
         assert_eq!(outcome, stube_sdk::jobs::JobOutcome::Done);
@@ -540,5 +581,52 @@ mod tests {
             .map(|request| request.dedup_key.clone().unwrap())
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(keys.len(), 4, "each track coalesces on its own file");
+    }
+
+    #[tokio::test]
+    async fn rescan_persists_cursor_with_the_committed_page() {
+        let fixture = fixture().await;
+        let owner = common::member(fixture.db.db(), fixture.household, "owner").await;
+        let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
+        seed(&fixture, &owner, &viewer).await;
+        add_tracks(&fixture, 497).await;
+        let scope = TxScope::for_job(fixture.household, "music.rescan");
+
+        assert_eq!(
+            super::run(
+                &fixture.world.music,
+                &scope,
+                super::RescanPayload::default(),
+            )
+            .await,
+            stube_sdk::jobs::JobOutcome::Done
+        );
+        let first_page = fixture.world.jobs.of_kind(crate::index::INDEX_JOB);
+        assert_eq!(first_page.len(), 500);
+        let continuations = fixture.world.jobs.of_kind(super::RESCAN_JOB);
+        assert_eq!(continuations.len(), 1);
+        let payload =
+            serde_json::from_str::<super::RescanPayload>(&continuations[0].payload).unwrap();
+        let cursor = payload.cursor.unwrap();
+        assert_eq!(
+            continuations[0].dedup_key.as_deref(),
+            Some(format!("rescan:{cursor}").as_str())
+        );
+
+        assert_eq!(
+            super::run(&fixture.world.music, &scope, payload).await,
+            stube_sdk::jobs::JobOutcome::Done
+        );
+        let all_pages = fixture.world.jobs.of_kind(crate::index::INDEX_JOB);
+        assert_eq!(all_pages.len(), 501);
+        let distinct_files = all_pages
+            .iter()
+            .map(|job| {
+                serde_json::from_str::<IndexPayload>(&job.payload)
+                    .unwrap()
+                    .file_id
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(distinct_files.len(), 501);
     }
 }

@@ -24,7 +24,10 @@ use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
+use stube_sdk::jobs::{
+    EnqueueRequest, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome, Jobs, ScheduleId,
+    ScheduleRequest,
+};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::time::OffsetDateTime;
@@ -43,6 +46,7 @@ pub async fn migrated() -> TestDb {
             stube_identity::migrations(),
             stube_authz::migrations(),
             stube_gateway::migrations(),
+            stube_jobs::migrations(),
             stube_blobs::migrations(),
             // Before any module source: it installs `btree_gin`, which Music's indexes use.
             stube_search::migrations(),
@@ -369,13 +373,25 @@ pub struct World {
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
-    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false)
+    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false, None)
+}
+
+/// Builds the test context with the production Jobs implementation.
+#[must_use]
+pub fn world_with_jobs(db: &Db, files: &Files, jobs: Arc<dyn Jobs>) -> World {
+    world_with_file_module(
+        db,
+        Box::new(files.clone()),
+        Arc::new(NoBlobs),
+        false,
+        Some(jobs),
+    )
 }
 
 /// Builds the content service with the production Files module and its content source.
 #[must_use]
 pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
-    world_with_file_module(db, Box::new(stube_files::Files), blobs, true)
+    world_with_file_module(db, Box::new(stube_files::Files), blobs, true, None)
 }
 
 /// The capabilities the test server provides.
@@ -395,6 +411,7 @@ fn world_with_file_module(
     files: Box<dyn Module>,
     file_blobs: Arc<dyn stube_sdk::Blobs>,
     production_files: bool,
+    jobs_service: Option<Arc<dyn Jobs>>,
 ) -> World {
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
@@ -478,7 +495,10 @@ fn world_with_file_module(
             stube_music::MODULE_ID,
         )),
     )
-    .service::<dyn Jobs>(Capability::Jobs, jobs.clone())
+    .service::<dyn Jobs>(
+        Capability::Jobs,
+        jobs_service.unwrap_or_else(|| jobs.clone()),
+    )
     .service::<dyn Events>(Capability::Events, events.clone())
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
     .search(search.clone())
@@ -758,6 +778,31 @@ impl Jobs for RecordedJobs {
     ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+#[derive(Debug)]
+struct TestJob;
+
+impl JobHandler for TestJob {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+/// A real `ModuleJobs` service whose registered kinds are the Music jobs used by tests.
+#[must_use]
+pub fn production_music_jobs() -> Arc<dyn Jobs> {
+    let mut registry = stube_jobs::KindRegistry::default();
+    for kind in [crate::index::INDEX_JOB, crate::library::RESCAN_JOB] {
+        registry.register(
+            stube_music::MODULE_ID,
+            JobKind::new(kind, Arc::new(TestJob)).queue("media"),
+        );
+    }
+    Arc::new(stube_jobs::ModuleJobs::new(
+        stube_music::MODULE_ID,
+        Arc::new(registry),
+    ))
 }
 
 /// The bytes a read yields.

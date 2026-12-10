@@ -210,6 +210,19 @@ struct AlbumPlan {
     album_artists: Vec<ArtistCredit>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TrackCredit {
+    role: String,
+    position: i16,
+    identity: String,
+    credited_name: String,
+}
+
+struct PreviousTrack {
+    album_id: Option<Uuid>,
+    credits: Vec<TrackCredit>,
+}
+
 async fn refresh(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -224,7 +237,7 @@ async fn refresh(
         .map_err(|_| ())?;
     let old_relations = existing_relations(tx).await?;
     let tracks = load_tracks(tx, config).await?;
-    let previous_albums = reset_track_assignments(tx).await?;
+    let previous_tracks = reset_track_assignments(tx).await?;
     let plans = album_plans(tracks, config);
     let mut artist_cache = HashMap::new();
     let mut new_relations = BTreeSet::new();
@@ -234,7 +247,7 @@ async fn refresh(
             tx,
             &plan,
             config,
-            &previous_albums,
+            &previous_tracks,
             &mut artist_cache,
             &mut new_relations,
         )
@@ -632,18 +645,46 @@ fn album_plan(key: String, tracks: Vec<Track>, config: &crate::config::MusicConf
     }
 }
 
-/// The album each track had before an assemble, then clears the assigned albums and
-/// credits so `persist_album` rewrites them.
-async fn reset_track_assignments(tx: &mut HouseholdTx) -> Result<HashMap<Uuid, Uuid>, ()> {
-    let previous = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "SELECT id, album_id FROM m_music.tracks \
-         WHERE household_id=core.current_household() AND album_id IS NOT NULL",
+/// Saves each track's assignments, then clears them so the refresh can rebuild relations.
+async fn reset_track_assignments(tx: &mut HouseholdTx) -> Result<HashMap<Uuid, PreviousTrack>, ()> {
+    let mut previous = sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        "SELECT id, album_id FROM m_music.tracks WHERE household_id=core.current_household()",
     )
     .fetch_all(tx.conn())
     .await
     .map_err(|_| ())?
     .into_iter()
-    .collect();
+    .map(|(id, album_id)| {
+        (
+            id,
+            PreviousTrack {
+                album_id,
+                credits: Vec::new(),
+            },
+        )
+    })
+    .collect::<HashMap<_, _>>();
+    let credits = sqlx::query_as::<_, (Uuid, String, i16, String, Option<Uuid>, String)>(
+        "SELECT ta.track_id, ta.role, ta.position, a.name_key, a.mbid, ta.credited_name \
+         FROM m_music.track_artists ta JOIN m_music.artists a \
+           ON a.household_id=ta.household_id AND a.id=ta.artist_id \
+         WHERE ta.household_id=core.current_household() ORDER BY ta.track_id, ta.role, ta.position",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    for (track_id, role, position, name_key, mbid, credited_name) in credits {
+        if let Some(track) = previous.get_mut(&track_id) {
+            let identity =
+                mbid.map_or_else(|| format!("name:{name_key}"), |id| format!("mbid:{id}"));
+            track.credits.push(TrackCredit {
+                role,
+                position,
+                identity,
+                credited_name,
+            });
+        }
+    }
     sqlx::query("DELETE FROM m_music.track_artists WHERE household_id=core.current_household()")
         .execute(tx.conn())
         .await
@@ -662,10 +703,40 @@ async fn persist_album(
     tx: &mut HouseholdTx,
     plan: &AlbumPlan,
     config: &crate::config::MusicConfig,
-    previous_albums: &HashMap<Uuid, Uuid>,
+    previous_tracks: &HashMap<Uuid, PreviousTrack>,
     artist_cache: &mut HashMap<String, Uuid>,
     relations: &mut BTreeSet<TupleKey>,
 ) -> Result<(), ()> {
+    let old_album_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM m_music.albums WHERE household_id=core.current_household() AND album_key=$1",
+    )
+    .bind(&plan.key)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    let old_album_artists = if let Some(old_album_id) = old_album_id {
+        sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT aa.artist_id, ar.name FROM m_music.album_artists aa \
+             JOIN m_music.artists ar ON ar.household_id=aa.household_id AND ar.id=aa.artist_id \
+             WHERE aa.household_id=core.current_household() AND aa.album_id=$1 ORDER BY aa.position",
+        )
+        .bind(old_album_id)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|_| ())?
+    } else {
+        Vec::new()
+    };
+    let mut album_artist_ids = Vec::with_capacity(plan.album_artists.len());
+    for artist in &plan.album_artists {
+        album_artist_ids.push(ensure_artist(ctx, tx, artist_cache, artist).await?);
+    }
+    let new_album_artists: Vec<_> = album_artist_ids
+        .iter()
+        .copied()
+        .zip(plan.album_artists.iter().map(|artist| artist.name.clone()))
+        .collect();
+    let album_artists_changed = old_album_id.is_some() && old_album_artists != new_album_artists;
     let changed = sqlx::query_as::<_, (Uuid, i64, bool)>(
         "INSERT INTO m_music.albums \
          (household_id,id,album_key,title,sort_title,title_key,mbid_release,mbid_release_group,year,release_date,original_date, \
@@ -687,6 +758,7 @@ async fn persist_album(
                 EXCLUDED.mbid_release_group, EXCLUDED.year, EXCLUDED.release_date, EXCLUDED.original_date, \
                 EXCLUDED.compilation, EXCLUDED.release_types, EXCLUDED.record_labels, EXCLUDED.genres, \
                 EXCLUDED.folder_path, EXCLUDED.track_count, EXCLUDED.duration_ms) \
+            OR $18 \
          RETURNING id, revision, (xmax = 0) AS inserted",
     )
     .bind(Uuid::now_v7())
@@ -706,6 +778,7 @@ async fn persist_album(
     .bind(&plan.folder_path)
     .bind(plan.track_count)
     .bind(plan.duration_ms)
+    .bind(album_artists_changed)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| ())?;
@@ -725,8 +798,7 @@ async fn persist_album(
     };
     sqlx::query("DELETE FROM m_music.album_artists WHERE household_id=core.current_household() AND album_id=$1")
         .bind(album_id).execute(tx.conn()).await.map_err(|_| ())?;
-    for (position, artist) in plan.album_artists.iter().enumerate() {
-        let artist_id = ensure_artist(ctx, tx, artist_cache, artist).await?;
+    for (position, artist_id) in album_artist_ids.into_iter().enumerate() {
         sqlx::query(
             "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
              VALUES (core.current_household(),$1,$2,$3)",
@@ -755,7 +827,7 @@ async fn persist_album(
             plan,
             track,
             album_id,
-            previous_albums,
+            previous_tracks,
             config,
             artist_cache,
             relations,
@@ -765,8 +837,7 @@ async fn persist_album(
     Ok(())
 }
 
-/// Assigns one plan track its album and credits, and publishes its update when the
-/// album it belongs to actually changed.
+/// Assigns one plan track its album and credits, publishing only changed records.
 #[expect(clippy::too_many_arguments, reason = "the album plan context")]
 async fn persist_plan_track(
     ctx: &ModuleCtx,
@@ -774,19 +845,24 @@ async fn persist_plan_track(
     plan: &AlbumPlan,
     track: &Track,
     album_id: Uuid,
-    previous_albums: &HashMap<Uuid, Uuid>,
+    previous_tracks: &HashMap<Uuid, PreviousTrack>,
     config: &crate::config::MusicConfig,
     artist_cache: &mut HashMap<String, Uuid>,
     relations: &mut BTreeSet<TupleKey>,
 ) -> Result<(), ()> {
+    let previous = previous_tracks.get(&track.id);
+    let album_changed = previous.is_none_or(|previous| previous.album_id != Some(album_id));
+    let credits_changed = previous.is_none_or(|previous| previous.credits != track_credits(track));
+    let changed = album_changed || credits_changed;
     let revision = sqlx::query_scalar::<_, i64>(
-        "UPDATE m_music.tracks SET album_id=$1, revision=revision+1, updated_at=now() \
-         WHERE household_id=core.current_household() AND id=$2 \
-           AND album_id IS DISTINCT FROM $1 RETURNING revision",
+        "UPDATE m_music.tracks SET album_id=$1, revision=revision+CASE WHEN $3 THEN 1 ELSE 0 END, \
+         updated_at=CASE WHEN $3 THEN now() ELSE updated_at END \
+         WHERE household_id=core.current_household() AND id=$2 RETURNING revision",
     )
     .bind(album_id)
     .bind(track.id)
-    .fetch_optional(tx.conn())
+    .bind(changed)
+    .fetch_one(tx.conn())
     .await
     .map_err(|_| ())?;
     if track.live {
@@ -797,14 +873,29 @@ async fn persist_plan_track(
         }
     }
     persist_track_credits(ctx, tx, track, album_id, config, artist_cache, relations).await?;
-    if let Some(revision) = revision.filter(|_| track.live)
-        && previous_albums.get(&track.id) != Some(&album_id)
-    {
+    if track.live && changed {
         crate::events::publish_track(ctx, tx, crate::events::TRACK_UPDATED, track.id, revision)
             .await
             .map_err(|_| ())?;
     }
     Ok(())
+}
+
+fn track_credits(track: &Track) -> Vec<TrackCredit> {
+    [("artist", &track.artists), ("composer", &track.composers)]
+        .into_iter()
+        .flat_map(|(role, artists)| {
+            artists
+                .iter()
+                .enumerate()
+                .map(move |(position, artist)| TrackCredit {
+                    role: role.to_owned(),
+                    position: i16::try_from(position).unwrap_or(i16::MAX),
+                    identity: artist_identity(artist),
+                    credited_name: artist.name.clone(),
+                })
+        })
+        .collect()
 }
 
 async fn persist_track_credits(

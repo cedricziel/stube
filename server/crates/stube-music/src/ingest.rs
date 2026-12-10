@@ -21,6 +21,7 @@ mod tests {
         household: HouseholdId,
         file_id: Uuid,
         event: EventEnvelope,
+        files: common::Files,
         world: common::World,
     }
 
@@ -109,8 +110,19 @@ mod tests {
             household,
             file_id,
             event,
+            files,
             world,
         }
+    }
+
+    async fn fixture_with_production_jobs(name: &str, media_type: &str) -> Fixture {
+        let mut fixture = fixture(name, media_type).await;
+        fixture.world = common::world_with_jobs(
+            fixture.db.db(),
+            &fixture.files,
+            common::production_music_jobs(),
+        );
+        fixture
     }
 
     fn wav() -> Vec<u8> {
@@ -783,6 +795,50 @@ mod tests {
                 .unwrap()
                 .reparse
         );
+    }
+
+    #[tokio::test]
+    async fn rescan_force_reparse_survives_an_ordinary_pending_index_job() {
+        let fixture = fixture_with_production_jobs("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let moved = file_event(
+            &fixture,
+            "dev.stube.files.file.moved",
+            2,
+            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"]}),
+        );
+        deliver(&fixture, &moved).await.unwrap();
+        let scope = TxScope::for_job(fixture.household, "music.rescan");
+
+        assert_eq!(
+            crate::library::run(
+                &fixture.world.music,
+                &scope,
+                crate::library::RescanPayload::default(),
+            )
+            .await,
+            stube_sdk::jobs::JobOutcome::Done
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let requests = sqlx::query_as::<_, (bool, String)>(
+            "SELECT payload->>'reparse'='true', dedup_key FROM core.jobs \
+             WHERE household_id=core.current_household() AND kind='music.index' \
+               AND state IN ('scheduled','pending') ORDER BY payload->>'reparse'",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests
+                .iter()
+                .map(|(reparse, _)| *reparse)
+                .collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert_ne!(requests[0].1, requests[1].1);
     }
 
     #[tokio::test]
@@ -1491,7 +1547,7 @@ async fn enqueue_index(
                 tracing::warn!(%error, event.id = %event.id, "Music index payload serialization failed");
                 code("payload-invalid")
             })?
-            .dedup_key(format!("index:{file_id}"));
+            .dedup_key(index_dedup_key(file_id, reparse));
     ctx.jobs()
         .map_err(|error| {
             tracing::warn!(?error, event.id = %event.id, "Music Jobs service unavailable");
@@ -1504,6 +1560,14 @@ async fn enqueue_index(
             code("index-enqueue-failed")
         })?;
     Ok(())
+}
+
+fn index_dedup_key(file_id: Uuid, reparse: bool) -> String {
+    if reparse {
+        format!("index:{file_id}:reparse")
+    } else {
+        format!("index:{file_id}")
+    }
 }
 
 type TrackState = (Uuid, i64, bool, i64);
