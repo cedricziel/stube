@@ -196,7 +196,8 @@ async fn wait_for_pending_backfill(
         stopped,
     ));
     let mut scheduled = false;
-    for _ in 0..100 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
         let mut tx = fx.db().instance_tx().await.unwrap();
         let state: Option<String> = sqlx::query_scalar(
             "SELECT backfill_state FROM core.event_lanes \
@@ -209,6 +210,9 @@ async fn wait_for_pending_backfill(
         tx.commit().await.unwrap();
         if state.as_deref() == Some("pending") {
             scheduled = true;
+            break;
+        }
+        if Instant::now() >= deadline {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
