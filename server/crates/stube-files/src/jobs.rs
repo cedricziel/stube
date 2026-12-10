@@ -1,14 +1,14 @@
 //! The module context the module's job handlers work in.
 //!
 //! The host's job loops hand a handler only a `JobCtx`, never a `ModuleCtx`, so the
-//! module remembers the context [`crate::Files::start`] receives. A process runs one host,
-//! so the first context is the one every handler uses.
+//! module remembers the context from normal startup or the worker-ready hook. A process
+//! runs one host, so the first context is the one every handler uses.
 
 use std::sync::OnceLock;
 
 use stube_sdk::ModuleCtx;
 
-/// The context, filled once by `Files::start`.
+/// The context, filled once during module or worker startup.
 static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
 
 /// Remembers `ctx` for the job handlers this module contributes.

@@ -773,6 +773,47 @@
         ],
         "type": "object"
       },
+      "FilesCopyAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "$ref": "#/components/schemas/FilesNode"
+          },
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "job"
+        ],
+        "type": "object"
+      },
+      "FilesCopyConflict": {
+        "enum": [
+          "fail",
+          "rename"
+        ],
+        "type": "string"
+      },
+      "FilesCopyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "on_conflict": {
+            "$ref": "#/components/schemas/FilesCopyConflict"
+          },
+          "parent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent"
+        ],
+        "type": "object"
+      },
       "FilesNode": {
         "properties": {
           "available": {
@@ -3354,6 +3395,105 @@
           },
           "412": {
             "description": "The ETag is stale"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/nodes/{id}/copy": {
+      "post": {
+        "operationId": "copyNode",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilesCopyRequest"
+              }
+            }
+          },
+          "description": "The destination folder, optional name and conflict policy",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesNode"
+                }
+              }
+            },
+            "description": "The copied node"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesCopyAccepted"
+                }
+              }
+            },
+            "description": "The folder copy is running as a job"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
           },
           "422": {
             "content": {

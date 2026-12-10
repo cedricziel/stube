@@ -79,8 +79,8 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 3
 
 - [x] 10.1 Implement `PATCH /nodes/{id}` (ordered row locks, cycle check, depth check, parent tuple swap); prove with `rename_bumps_version`, `move_into_descendant_is_cycle`, `concurrent_opposite_moves_one_wins` and `move_of_folder_does_not_touch_descendant_rows`
 - [x] 10.2 Prove authorization on moves with `move_into_view_only_folder_is_forbidden`, `move_out_of_shared_folder_revokes_sharee_view` and `move_retry_with_same_key_moves_once`
-- [ ] 10.3 Implement `POST /nodes/{id}/copy` for files (`Grant::Via`, external via `Blobs::put`) and small folders; prove with `file_copy_shares_blob_without_new_bytes`, `copy_does_not_carry_shares` and `copy_from_invisible_source_is_not_found`
-- [ ] 10.4 Implement the `files.copy-tree` job for folders over 500 nodes (batches of 500, resumable); prove with `copy_of_2000_files_returns_202_and_completes`, `copy_tree_job_resumes_after_crash` and `copy_retry_with_same_key_returns_same_job`
+- [x] 10.3 Implement `POST /nodes/{id}/copy` for managed files (`Grant::Via`) and small folders; reject a small folder copy containing external descendants until task 24.3 adds safe-opener support; prove with `file_copy_shares_blob_without_new_bytes`, `copy_does_not_carry_shares`, `copy_from_invisible_source_is_not_found`, `copy_retry_with_same_key_returns_same_node`, `copy_into_view_only_folder_is_forbidden`, `copy_folder_with_external_descendant_is_read_only` and `small_folder_copy_completes_in_request`
+- [x] 10.4 Implement the `files.copy-tree` job for folders over 500 nodes (batches of 500, resumable) and retain its context in workers; prove with `copy_of_2000_files_returns_202_and_completes`, `copy_tree_job_retries_committed_batch_without_duplicates`, `copy_tree_job_runs_after_worker_context_ready`, `copy_retry_with_same_key_returns_same_job`, `large_copy_completes_nested_tree_after_short_batch`, `large_copy_does_not_restore_trashed_descendants`, `large_copy_skips_external_descendants_attached_after_acceptance` and `large_copy_does_not_skip_unmapped_same_name_destination`
 
 ## 11. Trash, restore and purge
 
@@ -182,7 +182,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 - [ ] 24.1 Implement `ExternalFs` on Linux with `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`, optional `RESOLVE_NO_XDEV`) and the component-wise fallback; prove with `symlink_component_is_not_followed`, `dotdot_component_is_rejected_before_syscall`, `symlink_swapped_in_after_scan_is_not_found` and `bind_mount_crossing_is_refused_with_one_filesystem`
 - [ ] 24.2 Verify `(dev, ino)` after open and queue targeted rescans on mismatch; prove with `replaced_inode_returns_not_found_and_queues_rescan` and `opener_never_opens_for_writing` (seccomp-free check: all open flags asserted read-only)
-- [ ] 24.3 Implement external downloads, copies and streamed archive entries through the opener and the `ContentSource` for `files/file`; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob`, `photos_style_job_reads_external_file_via_ctx_content`, `archive_reads_external_file_via_opener` and `archive_lists_external_open_failures`
+- [ ] 24.3 Implement external downloads, copies and streamed archive entries through the opener and the `ContentSource` for `files/file`; allow folder copies containing external descendants only through the safe opener; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob`, `copy_folder_with_external_descendant_uses_safe_opener`, `photos_style_job_reads_external_file_via_ctx_content`, `archive_reads_external_file_via_opener` and `archive_lists_external_open_failures`
 
 ## 25. External mounts: attach and administration
 

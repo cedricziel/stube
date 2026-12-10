@@ -718,6 +718,61 @@ class ExportSummary {
   };
 }
 
+class FilesCopyAccepted {
+  const FilesCopyAccepted({required this.folder, required this.job});
+
+  factory FilesCopyAccepted.fromJson(Map<String, dynamic> json) =>
+      FilesCopyAccepted(
+        folder: FilesNode.fromJson(json['folder'] as Map<String, dynamic>),
+        job: json['job'] as String,
+      );
+
+  final FilesNode folder;
+  final String job;
+  Map<String, dynamic> toJson() => {'folder': folder.toJson(), 'job': job};
+}
+
+enum FilesCopyConflict {
+  fail('fail'),
+  rename('rename');
+
+  const FilesCopyConflict(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static FilesCopyConflict fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown FilesCopyConflict: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class FilesCopyRequest {
+  const FilesCopyRequest({this.name, this.onConflict, required this.parent});
+
+  factory FilesCopyRequest.fromJson(Map<String, dynamic> json) =>
+      FilesCopyRequest(
+        name: json['name'] == null ? null : json['name'] as String,
+        onConflict: json['on_conflict'] == null
+            ? null
+            : FilesCopyConflict.fromJson(json['on_conflict'] as String),
+        parent: json['parent'] as String,
+      );
+
+  final String? name;
+  final FilesCopyConflict? onConflict;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    if (onConflict != null) 'on_conflict': onConflict!.toJson(),
+    'parent': parent,
+  };
+}
+
 class FilesNode {
   const FilesNode({
     required this.available,
