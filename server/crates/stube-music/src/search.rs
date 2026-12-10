@@ -925,7 +925,7 @@ mod tests {
 
     async fn seed_sibling_tracks(fixture: &Fixture) -> SiblingTracks {
         let visible = seed(
-            &fixture,
+            fixture,
             "Visible Track",
             "Shared Album",
             "The Artist",
@@ -934,7 +934,7 @@ mod tests {
         )
         .await;
         let hidden = seed(
-            &fixture,
+            fixture,
             "Hidden Track",
             "Shared Album",
             "The Artist",
@@ -943,7 +943,7 @@ mod tests {
         )
         .await;
         let trashed = seed(
-            &fixture,
+            fixture,
             "Trashed Track",
             "Shared Album",
             "The Artist",
@@ -951,10 +951,10 @@ mod tests {
             "2001",
         )
         .await;
-        set_label(&fixture, visible.track, "Visible Label").await;
-        set_label(&fixture, hidden.track, "Hidden Sibling Label").await;
-        set_label(&fixture, trashed.track, "Trashed Sibling Label").await;
-        mark_trashed(&fixture, trashed.track).await;
+        set_label(fixture, visible.track, "Visible Label").await;
+        set_label(fixture, hidden.track, "Hidden Sibling Label").await;
+        set_label(fixture, trashed.track, "Trashed Sibling Label").await;
+        mark_trashed(fixture, trashed.track).await;
         SiblingTracks {
             visible,
             hidden,
