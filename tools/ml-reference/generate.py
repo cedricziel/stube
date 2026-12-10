@@ -28,7 +28,7 @@ IMAGES = [
     {"file": "golden/cat-larry.jpg", "labels": ["cat"]},
     {"file": "golden/cat-domestic.jpg", "labels": ["cat"]},
     {"file": "golden/beach-uk.jpg", "labels": ["beach"]},
-    {"file": "golden/beach-india.jpg", "labels": ["beach"]},
+    {"file": "golden/beach-shore.jpg", "labels": ["beach"]},
     {"file": "golden/birthday-cake.jpg", "labels": ["birthday-cake"]},
     {"file": "golden/mountain-landscape.jpg", "labels": ["mountain"]},
     {"file": "golden/car-arlington.jpg", "labels": ["car"]},
