@@ -7,6 +7,13 @@ description: Build Stube user interface, including Flutter screens and widgets i
 
 Stube has several clients that must feel like one product:
 
+Package dependencies follow the client architecture: apps depend on shared
+client packages, and shared packages do not depend on apps. Web shell and module
+UIs consume shared `@stube/*` packages; module UIs never import another
+module's implementation. `make architecture` checks these Dart and web package
+edges; update the explicit rules in `scripts/check-client-boundaries.py` when
+package ownership changes.
+
 - **Specialized Flutter apps** (Photos, Files) for best-in-class native experiences.
 - **A general Flutter app** that hosts the other modules.
 - **One web shell** that hosts every module's web UI.
