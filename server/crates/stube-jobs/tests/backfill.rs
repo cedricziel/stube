@@ -232,9 +232,9 @@ async fn backfill_route_diagnostics(
     household: HouseholdId,
 ) -> String {
     let before = backfill_diagnostic_snapshot(fx, household).await;
-    let subscriber = subscriptions
-        .get("files.indexer")
-        .expect("backfill subscriber is registered");
+    let Some(subscriber) = subscriptions.get("files.indexer") else {
+        return format!("subscriber files.indexer is missing; before=({before})");
+    };
     let mut route_tx = fx.db().instance_tx().await.unwrap();
     let route_result = route_with_backfill(&mut route_tx, &fx.registry, subscriber, &[]).await;
     let rollback_result = route_tx.rollback().await;
