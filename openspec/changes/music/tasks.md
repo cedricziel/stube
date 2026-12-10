@@ -64,8 +64,8 @@ Requires: jobs-and-events group 1 ("Contracts in stube-sdk").
 
 Requires: files group 34 ("Core: writes from job and event scopes")
 
-- [ ] 9.1 Implement candidate selection (embedded front cover, other embedded, folder image priority, artist images) and the `artwork` rows with dedup by content hash; prove with `artwork::tests::front_cover_of_lowest_track_wins`, `artwork::tests::folder_png_case_insensitive_fallback`, `artwork::tests::same_embedded_picture_stored_once`, `artwork::tests::artist_image_from_parent_folder`.
-- [ ] 9.2 Implement job `music.artwork`: decode with a 64-megapixel cap, EXIF orientation, derive 128/300/600/1200 JPEGs with `Blobs::put` and `Grant::Receipt` from the job scope, with path hints; prove with `artwork::tests::derives_four_sizes_without_upscaling`, `artwork::tests::decompression_bomb_is_skipped`, `artwork::tests::metadata_is_stripped`.
+- [x] 9.1 Implement candidate selection (embedded front cover, other embedded, folder image priority, artist images) and the `artwork` rows with dedup by content hash; prove with `artwork::tests::front_cover_of_lowest_track_wins`, `artwork::tests::folder_png_case_insensitive_fallback`, `artwork::tests::same_embedded_picture_stored_once`, `artwork::tests::artist_image_from_parent_folder`.
+- [x] 9.2 Implement job `music.artwork`: decode with a 64-megapixel cap, EXIF orientation, derive 128/300/600/1200 JPEGs with `Blobs::put` and `Grant::Receipt` from the job scope, with path hints; prove with `artwork::tests::derives_four_sizes_without_upscaling`, `artwork::tests::decompression_bomb_is_skipped`, `artwork::tests::metadata_is_stripped`.
 
 ## 10. Events, search source, library status and rescan
 
