@@ -1609,8 +1609,8 @@ async fn upsert_track(
 }
 
 struct FolderImageEvent<'a> {
-    event: &EventEnvelope,
-    data: &FileData,
+    event: &'a EventEnvelope,
+    data: &'a FileData,
     file_id: Uuid,
     folder_id: Uuid,
     version: i64,
