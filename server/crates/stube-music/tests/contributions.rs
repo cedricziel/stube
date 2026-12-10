@@ -126,9 +126,10 @@ fn contributions_pass_startup_validation() {
         job_kinds,
         BTreeSet::from([
             stube_music::assemble::ALBUM_REFRESH_JOB,
+            stube_music::artwork::ARTWORK_JOB,
             stube_music::index::INDEX_JOB,
         ]),
-        "Music contributes its index and album refresh jobs"
+        "Music contributes its index, assembly and artwork jobs"
     );
     assert!(jobs.iter().all(|job| {
         job.queue == "media"

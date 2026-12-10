@@ -125,6 +125,9 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload
     if refresh(ctx, &mut tx, scope, &config).await.is_err() {
         return retry("database-unavailable");
     }
+    if crate::artwork::enqueue(ctx, &mut tx).await.is_err() {
+        return retry("artwork-enqueue-failed");
+    }
     match tx.commit().await {
         Ok(()) => JobOutcome::Done,
         Err(_) => retry("database-unavailable"),

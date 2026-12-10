@@ -1603,29 +1603,8 @@ fn is_audio(media_type: Option<&str>) -> bool {
 }
 
 fn folder_image(name: &str) -> Option<FolderImage> {
-    let (stem, extension) = name.rsplit_once('.')?;
-    if !["jpg", "jpeg", "png", "webp"].contains(&extension.to_ascii_lowercase().as_str()) {
-        return None;
-    }
-    let stem = stem.to_ascii_lowercase();
-    if stem == "artist" {
-        return Some(FolderImage {
-            role: "artist",
-            priority: 0,
-        });
-    }
-    let priority = match stem.as_str() {
-        "cover" => 0,
-        "folder" => 1,
-        "front" => 2,
-        "album" => 3,
-        "albumart" => 4,
-        _ => return None,
-    };
-    Some(FolderImage {
-        role: "album",
-        priority,
-    })
+    let (role, priority) = crate::artwork::classify_folder_image(name)?;
+    Some(FolderImage { role, priority })
 }
 
 fn title_from_name(name: &str) -> String {
