@@ -10,6 +10,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
+use sha2::{Digest, Sha256};
 use stube_db::ModuleTxSource;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
@@ -1331,6 +1332,84 @@ async fn retry_replayed_with_same_idempotency_key_returns_first_response() {
         (state.as_str(), attempt, error_code.as_deref()),
         ("dead", 9, Some("second-failure"))
     );
+}
+
+#[tokio::test]
+async fn retry_rolls_back_when_replay_record_cannot_be_stored() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+    let key_value = "retry-replay-write-failure";
+    let key_hash = Sha256::digest(key_value.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query(
+        "CREATE FUNCTION core.fail_idempotency_completion() RETURNS trigger \
+         LANGUAGE plpgsql AS $$ BEGIN \
+           IF NEW.state = 'completed' AND NEW.key_hash = decode(TG_ARGV[0], 'hex') THEN \
+             RAISE EXCEPTION 'injected replay-record failure'; \
+           END IF; RETURN NEW; END $$",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "CREATE TRIGGER fail_one_idempotency_completion BEFORE UPDATE \
+         ON core.idempotency_keys FOR EACH ROW EXECUTE FUNCTION \
+         core.fail_idempotency_completion('{key_hash}')"
+    ))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let first = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-replay-write-failure\"")],
+        None,
+    )
+    .await;
+
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query("DROP TRIGGER fail_one_idempotency_completion ON core.idempotency_keys")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("DROP FUNCTION core.fail_idempotency_completion()")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let row: (String, i32, Option<String>) =
+        sqlx::query_as("SELECT state::text, attempt, error_code FROM core.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        first.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        first.body
+    );
+    assert_eq!(row, ("dead".to_owned(), 4, Some("failed".to_owned())));
+
+    let retry = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-replay-write-failure\"")],
+        None,
+    )
+    .await;
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
+    assert_eq!(retry.json()["state"], "scheduled");
 }
 
 #[tokio::test]
