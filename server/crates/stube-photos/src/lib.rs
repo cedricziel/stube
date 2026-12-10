@@ -4,6 +4,7 @@
 
 pub mod authz;
 pub mod config;
+mod derive;
 mod extract;
 pub mod http;
 pub mod ingest;
