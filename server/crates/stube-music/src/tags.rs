@@ -275,7 +275,7 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
     tags.comment = first(&ordered, ItemKey::Comment);
     tags.explicit = first(&ordered, ItemKey::ParentalAdvisory);
     drop(ordered);
-    tags.pictures = extract_pictures(tagged, tag_types, MAX_METADATA_BYTES);
+    tags.pictures = extract_pictures(tagged, tag_types, MAX_METADATA_BYTES, file_type);
     tags
 }
 
@@ -301,6 +301,7 @@ fn extract_pictures(
     tagged: &mut (impl TaggedFileExt + AudioFile),
     tag_types: Vec<TagType>,
     mut remaining: usize,
+    file_type: FileType,
 ) -> Vec<EmbeddedPicture> {
     let mut pictures = Vec::new();
     for tag_type in tag_types {
@@ -310,10 +311,7 @@ fn extract_pictures(
         while tag.picture_count() > 0 {
             let picture = tag.remove_picture(0);
             let mime = picture.mime_type().map(ToString::to_string);
-            let picture_type = match picture.pic_type() {
-                PictureType::CoverFront => "front".to_owned(),
-                other => format!("{other:?}").to_ascii_lowercase(),
-            };
+            let picture_type = embedded_picture_type(file_type, picture.pic_type());
             let description = picture.description().unwrap_or_default().to_owned();
             let data = picture.into_data();
             if data.len() > MAX_PICTURE || data.len() > remaining {
@@ -329,6 +327,13 @@ fn extract_pictures(
         }
     }
     pictures
+}
+
+fn embedded_picture_type(file_type: FileType, picture_type: PictureType) -> String {
+    match (file_type, picture_type) {
+        (_, PictureType::CoverFront) | (FileType::Mp4, PictureType::Other) => "front".to_owned(),
+        (_, other) => format!("{other:?}").to_ascii_lowercase(),
+    }
 }
 
 fn preferred_tags(tags: &[Tag], file_type: FileType) -> Vec<&Tag> {
@@ -785,9 +790,22 @@ mod tests {
         tag::{ItemKey, ItemValue, Tag, TagItem, TagType},
     };
 
-    use super::{TrackTags, extract_tags, read};
+    use super::{TrackTags, embedded_picture_type, extract_tags, read};
+    use lofty::picture::PictureType;
 
     const PICTURE_LIMIT: usize = 20 * 1024 * 1024;
+
+    #[test]
+    fn mp4_covr_is_ranked_as_front_cover() {
+        assert_eq!(
+            embedded_picture_type(FileType::Mp4, PictureType::Other),
+            "front"
+        );
+        assert_eq!(
+            embedded_picture_type(FileType::Flac, PictureType::Other),
+            "other"
+        );
+    }
 
     struct CountingCursor {
         inner: Cursor<Vec<u8>>,
