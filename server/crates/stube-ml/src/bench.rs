@@ -181,6 +181,25 @@ fn resident_set_bytes() -> Result<u64, String> {
     Ok(kib * 1024)
 }
 
+fn build_report(configured: &[ModelKey], samples: &[ModelReport]) -> BenchmarkReport {
+    let models = configured
+        .iter()
+        .map(|key| {
+            samples
+                .iter()
+                .find(|sample| sample.model == *key)
+                .cloned()
+                .unwrap_or_else(|| ModelReport {
+                    model: key.clone(),
+                    throughput_per_second: BTreeMap::new(),
+                    p95_text_latency_ms: 0.0,
+                    rss_bytes: 0,
+                })
+        })
+        .collect();
+    BenchmarkReport { models }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -224,23 +243,4 @@ mod tests {
         assert_eq!(first_report.p95_text_latency_ms, 2.5);
         assert_eq!(first_report.rss_bytes, 1024);
     }
-}
-
-fn build_report(configured: &[ModelKey], samples: &[ModelReport]) -> BenchmarkReport {
-    let models = configured
-        .iter()
-        .map(|key| {
-            samples
-                .iter()
-                .find(|sample| sample.model == *key)
-                .cloned()
-                .unwrap_or_else(|| ModelReport {
-                    model: key.clone(),
-                    throughput_per_second: BTreeMap::new(),
-                    p95_text_latency_ms: 0.0,
-                    rss_bytes: 0,
-                })
-        })
-        .collect();
-    BenchmarkReport { models }
 }
