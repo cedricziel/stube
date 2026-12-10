@@ -1,12 +1,7 @@
 name: ML model quality
 
 on:
-  pull_request:
-    paths:
-      - "server/crates/stube-ml/**"
-      - "server/crates/stube-ml-proto/**"
-      - "tools/ml-reference/**"
-      - ".github/workflows/ml-models.yml"
+  workflow_call:
   schedule:
     - cron: "17 4 * * 0"
   workflow_dispatch:
