@@ -244,6 +244,26 @@ async fn read_tags(
     Ok(ParsedTags { etag, result })
 }
 
+pub(crate) async fn read_embedded_pictures(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    file_id: Uuid,
+) -> Result<(String, Vec<crate::tags::EmbeddedPicture>), JobOutcome> {
+    let track = IndexTrack {
+        file_id,
+        version: 0,
+        file_name: String::new(),
+        folder_path: String::new(),
+        trashed: false,
+        content_etag: None,
+    };
+    let parsed = read_tags(ctx, scope, &track).await?;
+    let pictures = parsed
+        .result
+        .map_or_else(|_| Vec::new(), |(tags, _)| tags.pictures);
+    Ok((parsed.etag, pictures))
+}
+
 fn prepare_index(track: &IndexTrack, parsed: ParsedTags, config: &MusicConfig) -> IndexedTrack {
     let (mut tags, audio, unreadable) = match parsed.result {
         Ok((tags, audio)) => (
