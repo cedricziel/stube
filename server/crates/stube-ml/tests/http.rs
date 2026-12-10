@@ -154,6 +154,11 @@ fn tiny_face_app_state(include_face: bool) -> Arc<App> {
     let models = stube_ml::models::verify(&root, &entries);
     let (inference, errors) = InferenceSet::load(&entries, &root);
     assert!(errors.is_empty(), "{errors:?}");
+    for entry in &entries {
+        if inference.is_loaded(&entry.key) {
+            models.set_state(&entry.key, ModelState::Ready);
+        }
+    }
     Arc::new(App {
         models,
         inference: Some(Arc::new(inference)),
