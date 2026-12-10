@@ -487,7 +487,13 @@ fn track_routes() -> [RouteSpec; 3] {
                 .operation_id(Some("getTrackLyrics"))
                 .tag("music")
                 .parameter(path_parameter("id"))
-                .response("200", json_response("LyricsResponse"))
+                .response(
+                    "200",
+                    json_response_with_description(
+                        "LyricsResponse",
+                        "Embedded lyrics for the track",
+                    ),
+                )
                 .response(
                     "404",
                     problem_response("The track is missing or not visible"),
@@ -1663,7 +1669,11 @@ pub async fn list_in(
 }
 
 fn json_response(name: &str) -> ApiResponse {
-    let mut response = ApiResponse::new("The caller-visible album data");
+    json_response_with_description(name, "The caller-visible album data")
+}
+
+fn json_response_with_description(name: &str, description: &str) -> ApiResponse {
+    let mut response = ApiResponse::new(description);
     response.content.insert(
         "application/json".to_owned(),
         Content::new(Some(Ref::from_schema_name(name))).into(),
