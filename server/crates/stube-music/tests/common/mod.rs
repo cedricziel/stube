@@ -362,6 +362,8 @@ pub struct World {
     pub jobs: Arc<RecordedJobs>,
     /// Events published by the Music context.
     pub events: Arc<RecordedEvents>,
+    /// Search submissions and removals recorded by the Music context.
+    pub search: Arc<RecordedSearch>,
 }
 
 /// Builds the content service over `files` and Music's manifest.
@@ -376,6 +378,18 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
     world_with_file_module(db, Box::new(stube_files::Files), blobs, true)
 }
 
+/// The capabilities the test server provides.
+const WORLD_CAPABILITIES: [Capability; 8] = [
+    Capability::Db,
+    Capability::Blobs,
+    Capability::Authz,
+    Capability::Events,
+    Capability::Jobs,
+    Capability::Mcp,
+    Capability::Scratch,
+    Capability::Search,
+];
+
 fn world_with_file_module(
     db: &Db,
     files: Box<dyn Module>,
@@ -386,15 +400,7 @@ fn world_with_file_module(
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(files).unwrap();
     registry.register(Box::new(stube_music::Music)).unwrap();
-    for capability in [
-        Capability::Db,
-        Capability::Blobs,
-        Capability::Authz,
-        Capability::Events,
-        Capability::Jobs,
-        Capability::Mcp,
-        Capability::Scratch,
-    ] {
+    for capability in WORLD_CAPABILITIES {
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -442,6 +448,7 @@ fn world_with_file_module(
     );
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
+    let search = Arc::new(RecordedSearch::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
         .capabilities(&[
@@ -450,6 +457,7 @@ fn world_with_file_module(
             Capability::Authz,
             Capability::Events,
             Capability::Jobs,
+            Capability::Search,
         ])
         .content_reads(&["files/file"]);
     let music = ModuleCtxBuilder::new(
@@ -473,6 +481,7 @@ fn world_with_file_module(
     .service::<dyn Jobs>(Capability::Jobs, jobs.clone())
     .service::<dyn Events>(Capability::Events, events.clone())
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
+    .search(search.clone())
     .content(content.bind(stube_music::MODULE_ID))
     .build()
     .unwrap();
@@ -480,6 +489,7 @@ fn world_with_file_module(
         music,
         jobs,
         events,
+        search,
     }
 }
 
@@ -593,6 +603,83 @@ impl Events for RecordedEvents {
         _: EventId,
     ) -> BoxFuture<'a, Result<bool, EventError>> {
         Box::pin(async { Ok(true) })
+    }
+}
+
+/// A Search fake that records submissions and removals.
+#[derive(Debug, Default)]
+pub struct RecordedSearch {
+    documents: std::sync::Mutex<Vec<stube_sdk::search::IndexDocument>>,
+    removals: std::sync::Mutex<Vec<(GlobalId, i64)>>,
+}
+
+impl RecordedSearch {
+    /// Every submitted document, in submission order.
+    #[must_use]
+    pub fn documents(&self) -> Vec<stube_sdk::search::IndexDocument> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The last submitted document for `id`.
+    #[must_use]
+    pub fn document(&self, id: &GlobalId) -> Option<stube_sdk::search::IndexDocument> {
+        self.documents()
+            .into_iter()
+            .rfind(|document| &document.id == id)
+    }
+
+    /// Every removed object and its tombstone revision.
+    #[must_use]
+    pub fn removals(&self) -> Vec<(GlobalId, i64)> {
+        self.removals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl stube_sdk::search::Search for RecordedSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        doc: stube_sdk::search::IndexDocument,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(doc);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        id: &'a GlobalId,
+        revision: i64,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        self.removals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((id.clone(), revision));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: stube_sdk::search::SearchQuery,
+    ) -> BoxFuture<'a, Result<stube_sdk::search::SearchPage, Problem>> {
+        Box::pin(async {
+            Ok(stube_sdk::search::SearchPage::new(
+                Vec::new(),
+                None,
+                Vec::new(),
+                true,
+            ))
+        })
     }
 }
 

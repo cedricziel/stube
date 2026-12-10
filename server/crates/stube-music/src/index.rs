@@ -375,10 +375,46 @@ async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) 
     if current_version != indexed.version {
         return JobOutcome::Done;
     }
+    let file_id = indexed.file_id;
     match write_indexed_track(tx.conn(), indexed).await {
         Ok(1) => {
             if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
                 return retry("album-refresh-enqueue-failed");
+            }
+            if let Ok(Some(track_id)) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM m_music.tracks \
+                 WHERE household_id = core.current_household() AND file_id = $1",
+            )
+            .bind(file_id)
+            .fetch_optional(tx.conn())
+            .await
+            {
+                let revision = match sqlx::query_scalar::<_, i64>(
+                    "SELECT revision FROM m_music.tracks \
+                     WHERE household_id = core.current_household() AND id = $1",
+                )
+                .bind(track_id)
+                .fetch_one(tx.conn())
+                .await
+                {
+                    Ok(revision) => revision,
+                    Err(error) => {
+                        tracing::warn!(%error, %file_id, "could not read Music track revision after indexing");
+                        return retry("database-unavailable");
+                    }
+                };
+                if crate::events::publish_track(
+                    ctx,
+                    &mut tx,
+                    crate::events::TRACK_UPDATED,
+                    track_id,
+                    revision,
+                )
+                .await
+                .is_err()
+                {
+                    return retry("event-publish-failed");
+                }
             }
             match tx.commit().await {
                 Ok(()) => JobOutcome::Done,
@@ -908,7 +944,9 @@ mod tests {
         let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION")).capabilities(&[
             Capability::Db,
             Capability::Blobs,
+            Capability::Events,
             Capability::Jobs,
+            Capability::Search,
         ]);
         let seal = common::sealer();
         let household_modules = Arc::new(HouseholdModulesStore::new(
@@ -939,6 +977,11 @@ mod tests {
             Capability::Jobs,
             Arc::new(common::RecordedJobs::default()),
         )
+        .service::<dyn stube_sdk::events::Events>(
+            Capability::Events,
+            Arc::new(common::RecordedEvents::default()),
+        )
+        .search(Arc::new(common::RecordedSearch::default()))
         .content(content)
         .sealer(Arc::clone(&seal))
         .household_modules(household_modules)

@@ -71,9 +71,9 @@ Requires: files group 34 ("Core: writes from job and event scopes")
 
 Requires: search-and-activity group 1 ("Search contracts in stube-sdk"); search-and-activity group 4 ("Index submission and drain").
 
-- [ ] 10.1 Declare and publish the `dev.stube.music.*` event types (D13) with revisions as `subject_version` and title-free data; prove with `events::tests::album_created_has_no_title_in_data`, `events::tests::events_commit_with_change_only`, `events::tests::playlist_event_has_no_entry_count`, `events::tests::album_event_has_no_track_count`.
-- [ ] 10.2 Contribute the four `SearchSource`s with `DocumentSource` paging and submit/remove documents in the changing transactions; prove with `search::tests::track_document_body_has_artists_album_genres`, `search::tests::deleted_track_is_removed`, `search::tests::document_source_pages_all_albums`, `search::tests::album_body_has_no_track_titles`, `search::tests::hidden_track_title_not_in_any_parent_snippet`.
-- [ ] 10.3 Implement the library-status service and job `music.rescan`; prove with `library::tests::status_counts_pending_and_failed_codes`, `library::tests::rescan_reenqueues_every_track_once`.
+- [x] 10.1 Declare and publish the `dev.stube.music.*` event types (D13) with revisions as `subject_version` and title-free data; prove with `events::tests::album_created_has_no_title_in_data`, `events::tests::events_commit_with_change_only`, `events::tests::playlist_event_has_no_entry_count`, `events::tests::album_event_has_no_track_count`.
+- [x] 10.2 Contribute the four `SearchSource`s with `DocumentSource` paging and submit/remove documents in the changing transactions; prove with `search::tests::track_document_body_has_artists_album_genres`, `search::tests::deleted_track_is_removed`, `search::tests::document_source_pages_all_albums`, `search::tests::album_body_has_no_track_titles`, `search::tests::hidden_track_title_not_in_any_parent_snippet`.
+- [x] 10.3 Implement the library-status service and job `music.rescan`; prove with `library::tests::status_counts_pending_and_failed_codes`, `library::tests::rescan_reenqueues_every_track_once`.
 
 ## 11. Visible-track set and library REST
 

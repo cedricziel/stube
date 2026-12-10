@@ -64,6 +64,7 @@ fn contributions_pass_startup_validation() {
         Capability::Jobs,
         Capability::Mcp,
         Capability::Scratch,
+        Capability::Search,
     ] {
         registry.provide(capability);
     }
@@ -117,6 +118,25 @@ fn contributions_pass_startup_validation() {
 
     assert_music_jobs(&collected);
 
+    let event_types: Vec<_> = collected
+        .contributions
+        .get::<stube_sdk::events::EventType>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, event_type)| event_type)
+        .collect();
+    assert_eq!(
+        event_types.len(),
+        12,
+        "Music declares twelve library events"
+    );
+    assert!(
+        event_types
+            .iter()
+            .all(|event_type| event_type.client_visible
+                && event_type.read_permission.as_deref() == Some("view")),
+        "every library event is client-visible with `view`"
+    );
+
     let subscribers: Vec<_> = collected
         .contributions
         .get::<stube_sdk::events::EventSubscriber>()
@@ -156,6 +176,7 @@ fn assert_music_jobs(collected: &Collected) {
             stube_music::assemble::ALBUM_REFRESH_JOB,
             stube_music::artwork::ARTWORK_JOB,
             stube_music::index::INDEX_JOB,
+            stube_music::library::RESCAN_JOB,
         ]),
         "Music contributes its index, assembly and artwork jobs"
     );
@@ -174,6 +195,10 @@ fn assert_music_jobs(collected: &Collected) {
         ),
         (
             stube_music::index::INDEX_JOB,
+            std::time::Duration::from_secs(300),
+        ),
+        (
+            stube_music::library::RESCAN_JOB,
             std::time::Duration::from_secs(300),
         ),
     ] {
