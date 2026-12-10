@@ -150,7 +150,9 @@ fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
 }
 
 fn thumbnail_response() -> ApiResponse {
-    let binary = || Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into();
+    let binary = || -> RefOr<Schema> {
+        Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into()
+    };
     ApiResponse::builder()
         .description("The authorized image derivative")
         .content("image/avif", Content::new(Some(binary())))
