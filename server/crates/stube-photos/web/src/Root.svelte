@@ -1,14 +1,505 @@
 <script lang="ts">
+  import { onMount, untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
-  import { untrack } from "svelte";
+  import { ProblemError } from "@stube/sdk";
+  import { EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import {
+    estimateRows,
+    fetchBucketContents,
+    fetchBuckets,
+    monthLabel,
+    thumbnailUrl,
+    thumbHashDataUrl,
+    type TimelineAsset,
+    type TimelineBucket,
+  } from "./timeline.ts";
+
+  interface MonthState {
+    readonly status: "loading" | "ready" | "error";
+    readonly items: readonly TimelineAsset[];
+    readonly etag: string | null;
+    readonly sourceEtag: string | null;
+    readonly problem?: ProblemError;
+  }
 
   let { ctx }: { ctx: ModuleContext } = $props();
   let route: Route = $state(untrack(() => ctx.route));
+  let buckets: readonly TimelineBucket[] = $state([]);
+  let contents: Record<string, MonthState> = $state({});
+  let listEtag: string | null = $state(null);
+  let loading = $state(true);
+  let problem: ProblemError | null = $state(null);
+  let activeIndex = $state(0);
+  let scrollTop = $state(0);
+  let viewportHeight = $state(0);
+  let viewportWidth = $state(0);
+  let targetRowHeight = $state(192);
+  let viewport: HTMLDivElement | undefined = $state();
 
-  $effect(() => ctx.onRouteChange((next) => (route = next)));
+  const view = $derived(route.query.get("view") ?? "timeline");
+  const kind = $derived(route.query.get("kind"));
+  const activeBucket = $derived(buckets[activeIndex]);
+  const columns = $derived(Math.max(1, Math.floor(viewportWidth / targetRowHeight)));
+  const headerHeight = $derived(targetRowHeight / 3);
+  const monthLayouts = $derived.by(() => {
+    let top = 0;
+    return buckets.map((bucket) => {
+      const rowCount = estimateRows(bucket.count, columns);
+      const layout = { bucket, rowCount, top, height: headerHeight + rowCount * targetRowHeight };
+      top += layout.height;
+      return layout;
+    });
+  });
+
+  const pending: {
+    bucket: TimelineBucket;
+    previous: MonthState | undefined;
+    resolve: () => void;
+  }[] = [];
+  const inFlight = new SvelteMap<string, Promise<void>>();
+  let activeRequests = 0;
+
+  $effect(() => {
+    const node = viewport;
+    if (!node) return;
+    const measure = () => {
+      viewportHeight = node.clientHeight;
+      viewportWidth = node.clientWidth;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(node);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  });
+
+  function pump(): void {
+    while (activeRequests < 3 && pending.length > 0) {
+      const job = pending.shift();
+      if (!job) return;
+      activeRequests += 1;
+      void fetchBucketContents(
+        ctx.api,
+        job.bucket,
+        view,
+        kind,
+        job.previous?.etag ?? null,
+        ctx.signal,
+      )
+        .then((response) => {
+          const current = contents[job.bucket.key];
+          if (response.unchanged) {
+            contents = {
+              ...contents,
+              [job.bucket.key]: {
+                status: "ready",
+                items: job.previous?.items ?? [],
+                etag: response.etag ?? job.previous?.etag ?? job.bucket.etag,
+                sourceEtag: job.bucket.etag,
+              },
+            };
+          } else {
+            contents = {
+              ...contents,
+              [job.bucket.key]: {
+                status: "ready",
+                items: response.value ?? [],
+                etag: response.etag ?? job.bucket.etag,
+                sourceEtag: job.bucket.etag,
+              },
+            };
+          }
+          if (current?.problem) problem = null;
+        })
+        .catch((error: unknown) => {
+          if (ctx.signal.aborted) return;
+          const failure =
+            error instanceof ProblemError
+              ? error
+              : new ProblemError(
+                  { title: "The month could not be loaded", status: 500 },
+                  new Response(null, { status: 500 }),
+                );
+          contents = {
+            ...contents,
+            [job.bucket.key]: {
+              status: "error",
+              items: job.previous?.items ?? [],
+              etag: job.previous?.etag ?? null,
+              sourceEtag: job.previous?.sourceEtag ?? null,
+              problem: failure,
+            },
+          };
+        })
+        .finally(() => {
+          activeRequests -= 1;
+          inFlight.delete(job.bucket.key);
+          job.resolve();
+          pump();
+        });
+    }
+  }
+
+  function loadMonth(bucket: TimelineBucket, force = false): Promise<void> {
+    const current = contents[bucket.key];
+    if (!force && current?.status === "ready" && current.sourceEtag === bucket.etag)
+      return Promise.resolve();
+    const running = inFlight.get(bucket.key);
+    if (running) return running;
+
+    contents = {
+      ...contents,
+      [bucket.key]: {
+        status: "loading",
+        items: current?.items ?? [],
+        etag: current?.etag ?? null,
+        sourceEtag: current?.sourceEtag ?? null,
+      },
+    };
+    const request = new Promise<void>((resolve) => {
+      pending.push({ bucket, previous: current, resolve });
+    });
+    inFlight.set(bucket.key, request);
+    pump();
+    return request;
+  }
+
+  async function loadAround(index: number, force = false): Promise<void> {
+    const start = Math.max(0, index - 1);
+    const end = Math.min(buckets.length - 1, index + 1);
+    await Promise.all(
+      buckets.slice(start, end + 1).map((bucket) => loadMonth(bucket, force)),
+    );
+  }
+
+  async function refreshList(): Promise<void> {
+    try {
+      const response = await fetchBuckets(ctx.api, view, kind, listEtag, ctx.signal);
+      if (response.unchanged) return;
+      buckets = response.value ?? [];
+      listEtag = response.etag;
+      activeIndex = Math.min(activeIndex, Math.max(0, buckets.length - 1));
+      problem = null;
+    } catch (error) {
+      if (ctx.signal.aborted) return;
+      problem =
+        error instanceof ProblemError
+          ? error
+          : new ProblemError(
+              { title: "The timeline could not be loaded", status: 500 },
+              new Response(null, { status: 500 }),
+            );
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function initialize(): Promise<void> {
+    await refreshList();
+    await loadAround(activeIndex);
+  }
+
+  async function revalidate(): Promise<void> {
+    await refreshList();
+    await loadAround(activeIndex, true);
+  }
+
+  function scrollToMonth(index: number): void {
+    const layout = monthLayouts[index];
+    if (!layout) return;
+    activeIndex = index;
+    if (viewport) viewport.scrollTop = layout.top;
+    scrollTop = layout.top;
+    void loadAround(index);
+  }
+
+  function onScroll(): void {
+    if (!viewport) return;
+    scrollTop = viewport.scrollTop;
+    const middle = scrollTop + viewportHeight / 2;
+    const index = monthLayouts.findIndex(
+      (layout) => middle >= layout.top && middle < layout.top + layout.height,
+    );
+    if (index >= 0 && index !== activeIndex) {
+      activeIndex = index;
+      void loadAround(index);
+    }
+  }
+
+  function onGridKeydown(event: KeyboardEvent): void {
+    if (buckets.length === 0) return;
+    let index: number | undefined;
+    if (event.key === "Home") index = 0;
+    else if (event.key === "End") index = buckets.length - 1;
+    else if (event.key === "PageUp") index = Math.max(0, activeIndex - 1);
+    else if (event.key === "PageDown") index = Math.min(buckets.length - 1, activeIndex + 1);
+    if (index !== undefined) {
+      event.preventDefault();
+      scrollToMonth(index);
+    }
+  }
+
+  onMount(() => {
+    const focus = () => {
+      void revalidate();
+    };
+    window.addEventListener("focus", focus);
+    const stopEvents = ctx.events.subscribe(["photos/asset"], () => {
+      void revalidate();
+    });
+    const stopRoute = ctx.onRouteChange((next) => {
+      if (next.query.toString() !== route.query.toString()) {
+        buckets = [];
+        contents = {};
+        listEtag = null;
+        loading = true;
+      }
+      route = next;
+      void initialize();
+    });
+    const rowToken = Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue("--space-16"),
+    );
+    if (Number.isFinite(rowToken) && rowToken > 0) targetRowHeight = rowToken * 3;
+    void initialize();
+    return () => {
+      window.removeEventListener("focus", focus);
+      stopEvents();
+      stopRoute();
+    };
+  });
 </script>
 
-<main aria-label="Photos" data-route={route.path}>
-  <h1>Photos</h1>
-  <p>The timeline is not available in this scaffold.</p>
+<main class="photos" aria-label="Photos" data-route={route.path}>
+  <header class="topbar">
+    <h1>Photos</h1>
+    {#if buckets.length > 0}
+      <label class="scrubber">
+        <span>Jump to month</span>
+        <input
+          aria-label="Jump to month"
+          type="range"
+          min="0"
+          max={buckets.length - 1}
+          step="1"
+          value={activeIndex}
+          oninput={(event) => {
+            scrollToMonth(Number(event.currentTarget.value));
+          }}
+          onpointerup={(event) => {
+            scrollToMonth(Number(event.currentTarget.value));
+          }}
+          onkeydown={onGridKeydown}
+        />
+        <span aria-live="polite">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+      </label>
+    {/if}
+  </header>
+
+  {#if loading}
+    <div class="state"><Spinner label="Loading Photos timeline" /></div>
+  {:else if problem}
+    <div class="state"><ProblemView {problem} onretry={() => {
+      void initialize();
+    }} /></div>
+  {:else if buckets.length === 0}
+    <div class="state"><EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." /></div>
+  {:else}
+    <div
+      bind:this={viewport}
+      class="timeline"
+      role="listbox"
+      aria-label="Photo timeline"
+      aria-activedescendant={activeBucket ? `month-${activeBucket.key}` : undefined}
+      tabindex="0"
+      onscroll={onScroll}
+      onkeydown={onGridKeydown}
+    >
+      {#each monthLayouts as layout (layout.bucket.key)}
+        {@const state = contents[layout.bucket.key]}
+        {@const firstRow = Math.max(0, Math.floor((scrollTop - layout.top - headerHeight) / targetRowHeight) - 2)}
+        {@const lastRow = Math.min(layout.rowCount, Math.ceil((scrollTop + viewportHeight - layout.top) / targetRowHeight) + 2)}
+        {@const firstItem = firstRow * columns}
+        {@const lastItem = lastRow * columns}
+        <section
+          id="month-{layout.bucket.key}"
+          class="month"
+          role="group"
+          aria-label="{monthLabel(layout.bucket.key)} ({layout.bucket.count} items)"
+          data-month-key={layout.bucket.key}
+          data-count={layout.bucket.count}
+          data-loaded={state?.status === "ready"}
+          style:height="{layout.height}px"
+        >
+          <h2>{monthLabel(layout.bucket.key)}</h2>
+          {#if state?.status === "error" && state.problem}
+            <ProblemView problem={state.problem} onretry={() => {
+              void loadMonth(layout.bucket);
+            }} />
+          {:else if state?.status === "loading"}
+            <div class="month-state"><Spinner label="Loading {monthLabel(layout.bucket.key)}" /></div>
+          {:else if state?.status === "ready" && state.items.length === 0}
+            <p class="month-state">No photos in this month.</p>
+          {:else if state?.items.length}
+            <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * targetRowHeight}px">
+              {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
+                {@const index = firstItem + offset}
+                {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
+                <div
+                  class="tile"
+                  role="option"
+                  aria-selected="false"
+                  tabindex="-1"
+                  aria-label="{asset.kind} from {asset.taken_local}"
+                  style:top="{Math.floor(index / columns) * targetRowHeight}px"
+                  style:left="{((index % columns) * 100) / columns}%"
+                  style:width="{100 / columns}%"
+                  style:height="{targetRowHeight}px"
+                >
+                  {#if placeholder}
+                    <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+                  {/if}
+                  <img
+                    class="thumbnail"
+                    src={thumbnailUrl(ctx.api, asset)}
+                    alt="{asset.kind} from {asset.taken_local}"
+                    loading="lazy"
+                    onerror={(event) => {
+                      event.currentTarget.removeAttribute("src");
+                    }}
+                  />
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class="month-placeholder" aria-hidden="true"></div>
+          {/if}
+        </section>
+      {/each}
+    </div>
+  {/if}
 </main>
+
+<style>
+  .photos {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    color: var(--ink);
+    background: var(--surface);
+    font: var(--type-body);
+    letter-spacing: var(--type-body-tracking);
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-6);
+    border-bottom: 1px solid var(--line);
+  }
+  h1 {
+    margin: 0;
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  .scrubber {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: min(45vw, 32rem);
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+  .scrubber input {
+    flex: 1;
+    accent-color: var(--accent);
+    min-height: var(--touch-target);
+  }
+  .timeline {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--space-4) var(--space-6);
+    outline: none;
+  }
+  .timeline:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+  .month {
+    position: relative;
+    box-sizing: border-box;
+    padding-block-start: var(--space-8);
+    border-bottom: 1px solid var(--line);
+  }
+  .month h2 {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    margin: 0;
+    padding: var(--space-2) 0;
+    color: var(--ink-muted);
+    background: var(--surface);
+    font: var(--type-title);
+    letter-spacing: var(--type-title-tracking);
+  }
+  .tile-canvas {
+    position: relative;
+  }
+  .tile {
+    position: absolute;
+    box-sizing: border-box;
+    padding: var(--space-1);
+  }
+  .tile img {
+    position: absolute;
+    inset: var(--space-1);
+    width: calc(100% - var(--space-2));
+    height: calc(100% - var(--space-2));
+    border-radius: var(--radius-md);
+    object-fit: cover;
+    background: var(--surface-sunken);
+  }
+  .tile .placeholder {
+    filter: blur(var(--space-1));
+  }
+  .tile .thumbnail {
+    transition: opacity var(--duration-fast) var(--easing-standard);
+  }
+  .tile .thumbnail:not([src]) {
+    opacity: 0;
+  }
+  .month-state {
+    display: grid;
+    place-items: center;
+    color: var(--ink-muted);
+  }
+  .state {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    padding: var(--space-8);
+  }
+  @media (max-width: 48rem) {
+    .topbar {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .scrubber {
+      min-width: 0;
+    }
+    .timeline {
+      padding-inline: var(--space-3);
+    }
+  }
+</style>

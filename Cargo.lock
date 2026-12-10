@@ -5132,6 +5132,7 @@ dependencies = [
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
+ "stube-web-embed",
  "stube-xmp",
  "tempfile",
  "thiserror 2.0.21",

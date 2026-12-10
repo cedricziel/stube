@@ -54,6 +54,14 @@ mod tests {
         }
     }
 
+    struct WebBundles;
+
+    impl ContributionValidator for WebBundles {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
     #[test]
     fn declares_expected_capabilities() {
         let manifest = manifest();
@@ -103,6 +111,9 @@ mod tests {
         validators
             .register::<RouteSpec>(Box::new(RestRoutes))
             .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let surface = collected
             .contributions
@@ -111,5 +122,24 @@ mod tests {
             .map(|(_, surface)| surface)
             .expect("Photos has no client surface");
         assert_eq!(surface.nav.as_ref().map(|nav| nav.name), Some("Photos"));
+
+        let bundles: Vec<_> = collected
+            .contributions
+            .get::<stube_sdk::web::WebBundle>()
+            .collect();
+        assert_eq!(
+            bundles.len(),
+            1,
+            "Photos contributes exactly one web bundle"
+        );
+        let (module, bundle) = bundles[0];
+        assert_eq!(module, MODULE_ID);
+        if bundle.meta.built {
+            assert_eq!(bundle.module, MODULE_ID);
+            assert!(bundle.file(bundle.meta.entry).is_some());
+        } else {
+            assert_eq!(bundle.module, "stube-photos/web/dist");
+            assert!(bundle.files.is_empty());
+        }
     }
 }
