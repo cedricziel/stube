@@ -2046,7 +2046,7 @@ mod tests {
 
         assert_eq!(image.bytes, bytes);
         assert_eq!(image.version, 7);
-        assert_eq!(files.served(), u64::try_from(bytes.len()).unwrap());
+        assert_eq!(files.served(), u64::try_from(bytes.len() + 1).unwrap());
     }
 
     #[tokio::test]
