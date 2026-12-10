@@ -97,6 +97,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `retry_denied_for_member_leaves_job_metadata_unchanged`
   - `newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled`
   - `newer_retry_requests_cancellation_of_older_running_duplicate`
+  - `concurrent_same_key_retry_finalizers_do_not_deadlock`
   - `cancel_does_not_commit_when_job_response_cannot_be_formatted`
 
 ## 9. Instance job admin REST and client
