@@ -568,7 +568,7 @@ The lane loop skips lanes whose `backfill_state <> 'none'`.
 3. Store the next `backfill_cursor` with `backfill_state = 'running'`.
 4. Commit.
 
-A crash resumes from the stored cursor, and the dedup key prevents a second runner. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` only if its generation still matches; the lane then resumes live delivery from `backfill_from`.
+A crash resumes from the stored cursor. The dedup key limits duplicate queued jobs; it does not fence an attempt that is already running. The generation check prevents an obsolete attempt from delivering pages, advancing progress, or clearing a newer lane. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` only if its generation still matches; the lane then resumes live delivery from `backfill_from`.
 
 The server registers the worker on the server-only `core-events` queue because snapshot sources need the module contexts created during server startup. The event router creates missing lanes and starts lifecycle-triggered backfills in the same instance transaction that advances its scan watermark.
 
