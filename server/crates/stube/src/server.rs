@@ -1234,7 +1234,7 @@ struct ModuleStartupState<'module, 'run> {
 /// `started`), and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
 /// shutdown (dropping them stops their background work).
-async fn start_identity_and_modules<'a, 'run>(
+async fn start_identity_and_modules<'a>(
     order: &'a stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
@@ -1254,7 +1254,7 @@ async fn start_identity_and_modules<'a, 'run>(
         &[&'static str],
         &McpCatalog,
     )>,
-    startup_state: ModuleStartupState<'a, 'run>,
+    startup_state: ModuleStartupState<'a, '_>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
         .ids()
