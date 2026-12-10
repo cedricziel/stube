@@ -313,7 +313,10 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
     }
     stop.send_replace(true);
     let _ = router.await;
-    assert!(refreshed, "restarted router did not refresh its subscription");
+    assert!(
+        refreshed,
+        "restarted router did not refresh its subscription"
+    );
     let mut tx = fx.db().instance_tx().await.unwrap();
     let state: String = sqlx::query_scalar(
         "SELECT backfill_state FROM core.event_lanes \
@@ -324,7 +327,10 @@ async fn router_schedules_initial_backfill_for_subscriber_registered_at_head() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(state, "none", "router restart restarted a completed snapshot");
+    assert_eq!(
+        state, "none",
+        "router restart restarted a completed snapshot"
+    );
 }
 
 #[tokio::test]
@@ -333,7 +339,9 @@ async fn router_schedules_backfill_when_it_scans_module_enabled() {
     let household = fx.household("a").await;
     let subscriptions = Arc::new(backfill_subscriptions());
     let mut tx = fx.db().instance_tx().await.unwrap();
-    register_subscriptions(&mut tx, &subscriptions).await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO core.event_lanes \
            (subscriber, household_id, position, target, backfill_state) \
@@ -375,7 +383,10 @@ async fn router_schedules_backfill_when_it_scans_module_enabled() {
     }
     stop.send_replace(true);
     let _ = router.await;
-    assert!(scheduled, "router did not schedule backfill for module.enabled");
+    assert!(
+        scheduled,
+        "router did not schedule backfill for module.enabled"
+    );
 }
 
 #[tokio::test]
