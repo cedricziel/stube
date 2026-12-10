@@ -483,6 +483,28 @@ async fn unloaded_model_reloads_on_next_request() {
     app.models.set_state(&key, ModelState::Unloaded);
     assert!(app.models.ready().is_ok());
 
+    let text_request = TextEmbeddingsRequest {
+        model: text_key.clone(),
+        texts: vec!["warm text query".to_owned()],
+    };
+    let (status, _, _) = post(
+        router(Arc::clone(&app)),
+        "/v1/text-embeddings",
+        "application/json",
+        serde_json::to_vec(&text_request).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _, body) = get(router(Arc::clone(&app)), "/v1/models", Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    let statuses = json(&body)["models"].as_array().unwrap();
+    let text_model = statuses
+        .iter()
+        .find(|model| model["key"] == text_key.to_string())
+        .unwrap();
+    assert_eq!(text_model["state"], "unloaded");
+
     let (content_type, body) = multipart("test-tiny-face@1", &[png([255, 0, 0])]);
     let (status, _, body) = post(router(Arc::clone(&app)), "/v1/faces", &content_type, body).await;
 
