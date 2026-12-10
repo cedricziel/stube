@@ -78,6 +78,69 @@ fn cosine_distance(left: &[f32], right: &[f32]) -> f32 {
     1.0 - left.iter().zip(right).map(|(a, b)| a * b).sum::<f32>()
 }
 
+fn assert_dog_top1_matches_reference(
+    key: &str,
+    data: &GoldenVectors,
+    expected: &ModelVectors,
+    actual_images: &[Vec<f32>],
+    actual_texts: &[Vec<f32>],
+) {
+    let dog_text = data
+        .texts
+        .iter()
+        .position(|text| text.label == "dog")
+        .unwrap();
+    let dog_images: Vec<_> = data
+        .images
+        .iter()
+        .enumerate()
+        .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
+        .map(|(index, _)| index)
+        .collect();
+    let dog_prompt = &data.texts[dog_text].text;
+    let reference_text = expected
+        .texts
+        .get(dog_prompt)
+        .unwrap_or_else(|| panic!("no reference text vector for {key}/{dog_prompt:?}"));
+    let actual_scores: Vec<_> = actual_images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
+        .collect();
+    let reference_scores: Vec<_> = data
+        .images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| {
+            let vector = expected.images.get(&image.file).unwrap_or_else(|| {
+                panic!("no reference image vector for {key}/{}", image.file);
+            });
+            (index, cosine_distance(vector, reference_text))
+        })
+        .collect();
+    let max_score_delta = actual_scores
+        .iter()
+        .zip(&reference_scores)
+        .map(|((_, actual), (_, reference))| (actual - reference).abs())
+        .fold(0.0_f32, f32::max);
+    let mut ranked_images = actual_scores;
+    ranked_images.sort_by(|left, right| left.1.total_cmp(&right.1));
+    let mut reference_ranking = reference_scores;
+    reference_ranking.sort_by(|left, right| left.1.total_cmp(&right.1));
+    assert!(
+        dog_images.contains(&ranked_images[0].0),
+        "the dog prompt must retrieve a dog fixture for {key}; Rust ranking: {:?}; reference ranking: {:?}; max score delta: {max_score_delta:.6}",
+        ranked_images
+            .iter()
+            .map(|(index, distance)| (&data.images[*index].file, distance))
+            .collect::<Vec<_>>(),
+        reference_ranking
+            .iter()
+            .map(|(index, distance)| (&data.images[*index].file, distance))
+            .collect::<Vec<_>>()
+    );
+}
+
 fn entry<'a>(catalog: &'a Catalog, key: &str) -> &'a CatalogEntry {
     let key: ModelKey = key.parse().unwrap();
     catalog
@@ -157,60 +220,7 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         })
         .collect();
 
-    let dog_text = data
-        .texts
-        .iter()
-        .position(|text| text.label == "dog")
-        .unwrap();
-    let dog_images: Vec<_> = data
-        .images
-        .iter()
-        .enumerate()
-        .filter(|(_, image)| image.labels.iter().any(|label| label == "dog"))
-        .map(|(index, _)| index)
-        .collect();
-    let dog_prompt = &data.texts[dog_text].text;
-    let reference_text = expected
-        .texts
-        .get(dog_prompt)
-        .unwrap_or_else(|| panic!("no reference text vector for {key}/{dog_prompt:?}"));
-    let actual_scores: Vec<_> = actual_images
-        .iter()
-        .enumerate()
-        .map(|(index, image)| (index, cosine_distance(image, &actual_texts[dog_text])))
-        .collect();
-    let reference_scores: Vec<_> = data
-        .images
-        .iter()
-        .enumerate()
-        .map(|(index, image)| {
-            let vector = expected.images.get(&image.file).unwrap_or_else(|| {
-                panic!("no reference image vector for {key}/{}", image.file);
-            });
-            (index, cosine_distance(vector, reference_text))
-        })
-        .collect();
-    let max_score_delta = actual_scores
-        .iter()
-        .zip(&reference_scores)
-        .map(|((_, actual), (_, reference))| (actual - reference).abs())
-        .fold(0.0_f32, f32::max);
-    let mut ranked_images = actual_scores;
-    ranked_images.sort_by(|left, right| left.1.total_cmp(&right.1));
-    let mut reference_ranking = reference_scores;
-    reference_ranking.sort_by(|left, right| left.1.total_cmp(&right.1));
-    assert!(
-        dog_images.contains(&ranked_images[0].0),
-        "the dog prompt must retrieve a dog fixture for {key}; Rust ranking: {:?}; reference ranking: {:?}; max score delta: {max_score_delta:.6}",
-        ranked_images
-            .iter()
-            .map(|(index, distance)| (&data.images[*index].file, distance))
-            .collect::<Vec<_>>(),
-        reference_ranking
-            .iter()
-            .map(|(index, distance)| (&data.images[*index].file, distance))
-            .collect::<Vec<_>>()
-    );
+    assert_dog_top1_matches_reference(key, data, expected, &actual_images, &actual_texts);
 }
 
 fn face_result(key: &str, file: &str) -> (Vec<f32>, f32, FaceThresholds) {
