@@ -289,6 +289,7 @@ impl Catalog {
             if model.dimension == 0 || model.input == 0 {
                 errors.push(format!("{key}: needs a dimension and an input size"));
             }
+            validate_max_distance(model, &key, &mut errors);
             match model.task {
                 Task::Face => {
                     if model.context_length.is_some()
@@ -307,19 +308,8 @@ impl Catalog {
                     if model.thresholds.is_none() {
                         errors.push(format!("{key}: a face model needs its thresholds"));
                     }
-                    if model.max_distance.is_some() {
-                        errors.push(format!("{key}: only an image-text model has max_distance"));
-                    }
                 }
                 Task::ImageText => {
-                    if model
-                        .max_distance
-                        .is_none_or(|value| !value.is_finite() || !(0.0..=2.0).contains(&value))
-                    {
-                        errors.push(format!(
-                            "{key}: image-text models need max_distance in the cosine range 0..=2"
-                        ));
-                    }
                     if let Some(context_length) = model.context_length {
                         if context_length == 0 {
                             errors.push(format!("{key}: context_length must be positive"));
@@ -362,6 +352,19 @@ impl Catalog {
         } else {
             Err(CatalogError::Invalid(errors))
         }
+    }
+}
+
+fn validate_max_distance(model: &CatalogEntry, key: &str, errors: &mut Vec<String>) {
+    match (model.task, model.max_distance) {
+        (Task::Face, Some(_)) => {
+            errors.push(format!("{key}: only an image-text model has max_distance"));
+        }
+        (Task::ImageText, Some(value)) if value.is_finite() && (0.0..=2.0).contains(&value) => {}
+        (Task::ImageText, _) => errors.push(format!(
+            "{key}: image-text models need max_distance in the cosine range 0..=2"
+        )),
+        (Task::Face, None) => {}
     }
 }
 
@@ -596,5 +599,18 @@ mod tests {
                 "{found:?}"
             );
         }
+
+        let mut face = entry(
+            Task::Face,
+            "MIT",
+            "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
+        );
+        face.max_distance = Some(0.9);
+        let found = errors(vec![face]);
+
+        assert!(
+            found.iter().any(|error| error.contains("max_distance")),
+            "{found:?}"
+        );
     }
 }

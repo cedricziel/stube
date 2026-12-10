@@ -58,7 +58,7 @@ Chosen: Rust with ONNX Runtime through the `ort` crate (MIT/Apache-2.0; prebuilt
 | Model coverage | any model exported to ONNX; we export once (D6) | widest, run models as published |
 | Preprocessing parity | must match reference transforms; tested against golden vectors (D17) | reference libraries directly |
 
-The deciding factors are one toolchain and the NAS footprint. The risk, preprocessing or tokenisation drifting from the reference implementation, is closed by golden vectors produced once with the reference Python libraries (a dev-only script, not shipped) and checked into fixtures; CI fails when any golden embedding differs by more than cosine distance 0.001.
+The deciding factors are one toolchain and the NAS footprint. The risk, preprocessing or tokenisation drifting from the reference implementation, is checked by generating golden vectors from hash-verified production assets with the pinned reference Python libraries in the opt-in `ml-models` CI job (D17); CI fails when any golden embedding differs by more than cosine distance 0.001.
 
 ### D3. Worker API
 
