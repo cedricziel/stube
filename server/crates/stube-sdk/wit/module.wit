@@ -1,0 +1,12 @@
+package stube:core@1.4.0;
+
+interface module-types {
+  resource module-context;
+}
+
+interface module-lifecycle {
+  use module-types.{module-context};
+
+  // The host transfers the context before dispatching jobs. An error aborts startup.
+  worker-context-ready: func(ctx: own<module-context>) -> result<_, string>;
+}

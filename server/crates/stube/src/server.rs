@@ -13,8 +13,8 @@ use stube_jobs::events::ModuleEvents;
 use stube_sdk::contributions::{self, AllContributions, Validators};
 use stube_sdk::{
     Capability, CompiledInstanceSettings, CompiledSettings, Contribution, ContributionError,
-    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SettingsSchema,
-    SharedMetrics,
+    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Registry,
+    SettingsSchema, SharedMetrics,
 };
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
@@ -84,8 +84,7 @@ pub struct Loaded {
     jobs: stube_jobs::config::JobsConfig,
     /// Every declared event subscriber, with its module's default.
     subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
-    /// Every job kind, for the process loops: a worker starts no modules, so it builds
-    /// no `SharedServices` (D3, D11).
+    /// Every job kind, for the server and worker process loops (D3, D11).
     kinds: Arc<stube_jobs::KindRegistry>,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
@@ -141,6 +140,115 @@ impl Loaded {
         let order = self.registry.resolve(&self.modules_config)?;
         Ok(module_migrations(&order))
     }
+
+    /// Builds service contexts for owners of the worker's queues without starting module
+    /// lifecycle services or migrating the database.
+    pub(crate) async fn initialize_worker_modules(
+        self,
+        queues: &[String],
+        health: &Health,
+        metrics: &Metrics,
+    ) -> Result<WorkerServices, WorkerContextError> {
+        let Loaded {
+            core,
+            modules_config,
+            registry,
+            sections,
+            web,
+            blobs,
+            scratch: scratch_config,
+            search_config,
+            jobs,
+            subscriptions,
+            kinds,
+            schemas,
+            ..
+        } = self;
+        let order = registry.resolve(&modules_config)?;
+        let selected = kinds.modules_on_queues(queues.iter().map(String::as_str));
+        let scratch_modules = order
+            .iter()
+            .filter(|(manifest, _)| {
+                selected.contains(manifest.id)
+                    && manifest
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability.name() == Capability::Scratch.name())
+            })
+            .map(|(manifest, _)| manifest.id)
+            .collect::<Vec<_>>();
+        let scratch = Arc::new(
+            ScratchRoot::prepare_worker(&scratch_config, &core.server.data_dir, scratch_modules)
+                .await?,
+        );
+        let (_, engines, _, _) = route_table_and_authz(&order, web.shell());
+        let started =
+            startup::start_current(&core, health, module_migrations(&order), &blobs).await?;
+        let services = shared_services(
+            started,
+            &registry,
+            &modules_config,
+            metrics,
+            engines,
+            Arc::clone(&kinds),
+            Arc::clone(&scratch),
+            schemas,
+            &search_config,
+        );
+
+        for (manifest, module) in order.iter() {
+            if selected.contains(manifest.id) {
+                let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
+                let context = crate::ctx::module_ctx(manifest, section, &services)?;
+                module.worker_context_ready(context).map_err(|source| {
+                    WorkerContextError::Module {
+                        module: manifest.id,
+                        source,
+                    }
+                })?;
+            }
+        }
+
+        Ok(WorkerServices {
+            db: services.db.clone(),
+            kinds,
+            subscriptions,
+            jobs,
+            _scratch: scratch,
+        })
+    }
+}
+
+pub(crate) struct WorkerServices {
+    pub(crate) db: stube_db::Db,
+    pub(crate) kinds: Arc<stube_jobs::KindRegistry>,
+    pub(crate) subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
+    pub(crate) jobs: stube_jobs::config::JobsConfig,
+    _scratch: Arc<ScratchRoot>,
+}
+
+#[derive(Debug, thiserror::Error)]
+/// Why a worker could not initialize its selected modules.
+#[non_exhaustive]
+pub enum WorkerContextError {
+    /// The database or its schema failed startup checks.
+    #[error(transparent)]
+    Startup(#[from] StartupError),
+    /// Enabled modules do not fit the public SDK contract.
+    #[error(transparent)]
+    Registry(#[from] stube_sdk::RegistryError),
+    /// The worker-only scratch root could not be prepared.
+    #[error(transparent)]
+    Scratch(#[from] ScratchStartupError),
+    /// A module rejected its capability-bound worker context.
+    #[error("module `{module}` worker context: {source}")]
+    Module {
+        /// Module identifier from the loaded registry.
+        module: &'static str,
+        #[source]
+        /// Error returned by the module's worker-context hook.
+        source: ModuleError,
+    },
 }
 
 /// Loads the configuration and starts telemetry: what the server and `stube worker` do

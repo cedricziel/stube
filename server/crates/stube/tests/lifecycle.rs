@@ -22,6 +22,7 @@ use serde_json::Value;
 use stube::server;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
+use stube_sdk::jobs::{JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, HouseholdId, Manifest, Migration, Module, ModuleCtx,
     ModuleError, ProtocolSpec, RouteSpec, WellKnownClaim,
@@ -485,4 +486,58 @@ async fn shutdown_timeout_aborts_and_stops_modules() {
         response.as_ref().is_none_or(|r| !r.contains("done")),
         "{response:?}"
     );
+}
+
+#[derive(Clone, Default)]
+struct ScratchWorker(Arc<Mutex<Option<ModuleCtx>>>);
+
+impl JobHandler for ScratchWorker {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+impl Module for ScratchWorker {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("music", "1.0.0")
+            .contract("^1")
+            .capabilities(&[Capability::Jobs, Capability::Named("scratch")])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(JobKind::new("music.scan", Arc::new(self.clone())).queue("music"));
+        Ok(())
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        *self.0.lock().unwrap() = Some(ctx);
+        Err(ModuleError("fixture rejected context".into()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_prepares_named_scratch_and_propagates_hook_rejection() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let config = sources(&base_env(&db, &addr), &dir);
+    let load = |module| server::load(&config, vec![Box::new(module)]).unwrap();
+    let running = serve(load(ScratchWorker::default()), Router::new());
+    wait_ready(&addr).await;
+    running.shutdown().await.unwrap();
+
+    let module = ScratchWorker::default();
+    let retained = Arc::clone(&module.0);
+    let worker = stube::worker::Worker {
+        queues: vec!["music".into()],
+        concurrency: Some(1),
+    };
+    let error = stube::worker::serve(load(module), &worker, async {})
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("fixture rejected context"),
+        "{error}"
+    );
+    assert!(retained.lock().unwrap().as_ref().unwrap().scratch().is_ok());
 }

@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 3, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 4, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -247,6 +247,16 @@ pub trait Module: Send + Sync {
     /// An error stops the modules started before it, in reverse, and aborts startup.
     fn start(&self, _ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async { Ok(()) })
+    }
+
+    /// Receives the module's capability-bound context in a worker process before jobs
+    /// from its selected queues are dispatched. This does not start the module lifecycle.
+    ///
+    /// # Errors
+    ///
+    /// An error aborts worker startup naming the module.
+    fn worker_context_ready(&self, _ctx: ModuleCtx) -> Result<(), ModuleError> {
+        Ok(())
     }
 
     /// Stops the module; modules stop in reverse startup order.

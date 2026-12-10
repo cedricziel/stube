@@ -1,7 +1,7 @@
 // Search host interface (search-and-activity design D1). The calling module and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // index or remove on behalf of anyone else.
-package stube:core@1.3.0;
+package stube:core@1.4.0;
 
 interface search-types {
   record embedding-space { name: string, dimension: u32, max-distance: f32 }
