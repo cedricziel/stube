@@ -2,6 +2,7 @@
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
 #[path = "common/inprocess.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
