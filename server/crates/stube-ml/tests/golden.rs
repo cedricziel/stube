@@ -8,6 +8,14 @@
     clippy::print_stderr,
     reason = "opt-in calibration tests report the observed distances"
 )]
+#![expect(
+    clippy::panic,
+    reason = "golden data failures need fixture-specific diagnostics"
+)]
+#![expect(
+    clippy::expect_used,
+    reason = "missing opt-in model configuration should identify its requirement"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;
