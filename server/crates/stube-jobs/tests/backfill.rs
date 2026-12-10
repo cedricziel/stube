@@ -551,12 +551,12 @@ async fn restart_fences_an_older_backfill_completion() {
     })
     .to_string();
     let old_worker = tokio::spawn(async move {
-        worker
-            .run(
-                JobCtx::new(old_job, KIND, None, 1, Arc::new(NeverCancelled)),
-                payload,
-            )
-            .await
+        JobHandler::run(
+            &worker,
+            JobCtx::new(old_job, KIND, Some(household), 1, Arc::new(NeverCancelled)),
+            payload,
+        )
+        .await
     });
     wait_for_blocked_backfill_completion(&fx, blocker_pid).await;
 
@@ -564,7 +564,7 @@ async fn restart_fences_an_older_backfill_completion() {
         .await
         .unwrap();
     restart.commit().await.unwrap();
-    assert_eq!(old_worker.await.unwrap(), JobOutcome::Done);
+    assert!(matches!(old_worker.await.unwrap(), JobOutcome::Done));
 
     let mut tx = fx.db().instance_tx().await.unwrap();
     let state: String = sqlx::query_scalar(
