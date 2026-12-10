@@ -1586,10 +1586,11 @@ mod tests {
     async fn folder_artwork_retries_when_content_etag_changes() {
         let db = common::migrated().await;
         let household = common::household(db.db(), "Folder artwork version guard").await;
-        let files = common::Files::versioned(household, &png(8, 4), "\"c8-stale\"");
+        let files = common::Files::default();
+        let file = files.versioned(household, &png(8, 4), "\"c8-stale\"");
         let world = common::world(db.db(), &files);
         let folder = FolderSnapshot {
-            file_id: files.uuid(),
+            file_id: file.uuid(),
             version: 7,
             space_id: Uuid::from_u128(1),
             folder_path: "Music/Album".to_owned(),
