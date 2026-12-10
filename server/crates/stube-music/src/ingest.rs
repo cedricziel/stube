@@ -584,6 +584,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn audio_file_becoming_cover_retires_track_and_queues_refresh() {
+        let fixture = fixture("Rain.wav", "audio/wav").await;
+        let track_id = seed_track(&fixture).await;
+        let cover = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({
+                "name":"cover.png",
+                "path":"Music/cover.png",
+                "media_type":"image/png",
+                "changed":["content", "name"]
+            }),
+        );
+
+        deliver(&fixture, &cover).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let state = sqlx::query_as::<_, (bool, bool, i64, bool)>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() \
+                     AND object_type='music/track' AND object_id=$1), \
+             (SELECT file_version FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$2), \
+             (SELECT trashed_at IS NULL FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$2)",
+        )
+        .bind(track_id)
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(state, (false, false, 2, true));
+        assert_eq!(
+            fixture
+                .world
+                .jobs
+                .of_kind(crate::assemble::ALBUM_REFRESH_JOB)
+                .len(),
+            1
+        );
+        assert_eq!(
+            fixture
+                .world
+                .jobs
+                .of_kind(crate::artwork::ARTWORK_JOB)
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_image_event_does_not_retire_newer_audio_track() {
+        let fixture = fixture("Rain.wav", "audio/wav").await;
+        let track_id = seed_track(&fixture).await;
+        let newer_audio = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            3,
+            serde_json::json!({"changed":["content"]}),
+        );
+        deliver(&fixture, &newer_audio).await.unwrap();
+        let stale_cover = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({
+                "name":"cover.png",
+                "path":"Music/cover.png",
+                "media_type":"image/png",
+                "changed":["content", "name"]
+            }),
+        );
+
+        deliver(&fixture, &stale_cover).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (i64, String)>(
+            "SELECT file_version, mime FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(track_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let image_count = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(row, (3, "audio/wav".into()));
+        assert_eq!(image_count, 0);
+    }
+
+    #[tokio::test]
     async fn folder_event_is_rejected() {
         let fixture = fixture("Rain.flac", "audio/flac").await;
         let mut event = fixture.event.clone();
@@ -1158,6 +1257,9 @@ async fn handle_file_event(
         retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
         return upsert_audio(ctx, tx, scope, file).await;
     }
+    if !retire_track_for_non_audio(ctx, tx, scope, file.event, file.file_id, file.version).await? {
+        return Ok(());
+    }
     if let Some(image) = folder_image(&file.data.name) {
         upsert_folder_image(
             ctx,
@@ -1176,6 +1278,26 @@ async fn handle_file_event(
         retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
     }
     Ok(())
+}
+
+async fn retire_track_for_non_audio(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    event: &EventEnvelope,
+    file_id: Uuid,
+    version: i64,
+) -> Result<bool, ErrorCode> {
+    let Some((track_id, stored_version, trashed, track_revision)) =
+        track_state(tx, file_id).await?
+    else {
+        return Ok(true);
+    };
+    if version <= stored_version {
+        return Ok(false);
+    }
+    remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
+    Ok(true)
 }
 
 async fn handle_file_visibility(
