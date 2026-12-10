@@ -7,6 +7,9 @@ extern crate self as stube_music;
 #[path = "../tests/common/mod.rs"]
 pub mod music_test_common;
 
+/// Artwork candidate selection and derived image storage.
+#[cfg(test)]
+pub mod artwork;
 /// Deterministic album and artist assembly from indexed tracks.
 pub mod assemble;
 pub mod authz;
