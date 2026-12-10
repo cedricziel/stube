@@ -857,6 +857,54 @@
         },
         "type": "object"
       },
+      "GenrePage": {
+        "description": "A page of genres from this caller's visible tracks.",
+        "properties": {
+          "items": {
+            "description": "Caller-visible genres.",
+            "items": {
+              "$ref": "#/components/schemas/GenreSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Sealed cursor for the next page, when more genres remain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "GenreSummary": {
+        "description": "One genre from this caller's visible tracks.",
+        "properties": {
+          "album_count": {
+            "description": "Number of albums with this genre among this caller's visible tracks.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Genre name.",
+            "type": "string"
+          },
+          "track_count": {
+            "description": "Number of this caller's visible tracks with this genre.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "track_count",
+          "album_count"
+        ],
+        "type": "object"
+      },
       "HouseholdList": {
         "description": "The body of `PUT /admin/files/mounts/{id}/households`.",
         "properties": {
@@ -4161,6 +4209,91 @@
               }
             },
             "description": "The artist is missing or not visible"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/genres": {
+      "get": {
+        "operationId": "listGenres",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenrePage"
+                }
+              }
+            },
+            "description": "The caller-visible album data"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The genre cursor is invalid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
           },
           "429": {
             "content": {

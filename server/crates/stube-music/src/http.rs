@@ -24,6 +24,7 @@ use crate::visibility;
 const ALBUMS_OP: &str = "albums";
 const TRACKS_OP: &str = "tracks";
 const ARTISTS_OP: &str = "artists";
+const GENRES_OP: &str = "genres";
 
 stube_sdk::id_kind!(Album, "music", "album");
 stube_sdk::id_kind!(Artist, "music", "artist");
@@ -200,10 +201,23 @@ pub struct ArtistsQuery {
     page: PageRequest,
 }
 
+/// Pagination parameters for `GET /genres`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct GenresQuery {
+    #[serde(flatten, default)]
+    page: PageRequest,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct ArtistCursor {
     name_key: String,
     id: Uuid,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct GenreCursor {
+    name_key: String,
+    name: String,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -256,6 +270,26 @@ pub struct ArtistDetail {
     pub albums: Vec<ArtistAlbum>,
     /// Albums where the artist is credited on a track but is not an album artist.
     pub appears_on: Vec<ArtistAlbum>,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// One genre from this caller's visible tracks.
+pub struct GenreSummary {
+    /// Genre name.
+    pub name: String,
+    /// Number of this caller's visible tracks with this genre.
+    pub track_count: usize,
+    /// Number of albums with this genre among this caller's visible tracks.
+    pub album_count: usize,
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+/// A page of genres from this caller's visible tracks.
+pub struct GenrePage {
+    /// Caller-visible genres.
+    pub items: Vec<GenreSummary>,
+    /// Sealed cursor for the next page, when more genres remain.
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -323,10 +357,16 @@ struct ArtistCounts {
     albums: HashSet<Uuid>,
 }
 
+#[derive(Default)]
+struct GenreCounts {
+    tracks: HashSet<Uuid>,
+    albums: HashSet<Uuid>,
+}
+
 /// Returns Music browse routes; GET defaults to the gateway's `music:read` scope.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    vec![
+    let mut routes = vec![
         RouteSpec::new(
             1,
             Method::GET,
@@ -361,6 +401,21 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(
             1,
             Method::GET,
+            "/genres",
+            get(list_genres_route),
+            OperationBuilder::new()
+                .operation_id(Some("listGenres"))
+                .tag("music")
+                .parameter(query_parameter("cursor", Type::String))
+                .parameter(query_parameter("limit", Type::Integer))
+                .response("200", json_response("GenrePage"))
+                .response("400", problem_response("The genre cursor is invalid"))
+                .build(),
+        )
+        .with_components(genre_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
             "/artists/{id}",
             get(detail_artist_route),
             OperationBuilder::new()
@@ -392,6 +447,13 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(track_components()),
+    ];
+    routes.extend(album_routes());
+    routes
+}
+
+fn album_routes() -> [RouteSpec; 2] {
+    [
         RouteSpec::new(
             1,
             Method::GET,
@@ -448,6 +510,14 @@ async fn list_artists_route(
     Query(query): Query<ArtistsQuery>,
 ) -> Result<Json<ArtistPage>, Problem> {
     Ok(Json(list_artists(&ctx, &principal, &query).await?))
+}
+
+async fn list_genres_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Query(query): Query<GenresQuery>,
+) -> Result<Json<GenrePage>, Problem> {
+    Ok(Json(list_genres(&ctx, &principal, &query).await?))
 }
 
 async fn detail_artist_route(
@@ -657,6 +727,170 @@ pub async fn list_artists_in(
     };
     Ok(ArtistPage {
         items: visible.into_iter().map(|(summary, _)| summary).collect(),
+        next_cursor,
+    })
+}
+
+/// Lists genres and counts from the caller's visible, indexed tracks.
+///
+/// # Errors
+///
+/// Returns a household, authorization, cursor, or database problem.
+pub async fn list_genres(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &GenresQuery,
+) -> Result<GenrePage, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let page = list_genres_in(ctx, &mut tx, principal, query).await?;
+    tx.commit().await?;
+    Ok(page)
+}
+
+/// [`list_genres`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Returns authorization, cursor, or database problems.
+pub async fn list_genres_in(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    query: &GenresQuery,
+) -> Result<GenrePage, Problem> {
+    if principal.household_id() != Some(tx.household()) {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let fingerprint = query_fingerprint(query)?;
+    let after = open_genre_cursor(ctx, principal, query, fingerprint)?;
+    let counts = visible_genre_counts(ctx, tx, principal).await?;
+    genre_page(
+        ctx,
+        principal,
+        fingerprint,
+        after.as_ref(),
+        counts,
+        usize::try_from(query.page.limit()).unwrap_or(usize::MAX),
+    )
+}
+
+fn open_genre_cursor(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &GenresQuery,
+    fingerprint: [u8; 32],
+) -> Result<Option<GenreCursor>, Problem> {
+    query
+        .page
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            ctx.cursors()
+                .open(principal, GENRES_OP, fingerprint, cursor)
+                .and_then(|value| {
+                    serde_json::from_value::<GenreCursor>(value).map_err(|error| {
+                        Problem::validation([stube_sdk::FieldError::new(
+                            "/cursor",
+                            error.to_string(),
+                        )])
+                    })
+                })
+        })
+        .transpose()
+}
+
+async fn visible_genre_counts(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+) -> Result<BTreeMap<(String, String), GenreCounts>, Problem> {
+    let mut counts = BTreeMap::<(String, String), GenreCounts>::new();
+    let mut scan_after = None;
+    loop {
+        let tracks = sqlx::query_as::<_, (Uuid, Option<Uuid>, Vec<String>)>(
+            "SELECT id,album_id,genres FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND state='indexed' \
+               AND trashed_at IS NULL AND cardinality(genres)>0 \
+               AND ($1::uuid IS NULL OR id>$1) \
+             ORDER BY id LIMIT $2",
+        )
+        .bind(scan_after)
+        .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX))
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if tracks.is_empty() {
+            break;
+        }
+        let batch_len = tracks.len();
+        scan_after = tracks.last().map(|(id, _, _)| *id);
+        let track_ids: Vec<_> = tracks.iter().map(|(id, _, _)| *id).collect();
+        let visible = visibility::candidates(ctx.authz()?, tx, principal, &track_ids).await?;
+        for (track_id, album_id, genres) in tracks {
+            if !visible.contains(&track_id) {
+                continue;
+            }
+            for name in genres {
+                let name_key = name.to_lowercase();
+                let count = counts.entry((name_key, name)).or_default();
+                count.tracks.insert(track_id);
+                if let Some(album_id) = album_id {
+                    count.albums.insert(album_id);
+                }
+            }
+        }
+        if batch_len < MAX_BATCH {
+            break;
+        }
+    }
+    Ok(counts)
+}
+
+fn genre_page(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    fingerprint: [u8; 32],
+    after: Option<&GenreCursor>,
+    counts: BTreeMap<(String, String), GenreCounts>,
+    limit: usize,
+) -> Result<GenrePage, Problem> {
+    let mut items: Vec<_> = counts
+        .into_iter()
+        .filter(|((name_key, name), _)| {
+            after.is_none_or(|cursor| {
+                (name_key.as_str(), name.as_str())
+                    > (cursor.name_key.as_str(), cursor.name.as_str())
+            })
+        })
+        .map(|((name_key, name), count)| {
+            (
+                GenreSummary {
+                    name: name.clone(),
+                    track_count: count.tracks.len(),
+                    album_count: count.albums.len(),
+                },
+                GenreCursor { name_key, name },
+            )
+        })
+        .take(limit.saturating_add(1))
+        .collect();
+    let next_cursor = if items.len() > limit {
+        items.truncate(limit);
+        let (_, cursor) = items
+            .last()
+            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        Some(ctx.cursors().seal(
+            principal,
+            GENRES_OP,
+            fingerprint,
+            &serde_json::to_value(cursor).map_err(|error| Problem::internal(&error))?,
+        )?)
+    } else {
+        None
+    };
+    Ok(GenrePage {
+        items: items.into_iter().map(|(genre, _)| genre).collect(),
         next_cursor,
     })
 }
@@ -1086,6 +1320,18 @@ fn artist_components() -> Components {
     components
 }
 
+fn genre_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("GenreSummary".to_owned(), GenreSummary::schema());
+    components
+        .schemas
+        .insert("GenrePage".to_owned(), GenrePage::schema());
+    components
+}
+
 fn files_file_id(id: Uuid) -> String {
     GlobalId::from_parts("files", "file", id)
         .map_or_else(|_| format!("stube:files:file:{id}"), |id| id.to_string())
@@ -1425,8 +1671,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        AlbumsQuery, ArtistsQuery, TracksQuery, detail_artist_in, detail_in, detail_track_in,
-        list_artists_in, list_in, list_tracks_in,
+        AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, detail_artist_in, detail_in,
+        detail_track_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
     };
     use crate::music_test_common as common;
 
@@ -1442,6 +1688,11 @@ mod tests {
         let routes = super::routes();
         assert!(routes.iter().any(|route| route.path == "/artists"));
         assert!(routes.iter().any(|route| route.path == "/artists/{id}"));
+    }
+
+    #[test]
+    fn genre_list_route_is_registered() {
+        assert!(super::routes().iter().any(|route| route.path == "/genres"));
     }
 
     struct Fixture {
@@ -1503,6 +1754,59 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
         (track_id, file_id)
+    }
+
+    async fn seed_genre_track(
+        fixture: &Fixture,
+        title: &str,
+        genres: &[&str],
+        album_id: Option<Uuid>,
+        visible_to: &[&Principal],
+    ) {
+        let track_id = Uuid::now_v7();
+        let file_id = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path,\
+              file_name,state,title,sort_title,title_key,album_id,genres) \
+             VALUES (core.current_household(),$1,$2,1,$3,$4,128,'audio/flac','Music',$5,\
+                     'indexed',$6,$6,$6,$7,$8)",
+        )
+        .bind(track_id)
+        .bind(file_id)
+        .bind(Uuid::now_v7())
+        .bind(Uuid::now_v7())
+        .bind(format!("{title}.flac"))
+        .bind(title)
+        .bind(album_id)
+        .bind(
+            genres
+                .iter()
+                .map(|genre| (*genre).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        let mut tuples = vec![TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", track_id),
+            "source",
+            SubjectRef::new("files/file", file_id),
+        ))];
+        for principal in visible_to {
+            tuples.push(TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", file_id),
+                "viewer",
+                SubjectRef::new("core/account", principal.account_id().unwrap().uuid()),
+            )));
+        }
+        common::engine()
+            .write(&mut tx, &fixture.owner, &tuples, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn seed_artist(fixture: &Fixture, name: &str) -> Uuid {
@@ -1880,6 +2184,74 @@ mod tests {
             .unwrap_err();
         assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
         assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn genre_counts_use_only_the_callers_visible_tracks() {
+        let fixture = fixture().await;
+        let other = common::member(fixture.db.db(), fixture.household, "member").await;
+        let caller_album = seed_artist_album(&fixture, "Caller Genres").await;
+        let owner_album = seed_artist_album(&fixture, "Owner Genres").await;
+        seed_genre_track(
+            &fixture,
+            "Caller track",
+            &["Rock", "Jazz"],
+            Some(caller_album),
+            &[&fixture.caller],
+        )
+        .await;
+        seed_genre_track(
+            &fixture,
+            "Owner track",
+            &["Rock", "Metal"],
+            Some(owner_album),
+            &[&other],
+        )
+        .await;
+
+        let caller_page = {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            let page = list_genres_in(
+                &fixture.world.music,
+                &mut tx,
+                &fixture.caller,
+                &GenresQuery::default(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            page
+        };
+        assert_eq!(
+            caller_page
+                .items
+                .iter()
+                .map(|genre| (genre.name.as_str(), genre.track_count, genre.album_count))
+                .collect::<Vec<_>>(),
+            [("Jazz", 1, 1), ("Rock", 1, 1)]
+        );
+
+        let other_page = {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            let page = list_genres_in(
+                &fixture.world.music,
+                &mut tx,
+                &other,
+                &GenresQuery::default(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            page
+        };
+        assert_eq!(
+            other_page
+                .items
+                .iter()
+                .map(|genre| (genre.name.as_str(), genre.track_count, genre.album_count))
+                .collect::<Vec<_>>(),
+            [("Metal", 1, 1), ("Rock", 1, 1)]
+        );
     }
 
     #[tokio::test]
