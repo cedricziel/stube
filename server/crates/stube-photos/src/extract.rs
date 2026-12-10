@@ -400,7 +400,7 @@ async fn extract(
 async fn collect(
     mut stream: stube_sdk::blobs::ByteStream,
     limit: usize,
-) -> Result<Vec<u8>, std::io::Error> {
+) -> Result<Vec<u8>, io::Error> {
     use futures_util::StreamExt as _;
 
     let mut bytes = Vec::new();
