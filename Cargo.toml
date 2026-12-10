@@ -144,6 +144,14 @@ print_stderr = "warn"
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
+# Keeps dev and test target directories small. Line tables keep file:line
+# in backtraces; dependencies carry no debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Argon2id at the production cost is unusably slow unoptimized; tests and
 # debug builds hash with optimized code.
 [profile.dev.package.argon2]
