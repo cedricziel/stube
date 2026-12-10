@@ -47,7 +47,6 @@ platform :ios do
         app_identifier: app[:bundle_id],
         version: version,
         initial_build_number: 0,
-        team_id: TEAM_ID,
       ) + 1
 
       ipa_path = build_signed_app(
@@ -62,7 +61,7 @@ platform :ios do
         app_platform: "ios",
         ipa: ipa_path,
         app_version: version,
-        build_number: build_number,
+        build_number: build_number.to_s,
         distribute_external: false,
         skip_submission: false,
         skip_waiting_for_build_processing: false,
