@@ -70,7 +70,7 @@ None (no main specs exist yet). The design states amendments to core-foundation'
 
 ## Dependencies
 
-Requires the eight core changes and, from other MVP changes (checked `Requires:` lines in tasks.md): `files` (content service incl. `read_for`, events and snapshots, `files/file` type, the core amendment for job/event-scope writes, household purge), `music` groups 1–2 (`scratch`), `client-architecture` (module contract, drag and drop, public share page), `distribution` (runtime packages, geo data fetch) and `photo-intelligence` (implements the hook, owns persons and faces). `mobile-apps` consumes the API. Details in design.md "Cross-change needs", reconciled with `docs/mvp-reconciliation.md`.
+Requires the eight core changes and, from other MVP changes (checked `Requires:` lines in tasks.md): `files` (content service incl. `read_for`, events and snapshots, `files/file` type, the core amendment for job/event-scope writes, household purge), `music` groups 1–2 (`scratch`), `client-architecture` (module contract, drag and drop, public share page), `distribution` group 11 (runtime packages) for sandboxed decoding, and distribution group 12 (geo data fetch) for offline geocoding and the map. `photo-intelligence` implements the hook and owns persons and faces. `mobile-apps` consumes the API. Details in design.md "Cross-change needs", reconciled with `docs/mvp-reconciliation.md`.
 
 ## Impact
 
