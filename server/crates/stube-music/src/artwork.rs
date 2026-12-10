@@ -1727,6 +1727,17 @@ mod tests {
     use crate::music_test_common as common;
     use image::GenericImageView as _;
 
+    #[tokio::test]
+    async fn image_selection_retries_immediately_when_gate_is_held() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let _permit = IMAGE_SELECTION.clone().acquire_owned().await.unwrap();
+
+        assert!(matches!(
+            image_selection_permit(),
+            Err(JobOutcome::Retry { code, .. }) if code == error_code("image-worker-unavailable")
+        ));
+    }
+
     #[test]
     fn front_cover_of_lowest_track_wins() {
         let low_track = Uuid::from_u128(1);
