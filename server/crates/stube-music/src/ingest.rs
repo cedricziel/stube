@@ -486,6 +486,48 @@ mod tests {
         assert_eq!(image, ("album".into(), 0));
         tx.commit().await.unwrap();
         assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
+        assert_eq!(
+            fixture
+                .world
+                .jobs
+                .of_kind(crate::artwork::ARTWORK_JOB)
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn newer_unrecognized_rename_retires_folder_image() {
+        let fixture = fixture("cover.jpg", "image/jpeg").await;
+        deliver(&fixture, &fixture.event).await.unwrap();
+        let rename = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({"name":"scan.jpg", "path":"Music/scan.jpg", "changed":["name"]}),
+        );
+
+        deliver(&fixture, &rename).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (i64, bool)>(
+            "SELECT file_version,trashed_at IS NOT NULL FROM m_music.folder_images \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(row, (2, true));
+        assert_eq!(
+            fixture
+                .world
+                .jobs
+                .of_kind(crate::artwork::ARTWORK_JOB)
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -1059,6 +1101,7 @@ async fn handle_file_event(
     }
     if let Some(image) = folder_image(&file.data.name) {
         upsert_folder_image(
+            ctx,
             tx,
             file.event,
             file.data,
@@ -1068,6 +1111,8 @@ async fn handle_file_event(
             image,
         )
         .await?;
+    } else {
+        retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
     }
     Ok(())
 }
@@ -1103,6 +1148,7 @@ async fn handle_file_visibility(
         }
     } else if let Some(image) = folder_image(&file.data.name) {
         upsert_folder_image(
+            ctx,
             tx,
             file.event,
             file.data,
@@ -1112,6 +1158,8 @@ async fn handle_file_visibility(
             image,
         )
         .await?;
+    } else {
+        retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
     }
     Ok(())
 }
@@ -1286,7 +1334,7 @@ async fn delete_file(
         }
         remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
     }
-    sqlx::query(
+    let removed = sqlx::query(
         "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
          AND file_id=$1 AND file_version < $2",
     )
@@ -1298,6 +1346,9 @@ async fn delete_file(
         tracing::warn!(%error, event.id = %event.id, "Music folder image delete failed");
         code("database-unavailable")
     })?;
+    if removed.rows_affected() > 0 {
+        crate::artwork::enqueue(ctx, tx).await?;
+    }
     Ok(())
 }
 
@@ -1432,6 +1483,8 @@ async fn rewrite_folder_prefix(
             })?;
         if index == 0 {
             tracks_changed = result.rows_affected() > 0;
+        } else if result.rows_affected() > 0 {
+            crate::artwork::enqueue(ctx, tx).await?;
         }
     }
     if tracks_changed {
@@ -1463,7 +1516,7 @@ async fn delete_folder(
     for (track_id, trashed, track_revision) in tracks {
         remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
     }
-    sqlx::query(
+    let removed_images = sqlx::query(
         "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
          AND space_id=$1 AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
     )
@@ -1475,6 +1528,9 @@ async fn delete_folder(
         tracing::warn!(%error, event.id = %event.id, "Music folder image subtree delete failed");
         code("database-unavailable")
     })?;
+    if removed_images.rows_affected() > 0 {
+        crate::artwork::enqueue(ctx, tx).await?;
+    }
     Ok(())
 }
 
@@ -1549,6 +1605,7 @@ async fn upsert_track(
 }
 
 async fn upsert_folder_image(
+    ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     event: &EventEnvelope,
     data: &FileData,
@@ -1558,7 +1615,7 @@ async fn upsert_folder_image(
     image: FolderImage,
 ) -> Result<(), ErrorCode> {
     let folder_path = data.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    sqlx::query(
+    let written = sqlx::query(
         "INSERT INTO m_music.folder_images \
            (household_id, file_id, file_version, space_id, folder_id, folder_path, \
             role, priority, size, trashed_at) \
@@ -1586,6 +1643,34 @@ async fn upsert_folder_image(
         tracing::warn!(%error, event.id = %event.id, "Music folder image snapshot write failed");
         code("database-unavailable")
     })?;
+    if written.rows_affected() > 0 {
+        crate::artwork::enqueue(ctx, tx).await?;
+    }
+    Ok(())
+}
+
+async fn retire_folder_image(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+    file_id: Uuid,
+    version: i64,
+) -> Result<(), ErrorCode> {
+    let retired = sqlx::query(
+        "UPDATE m_music.folder_images SET file_version=$2,trashed_at=COALESCE(trashed_at,now()) \
+         WHERE household_id=core.current_household() AND file_id=$1 AND file_version<$2",
+    )
+    .bind(file_id)
+    .bind(version)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %event.id, "Music folder image retirement failed");
+        code("database-unavailable")
+    })?;
+    if retired.rows_affected() > 0 {
+        crate::artwork::enqueue(ctx, tx).await?;
+    }
     Ok(())
 }
 
