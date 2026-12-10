@@ -14,7 +14,7 @@ use stube_jobs::runner::{Running, finish, finish_to, heartbeat, run_claimed, run
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
-use tokio::sync::{Barrier, Notify, watch};
+use tokio::sync::{Barrier, Notify, oneshot, watch};
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
     let mut registry = KindRegistry::default();
@@ -481,6 +481,123 @@ async fn concurrent_same_key_retry_finalizers_do_not_deadlock() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(scheduled, 1);
+}
+
+#[tokio::test]
+async fn rest_retry_and_runner_finalization_do_not_conflict_on_dedup_key() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let household = fx.household("A").await;
+    let older = fx.pending("files", household, "files.thumbnail").await;
+    let mut tx = fx.tx("files", household).await;
+    sqlx::query("UPDATE core.jobs SET dedup_key = 'photo:1' WHERE id = $1")
+        .bind(older)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let older_job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.tx("files", household).await;
+    let newer = fx
+        .jobs("files")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'dead', error_code = 'failed', finished_at = now() \
+         WHERE id = $1",
+    )
+    .bind(newer)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut rest = fx.db().instance_tx().await.unwrap();
+    let rest_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(rest.conn())
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state::text FROM core.jobs WHERE id = $1 FOR UPDATE",
+    )
+    .bind(newer)
+    .fetch_one(rest.conn())
+    .await
+    .unwrap();
+    assert_eq!(state, "dead");
+    let newer_active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.jobs WHERE household_id = $1 \
+         AND kind = 'files.thumbnail' AND dedup_key = 'photo:1' AND id > $2 \
+         AND state IN ('scheduled', 'pending', 'running'))",
+    )
+    .bind(household)
+    .bind(newer)
+    .fetch_one(rest.conn())
+    .await
+    .unwrap();
+    assert!(!newer_active);
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'scheduled', error_code = NULL, \
+         cancel_requested = false, claim_token = NULL, lease_expires_at = NULL, \
+         run_at = now(), finished_at = NULL, updated_at = now() WHERE id = $1",
+    )
+    .bind(newer)
+    .execute(rest.conn())
+    .await
+    .unwrap();
+
+    let db = fx.db().clone();
+    let (pid_tx, pid_rx) = oneshot::channel();
+    let runner = tokio::spawn(async move {
+        let retry = JobOutcome::Retry {
+            after: None,
+            code: stube_sdk::jobs::ErrorCode::new("rest-race").unwrap(),
+        };
+        let mut tx = db.instance_tx().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        pid_tx.send(pid).unwrap();
+        let result = finish_to(tx.conn(), &older_job, &retry).await;
+        if result.is_ok() {
+            tx.commit().await.unwrap();
+        } else {
+            tx.rollback().await.unwrap();
+        }
+        result
+    });
+    let runner_pid = pid_rx.await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let blockers: Vec<i32> = sqlx::query_scalar("SELECT pg_blocking_pids($1)")
+            .bind(runner_pid)
+            .fetch_one(rest.conn())
+            .await
+            .unwrap();
+        if blockers.contains(&rest_pid) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "runner did not block on the uncommitted REST retry"
+        );
+        tokio::task::yield_now().await;
+    }
+    rest.commit().await.unwrap();
+
+    assert_eq!(
+        runner.await.unwrap().unwrap().as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(fx.job(older).await.0, "cancelled");
+    assert_eq!(fx.job(newer).await.0, "scheduled");
 }
 
 #[tokio::test]
