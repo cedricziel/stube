@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Contributions, GlobalId, ModuleCtx, Problem, TxScope};
 use uuid::Uuid;
 
@@ -598,6 +599,20 @@ fn refreshed_fallback_values(
     Ok((title, sort_title, title_key, metadata))
 }
 
+async fn publish_refreshed_track(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    track_id: Uuid,
+    revision: i64,
+) -> Result<(), &'static str> {
+    crate::assemble::enqueue(ctx, tx)
+        .await
+        .map_err(|_| "album-refresh-enqueue-failed")?;
+    crate::events::publish_track(ctx, tx, crate::events::TRACK_UPDATED, track_id, revision)
+        .await
+        .map_err(|_| "event-publish-failed")
+}
+
 async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
@@ -667,20 +682,8 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     .await;
     match result {
         Ok(Some((track_id, revision))) => {
-            if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
-                return retry("album-refresh-enqueue-failed");
-            }
-            if crate::events::publish_track(
-                ctx,
-                &mut tx,
-                crate::events::TRACK_UPDATED,
-                track_id,
-                revision,
-            )
-            .await
-            .is_err()
-            {
-                return retry("event-publish-failed");
+            if let Err(reason) = publish_refreshed_track(ctx, &mut tx, track_id, revision).await {
+                return retry(reason);
             }
             match tx.commit().await {
                 Ok(()) => JobOutcome::Done,
