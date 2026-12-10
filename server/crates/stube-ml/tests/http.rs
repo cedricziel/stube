@@ -498,7 +498,8 @@ async fn unloaded_model_reloads_on_next_request() {
 
     let (status, _, body) = get(router(Arc::clone(&app)), "/v1/models", Some(TOKEN)).await;
     assert_eq!(status, StatusCode::OK);
-    let statuses = json(&body)["models"].as_array().unwrap();
+    let response = json(&body);
+    let statuses = response["models"].as_array().unwrap();
     let text_model = statuses
         .iter()
         .find(|model| model["key"] == text_key.to_string())
