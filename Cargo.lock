@@ -5123,6 +5123,7 @@ dependencies = [
  "blake3",
  "bytes",
  "chrono",
+ "futures-util",
  "http",
  "nom-exif",
  "serde",
