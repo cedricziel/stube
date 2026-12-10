@@ -14,18 +14,24 @@ pub mod assemble;
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Client-visible library events and their title-free data (design D13).
+pub mod events;
 /// Household-scoped REST endpoints for browsing albums.
 pub mod http;
 /// Background indexing for Files-derived tracks.
 pub mod index;
 /// Ingestion of Files snapshots and events into the derived Music library.
 pub mod ingest;
+/// The library status service and the rescan job.
+pub mod library;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
 pub mod ranged;
 pub mod resolve;
+/// The four search sources and their documents (design D12).
+pub mod search;
 pub mod settings;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
@@ -54,8 +60,11 @@ impl Module for Music {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         assemble::contribute(contributions);
         artwork::contribute(contributions);
+        events::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);
+        library::contribute(contributions);
+        search::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);
         }

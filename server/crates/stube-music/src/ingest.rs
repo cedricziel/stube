@@ -21,6 +21,7 @@ mod tests {
         household: HouseholdId,
         file_id: Uuid,
         event: EventEnvelope,
+        files: common::Files,
         world: common::World,
     }
 
@@ -109,8 +110,19 @@ mod tests {
             household,
             file_id,
             event,
+            files,
             world,
         }
+    }
+
+    async fn fixture_with_production_jobs(name: &str, media_type: &str) -> Fixture {
+        let mut fixture = fixture(name, media_type).await;
+        fixture.world = common::world_with_jobs(
+            fixture.db.db(),
+            &fixture.files,
+            common::production_music_jobs(),
+        );
+        fixture
     }
 
     fn wav() -> Vec<u8> {
@@ -786,6 +798,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rescan_force_reparse_survives_an_ordinary_pending_index_job() {
+        let fixture = fixture_with_production_jobs("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let moved = file_event(
+            &fixture,
+            "dev.stube.files.file.moved",
+            2,
+            serde_json::json!({"path":"Live/Rain.flac", "parent":fixture.event.data["parent"]}),
+        );
+        deliver(&fixture, &moved).await.unwrap();
+        let scope = TxScope::for_job(fixture.household, "music.rescan");
+
+        assert_eq!(
+            crate::library::run(
+                &fixture.world.music,
+                &scope,
+                crate::library::RescanPayload::default(),
+            )
+            .await,
+            stube_sdk::jobs::JobOutcome::Done
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let requests = sqlx::query_as::<_, (bool, String)>(
+            "SELECT payload->>'reparse'='true', dedup_key FROM core.jobs \
+             WHERE household_id=core.current_household() AND kind='music.index' \
+               AND state IN ('scheduled','pending') ORDER BY payload->>'reparse'",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests
+                .iter()
+                .map(|(reparse, _)| *reparse)
+                .collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert_ne!(requests[0].1, requests[1].1);
+    }
+
+    #[tokio::test]
     async fn move_keeps_track_id() {
         let fixture = fixture("Rain.flac", "audio/flac").await;
         let id = seed_track(&fixture).await;
@@ -834,9 +890,17 @@ mod tests {
 
         deliver(&fixture, &trash).await.unwrap();
         let published = fixture.world.events.published();
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].type_, "dev.stube.music.track.deleted");
-        assert_eq!(published[0].subject_version, Some(1));
+        assert_eq!(
+            published
+                .iter()
+                .map(|event| event.type_.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "dev.stube.music.track.created",
+                "dev.stube.music.track.deleted"
+            ]
+        );
+        assert_eq!(published[1].subject_version, Some(1));
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let state = sqlx::query_as::<_, (bool, bool, bool)>(
@@ -888,6 +952,7 @@ mod tests {
                 .map(|event| event.type_.as_str())
                 .collect::<Vec<_>>(),
             [
+                "dev.stube.music.track.created",
                 "dev.stube.music.track.deleted",
                 "dev.stube.music.track.created"
             ]
@@ -928,9 +993,9 @@ mod tests {
         assert_eq!(row, (true, 3));
         tx.commit().await.unwrap();
         let published = fixture.world.events.published();
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].type_, "dev.stube.music.track.created");
-        assert_eq!(published[0].subject_version, Some(1));
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[1].type_, "dev.stube.music.track.created");
+        assert_eq!(published[1].subject_version, Some(1));
     }
 
     #[tokio::test]
@@ -947,7 +1012,7 @@ mod tests {
 
         deliver(&fixture, &deleted).await.unwrap();
         assert_eq!(
-            fixture.world.events.published()[0].type_,
+            fixture.world.events.published()[1].type_,
             "dev.stube.music.track.deleted"
         );
 
@@ -1081,9 +1146,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, NewEvent,
-};
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
@@ -1106,9 +1169,6 @@ const FOLDER_EVENT_TYPES: &[&str] = &[
     "dev.stube.files.folder.deleted",
 ];
 const FILES_MODULE_ID: &str = "files";
-const TRACK_CREATED: &str = "dev.stube.music.track.created";
-const TRACK_UPDATED: &str = "dev.stube.music.track.updated";
-const TRACK_DELETED: &str = "dev.stube.music.track.deleted";
 
 #[derive(Debug, Clone, Copy)]
 struct FileEvent<'a> {
@@ -1140,9 +1200,6 @@ pub fn contribute(contributions: &mut Contributions) {
         FOLDER_EVENT_TYPES.iter().copied(),
         Arc::new(FilesHandler),
     ));
-    for type_ in [TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED] {
-        contributions.add(EventType::new(type_).client_visible("view"));
-    }
 }
 
 #[derive(Debug)]
@@ -1163,7 +1220,7 @@ impl EventHandler for FilesHandler {
     }
 }
 
-async fn handle_delivery(
+pub(crate) async fn handle_delivery(
     ctx: &ModuleCtx,
     delivery: &mut DeliveryTx,
     event: &EventEnvelope,
@@ -1383,11 +1440,13 @@ async fn handle_file_visibility(
         if live {
             enqueue_index(ctx, tx, file.event, file.file_id, false).await?;
             let version = revision(tx, track_id).await?;
-            publish_track_event(ctx, tx, file.event, track_id, TRACK_CREATED, version).await?;
+            crate::events::publish_track(ctx, tx, crate::events::TRACK_CREATED, track_id, version)
+                .await?;
         } else if was_trashed == Some(false) {
             crate::assemble::enqueue(ctx, tx).await?;
             let version = revision(tx, track_id).await?;
-            publish_track_event(ctx, tx, file.event, track_id, TRACK_DELETED, version).await?;
+            crate::events::publish_track(ctx, tx, crate::events::TRACK_DELETED, track_id, version)
+                .await?;
         }
     } else if let Some(image) = folder_image(&file.data.name) {
         upsert_folder_image(
@@ -1430,8 +1489,11 @@ async fn upsert_audio(
     };
     write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
     enqueue_index(ctx, tx, file.event, file.file_id, reparse).await?;
-    if was_existing
-        && file.event.type_ == "dev.stube.files.file.updated"
+    if !was_existing {
+        let revision = revision(tx, track_id).await?;
+        crate::events::publish_track(ctx, tx, crate::events::TRACK_CREATED, track_id, revision)
+            .await?;
+    } else if file.event.type_ == "dev.stube.files.file.updated"
         && file
             .data
             .changed
@@ -1439,7 +1501,8 @@ async fn upsert_audio(
             .any(|field| field == "content" || field == "name")
     {
         let revision = revision(tx, track_id).await?;
-        publish_track_event(ctx, tx, file.event, track_id, TRACK_UPDATED, revision).await?;
+        crate::events::publish_track(ctx, tx, crate::events::TRACK_UPDATED, track_id, revision)
+            .await?;
     }
     Ok(())
 }
@@ -1484,7 +1547,7 @@ async fn enqueue_index(
                 tracing::warn!(%error, event.id = %event.id, "Music index payload serialization failed");
                 code("payload-invalid")
             })?
-            .dedup_key(format!("index:{file_id}"));
+            .dedup_key(index_dedup_key(file_id, reparse));
     ctx.jobs()
         .map_err(|error| {
             tracing::warn!(?error, event.id = %event.id, "Music Jobs service unavailable");
@@ -1497,6 +1560,14 @@ async fn enqueue_index(
             code("index-enqueue-failed")
         })?;
     Ok(())
+}
+
+fn index_dedup_key(file_id: Uuid, reparse: bool) -> String {
+    if reparse {
+        format!("index:{file_id}:reparse")
+    } else {
+        format!("index:{file_id}")
+    }
 }
 
 type TrackState = (Uuid, i64, bool, i64);
@@ -1527,40 +1598,6 @@ async fn revision(tx: &mut HouseholdTx, track_id: Uuid) -> Result<i64, ErrorCode
         tracing::warn!(%error, %track_id, "Music track revision lookup failed");
         code("database-unavailable")
     })
-}
-
-async fn publish_track_event(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
-    event: &EventEnvelope,
-    track_id: Uuid,
-    type_: &str,
-    revision: i64,
-) -> Result<(), ErrorCode> {
-    let subject = GlobalId::from_parts(crate::MODULE_ID, "track", track_id).map_err(|error| {
-        tracing::warn!(%error, event.id = %event.id, "Music track event ID is invalid");
-        code("event-invalid")
-    })?;
-    let data = serde_json::json!({
-        "album": null,
-        "artists": [],
-        "file": event.subject.to_string(),
-    });
-    ctx.events()
-        .map_err(|error| {
-            tracing::warn!(?error, event.id = %event.id, "Music Events service unavailable");
-            code("events-unavailable")
-        })?
-        .publish(
-            tx,
-            NewEvent::new(type_, subject, data.to_string()).subject_version(revision),
-        )
-        .await
-        .map_err(|error| {
-            tracing::warn!(?error, event.id = %event.id, "Music track event publish failed");
-            code("event-publish-failed")
-        })?;
-    Ok(())
 }
 
 async fn delete_file(
@@ -1606,6 +1643,7 @@ async fn remove_track(
     trashed: bool,
     track_revision: i64,
 ) -> Result<(), ErrorCode> {
+    let event_data = crate::events::track_event_data(tx, track_id).await?;
     crate::assemble::remove_track_relations(ctx, tx, scope, track_id).await?;
     ctx.authz()
         .map_err(|error| {
@@ -1635,15 +1673,17 @@ async fn remove_track(
     }
     crate::assemble::enqueue(ctx, tx).await?;
     if !trashed {
-        publish_track_event(
+        let removal = track_revision.saturating_add(1);
+        crate::events::publish(
             ctx,
             tx,
-            event,
-            track_id,
-            TRACK_DELETED,
-            track_revision.saturating_add(1),
+            crate::events::TRACK_DELETED,
+            event_data.0,
+            event_data.1,
+            removal,
         )
         .await?;
+        crate::search::remove(ctx, tx, "track", track_id, removal).await?;
     }
     Ok(())
 }

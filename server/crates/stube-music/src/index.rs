@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Contributions, GlobalId, ModuleCtx, Problem, TxScope};
 use uuid::Uuid;
 
@@ -375,10 +376,46 @@ async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) 
     if current_version != indexed.version {
         return JobOutcome::Done;
     }
+    let file_id = indexed.file_id;
     match write_indexed_track(tx.conn(), indexed).await {
         Ok(1) => {
             if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
                 return retry("album-refresh-enqueue-failed");
+            }
+            if let Ok(Some(track_id)) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM m_music.tracks \
+                 WHERE household_id = core.current_household() AND file_id = $1",
+            )
+            .bind(file_id)
+            .fetch_optional(tx.conn())
+            .await
+            {
+                let revision = match sqlx::query_scalar::<_, i64>(
+                    "SELECT revision FROM m_music.tracks \
+                     WHERE household_id = core.current_household() AND id = $1",
+                )
+                .bind(track_id)
+                .fetch_one(tx.conn())
+                .await
+                {
+                    Ok(revision) => revision,
+                    Err(error) => {
+                        tracing::warn!(%error, %file_id, "could not read Music track revision after indexing");
+                        return retry("database-unavailable");
+                    }
+                };
+                if crate::events::publish_track(
+                    ctx,
+                    &mut tx,
+                    crate::events::TRACK_UPDATED,
+                    track_id,
+                    revision,
+                )
+                .await
+                .is_err()
+                {
+                    return retry("event-publish-failed");
+                }
             }
             match tx.commit().await {
                 Ok(()) => JobOutcome::Done,
@@ -532,6 +569,50 @@ fn audio_columns(audio: Option<crate::tags::AudioProps>) -> AudioColumns {
     )
 }
 
+fn refreshed_fallback_values(
+    file_name: &str,
+    folder_path: &str,
+    title: String,
+    sort_title: String,
+    title_key: String,
+    metadata_json: &str,
+    ignored_articles: &[String],
+) -> Result<(String, String, String, serde_json::Value), serde_json::Error> {
+    let mut metadata: serde_json::Value = serde_json::from_str(metadata_json)?;
+    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
+    let title_is_fallback = metadata["_fallback_title"] == true;
+    if metadata["_fallback_album"] == true {
+        metadata["album"] = serde_json::Value::String(fallback.album.clone());
+        metadata["album_sort"] = serde_json::Value::String(crate::normalise::sort_name(
+            &fallback.album,
+            ignored_articles,
+        ));
+    }
+    let (title, sort_title, title_key) = if title_is_fallback {
+        let title = fallback.title;
+        let sort_title = crate::normalise::sort_name(&title, ignored_articles);
+        let title_key = crate::normalise::key(&title);
+        (title, sort_title, title_key)
+    } else {
+        (title, sort_title, title_key)
+    };
+    Ok((title, sort_title, title_key, metadata))
+}
+
+async fn publish_refreshed_track(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    track_id: Uuid,
+    revision: i64,
+) -> Result<(), &'static str> {
+    crate::assemble::enqueue(ctx, tx)
+        .await
+        .map_err(|_| "album-refresh-enqueue-failed")?;
+    crate::events::publish_track(ctx, tx, crate::events::TRACK_UPDATED, track_id, revision)
+        .await
+        .map_err(|_| "event-publish-failed")
+}
+
 async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
@@ -558,17 +639,9 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         }
     };
     let (file_name, folder_path, title, sort_title, title_key, metadata_json, trashed) = row;
-    let mut metadata: serde_json::Value = match serde_json::from_str(&metadata_json) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
-            return retry("database-unavailable");
-        }
-    };
     if trashed {
         return JobOutcome::Done;
     }
-    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
     let config = match ctx.config::<MusicConfig>() {
         Ok(config) => config,
         Err(error) => {
@@ -578,38 +651,39 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             };
         }
     };
-    let title_is_fallback = metadata["_fallback_title"] == true;
-    if metadata["_fallback_album"] == true {
-        metadata["album"] = serde_json::Value::String(fallback.album.clone());
-        metadata["album_sort"] = serde_json::Value::String(crate::normalise::sort_name(
-            &fallback.album,
-            &config.ignored_articles,
-        ));
-    }
-    let (effective_title, effective_sort, effective_key) = if title_is_fallback {
-        let title = fallback.title;
-        let sort = crate::normalise::sort_name(&title, &config.ignored_articles);
-        let key = crate::normalise::key(&title);
-        (title, sort, key)
-    } else {
-        (title, sort_title, title_key)
+    let (effective_title, effective_sort, effective_key, metadata) = match refreshed_fallback_values(
+        &file_name,
+        &folder_path,
+        title,
+        sort_title,
+        title_key,
+        &metadata_json,
+        &config.ignored_articles,
+    ) {
+        Ok(values) => values,
+        Err(error) => {
+            tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
+            return retry("database-unavailable");
+        }
     };
-    let result = sqlx::query(
+    let result = sqlx::query_as::<_, (Uuid, i64)>(
         "UPDATE m_music.tracks SET title = $1, sort_title = $2, title_key = $3, \
          tag_metadata = $4::jsonb, revision = revision + 1, updated_at = now() \
-         WHERE household_id = core.current_household() AND file_id = $5",
+         WHERE household_id = core.current_household() AND file_id = $5 \
+           AND (title, sort_title, title_key, tag_metadata) \
+               IS DISTINCT FROM ($1, $2, $3, $4::jsonb) RETURNING id, revision",
     )
     .bind(effective_title)
     .bind(effective_sort)
     .bind(effective_key)
     .bind(metadata.to_string())
     .bind(file_id)
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await;
     match result {
-        Ok(_) => {
-            if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
-                return retry("album-refresh-enqueue-failed");
+        Ok(Some((track_id, revision))) => {
+            if let Err(reason) = publish_refreshed_track(ctx, &mut tx, track_id, revision).await {
+                return retry(reason);
             }
             match tx.commit().await {
                 Ok(()) => JobOutcome::Done,
@@ -619,6 +693,13 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
                 }
             }
         }
+        Ok(None) => match tx.commit().await {
+            Ok(()) => JobOutcome::Done,
+            Err(problem) => {
+                tracing::warn!(?problem, %file_id, "could not commit unchanged Music fallback refresh");
+                retry("database-unavailable")
+            }
+        },
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
             retry("database-unavailable")
@@ -905,10 +986,23 @@ mod tests {
     }
 
     fn context(db: &Db, content: Arc<dyn Content>) -> stube_sdk::ModuleCtx {
+        context_with_observers(db, content).0
+    }
+
+    fn context_with_observers(
+        db: &Db,
+        content: Arc<dyn Content>,
+    ) -> (
+        stube_sdk::ModuleCtx,
+        Arc<common::RecordedEvents>,
+        Arc<common::RecordedSearch>,
+    ) {
         let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION")).capabilities(&[
             Capability::Db,
             Capability::Blobs,
+            Capability::Events,
             Capability::Jobs,
+            Capability::Search,
         ]);
         let seal = common::sealer();
         let household_modules = Arc::new(HouseholdModulesStore::new(
@@ -926,7 +1020,9 @@ mod tests {
                 },
             ],
         ));
-        ModuleCtxBuilder::new(
+        let events = Arc::new(common::RecordedEvents::default());
+        let search = Arc::new(common::RecordedSearch::default());
+        let ctx = ModuleCtxBuilder::new(
             &manifest,
             serde_json::json!({}),
             ModuleMetrics::new(crate::MODULE_ID, Arc::new(SharedMetrics::default())),
@@ -939,12 +1035,15 @@ mod tests {
             Capability::Jobs,
             Arc::new(common::RecordedJobs::default()),
         )
+        .service::<dyn stube_sdk::events::Events>(Capability::Events, events.clone())
+        .search(search.clone())
         .content(content)
         .sealer(Arc::clone(&seal))
         .household_modules(household_modules)
         .cursors(Arc::new(stube_gateway::SealedCursors::new(seal)))
         .build()
-        .unwrap()
+        .unwrap();
+        (ctx, events, search)
     }
 
     async fn insert_track(db: &Db, household: stube_sdk::HouseholdId) -> (Uuid, TxScope) {
@@ -1122,6 +1221,44 @@ mod tests {
         assert_eq!(state.4, "none");
         assert_eq!(state.5["album"], "Rehearsals");
         assert_eq!(state.5["artists"], serde_json::json!(["Unknown Artist"]));
+    }
+
+    #[tokio::test]
+    async fn fallback_refresh_submits_renamed_track_document() {
+        let db = database().await;
+        let household = common::household(db.db(), "index moved fallback").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let (ctx, events, search) = context_with_observers(
+            db.db(),
+            Arc::new(TestContent::new(ContentBehavior::Unavailable)),
+        );
+        let mut tx = common::begin(db.db(), household).await;
+        let track_id = sqlx::query_scalar::<_, Uuid>(
+            "UPDATE m_music.tracks SET file_name='New Name.wav', folder_path='Live', \
+             state='indexed', content_etag='stored-etag', \
+             tag_metadata=$2::jsonb \
+             WHERE household_id=core.current_household() AND file_id=$1 RETURNING id",
+        )
+        .bind(file_id)
+        .bind(serde_json::json!({"_fallback_title":true,"_fallback_album":true}))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(
+            run(&ctx, &scope, IndexPayload::new(file_id, false)).await,
+            JobOutcome::Done
+        );
+
+        let id = GlobalId::from_parts(crate::MODULE_ID, "track", track_id).unwrap();
+        assert_eq!(search.document(&id).unwrap().title, "New Name");
+        assert!(
+            events
+                .published()
+                .iter()
+                .any(|event| { event.type_ == crate::events::TRACK_UPDATED })
+        );
     }
 
     #[tokio::test]

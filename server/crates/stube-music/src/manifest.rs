@@ -20,6 +20,7 @@ pub fn manifest() -> Manifest {
             Capability::Jobs,
             Capability::Mcp,
             Capability::Scratch,
+            Capability::Search,
         ])
         .content_reads(&["files/file"])
         .default_enabled(true)
@@ -50,6 +51,7 @@ mod tests {
                 Capability::Jobs,
                 Capability::Mcp,
                 Capability::Scratch,
+                Capability::Search,
             ]
         );
         assert_eq!(
