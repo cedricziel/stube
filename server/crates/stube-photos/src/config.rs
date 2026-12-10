@@ -66,6 +66,8 @@ pub struct PhotosConfig {
     pub ffmpeg_path: Option<PathBuf>,
     /// The `ffprobe` binary; `None` looks it up on `PATH`.
     pub ffprobe_path: Option<PathBuf>,
+    /// The restricted launcher that applies resource and OS sandbox limits.
+    pub sandbox_runner_path: Option<PathBuf>,
     /// `[modules.photos.derivatives]`.
     pub derivatives: DerivativesConfig,
     /// `[modules.photos.geocoding]`.
@@ -87,6 +89,7 @@ impl Default for PhotosConfig {
             vips_path: None,
             ffmpeg_path: None,
             ffprobe_path: None,
+            sandbox_runner_path: None,
             derivatives: DerivativesConfig::default(),
             geocoding: GeocodingConfig::default(),
             map: MapConfig::default(),
@@ -182,6 +185,7 @@ impl PhotosConfig {
             ("vips_path", &self.vips_path),
             ("ffmpeg_path", &self.ffmpeg_path),
             ("ffprobe_path", &self.ffprobe_path),
+            ("sandbox_runner_path", &self.sandbox_runner_path),
         ] {
             if let Some(path) = path {
                 check_executable(&format!("{PREFIX}.{key}"), path)?;
@@ -217,6 +221,11 @@ impl PhotosConfig {
             ("vips_path", &self.vips_path, "vips"),
             ("ffmpeg_path", &self.ffmpeg_path, "ffmpeg"),
             ("ffprobe_path", &self.ffprobe_path, "ffprobe"),
+            (
+                "sandbox_runner_path",
+                &self.sandbox_runner_path,
+                "stube-photos-sandbox",
+            ),
         ]
         .into_iter()
         .filter(|(_, path, tool)| path.is_none() && !on_path(tool))
@@ -356,6 +365,7 @@ mod tests {
         assert_eq!(config.vips_path, None);
         assert_eq!(config.ffmpeg_path, None);
         assert_eq!(config.ffprobe_path, None);
+        assert_eq!(config.sandbox_runner_path, None);
         assert_eq!(config.derivatives.extra_formats, Vec::<String>::new());
         assert_eq!(config.geocoding.dataset, None);
         assert_eq!(config.map.tile_url, None);

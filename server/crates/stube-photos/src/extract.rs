@@ -15,7 +15,6 @@ use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
 const EXTRACT_KIND: &str = "photos.extract";
-const DERIVE_KIND: &str = "photos.derive";
 const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
@@ -36,12 +35,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
             .lease(Duration::from_secs(120))
             .max_attempts(8),
     );
-    contributions.add(
-        JobKind::new(DERIVE_KIND, Arc::new(DeriveUnavailable))
-            .queue("photos")
-            .lease(Duration::from_secs(120))
-            .max_attempts(8),
-    );
+    crate::derive::contribute(contributions, context);
 }
 
 pub(crate) async fn enqueue_extract(
@@ -65,20 +59,6 @@ pub(crate) async fn enqueue_extract(
 }
 
 pub(crate) struct ExtractJob(Arc<OnceLock<ModuleCtx>>);
-
-#[derive(Debug)]
-struct DeriveUnavailable;
-
-impl JobHandler for DeriveUnavailable {
-    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
-        Box::pin(async {
-            JobOutcome::Retry {
-                after: Some(Duration::from_secs(60)),
-                code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
-            }
-        })
-    }
-}
 
 impl ExtractJob {
     #[cfg(test)]
@@ -366,7 +346,7 @@ async fn extract(
         return Ok(());
     };
     let derive = EnqueueRequest::new(
-        DERIVE_KIND,
+        crate::derive::DERIVE_KIND,
         serde_json::json!({"asset": asset, "content_version": row.content_version}).to_string(),
     )
     .dedup_key(format!("derive:{asset}:{}:{etag}", row.content_version));
@@ -652,6 +632,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
     async fn derive_worker_persists_decodable_thumbnail_for_pending_photo() {
         let test_db = migrated().await;
         let db = test_db.db();
@@ -666,6 +647,20 @@ mod tests {
             original.len(),
         )
         .await;
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 32, height = 24 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         let ctx = context_with_blobs(
             db,
             original,

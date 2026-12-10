@@ -1,3 +1,695 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures_util::StreamExt as _;
+use serde::{Deserialize, Serialize};
+use stube_sdk::blobs::{BlobHash, ByteRange, ByteStream};
+use stube_sdk::db::sqlx;
+use stube_sdk::events::NewEvent;
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload};
+use stube_sdk::scope::TxScope;
+use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
+use uuid::Uuid;
+
+mod sandbox;
+
+pub(crate) const DERIVE_KIND: &str = "photos.derive";
+const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
+const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct DerivePayload {
+    asset: Uuid,
+    content_version: i64,
+}
+
+impl JobPayload for DerivePayload {
+    const KIND: &'static str = DERIVE_KIND;
+}
+
+pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(
+        JobKind::new(DERIVE_KIND, Arc::new(DeriveJob(context)))
+            .queue("photos")
+            .lease(Duration::from_secs(600))
+            .max_attempts(5),
+    );
+}
+
+#[derive(Debug)]
+struct DeriveJob(Arc<OnceLock<ModuleCtx>>);
+
+impl JobHandler for DeriveJob {
+    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.0.clone();
+        Box::pin(async move {
+            let Ok(payload) = serde_json::from_str::<DerivePayload>(&payload) else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return permanent("wrong-scope");
+            };
+            match derive(ctx, &job, &scope, payload).await {
+                Ok(()) => JobOutcome::Done,
+                Err(DeriveFailure::Retry(code)) => retry(code),
+                Err(DeriveFailure::Permanent(code)) => {
+                    match fail_asset(ctx, &job, &scope, payload, code).await {
+                        Ok(()) => permanent(code),
+                        Err(()) => retry("database"),
+                    }
+                }
+            }
+        })
+    }
+}
+
+#[derive(Debug)]
+enum DeriveFailure {
+    Retry(&'static str),
+    Permanent(&'static str),
+}
+
+struct AssetRow {
+    file_id: Uuid,
+    size: i64,
+    media_type: String,
+    content_version: i64,
+    etag: Option<String>,
+    width: Option<i32>,
+    height: Option<i32>,
+    orientation: Option<i16>,
+    duration_ms: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+struct Output {
+    variant: &'static str,
+    format: &'static str,
+    mime: &'static str,
+    width: u32,
+    height: u32,
+    bytes: Bytes,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep source verification, isolated decoding, and derivative persistence visible as one leased job."
+)]
+async fn derive(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    payload: DerivePayload,
+) -> Result<(), DeriveFailure> {
+    let mut tx = ctx
+        .begin(scope)
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            i64,
+            String,
+            i64,
+            Option<String>,
+            Option<i32>,
+            Option<i32>,
+            Option<i16>,
+            Option<i32>,
+        ),
+    >(
+        "SELECT file_id, size, media_type, content_version, file_etag, width, height, orientation, duration_ms \
+         FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
+         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .bind(payload.content_version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| DeriveFailure::Retry("database"))?;
+    let Some((
+        file_id,
+        size,
+        media_type,
+        content_version,
+        etag,
+        width,
+        height,
+        orientation,
+        duration_ms,
+    )) = row
+    else {
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+        tx.commit()
+            .await
+            .map_err(|_| DeriveFailure::Retry("database"))?;
+        return Ok(());
+    };
+    tx.commit()
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    let row = AssetRow {
+        file_id,
+        size,
+        media_type,
+        content_version,
+        etag,
+        width,
+        height,
+        orientation,
+        duration_ms,
+    };
+
+    let file = GlobalId::from_parts("files", "file", row.file_id)
+        .map_err(|_| DeriveFailure::Permanent("invalid-file-id"))?;
+    let content = ctx
+        .content()
+        .map_err(|_| DeriveFailure::Retry("content-unavailable"))?;
+    let original = content
+        .read(scope, &file, ByteRange::Full)
+        .await
+        .map_err(|problem| {
+            if problem.status().is_server_error() {
+                DeriveFailure::Retry("source-unavailable")
+            } else {
+                DeriveFailure::Permanent("source-missing")
+            }
+        })?;
+    if row
+        .etag
+        .as_deref()
+        .is_some_and(|expected| expected != original.meta.etag)
+    {
+        return Err(DeriveFailure::Retry("source-changed"));
+    }
+    if u64::try_from(row.size).ok() != Some(original.meta.size) {
+        return Err(DeriveFailure::Retry("source-changed"));
+    }
+    if original.meta.size == 0 || original.meta.size > MAX_SOURCE_BYTES {
+        return Err(DeriveFailure::Permanent("too-large"));
+    }
+
+    let scratch = ctx
+        .scratch()
+        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+    let job_name = format!(
+        "{}-{}-{}",
+        payload.asset,
+        payload.content_version,
+        job.job_id()
+    );
+    let input_rel = format!(
+        "photos-derive-{job_name}/source.{}",
+        source_extension(&row.media_type)
+    );
+    let output_rel = format!("photos-derive-{job_name}/output");
+    let input_path = scratch.dir().join(&input_rel);
+    let output_dir = scratch.dir().join(&output_rel);
+    tokio::fs::create_dir_all(&output_dir)
+        .await
+        .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+    let (source_hash, copy_result) = write_source(scratch, &input_rel, original.body).await;
+    if let Err(failure) = copy_result {
+        let _ = scratch.remove(&input_rel).await;
+        let _ = tokio::fs::remove_dir_all(&output_dir).await;
+        return Err(failure);
+    }
+
+    let process_result = process_outputs(ctx, &row, &input_path, &output_dir).await;
+    let _ = scratch.remove(&input_rel).await;
+    let _ = tokio::fs::remove_dir_all(&output_dir).await;
+    let (outputs, thumbhash) = process_result?;
+
+    let owner = GlobalId::from_parts("photos", "asset", payload.asset)
+        .map_err(|_| DeriveFailure::Permanent("invalid-asset-id"))?;
+    let blobs = ctx
+        .blobs()
+        .map_err(|_| DeriveFailure::Retry("blobs-unavailable"))?;
+    let mut stored = Vec::with_capacity(outputs.len());
+    for output in outputs {
+        let bytes = output.bytes.clone();
+        let stream: ByteStream = Box::pin(futures_util::stream::once(async move {
+            Ok::<Bytes, std::io::Error>(bytes)
+        }));
+        let (meta, receipt) = blobs
+            .put(scope, stream, None, Some(output.mime))
+            .await
+            .map_err(|_| DeriveFailure::Retry("blob-put"))?;
+        stored.push((output, meta.hash, receipt));
+    }
+
+    let mut tx = ctx
+        .begin(scope)
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    let current: Option<(i64, Option<String>, String)> = sqlx::query_as(
+        "SELECT content_version, file_etag, state FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| DeriveFailure::Retry("database"))?;
+    if !current.is_some_and(|(version, current_etag, state)| {
+        version == row.content_version && current_etag == row.etag && state == "pending"
+    }) {
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+        tx.commit()
+            .await
+            .map_err(|_| DeriveFailure::Retry("database"))?;
+        return Ok(());
+    }
+
+    let old_hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT blob_hash FROM m_photos.derivatives WHERE household_id = $1 AND asset_id = $2",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| DeriveFailure::Retry("database"))?;
+    sqlx::query("DELETE FROM m_photos.derivatives WHERE household_id = $1 AND asset_id = $2")
+        .bind(tx.household())
+        .bind(payload.asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    let mut new_hashes = BTreeSet::new();
+    for (output, hash, receipt) in &stored {
+        blobs
+            .reference_scoped(
+                &mut tx,
+                scope,
+                hash,
+                &owner,
+                receipt,
+                Some(&format!(
+                    "photos/derived/{}/{}.{}",
+                    payload.asset,
+                    output.variant,
+                    output.extension()
+                )),
+            )
+            .await
+            .map_err(|_| DeriveFailure::Retry("blob-reference"))?;
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) \
+             ON CONFLICT (household_id, asset_id, variant, format) DO UPDATE SET \
+               blob_hash = EXCLUDED.blob_hash, width = EXCLUDED.width, height = EXCLUDED.height, bytes = EXCLUDED.bytes, created_at = now()",
+        )
+        .bind(tx.household())
+        .bind(payload.asset)
+        .bind(output.variant)
+        .bind(output.format)
+        .bind(hash.to_string())
+        .bind(i32::try_from(output.width).map_err(|_| DeriveFailure::Permanent("too-large"))?)
+        .bind(i32::try_from(output.height).map_err(|_| DeriveFailure::Permanent("too-large"))?)
+        .bind(i64::try_from(output.bytes.len()).map_err(|_| DeriveFailure::Permanent("too-large"))?)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+        new_hashes.insert(hash.to_string());
+    }
+    for old_hash in old_hashes.into_iter().collect::<BTreeSet<_>>() {
+        if !new_hashes.contains(&old_hash) {
+            let hash = old_hash
+                .parse::<BlobHash>()
+                .map_err(|_| DeriveFailure::Retry("blob-hash"))?;
+            blobs
+                .release(&mut tx, &owner, Some(&hash))
+                .await
+                .map_err(|_| DeriveFailure::Retry("blob-release"))?;
+        }
+    }
+    let revision: Option<i64> = sqlx::query_scalar(
+        "UPDATE m_photos.assets SET state = 'ready', error_code = NULL, \
+         content_blake3 = CASE WHEN origin = 'external' THEN $3 ELSE COALESCE(content_blake3, $3) END, \
+         file_etag = $6, thumbhash = $4, \
+         revision = revision + 1, updated_at = now() \
+         WHERE household_id = $1 AND id = $2 AND content_version = $5 \
+           AND state = 'pending' AND file_etag IS NOT DISTINCT FROM $6 RETURNING revision",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .bind(source_hash.as_bytes().as_slice())
+    .bind(&thumbhash)
+    .bind(row.content_version)
+    .bind(&original.meta.etag)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| DeriveFailure::Retry("database"))?;
+    let Some(revision) = revision else {
+        return Err(DeriveFailure::Retry("source-changed"));
+    };
+    ctx.events()
+        .map_err(|_| DeriveFailure::Retry("events-unavailable"))?
+        .publish(
+            &mut tx,
+            NewEvent::new(
+                "dev.stube.photos.asset.updated",
+                owner,
+                serde_json::json!({"revision": revision, "change": "derivatives"}).to_string(),
+            )
+            .subject_version(revision),
+        )
+        .await
+        .map_err(|_| DeriveFailure::Retry("event-publish"))?;
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+    tx.commit()
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    Ok(())
+}
+
+async fn write_source(
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    path: &str,
+    mut body: ByteStream,
+) -> (blake3::Hash, Result<(), DeriveFailure>) {
+    use tokio::io::AsyncWriteExt as _;
+
+    let result = async {
+        let mut file = scratch
+            .create(path)
+            .await
+            .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+        let mut hasher = blake3::Hasher::new();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|_| DeriveFailure::Retry("source-unavailable"))?;
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+        }
+        file.flush()
+            .await
+            .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+        Ok(hasher.finalize())
+    }
+    .await;
+    match result {
+        Ok(hash) => (hash, Ok(())),
+        Err(failure) => (blake3::hash(&[]), Err(failure)),
+    }
+}
+
+async fn process_outputs(
+    ctx: &ModuleCtx,
+    row: &AssetRow,
+    input: &Path,
+    output_dir: &Path,
+) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
+    let config: crate::PhotosConfig = ctx
+        .config()
+        .map_err(|_| DeriveFailure::Retry("config-unavailable"))?;
+    let width = row
+        .width
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    let height = row
+        .height
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or(DeriveFailure::Permanent("too-large"))?;
+    if pixels > config.max_pixels {
+        return Err(DeriveFailure::Permanent("too-large"));
+    }
+
+    let video = row.media_type.starts_with("video/");
+    let source = if video {
+        let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
+            .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+        let probe = sandbox::run(
+            &config,
+            &ffprobe,
+            input,
+            output_dir,
+            vec![
+                "-v".into(),
+                "error".into(),
+                "-protocol_whitelist".into(),
+                "file".into(),
+                "-show_entries".into(),
+                "stream=codec_type,width,height:format=duration".into(),
+                "-of".into(),
+                "json".into(),
+                "-i".into(),
+                format!("file:{}", input.display()),
+            ],
+            None,
+            None,
+        )
+        .await?;
+        let probe: serde_json::Value = serde_json::from_slice(&probe)
+            .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+        let stream_width = probe["streams"][0]["width"]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(width);
+        let stream_height = probe["streams"][0]["height"]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(height);
+        let source_pixels = u64::from(stream_width)
+            .checked_mul(u64::from(stream_height))
+            .ok_or(DeriveFailure::Permanent("too-large"))?;
+        if source_pixels > config.max_pixels {
+            return Err(DeriveFailure::Permanent("too-large"));
+        }
+        let duration = row.duration_ms.unwrap_or(0).max(0) as f64 / 1000.0;
+        let seek = (duration * 0.1).min(1.0);
+        let poster = output_dir.join("poster.jpg");
+        let ffmpeg = find_tool(config.ffmpeg_path.as_deref(), "ffmpeg")
+            .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+        sandbox::run(
+            &config,
+            &ffmpeg,
+            input,
+            output_dir,
+            vec![
+                "-nostdin".into(),
+                "-v".into(),
+                "error".into(),
+                "-protocol_whitelist".into(),
+                "file".into(),
+                "-ss".into(),
+                format!("{seek:.3}"),
+                "-i".into(),
+                format!("file:{}", input.display()),
+                "-map".into(),
+                "0:v:0".into(),
+                "-frames:v".into(),
+                "1".into(),
+                "-vf".into(),
+                "scale=3840:3840:force_original_aspect_ratio=decrease".into(),
+                "-q:v".into(),
+                "2".into(),
+                "-y".into(),
+                poster.display().to_string(),
+            ],
+            None,
+            None,
+        )
+        .await?;
+        poster
+    } else if row.media_type.starts_with("image/") {
+        input.to_path_buf()
+    } else {
+        return Err(DeriveFailure::Permanent("unsupported-format"));
+    };
+    let vips = find_tool(config.vips_path.as_deref(), "vips")
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    let displayed = target_dimensions(
+        width,
+        height,
+        if video { None } else { row.orientation },
+        3840,
+    )
+    .ok_or(DeriveFailure::Permanent("decode-failed"))?;
+    let mut outputs = Vec::new();
+    let mut thumbhash = None;
+    for (variant, max_side, default_format) in [("thumb", 512, "webp"), ("preview", 1920, "jpeg")] {
+        let Some((target_width, target_height)) =
+            target_dimensions(displayed.0, displayed.1, None, max_side)
+        else {
+            return Err(DeriveFailure::Permanent("decode-failed"));
+        };
+        let mut formats = vec![default_format.to_owned()];
+        formats.extend(config.derivatives.extra_formats.iter().cloned());
+        let mut seen = BTreeSet::new();
+        for format in formats {
+            if !seen.insert(format.clone()) {
+                continue;
+            }
+            let (extension, format_name, mime, save_options) = match format.as_str() {
+                "webp" => ("webp", "webp", "image/webp", "Q=75,strip"),
+                "jpeg" => ("jpg", "jpeg", "image/jpeg", "Q=85,strip,interlace"),
+                "avif" => ("avif", "avif", "image/avif", "Q=50,strip"),
+                _ => continue,
+            };
+            let path = output_dir.join(format!("{variant}.{extension}"));
+            let output_arg = format!("{}[{save_options}]", path.display());
+            let hash_path = (variant == "thumb").then(|| output_dir.join("thumbhash.bin"));
+            sandbox::run(
+                &config,
+                &vips,
+                &source,
+                output_dir,
+                vec![
+                    "thumbnail".into(),
+                    source.display().to_string(),
+                    output_arg,
+                    target_width.to_string(),
+                    "--height".into(),
+                    target_height.to_string(),
+                    "--size".into(),
+                    "down".into(),
+                ],
+                (variant == "thumb").then_some(path.as_path()),
+                hash_path.as_deref(),
+            )
+            .await?;
+            let metadata = tokio::fs::metadata(&path)
+                .await
+                .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+            if metadata.len() == 0 || metadata.len() > OUTPUT_LIMIT {
+                return Err(DeriveFailure::Permanent("too-large"));
+            }
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|_| DeriveFailure::Retry("scratch-unavailable"))?;
+            if variant == "thumb" && thumbhash.is_none() {
+                let hash = tokio::fs::read(
+                    hash_path
+                        .as_ref()
+                        .ok_or(DeriveFailure::Retry("scratch-unavailable"))?,
+                )
+                .await
+                .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+                if hash.is_empty() || hash.len() > 25 {
+                    return Err(DeriveFailure::Permanent("decode-failed"));
+                }
+                thumbhash = Some(hash);
+            }
+            outputs.push(Output {
+                variant,
+                format: format_name,
+                mime,
+                width: target_width,
+                height: target_height,
+                bytes: Bytes::from(bytes),
+            });
+        }
+    }
+    if video {
+        let _ = tokio::fs::remove_file(source).await;
+    }
+    if outputs.is_empty() {
+        return Err(DeriveFailure::Permanent("decode-failed"));
+    }
+    Ok((outputs, thumbhash))
+}
+
+fn find_tool(configured: Option<&Path>, name: &str) -> Option<PathBuf> {
+    if let Some(path) = configured {
+        return path.canonicalize().ok();
+    }
+    std::env::var_os("PATH")?
+        .to_string_lossy()
+        .split(':')
+        .map(|directory| Path::new(directory).join(name))
+        .find_map(|path| path.canonicalize().ok())
+}
+
+fn source_extension(media_type: &str) -> &'static str {
+    match media_type {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/avif" => "avif",
+        "image/heic" | "image/heif" => "heic",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "video/webm" => "webm",
+        "video/x-matroska" => "mkv",
+        "video/3gpp" => "3gp",
+        "video/x-msvideo" => "avi",
+        _ => "bin",
+    }
+}
+
+async fn fail_asset(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    payload: DerivePayload,
+    code: &'static str,
+) -> Result<(), ()> {
+    let mut tx = ctx.begin(scope).await.map_err(|_| ())?;
+    let revision: Option<i64> = sqlx::query_scalar(
+        "UPDATE m_photos.assets SET state = 'failed', error_code = $4, revision = revision + 1, updated_at = now() \
+         WHERE household_id = $1 AND id = $2 AND content_version = $3 AND state = 'pending' \
+         RETURNING revision",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .bind(payload.content_version)
+    .bind(code)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| ())?;
+    if let Some(revision) = revision {
+        let subject = GlobalId::from_parts("photos", "asset", payload.asset).map_err(|_| ())?;
+        ctx.events()
+            .map_err(|_| ())?
+            .publish(
+                &mut tx,
+                NewEvent::new(
+                    "dev.stube.photos.asset.updated",
+                    subject,
+                    serde_json::json!({"revision": revision, "change": "derivation-failed"})
+                        .to_string(),
+                )
+                .subject_version(revision),
+            )
+            .await
+            .map_err(|_| ())?;
+    }
+    job.complete_in(&mut tx).await.map_err(|_| ())?;
+    tx.commit().await.map_err(|_| ())
+}
+
+impl Output {
+    fn extension(&self) -> &'static str {
+        match self.format {
+            "jpeg" => "jpg",
+            other => other,
+        }
+    }
+}
+
 fn target_dimensions(
     width: u32,
     height: u32,
@@ -25,6 +717,19 @@ fn target_dimensions(
     } else {
         (scaled_shortest, max_side)
     })
+}
+
+fn retry(code: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
+    }
+}
+
+fn permanent(code: &'static str) -> JobOutcome {
+    JobOutcome::Permanent {
+        code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
+    }
 }
 
 #[cfg(test)]
