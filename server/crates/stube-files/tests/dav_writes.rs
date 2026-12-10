@@ -398,7 +398,8 @@ async fn move_overwrite_f_onto_existing_is_412() {
         "/dav/files/home/source.txt",
         OWNER,
         &[
-            ("destination", "/dav/files/home/target.txt"),
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/target.txt"),
             ("overwrite", "F"),
         ],
         None,
@@ -421,7 +422,8 @@ async fn move_overwrite_t_trashes_target() {
         "/dav/files/home/source.txt",
         OWNER,
         &[
-            ("destination", "/dav/files/home/target.txt"),
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/target.txt"),
             ("overwrite", "T"),
         ],
         None,
@@ -440,16 +442,16 @@ async fn move_overwrite_t_trashes_target() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _, _) = common::send(
-        world.app(),
-        Method::GET,
-        "/api/files/v1/spaces",
-        OWNER,
-        &[],
-        None,
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let trashed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes WHERE household_id = core.current_household() \
+         AND name = 'target.txt' AND trashed_at IS NOT NULL)",
     )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(trashed);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -462,10 +464,13 @@ async fn foreign_destination_is_502() {
         Method::from_bytes(b"MOVE").unwrap(),
         "/dav/files/home/source.txt",
         OWNER,
-        &[(
-            "destination",
-            "https://elsewhere.invalid/dav/files/home/target.txt",
-        )],
+        &[
+            ("host", "files.test"),
+            (
+                "destination",
+                "https://elsewhere.invalid/dav/files/home/target.txt",
+            ),
+        ],
         None,
     )
     .await;
@@ -513,7 +518,10 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
         Method::from_bytes(b"COPY").unwrap(),
         "/dav/files/home/large/",
         OWNER,
-        &[("destination", "/dav/files/home/copied/")],
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copied/"),
+        ],
         None,
     )
     .await;
@@ -532,9 +540,8 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
 async fn proppatch_stores_dead_property_and_refuses_live() {
     let world = World::new(None).await;
     world.seed_file("property.txt", b"body").await;
-    let body = br#"<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:test">
+    let patch = br#"<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:test">
         <D:set><D:prop><X:color>blue</X:color></D:prop></D:set>
-        <D:remove><D:prop><D:getetag/></D:prop></D:remove>
     </D:propertyupdate>"#;
 
     let (status, _, response) = common::send(
@@ -543,7 +550,7 @@ async fn proppatch_stores_dead_property_and_refuses_live() {
         "/dav/files/home/property.txt",
         OWNER,
         &[("content-type", "application/xml")],
-        Some(body),
+        Some(patch),
     )
     .await;
 
@@ -553,7 +560,29 @@ async fn proppatch_stores_dead_property_and_refuses_live() {
         "{}",
         String::from_utf8_lossy(&response)
     );
+    let find = br#"<D:propfind xmlns:D="DAV:" xmlns:X="urn:test"><D:prop><X:color/></D:prop></D:propfind>"#;
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"PROPFIND").unwrap(),
+        "/dav/files/home/property.txt",
+        OWNER,
+        &[("depth", "0")],
+        Some(find),
+    )
+    .await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
     assert!(String::from_utf8_lossy(&response).contains("blue"));
+    let live = br#"<D:propertyupdate xmlns:D="DAV:"><D:remove><D:prop><D:getetag/></D:prop></D:remove></D:propertyupdate>"#;
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"PROPPATCH").unwrap(),
+        "/dav/files/home/property.txt",
+        OWNER,
+        &[("content-type", "application/xml")],
+        Some(live),
+    )
+    .await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
     assert!(String::from_utf8_lossy(&response).contains("403"));
 }
 
