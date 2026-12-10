@@ -431,18 +431,15 @@ fn world_with_file_module(
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
     let files_modules: Arc<dyn HouseholdModules> = household_modules.clone();
-    if production_files {
-        register_production_files_content(
-            &content,
-            db,
-            files_modules,
-            &metrics,
-            &sealer,
-            file_blobs,
-        );
-    } else {
-        register_files_content(&content, files_modules, &metrics, &sealer);
-    }
+    register_world_files_content(
+        &content,
+        db,
+        files_modules,
+        &metrics,
+        &sealer,
+        file_blobs,
+        production_files,
+    );
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -483,6 +480,22 @@ fn world_with_file_module(
         music,
         jobs,
         events,
+    }
+}
+
+fn register_world_files_content(
+    content: &ContentService,
+    db: &Db,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+    blobs: Arc<dyn stube_sdk::Blobs>,
+    production_files: bool,
+) {
+    if production_files {
+        register_production_files_content(content, db, household_modules, metrics, sealer, blobs);
+    } else {
+        register_files_content(content, household_modules, metrics, sealer);
     }
 }
 
