@@ -552,6 +552,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn backfill_tombstone_blocks_old_cover_replay_but_allows_newer_cover() {
+        let fixture = fixture("cover.jpg", "image/jpeg").await;
+        let snapshot = file_event(
+            &fixture,
+            FILE_SNAPSHOT,
+            2,
+            serde_json::json!({"name":"scan.jpg", "path":"Music/scan.jpg"}),
+        );
+        deliver(&fixture, &snapshot).await.unwrap();
+        let stale_cover = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            1,
+            serde_json::json!({"name":"cover.jpg", "path":"Music/cover.jpg"}),
+        );
+        deliver(&fixture, &stale_cover).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let stale_row = sqlx::query_as::<_, (i64, bool)>(
+            "SELECT file_version,trashed_at IS NOT NULL FROM m_music.folder_images \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(stale_row, (2, true));
+
+        let current_cover = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            3,
+            serde_json::json!({"name":"cover.jpg", "path":"Music/cover.jpg"}),
+        );
+        deliver(&fixture, &current_cover).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let current_row = sqlx::query_as::<_, (i64, bool)>(
+            "SELECT file_version,trashed_at IS NOT NULL FROM m_music.folder_images \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(current_row, (3, false));
+    }
+
+    #[tokio::test]
     async fn image_file_becoming_audio_retires_folder_image() {
         let fixture = fixture("cover.jpg", "image/jpeg").await;
         deliver(&fixture, &fixture.event).await.unwrap();
@@ -1276,6 +1327,14 @@ async fn handle_file_event(
         .await?;
     } else {
         retire_folder_image(ctx, tx, file.event, file.file_id, file.version).await?;
+        if file
+            .data
+            .media_type
+            .as_deref()
+            .is_some_and(is_image_media_type)
+        {
+            record_folder_image_tombstone(tx, file).await?;
+        }
     }
     Ok(())
 }
@@ -1874,6 +1933,51 @@ async fn retire_folder_image(
         crate::artwork::enqueue(ctx, tx).await?;
     }
     Ok(())
+}
+
+async fn record_folder_image_tombstone(
+    tx: &mut HouseholdTx,
+    file: FileEvent<'_>,
+) -> Result<(), ErrorCode> {
+    let folder_path = file
+        .data
+        .path
+        .rsplit_once('/')
+        .map_or("", |(folder, _)| folder);
+    sqlx::query(
+        "INSERT INTO m_music.folder_images \
+           (household_id,file_id,file_version,space_id,folder_id,folder_path,role,priority,content_etag,size,trashed_at) \
+         VALUES (core.current_household(),$1,$2,$3,$4,$5,'album',0,$6,$7,now()) \
+         ON CONFLICT (household_id,file_id) DO UPDATE SET \
+           file_version=EXCLUDED.file_version,trashed_at=now() \
+         WHERE folder_images.file_version < EXCLUDED.file_version",
+    )
+    .bind(file.file_id)
+    .bind(file.version)
+    .bind(file.data.space)
+    .bind(file.folder_id)
+    .bind(folder_path)
+    .bind(managed_content_etag(
+        file.data.content_version,
+        file.data.blake3.as_deref(),
+    ))
+    .bind(file.data.size)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, event.id = %file.event.id, "Music folder image version write failed");
+        code("database-unavailable")
+    })?;
+    Ok(())
+}
+
+fn is_image_media_type(media_type: &str) -> bool {
+    media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .starts_with("image/")
 }
 
 fn managed_content_etag(content_version: Option<i64>, hash: Option<&str>) -> Option<String> {
