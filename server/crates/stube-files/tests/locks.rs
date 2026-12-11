@@ -498,6 +498,51 @@ async fn rest_creation_in_a_locked_collection_requires_its_owner() {
 }
 
 #[tokio::test]
+async fn pending_settlement_waits_for_the_file_lock_owner() {
+    let world = World::new().await;
+    let space = world.shared_space(SpaceRole::Editor).await;
+    let hash = world
+        .storage
+        .upload(&world.editor, b"draft", Some("text/plain"))
+        .await;
+    let body =
+        serde_json::json!({"parent": space.root, "name": "draft.txt", "blob": hash.to_string()})
+            .to_string();
+    let create = |actor| {
+        common::call(
+            world.app(),
+            Method::POST,
+            "/api/files/v1/files",
+            actor,
+            None,
+            Some(body.as_str()),
+        )
+    };
+    let (status, item) = create(EDITOR).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = Uuid::parse_str(item["id"].as_str().unwrap().rsplit(':').next().unwrap()).unwrap();
+    let mut tx = begin(world.db.db(), world.household).await;
+    sqlx::query("UPDATE m_files.nodes SET size = 0, media_type = NULL WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let (status, _) = world
+        .lock("/dav/files/spaces/Shared/draft.txt", LOCK_BODY, "Second-60")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, problem) = create(EDITOR).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:files:locked");
+    let (status, settled) = create(OWNER).await;
+    assert_eq!(status, StatusCode::OK, "{settled}");
+    assert_eq!(settled["id"], item["id"]);
+    assert_eq!(settled["size"], 5);
+}
+
+#[tokio::test]
 async fn restored_collection_and_children_can_take_fresh_locks() {
     let world = World::new().await;
     let (space, _) = common::home(&world.ctx, &world.owner).await;
@@ -676,7 +721,10 @@ async fn lock_creation_and_release_respect_preconditions() {
     let token = format!("<urn:uuid:{}>", lock_token(&body));
     for (condition, expected) in [
         (r#"(["stale"])"#, StatusCode::PRECONDITION_FAILED),
-        (r#"(Not ["stale"])"#, StatusCode::NO_CONTENT),
+        (
+            r#"</dav/files/home/> (Not ["stale"])"#,
+            StatusCode::NO_CONTENT,
+        ),
     ] {
         let (status, _, _) = send(
             world.app(),
