@@ -719,6 +719,16 @@ mod tests {
             "pending photo derivation must finish"
         );
 
+        assert_pending_photo_thumbnail(&ctx, db, home, asset).await;
+        assert_failed_photo_retries(&derive_handler, db, home, asset).await;
+    }
+
+    async fn assert_pending_photo_thumbnail(
+        ctx: &ModuleCtx,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
         let scope = TxScope::for_job(home, "photos.test");
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
@@ -766,7 +776,15 @@ mod tests {
             Some((decoded.width(), decoded.height())),
             expected_dimensions(thumbnail.1, thumbnail.2)
         );
+    }
 
+    async fn assert_failed_photo_retries(
+        derive_handler: &Arc<dyn JobHandler>,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
+        let scope = TxScope::for_job(home, "photos.test");
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
             .begin(&scope)

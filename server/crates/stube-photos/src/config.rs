@@ -458,11 +458,13 @@ mod tests {
     #[test]
     fn missing_required_media_tools_are_startup_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let mut config = PhotosConfig::default();
-        config.vips_path = Some(dir.path().join("vips"));
-        config.ffmpeg_path = Some(dir.path().join("ffmpeg"));
-        config.ffprobe_path = Some(dir.path().join("ffprobe"));
-        config.sandbox_runner_path = Some(dir.path().join("stube-photos-sandbox"));
+        let config = PhotosConfig {
+            vips_path: Some(dir.path().join("vips")),
+            ffmpeg_path: Some(dir.path().join("ffmpeg")),
+            ffprobe_path: Some(dir.path().join("ffprobe")),
+            sandbox_runner_path: Some(dir.path().join("stube-photos-sandbox")),
+            ..PhotosConfig::default()
+        };
 
         let errors = config.tool_errors();
 
