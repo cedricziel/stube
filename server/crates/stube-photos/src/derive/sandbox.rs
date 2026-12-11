@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
@@ -153,7 +154,14 @@ async fn execute(
             }
             tracing::warn!(stage, termination = "timeout", "Photos sandbox decoder timed out");
             #[cfg(test)]
-            eprintln!("photos sandbox decoder failure: stage={stage} termination=timeout");
+            {
+                let mut stderr = std::io::stderr().lock();
+                let _ = writeln!(
+                    stderr,
+                    "photos sandbox decoder failure: stage={stage} termination=timeout"
+                );
+                let _ = stderr.flush();
+            }
             Err(DeriveFailure::Permanent("timeout"))
         }
     }
@@ -188,9 +196,14 @@ fn finish_output(stage: &'static str, output: CapturedOutput) -> Result<Vec<u8>,
         let diagnostic = sanitize_helper_stderr(&output.stderr, output.stderr_truncated);
         tracing::warn!(stage, ?exit_code, ?signal, diagnostic = %diagnostic, "Photos sandbox decoder failed");
         #[cfg(test)]
-        eprintln!(
-            "photos sandbox failure: stage={stage} exit_code={exit_code:?} signal={signal:?} stderr={diagnostic}"
-        );
+        {
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(
+                stderr,
+                "photos sandbox failure: stage={stage} exit_code={exit_code:?} signal={signal:?} stderr={diagnostic}"
+            );
+            let _ = stderr.flush();
+        }
         Err(DeriveFailure::Permanent("decode-failed"))
     }
 }

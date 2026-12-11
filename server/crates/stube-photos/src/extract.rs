@@ -729,69 +729,18 @@ mod tests {
         }
         let decoded = image::load_from_memory(&body).expect("stored thumbnail decodes");
         assert_eq!(
-            (decoded.width(), decoded.height()),
-            (thumbnail.1 as u32, thumbnail.2 as u32)
+            Some((decoded.width(), decoded.height())),
+            expected_dimensions(thumbnail.1, thumbnail.2)
         );
     }
 
     #[tokio::test]
     #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
     async fn derive_worker_persists_decodable_thumbnail_for_pending_video() {
-        use tokio::process::Command;
-
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let media_dir = tempfile::tempdir().unwrap();
-        let video_path = media_dir.path().join("fixture.mp4");
-        let status = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=blue:s=64x48:d=1",
-                "-an",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                "-y",
-            ])
-            .arg(&video_path)
-            .status()
-            .await
-            .expect("ffmpeg is available in the media validation environment");
-        assert!(status.success(), "ffmpeg must create the video fixture");
-        let original = tokio::fs::read(&video_path).await.unwrap();
-        let (asset, _) = insert_asset(
-            db,
-            home,
-            Some("etag-v1"),
-            "video/mp4",
-            "VID_1.mp4",
-            original.len(),
-        )
-        .await;
-        let mut tx = ModuleTxSource::new(db.clone(), "photos")
-            .unwrap()
-            .begin(&TxScope::for_job(home, "photos.test"))
-            .await
-            .unwrap();
-        sqlx::query(
-            "UPDATE m_photos.assets SET kind = 'video', width = 64, height = 48, duration_ms = 1000 \
-             WHERE household_id = $1 AND id = $2",
-        )
-        .bind(home)
-        .bind(asset)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        let (asset, original) = pending_video_asset(db, home).await;
         let ctx = context_with_content(
             db,
             FixtureContent {
@@ -866,9 +815,69 @@ mod tests {
         }
         let decoded = image::load_from_memory(&body).expect("stored video preview decodes");
         assert_eq!(
-            (decoded.width(), decoded.height()),
-            (preview.1 as u32, preview.2 as u32)
+            Some((decoded.width(), decoded.height())),
+            expected_dimensions(preview.1, preview.2)
         );
+    }
+
+    async fn pending_video_asset(db: &stube_db::Db, home: Uuid) -> (Uuid, Vec<u8>) {
+        use tokio::process::Command;
+
+        let media_dir = tempfile::tempdir().unwrap();
+        let video_path = media_dir.path().join("fixture.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x48:d=1",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                "-y",
+            ])
+            .arg(&video_path)
+            .status()
+            .await
+            .expect("ffmpeg is available in the media validation environment");
+        assert!(status.success(), "ffmpeg must create the video fixture");
+        let original = tokio::fs::read(&video_path).await.unwrap();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "video/mp4",
+            "VID_1.mp4",
+            original.len(),
+        )
+        .await;
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', width = 64, height = 48, duration_ms = 1000 \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (asset, original)
+    }
+
+    fn expected_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
+        Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
     }
 
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
