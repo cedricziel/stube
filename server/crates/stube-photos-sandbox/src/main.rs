@@ -95,6 +95,8 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     run_decoder(&request)
 }
 
+const OUTPUT_LIMIT_EXIT: i32 = 124;
+
 fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
     let output_dir = request.output_dir.canonicalize()?;
     let output_directory = open(
@@ -134,7 +136,7 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
         .map_err(|_| "decoder stderr reader failed")??;
     checkpoint("child-exited");
     if stdout_truncated {
-        return Err("decoder stdout exceeded configured limit".into());
+        return Ok(OUTPUT_LIMIT_EXIT);
     }
     let exit_code = status.code().unwrap_or(128);
     if !status.success() {
@@ -167,7 +169,12 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
         )?;
     }
     io::stdout().write_all(&stdout)?;
-    Ok(exit_code)
+    // Reserve the overflow status for the helper itself.
+    Ok(if exit_code == OUTPUT_LIMIT_EXIT {
+        1
+    } else {
+        exit_code
+    })
 }
 
 fn checkpoint(stage: &'static str) {

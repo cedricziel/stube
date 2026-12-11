@@ -197,7 +197,7 @@ async fn execute(
 }
 
 fn finish_output(stage: &'static str, output: CapturedOutput) -> Result<Vec<u8>, DeriveFailure> {
-    if output.stdout_truncated {
+    if output.stdout_truncated || output.status.code() == Some(124) {
         tracing::warn!(
             stage,
             limit = OUTPUT_LIMIT,
