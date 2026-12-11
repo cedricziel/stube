@@ -2,4 +2,5 @@ numpy==2.1.3
 # Match the ONNX Runtime version wrapped by ort 2.0.0-rc.11 in the worker.
 onnxruntime==1.23.0
 Pillow==13.0.0
-tokenizers==0.22.2
+# Match the tokenizer crate pinned in Cargo.lock.
+tokenizers==0.23.2
