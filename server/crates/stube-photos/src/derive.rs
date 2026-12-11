@@ -63,7 +63,7 @@ impl JobHandler for DeriveJob {
                 Ok(()) => JobOutcome::Done,
                 Err(DeriveFailure::Retry(code)) => retry(code),
                 Err(DeriveFailure::Permanent(code)) => {
-                    if cancellation_requested(&job).await {
+                    if cancellation_requested(&job) {
                         return retry("cancelled");
                     }
                     match fail_asset(ctx, &scope, payload, code).await {
@@ -230,30 +230,33 @@ async fn derive(
         return Err(failure);
     }
 
-    let input_path = input_path
-        .canonicalize()
-        .map_err(|error| scratch_failure("input-canonicalize", io_error_kind(error.kind())))?;
-    let output_dir = output_dir
-        .canonicalize()
-        .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
-    let output_directory = output::OutputDirectory::open(&output_dir)
-        .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
-    let process_result = Box::pin(process_outputs(ProcessContext {
-        ctx,
-        job,
-        row: &row,
-        input: &input_path,
-        output_dir: &output_dir,
-        output_directory: &output_directory,
-        scratch,
-        verified_poster_rel: &verified_poster_rel,
-    }))
+    let process_result = async {
+        let input_path = input_path
+            .canonicalize()
+            .map_err(|error| scratch_failure("input-canonicalize", io_error_kind(error.kind())))?;
+        let output_dir = output_dir
+            .canonicalize()
+            .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
+        let output_directory = output::OutputDirectory::open(&output_dir)
+            .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
+        process_outputs(ProcessContext {
+            ctx,
+            job,
+            row: &row,
+            input: &input_path,
+            output_dir: &output_dir,
+            output_directory: &output_directory,
+            scratch,
+            verified_poster_rel: &verified_poster_rel,
+        })
+        .await
+    }
     .await;
     let _ = scratch.remove(&input_rel).await;
     let _ = scratch.remove(&verified_poster_rel).await;
     let _ = scratch.remove(&output_rel).await;
     let (outputs, thumbhash) = process_result?;
-    if cancellation_requested(job).await {
+    if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
 
@@ -264,7 +267,7 @@ async fn derive(
         .map_err(|_| DeriveFailure::Retry("blobs-unavailable"))?;
     let mut stored = Vec::with_capacity(outputs.len());
     for output in outputs {
-        if cancellation_requested(job).await {
+        if cancellation_requested(job) {
             return Err(DeriveFailure::Retry("cancelled"));
         }
         let bytes = output.bytes.clone();
@@ -282,7 +285,7 @@ async fn derive(
         .begin(scope)
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
-    if cancellation_requested(job).await {
+    if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
     let current: Option<(i64, Option<String>, String)> = sqlx::query_as(
@@ -429,7 +432,7 @@ async fn write_source(
         let mut hasher = blake3::Hasher::new();
         let mut written = 0_u64;
         loop {
-            if cancellation_requested(job).await {
+            if cancellation_requested(job) {
                 return Err(DeriveFailure::Retry("cancelled"));
             }
             let chunk = tokio::select! {
@@ -465,7 +468,7 @@ async fn write_source(
     }
 }
 
-async fn cancellation_requested(job: &JobCtx) -> bool {
+fn cancellation_requested(job: &JobCtx) -> bool {
     job.cancelled().now_or_never().is_some()
 }
 

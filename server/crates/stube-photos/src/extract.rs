@@ -1396,7 +1396,7 @@ mod tests {
     async fn cancellation_probe_returns_false_for_an_active_job() {
         let job = JobCtx::new(JobId::new(), "photos.derive", None, 1, Arc::new(JobControl));
 
-        assert!(!super::cancellation_requested(&job).await);
+        assert!(!super::cancellation_requested(&job));
     }
 
     struct CancelledJobControl;
@@ -1424,7 +1424,7 @@ mod tests {
             Arc::new(CancelledJobControl),
         );
 
-        assert!(super::cancellation_requested(&job).await);
+        assert!(super::cancellation_requested(&job));
     }
 
     fn context(
