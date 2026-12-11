@@ -210,6 +210,30 @@ async fn lock_put_with_token_unlock_succeeds() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn refresh_preserves_owner_and_returns_discovery_without_a_new_token() {
+    let world = World::new().await;
+    world.file("plan.txt").await;
+    let path = "/dav/files/home/plan.txt";
+    let (status, body) = world.lock(path, LOCK_BODY, "Second-60").await;
+    assert_eq!(status, StatusCode::OK);
+    let token = lock_token(&body);
+    let (status, headers, body) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        path,
+        OWNER,
+        &[("if", &format!("(<urn:uuid:{token}>)"))],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("lock-token"));
+    let discovery = String::from_utf8(body.to_vec()).unwrap();
+    assert!(discovery.contains("stube test"));
+    assert!(discovery.contains(&token));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn put_without_token_on_locked_file_is_423() {
     let world = World::new().await;
     world.file("budget.xlsx").await;
