@@ -100,14 +100,33 @@ pub(super) async fn run(
     {
         Err(DeriveFailure::Permanent("sandbox-unavailable"))
     } else {
-        let termination = output.status.code().map_or("signal", |_| "exit");
-        let exit_code = output.status.code().unwrap_or_default();
-        let diagnostic = String::from_utf8_lossy(&output.stderr);
-        tracing::warn!(stage, termination, exit_code, diagnostic = %diagnostic, "Photos sandbox decoder failed");
+        let exit_code = output.status.code();
+        #[cfg(unix)]
+        let signal = {
+            use std::os::unix::process::ExitStatusExt as _;
+            output.status.signal()
+        };
+        #[cfg(not(unix))]
+        let signal: Option<i32> = None;
+        let diagnostic = sanitize_helper_stderr(&output.stderr);
+        tracing::warn!(stage, ?exit_code, ?signal, diagnostic = %diagnostic, "Photos sandbox decoder failed");
         #[cfg(test)]
-        eprintln!("{}", diagnostic.trim());
+        eprintln!(
+            "photos sandbox failure: stage={stage} exit_code={exit_code:?} signal={signal:?} stderr={diagnostic}"
+        );
         Err(DeriveFailure::Permanent("decode-failed"))
     }
+}
+
+fn sanitize_helper_stderr(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .split_whitespace()
+        .map(|part| if part.contains('/') { "[path]" } else { part })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(400)
+        .collect()
 }
 
 fn runner_path(config: &crate::PhotosConfig) -> Option<PathBuf> {
