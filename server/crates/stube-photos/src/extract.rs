@@ -99,7 +99,7 @@ impl JobHandler for ExtractJob {
 struct AssetRow {
     file_id: Uuid,
     file_name: String,
-    media_type: String,
+    kind: String,
     content_version: i64,
     file_etag: Option<String>,
 }
@@ -117,7 +117,7 @@ async fn extract(
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
-        "SELECT file_id, file_name, media_type, content_version, file_etag \
+        "SELECT file_id, file_name, kind, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
     )
@@ -127,7 +127,7 @@ async fn extract(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
-    let Some((file_id, file_name, media_type, content_version, file_etag)) = row else {
+    let Some((file_id, file_name, kind, content_version, file_etag)) = row else {
         job.complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
@@ -137,7 +137,7 @@ async fn extract(
     let row = AssetRow {
         file_id,
         file_name,
-        media_type,
+        kind,
         content_version,
         file_etag,
     };
@@ -177,7 +177,7 @@ async fn extract(
         .map_err(|_| retry("source-unavailable"))?;
 
     let parsed = crate::meta::exif::parse(&original).ok();
-    let video = if row.media_type.starts_with("video/") {
+    let video = if row.kind == "video" {
         let tail = if source_size > HEADER_BYTES {
             let first = source_size.saturating_sub(HEADER_BYTES);
             let tail_read = content
@@ -261,7 +261,7 @@ async fn extract(
         file_name: &row.file_name,
         file_time: read.meta.modified_at.to_offset(UtcOffset::UTC),
     });
-    let raster_dimensions = if row.media_type.starts_with("image/") {
+    let raster_dimensions = if row.kind == "photo" {
         raster_dimensions(&original).map(|(width, height)| {
             if resolved
                 .orientation
@@ -298,14 +298,14 @@ async fn extract(
     .bind(
         resolved
             .width
-            .or_else(|| raster_dimensions.map(|(width, _)| width))
-            .and_then(|value| i32::try_from(value).ok()),
+            .and_then(|value| i32::try_from(value).ok())
+            .or_else(|| raster_dimensions.and_then(|(width, _)| i32::try_from(width).ok())),
     )
     .bind(
         resolved
             .height
-            .or_else(|| raster_dimensions.map(|(_, height)| height))
-            .and_then(|value| i32::try_from(value).ok()),
+            .and_then(|value| i32::try_from(value).ok())
+            .or_else(|| raster_dimensions.and_then(|(_, height)| i32::try_from(height).ok())),
     )
     .bind(
         resolved
@@ -1848,7 +1848,7 @@ mod tests {
             db,
             home,
             Some("png-etag"),
-            "image/png",
+            "application/octet-stream",
             "no-exif.png",
             bytes.len(),
         )
@@ -1862,7 +1862,7 @@ mod tests {
             FixtureContent {
                 bytes,
                 etag: "png-etag".to_owned(),
-                media_type: "image/png".to_owned(),
+                media_type: "application/octet-stream".to_owned(),
                 offline: false,
             },
             jobs,
