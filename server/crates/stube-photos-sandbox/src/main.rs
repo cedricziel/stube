@@ -355,7 +355,7 @@ fn open_regular_at(
         Mode::empty(),
     )?;
     let metadata = fstat(&file)?;
-    if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
+    if (SFlag::from_bits_truncate(metadata.st_mode) & SFlag::S_IFMT) != SFlag::S_IFREG {
         return Err("decoder output is not a regular file".into());
     }
     let size = u64::try_from(metadata.st_size)?;

@@ -50,7 +50,7 @@ fn read_at(directory: &OwnedFd, name: &str, limit: u64) -> io::Result<Vec<u8>> {
     )
     .map_err(io::Error::from)?;
     let metadata = fstat(&file).map_err(io::Error::from)?;
-    if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
+    if (SFlag::from_bits_truncate(metadata.st_mode) & SFlag::S_IFMT) != SFlag::S_IFREG {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "decoder output is not a regular file",
