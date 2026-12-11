@@ -498,6 +498,80 @@ async fn rest_creation_in_a_locked_collection_requires_its_owner() {
 }
 
 #[tokio::test]
+async fn rest_move_checks_both_parent_collection_locks() {
+    let world = World::new().await;
+    let space = world.shared_space(SpaceRole::Editor).await;
+    let root = Uuid::parse_str(space.root.rsplit(':').next().unwrap()).unwrap();
+    let mut tx = begin(world.db.db(), world.household).await;
+    let folder = common::linked_folder(&mut tx, &world.owner, space.id, root, "Drafts").await;
+    let inside = linked_file(&mut tx, &world.owner, space.id, folder, "inside.txt").await;
+    let outside = linked_file(&mut tx, &world.owner, space.id, root, "outside.txt").await;
+    tx.commit().await.unwrap();
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        "/dav/files/spaces/Shared/Drafts/",
+        OWNER,
+        &[("depth", "0")],
+        Some(LOCK_BODY),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let to_root = serde_json::json!({"parent": space.root}).to_string();
+    let folder_id = format!("stube:files:folder:{folder}");
+    let to_folder = serde_json::json!({"parent": folder_id}).to_string();
+    for (file, change) in [
+        (inside, to_root.as_str()),
+        (outside, to_folder.as_str()),
+        (inside, r#"{"name":"new.txt"}"#),
+    ] {
+        let (status, problem) = common::call(
+            world.app(),
+            Method::PATCH,
+            &format!("/api/files/v1/nodes/{file}"),
+            EDITOR,
+            None,
+            Some(change),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:files:locked");
+    }
+
+    let path = format!("/api/files/v1/nodes/{outside}");
+    let (status, item) = common::call(
+        world.app(),
+        Method::PATCH,
+        &path,
+        OWNER,
+        None,
+        Some(&to_folder),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["parent"], folder_id);
+    let mut tx = begin(world.db.db(), world.household).await;
+    sqlx::query("UPDATE m_files.dav_locks SET expires_at = clock_timestamp() WHERE node_id = $1")
+        .bind(folder)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, item) = common::call(
+        world.app(),
+        Method::PATCH,
+        &path,
+        EDITOR,
+        None,
+        Some(&to_root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["parent"], space.root);
+}
+
+#[tokio::test]
 async fn pending_settlement_waits_for_the_file_lock_owner() {
     let world = World::new().await;
     let space = world.shared_space(SpaceRole::Editor).await;
