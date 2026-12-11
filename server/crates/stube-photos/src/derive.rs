@@ -86,6 +86,7 @@ struct AssetRow {
     file_id: Uuid,
     size: i64,
     media_type: String,
+    kind: String,
     content_version: i64,
     etag: Option<String>,
     width: Option<i32>,
@@ -123,6 +124,7 @@ async fn derive(
             Uuid,
             i64,
             String,
+            String,
             i64,
             Option<String>,
             Option<i32>,
@@ -130,7 +132,7 @@ async fn derive(
             Option<i32>,
         ),
     >(
-        "SELECT file_id, size, media_type, content_version, file_etag, width, height, duration_ms \
+        "SELECT file_id, size, media_type, kind, content_version, file_etag, width, height, duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL",
     )
@@ -140,7 +142,8 @@ async fn derive(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
-    let Some((file_id, size, media_type, content_version, etag, width, height, duration_ms)) = row
+    let Some((file_id, size, media_type, kind, content_version, etag, width, height, duration_ms)) =
+        row
     else {
         job.complete_in(&mut tx)
             .await
@@ -157,6 +160,7 @@ async fn derive(
         file_id,
         size,
         media_type,
+        kind,
         content_version,
         etag,
         width,
@@ -610,10 +614,10 @@ async fn process_outputs(
         return Err(DeriveFailure::Permanent("too-large"));
     }
 
-    let video = context.row.media_type.starts_with("video/");
+    let video = context.row.kind == "video";
     let source = if video {
         video_poster_source(&config, &context, (width, height)).await?
-    } else if context.row.media_type.starts_with("image/") {
+    } else if context.row.kind == "photo" {
         context.input.to_path_buf()
     } else {
         return Err(DeriveFailure::Permanent("unsupported-format"));

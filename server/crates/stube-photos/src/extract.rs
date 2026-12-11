@@ -674,7 +674,7 @@ mod tests {
             db,
             home,
             Some("etag-v1"),
-            "image/jpeg",
+            "application/octet-stream",
             "IMG_1.jpg",
             original.len(),
         )
