@@ -820,7 +820,10 @@ mod tests {
         );
     }
 
-    async fn pending_video_asset(db: &stube_db::Db, home: Uuid) -> (Uuid, Vec<u8>) {
+    async fn pending_video_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+    ) -> (Uuid, Vec<u8>) {
         use tokio::process::Command;
 
         let media_dir = tempfile::tempdir().unwrap();

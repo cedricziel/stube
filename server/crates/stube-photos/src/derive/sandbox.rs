@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+#[cfg(test)]
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
