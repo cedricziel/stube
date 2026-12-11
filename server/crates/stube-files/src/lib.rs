@@ -18,6 +18,7 @@ pub mod nodes;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
+pub mod search;
 pub mod settings;
 pub mod snapshot;
 pub mod spaces;
@@ -99,6 +100,7 @@ impl Module for Files {
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
+                Capability::Search,
             ])
             .protocols(&["webdav"])
     }
@@ -158,6 +160,7 @@ impl Module for Files {
         for kind in scan::job_kinds() {
             contributions.add(kind);
         }
+        search::contribute(contributions);
         contributions.add(subtree::kind());
         contributions.add(EventSubscriber::new(
             "files.watcher",
@@ -258,6 +261,7 @@ fn install_job_context(ctx: &ModuleCtx) {
     jobs::remember_context(ctx);
     copy::install(ctx);
     scan::install(ctx);
+    search::install(ctx);
 }
 
 #[cfg(test)]
@@ -280,6 +284,7 @@ mod tests {
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
+                Capability::Search,
             ]
         );
     }
