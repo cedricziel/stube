@@ -974,6 +974,17 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_response_is_documented_as_binary() {
+        let operation = serde_json::to_value(super::thumbnail_operation()).unwrap();
+        for format in ["image/avif", "image/jpeg", "image/webp"] {
+            assert_eq!(
+                operation["responses"]["200"]["content"][format]["schema"]["format"], "binary",
+                "{format} responses must generate a byte-stream client method"
+            );
+        }
+    }
+
+    #[test]
     fn accept_avif_served() {
         let rows = vec![
             ("webp".to_owned(), "11".repeat(32)),
