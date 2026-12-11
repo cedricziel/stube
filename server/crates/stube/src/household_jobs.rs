@@ -344,8 +344,12 @@ async fn admin_list(
         stube_sdk::db::sqlx::QueryBuilder::<stube_sdk::db::sqlx::Postgres>::new("SELECT ");
     statement
         .push(ADMIN_JOB_COLUMNS)
-        .push(" FROM core.jobs WHERE id < ")
-        .push_bind(after);
+        .push(" FROM core.jobs WHERE ");
+    if query.cursor.is_some() {
+        statement.push("id < ").push_bind(after);
+    } else {
+        statement.push("true");
+    }
     if let Some(household) = query.household {
         statement.push(" AND household_id = ").push_bind(household);
     }

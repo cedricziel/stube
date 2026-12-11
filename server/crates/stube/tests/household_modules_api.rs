@@ -793,8 +793,10 @@ async fn instance_admin_sees_all_households_without_payload() {
         .iter()
         .map(|item| item["household_id"].as_str().unwrap())
         .collect();
-    assert!(households.contains(&fx.household.to_string().as_str()));
-    assert!(households.contains(&household_b.to_string().as_str()));
+    let first_household_uuid = fx.household.uuid().to_string();
+    let second_household_uuid = household_b.uuid().to_string();
+    assert!(households.contains(&first_household_uuid.as_str()));
+    assert!(households.contains(&second_household_uuid.as_str()));
     assert!(items.iter().all(|item| item.get("payload").is_none()));
 }
 

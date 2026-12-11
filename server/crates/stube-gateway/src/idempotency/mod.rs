@@ -1,5 +1,5 @@
-//! The idempotency store (design §8): `core.idempotency_keys`, the REST request
-//! fingerprint, `PgIdempotency` and the layer that uses it.
+//! The idempotency store (design §8): separate household and instance REST request
+//! replay tables, the fingerprint, `PgIdempotency` and the layer that uses it.
 
 mod fingerprint;
 mod layer;

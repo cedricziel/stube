@@ -1,4 +1,4 @@
-//! `PgIdempotency`: the [`Idempotency`] service on `core.idempotency_keys` (design §8).
+//! `PgIdempotency`: the [`Idempotency`] service on the household and instance replay tables (design §8).
 
 use std::fmt;
 use std::sync::Arc;
@@ -80,7 +80,7 @@ struct RecordKey {
 
 impl RecordKey {
     /// `sql` with this key bound as `$1` to `$4`; further parameters follow from `$5`.
-    fn bind(&self, sql: &'static str) -> Query<'_, Postgres, PgArguments> {
+    fn bind(&self, sql: impl sqlx::SqlSafeStr) -> Query<'_, Postgres, PgArguments> {
         query(sql)
             .bind(self.household)
             .bind(self.principal_id)
@@ -112,7 +112,7 @@ impl RecordKey {
     }
 
     /// [`RecordKey::bind`] for a query that returns rows of `O`.
-    fn bind_as<O>(&self, sql: &'static str) -> QueryAs<'_, Postgres, O, PgArguments>
+    fn bind_as<O>(&self, sql: impl sqlx::SqlSafeStr) -> QueryAs<'_, Postgres, O, PgArguments>
     where
         O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
@@ -161,6 +161,69 @@ impl StoreTx {
 }
 
 impl StoreScope {
+    // Both names are fixed here; no request or database value can influence SQL identifiers.
+    fn table(&self) -> &'static str {
+        match self {
+            Self::Household(_) => "core.idempotency_keys",
+            Self::Instance => "core.instance_idempotency_keys",
+        }
+    }
+
+    fn insert_sql(&self) -> String {
+        format!(
+            "INSERT INTO {} (household_id, principal_id, \
+               client_id, key_hash, fingerprint, state, lock_token, locked_until) \
+             VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, \
+               now() + interval '60 seconds') \
+             ON CONFLICT DO NOTHING",
+            self.table()
+        )
+    }
+
+    fn select_sql(&self) -> String {
+        format!(
+            "SELECT fingerprint, state = 'completed' AS completed, \
+               coalesce(locked_until > now(), false) AS locked, \
+               expires_at < now() AS expired, sealed, status, headers::text AS headers, body \
+             FROM {} \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 \
+             FOR UPDATE",
+            self.table()
+        )
+    }
+
+    fn takeover_sql(&self) -> String {
+        format!(
+            "UPDATE {} \
+             SET lock_token = $5, locked_until = now() + interval '60 seconds', \
+               expires_at = greatest(expires_at, now() + interval '60 seconds') \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4",
+            self.table()
+        )
+    }
+
+    fn complete_sql(&self) -> String {
+        format!(
+            "UPDATE {} \
+             SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
+               sealed = $9, lock_token = NULL, locked_until = NULL \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND lock_token = $5",
+            self.table()
+        )
+    }
+
+    fn delete_sql(&self) -> String {
+        format!(
+            "DELETE FROM {} \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND ($5::uuid IS NULL OR lock_token = $5)",
+            self.table()
+        )
+    }
+
     async fn begin(&self, source: &ModuleTxSource, db: &Db) -> Result<StoreTx, Problem> {
         match self {
             Self::Household(scope) => Ok(StoreTx::Household(source.begin(scope).await?)),
@@ -231,13 +294,7 @@ impl Idempotency for PgIdempotency {
                 // A request holds its key for 60 s, above the 30 s request timeout, so a
                 // live request never loses its lock to a retry.
                 let inserted = record
-                    .bind(
-                        "INSERT INTO core.idempotency_keys (household_id, principal_id, \
-                           client_id, key_hash, fingerprint, state, lock_token, locked_until) \
-                         VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, \
-                           now() + interval '60 seconds') \
-                         ON CONFLICT DO NOTHING",
-                    )
+                    .bind(sqlx::AssertSqlSafe(scope.insert_sql()))
                     .bind(&key.fingerprint[..])
                     .bind(token)
                     .execute(&mut *conn)
@@ -249,15 +306,7 @@ impl Idempotency for PgIdempotency {
                 }
 
                 let existing: Option<Existing> = record
-                    .bind_as(
-                        "SELECT fingerprint, state = 'completed' AS completed, \
-                       coalesce(locked_until > now(), false) AS locked, \
-                       expires_at < now() AS expired, sealed, status, headers::text AS headers, body \
-                     FROM core.idempotency_keys \
-                     WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                       AND key_hash = $4 \
-                     FOR UPDATE",
-                    )
+                    .bind_as(sqlx::AssertSqlSafe(scope.select_sql()))
                     .fetch_optional(&mut *conn)
                     .await
                     .map_err(|e| Problem::internal(&e))?;
@@ -266,7 +315,7 @@ impl Idempotency for PgIdempotency {
                     continue;
                 };
                 if existing.expired {
-                    delete(conn, &record, None).await?;
+                    delete(&scope, conn, &record, None).await?;
                     continue;
                 }
                 // Before any takeover: another request never runs under this key.
@@ -290,13 +339,7 @@ impl Idempotency for PgIdempotency {
                 // must outlive the new lock, or a retry would find it expired and run
                 // the request a second time while this one still runs.
                 record
-                    .bind(
-                        "UPDATE core.idempotency_keys \
-                         SET lock_token = $5, locked_until = now() + interval '60 seconds', \
-                           expires_at = greatest(expires_at, now() + interval '60 seconds') \
-                         WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                           AND key_hash = $4",
-                    )
+                    .bind(sqlx::AssertSqlSafe(scope.takeover_sql()))
                     .bind(token)
                     .execute(&mut *conn)
                     .await
@@ -351,7 +394,7 @@ impl Idempotency for PgIdempotency {
             };
             let result = async {
                 let mut tx = lock.scope.begin(&self.source, &self.db).await?;
-                delete(tx.conn(), &lock.record, Some(lock.token)).await?;
+                delete(&lock.scope, tx.conn(), &lock.record, Some(lock.token)).await?;
                 tx.commit().await
             };
             // The record then expires with its lock: a retry takes it over.
@@ -378,13 +421,7 @@ async fn store_response(
     };
     let result = lock
         .record
-        .bind(
-            "UPDATE core.idempotency_keys \
-             SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
-               sealed = $9, lock_token = NULL, locked_until = NULL \
-             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-               AND key_hash = $4 AND lock_token = $5",
-        )
+        .bind(sqlx::AssertSqlSafe(lock.scope.complete_sql()))
         .bind(lock.token)
         .bind(status)
         .bind(headers)
@@ -420,16 +457,13 @@ fn foreign_ticket(ticket: IdemTicket) -> Result<Lock, Problem> {
 
 /// Deletes the record, only while `token` still holds it when given.
 async fn delete(
+    scope: &StoreScope,
     conn: &mut PgConnection,
     record: &RecordKey,
     token: Option<Uuid>,
 ) -> Result<(), Problem> {
     record
-        .bind(
-            "DELETE FROM core.idempotency_keys \
-             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-               AND key_hash = $4 AND ($5::uuid IS NULL OR lock_token = $5)",
-        )
+        .bind(sqlx::AssertSqlSafe(scope.delete_sql()))
         .bind(token)
         .execute(conn)
         .await
