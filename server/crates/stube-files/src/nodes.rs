@@ -300,6 +300,7 @@ async fn patch_change_in(
     let moved = parent != current_parent;
     let source = locked.get(&id).ok_or_else(not_found)?;
     allow(authz, tx, principal, "delete", chain.node().object()).await?;
+    crate::dav::locks::check_rest_lock(tx, principal, id).await?;
     // The destination is checked for a rename too: the spec requires `edit` there, and
     // it keeps the name-conflict reply from naming a sibling the caller cannot see.
     let space = destination(ctx, tx, principal, id, parent, &view, &locked).await?;

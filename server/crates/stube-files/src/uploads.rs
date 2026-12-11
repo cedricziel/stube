@@ -191,6 +191,7 @@ pub async fn replace(
     if file.origin != "managed" {
         return Err(read_only());
     }
+    crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
     // The condition is checked after the permission check, so an invisible file is `404`.
     if_match.check(&ETag::strong(
         u64::try_from(file.content_version).unwrap_or_default(),
@@ -251,6 +252,7 @@ pub async fn write(
             if_none_match: None,
         },
         body,
+        &[],
     )
     .await
 }
@@ -284,7 +286,23 @@ pub async fn write_with_conditions(
     options: WriteOptions<'_>,
     body: ByteStream,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body).await
+    write_inner(ctx, principal, options, body, &[]).await
+}
+
+/// Conditioned write variant for `WebDAV`, where a matching lock token authorizes the write.
+///
+/// # Errors
+///
+/// As [`write_with_conditions`], plus `409 files:locked` when a different account holds
+/// the lock and the supplied state tokens do not include it.
+pub async fn write_with_conditions_and_lock_tokens(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    options: WriteOptions<'_>,
+    body: ByteStream,
+    lock_tokens: &[String],
+) -> Result<(StatusCode, NodeItem), Problem> {
+    write_inner(ctx, principal, options, body, lock_tokens).await
 }
 
 async fn write_inner(
@@ -292,6 +310,7 @@ async fn write_inner(
     principal: &Principal,
     options: WriteOptions<'_>,
     body: ByteStream,
+    lock_tokens: &[String],
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let name = Name::parse(options.name, "/name")?;
@@ -299,6 +318,7 @@ async fn write_inner(
     // upload at all.
     let mut tx = ctx.begin(&scope).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
+    check_write_lock(&mut tx, principal, options.parent, &name, lock_tokens).await?;
     if options.if_match.is_some() || options.if_none_match.is_some() {
         check_write_conditions(
             ctx,
@@ -364,6 +384,8 @@ async fn write_inner(
             if file.origin != "managed" {
                 return Err(read_only());
             }
+            crate::dav::locks::check_write_access(&mut tx, principal, existing, lock_tokens)
+                .await?;
             check_conditions(
                 options.if_match,
                 options.if_none_match,
@@ -441,6 +463,21 @@ async fn check_write_conditions(
             check_conditions(if_match, if_none_match, Some(file.content_version))
         }
     }
+}
+
+async fn check_write_lock(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    name: &Name,
+    lock_tokens: &[String],
+) -> Result<(), Problem> {
+    if let Resolved::Replace(existing) =
+        resolve_name(tx, parent, name.clone(), None, OnConflict::Replace, true).await?
+    {
+        crate::dav::locks::check_write_access(tx, principal, existing, lock_tokens).await?;
+    }
+    Ok(())
 }
 
 /// An existing file a content write replaces.

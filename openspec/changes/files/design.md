@@ -573,7 +573,7 @@ Server-side event data and snapshot records keep the full path and parent for tr
 - [Mass-removal guard can hold legitimate large deletions] → admins confirm with one call; the threshold (25 % and > 100 rows) is documented.
 - [`(dev, ino)` of a ZFS dataset root may change across pool imports] → the mount goes `unavailable` until an admin accepts the new root; no data is deleted.
 - [inotify does not see changes made on other hosts] → periodic scans (default 6 h) cover them.
-- [WebDAV clients differ (Finder needs locks, Explorer needs `MS-Author-Via`, some send `Depth: infinity`)] → interop tests per client against recorded request transcripts.
+- [WebDAV clients differ (Finder needs locks, Explorer needs `MS-Author-Via`, some send `Depth: infinity`)] → interop tests per client against checked-in representative request fixtures.
 - [Download same-origin with the shell] → strict disposition allow list, sandbox CSP and `nosniff` on every content response.
 - [Case-insensitive uniqueness rejects names a case-sensitive user expects] → consistent behaviour across Finder, Explorer and Linux clients is worth more; external mounts keep host names.
 

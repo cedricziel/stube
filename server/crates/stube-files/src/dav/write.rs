@@ -29,6 +29,7 @@ pub(super) async fn put(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
+    headers: &HeaderMap,
     media_type: Option<&str>,
     conditions: &Conditions,
     body: Body,
@@ -43,8 +44,20 @@ pub(super) async fn put(
         Ok(parent) => parent,
         Err(response) => return response,
     };
+    let href = format!(
+        "{}/{}",
+        super::PREFIX,
+        segments
+            .iter()
+            .map(|segment| super::encode(segment))
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    let Ok(lock_tokens) = super::locks::write_tokens(headers, &href) else {
+        return raw(StatusCode::BAD_REQUEST);
+    };
     let stream = Box::pin(body.into_data_stream().map_err(std::io::Error::other));
-    match uploads::write_with_conditions(
+    match uploads::write_with_conditions_and_lock_tokens(
         ctx,
         principal,
         uploads::WriteOptions {
@@ -56,6 +69,7 @@ pub(super) async fn put(
             if_none_match: Some(&conditions.if_none_match),
         },
         stream,
+        &lock_tokens,
     )
     .await
     {

@@ -7,6 +7,7 @@
 //! problem document.
 
 mod layout;
+pub(crate) mod locks;
 mod propfind;
 mod read;
 mod write;
@@ -40,7 +41,8 @@ pub fn protocols() -> Vec<ProtocolSpec> {
 }
 
 /// The methods this module serves.
-const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH";
+const ALLOWED: &str =
+    "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH, LOCK, UNLOCK";
 
 /// The conditional headers of a `WebDAV` download.
 #[derive(Debug, Clone)]
@@ -89,8 +91,20 @@ async fn handle(
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };
+    if matches!(
+        method.as_str(),
+        "PUT" | "MKCOL" | "DELETE" | "MOVE" | "COPY" | "PROPPATCH"
+    ) && let Some(response) = locks::authorize_write(&ctx, &principal, &segments, &headers).await
+    {
+        return response;
+    }
     match method.as_str() {
         "OPTIONS" => options(),
+        "LOCK" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
+            Ok(body) => locks::lock(&ctx, &principal, &segments, &headers, &body).await,
+            Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
+        },
+        "UNLOCK" => locks::unlock(&ctx, &principal, &segments, &headers).await,
         "PROPFIND" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
             Ok(body) => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
@@ -110,7 +124,16 @@ async fn handle(
             let media_type = headers
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok());
-            write::put(&ctx, &principal, &segments, media_type, &conditions, body).await
+            write::put(
+                &ctx,
+                &principal,
+                &segments,
+                &headers,
+                media_type,
+                &conditions,
+                body,
+            )
+            .await
         }
         "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
         "DELETE" => write::delete(&ctx, &principal, &segments, &conditions).await,
