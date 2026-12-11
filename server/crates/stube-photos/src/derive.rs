@@ -550,6 +550,7 @@ fn scratch_failure(stage: &'static str, error_kind: &'static str) -> DeriveFailu
         "input-canonicalize" => "scratch-input-canonicalize-failed",
         "output-canonicalize" => "scratch-output-canonicalize-failed",
         "output-open" => "scratch-output-open-failed",
+        "poster-canonicalize" => "scratch-poster-canonicalize-failed",
         "output-read" => "scratch-output-read-failed",
         "thumbhash-read" => "scratch-thumbhash-read-failed",
         "poster-create" => "scratch-poster-create-failed",
@@ -1115,6 +1116,10 @@ mod tests {
         assert!(matches!(
             scratch_failure("poster-flush", "other"),
             DeriveFailure::Retry("scratch-poster-flush-failed")
+        ));
+        assert!(matches!(
+            scratch_failure("poster-canonicalize", "not-found"),
+            DeriveFailure::Retry("scratch-poster-canonicalize-failed")
         ));
     }
 }
