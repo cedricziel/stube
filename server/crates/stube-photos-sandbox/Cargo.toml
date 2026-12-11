@@ -14,7 +14,7 @@ kind = "helper"
 [dependencies]
 landlock.workspace = true
 image = { workspace = true, default-features = false, features = ["jpeg", "webp"] }
-nix = { workspace = true, features = ["process", "resource"] }
+nix = { workspace = true, features = ["fs", "process", "resource"] }
 seccompiler.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

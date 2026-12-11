@@ -14,6 +14,7 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
+mod output;
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -62,7 +63,10 @@ impl JobHandler for DeriveJob {
                 Ok(()) => JobOutcome::Done,
                 Err(DeriveFailure::Retry(code)) => retry(code),
                 Err(DeriveFailure::Permanent(code)) => {
-                    match fail_asset(ctx, &job, &scope, payload, code).await {
+                    if cancellation_requested(&job).await {
+                        return retry("cancelled");
+                    }
+                    match fail_asset(ctx, &scope, payload, code).await {
                         Ok(()) => permanent(code),
                         Err(()) => retry("database"),
                     }
@@ -130,7 +134,7 @@ async fn derive(
     >(
         "SELECT file_id, size, media_type, content_version, file_etag, width, height, orientation, duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
-         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+         AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL",
     )
     .bind(tx.household())
     .bind(payload.asset)
@@ -205,17 +209,14 @@ async fn derive(
     let scratch = ctx
         .scratch()
         .map_err(|_| scratch_failure("service", "capability"))?;
-    let job_name = format!(
-        "{}-{}-{}",
+    let usage = scratch.usage();
+    check_scratch_capacity(original.meta.size, usage.used, usage.quota)?;
+    let (input_rel, output_rel, verified_poster_rel) = derivative_scratch_paths(
         payload.asset,
         payload.content_version,
-        job.job_id().uuid()
+        job.job_id().uuid(),
+        &row.media_type,
     );
-    let input_rel = format!(
-        "photos-derive-{job_name}/source.{}",
-        source_extension(&row.media_type)
-    );
-    let output_rel = format!("photos-derive-{job_name}/output");
     stube_sdk::scratch::validate_rel_path(&input_rel)
         .map_err(|error| scratch_failure("input-relative-path", scratch_error_kind(&error)))?;
     stube_sdk::scratch::validate_rel_path(&output_rel)
@@ -225,17 +226,49 @@ async fn derive(
     tokio::fs::create_dir_all(&output_dir)
         .await
         .map_err(|error| scratch_failure("output-directory-create", io_error_kind(error.kind())))?;
-    let (source_hash, copy_result) = write_source(scratch, &input_rel, original.body).await;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        tokio::fs::set_permissions(&output_dir, std::fs::Permissions::from_mode(0o700))
+            .await
+            .map_err(|error| {
+                scratch_failure("output-directory-permissions", io_error_kind(error.kind()))
+            })?;
+    }
+    let (source_hash, copy_result) =
+        write_source(job, scratch, &input_rel, original.body, original.meta.size).await;
     if let Err(failure) = copy_result {
         let _ = scratch.remove(&input_rel).await;
         let _ = tokio::fs::remove_dir_all(&output_dir).await;
         return Err(failure);
     }
 
-    let process_result = Box::pin(process_outputs(ctx, &row, &input_path, &output_dir)).await;
+    let input_path = input_path
+        .canonicalize()
+        .map_err(|error| scratch_failure("input-canonicalize", io_error_kind(error.kind())))?;
+    let output_dir = output_dir
+        .canonicalize()
+        .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
+    let output_directory = super::output::OutputDirectory::open(&output_dir)
+        .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
+    let process_result = Box::pin(process_outputs(
+        ctx,
+        job,
+        &row,
+        &input_path,
+        &output_dir,
+        &output_directory,
+        scratch,
+        &verified_poster_rel,
+    ))
+    .await;
     let _ = scratch.remove(&input_rel).await;
-    let _ = tokio::fs::remove_dir_all(&output_dir).await;
+    let _ = scratch.remove(&verified_poster_rel).await;
+    let _ = scratch.remove(&output_rel).await;
     let (outputs, thumbhash) = process_result?;
+    if cancellation_requested(job).await {
+        return Err(DeriveFailure::Retry("cancelled"));
+    }
 
     let owner = GlobalId::from_parts("photos", "asset", payload.asset)
         .map_err(|_| DeriveFailure::Permanent("invalid-asset-id"))?;
@@ -244,6 +277,9 @@ async fn derive(
         .map_err(|_| DeriveFailure::Retry("blobs-unavailable"))?;
     let mut stored = Vec::with_capacity(outputs.len());
     for output in outputs {
+        if cancellation_requested(job).await {
+            return Err(DeriveFailure::Retry("cancelled"));
+        }
         let bytes = output.bytes.clone();
         let stream: ByteStream = Box::pin(futures_util::stream::once(async move {
             Ok::<Bytes, std::io::Error>(bytes)
@@ -259,6 +295,9 @@ async fn derive(
         .begin(scope)
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    if cancellation_requested(job).await {
+        return Err(DeriveFailure::Retry("cancelled"));
+    }
     let current: Option<(i64, Option<String>, String)> = sqlx::query_as(
         "SELECT content_version, file_etag, state FROM m_photos.assets \
          WHERE household_id = $1 AND id = $2 FOR UPDATE",
@@ -269,7 +308,9 @@ async fn derive(
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
     if !current.is_some_and(|(version, current_etag, state)| {
-        version == row.content_version && current_etag == row.etag && state == "pending"
+        version == row.content_version
+            && current_etag == row.etag
+            && matches!(state.as_str(), "pending" | "failed")
     }) {
         job.complete_in(&mut tx)
             .await
@@ -348,7 +389,7 @@ async fn derive(
          file_etag = $6, thumbhash = $4, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $5 \
-           AND state = 'pending' AND file_etag IS NOT DISTINCT FROM $6 RETURNING revision",
+           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 RETURNING revision",
     )
     .bind(tx.household())
     .bind(payload.asset)
@@ -385,9 +426,11 @@ async fn derive(
 }
 
 async fn write_source(
+    job: &JobCtx,
     scratch: &dyn stube_sdk::scratch::Scratch,
     path: &str,
     mut body: ByteStream,
+    expected_size: u64,
 ) -> (blake3::Hash, Result<(), DeriveFailure>) {
     use tokio::io::AsyncWriteExt as _;
 
@@ -397,12 +440,31 @@ async fn write_source(
             .await
             .map_err(|error| scratch_failure("source-create", scratch_error_kind(&error)))?;
         let mut hasher = blake3::Hasher::new();
-        while let Some(chunk) = body.next().await {
+        let mut written = 0_u64;
+        loop {
+            if cancellation_requested(job).await {
+                return Err(DeriveFailure::Retry("cancelled"));
+            }
+            let chunk = tokio::select! {
+                biased;
+                () = job.cancelled() => return Err(DeriveFailure::Retry("cancelled")),
+                chunk = body.next() => chunk,
+            };
+            let Some(chunk) = chunk else {
+                break;
+            };
             let chunk = chunk.map_err(|_| DeriveFailure::Retry("source-unavailable"))?;
+            written = written.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+            if written > expected_size || written > MAX_SOURCE_BYTES {
+                return Err(DeriveFailure::Permanent("too-large"));
+            }
             hasher.update(&chunk);
             file.write_all(&chunk)
                 .await
                 .map_err(|error| scratch_failure("source-write", io_error_kind(error.kind())))?;
+        }
+        if written != expected_size {
+            return Err(DeriveFailure::Retry("source-changed"));
         }
         file.flush()
             .await
@@ -416,24 +478,83 @@ async fn write_source(
     }
 }
 
+async fn cancellation_requested(job: &JobCtx) -> bool {
+    tokio::select! {
+        biased;
+        () = job.cancelled() => true,
+        else => false,
+    }
+}
+
+fn check_scratch_capacity(source: u64, used: u64, quota: u64) -> Result<(), DeriveFailure> {
+    if source > quota {
+        return Err(DeriveFailure::Permanent("too-large"));
+    }
+    if used.saturating_add(source) > quota {
+        return Err(DeriveFailure::Retry("scratch-pressure"));
+    }
+    Ok(())
+}
+
+fn derivative_scratch_paths(
+    asset: Uuid,
+    content_version: i64,
+    job: Uuid,
+    media_type: &str,
+) -> (String, String, String) {
+    let directory = format!("photos-derive-{asset}-{content_version}-{job}");
+    (
+        format!("{directory}/source.{}", source_extension(media_type)),
+        format!("{directory}/output"),
+        format!("{directory}/verified-poster.jpg"),
+    )
+}
+
+async fn write_scratch_bytes(
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), DeriveFailure> {
+    use tokio::io::AsyncWriteExt as _;
+
+    let mut file = scratch
+        .create(path)
+        .await
+        .map_err(|error| scratch_failure("poster-create", scratch_error_kind(&error)))?;
+    file.write_all(bytes)
+        .await
+        .map_err(|error| scratch_failure("poster-write", io_error_kind(error.kind())))?;
+    file.flush()
+        .await
+        .map_err(|error| scratch_failure("poster-flush", io_error_kind(error.kind())))
+}
+
 fn scratch_failure(stage: &'static str, error_kind: &'static str) -> DeriveFailure {
     tracing::warn!(
         stage,
         error_kind,
         "photos derivative scratch operation failed"
     );
+    if matches!(error_kind, "quota" | "storage-full") {
+        return DeriveFailure::Retry("scratch-pressure");
+    }
     let code = match stage {
         "service" => "scratch-service-unavailable",
         "input-relative-path" => "scratch-input-path-invalid",
         "output-relative-path" => "scratch-output-path-invalid",
         "output-directory-create" => "scratch-output-directory-unavailable",
+        "output-directory-permissions" => "scratch-output-permissions-failed",
         "source-create" => "scratch-source-create-failed",
         "source-write" => "scratch-source-write-failed",
         "source-flush" => "scratch-source-flush-failed",
         "input-canonicalize" => "scratch-input-canonicalize-failed",
         "output-canonicalize" => "scratch-output-canonicalize-failed",
+        "output-open" => "scratch-output-open-failed",
         "output-read" => "scratch-output-read-failed",
         "thumbhash-read" => "scratch-thumbhash-read-failed",
+        "poster-create" => "scratch-poster-create-failed",
+        "poster-write" => "scratch-poster-write-failed",
+        "poster-flush" => "scratch-poster-flush-failed",
         _ => "scratch-unavailable",
     };
     DeriveFailure::Retry(code)
@@ -467,9 +588,13 @@ fn io_error_kind(kind: std::io::ErrorKind) -> &'static str {
 
 async fn process_outputs(
     ctx: &ModuleCtx,
+    job: &JobCtx,
     row: &AssetRow,
     input: &Path,
     output_dir: &Path,
+    output_directory: &super::output::OutputDirectory,
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    verified_poster_rel: &str,
 ) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
     let config: crate::PhotosConfig = ctx
         .config()
@@ -493,7 +618,18 @@ async fn process_outputs(
 
     let video = row.media_type.starts_with("video/");
     let source = if video {
-        video_poster_source(&config, row, input, output_dir, (width, height)).await?
+        video_poster_source(
+            &config,
+            job,
+            row,
+            input,
+            output_dir,
+            output_directory,
+            scratch,
+            verified_poster_rel,
+            (width, height),
+        )
+        .await?
     } else if row.media_type.starts_with("image/") {
         input.to_path_buf()
     } else {
@@ -501,38 +637,39 @@ async fn process_outputs(
     };
     let vips = find_tool(config.vips_path.as_deref(), "vips")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
-    let displayed = target_dimensions(
-        width,
-        height,
-        if video { None } else { row.orientation },
-        3840,
-    )
-    .ok_or(DeriveFailure::Permanent("decode-failed"))?;
+    // Extraction persists display-oriented dimensions; libvips applies EXIF orientation
+    // while decoding, so applying `orientation` to these dimensions would turn twice.
+    let displayed = target_dimensions(width, height, None, 3840)
+        .ok_or(DeriveFailure::Permanent("decode-failed"))?;
     let context = RenderContext {
         config: &config,
+        job,
         vips: &vips,
         source: &source,
         output_dir,
+        output_directory,
         displayed,
     };
     let result = render_derivatives(&context).await;
-    if video {
-        let _ = tokio::fs::remove_file(&source).await;
-    }
     result
 }
 
 async fn video_poster_source(
     config: &crate::PhotosConfig,
+    job: &JobCtx,
     row: &AssetRow,
     input: &Path,
     output_dir: &Path,
+    output_directory: &super::output::OutputDirectory,
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    verified_poster_rel: &str,
     dimensions: (u32, u32),
 ) -> Result<PathBuf, DeriveFailure> {
     let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     let probe = sandbox::run(
         config,
+        job,
         sandbox::SandboxRequest {
             executable: &ffprobe,
             stage: "video-probe",
@@ -561,11 +698,12 @@ async fn video_poster_source(
 
     let duration = f64::from(row.duration_ms.unwrap_or(0).max(0)) / 1000.0;
     let seek = (duration * 0.1).min(1.0);
-    let poster = output_dir.join("poster.jpg");
+    let poster_name = "poster.jpg";
     let ffmpeg = find_tool(config.ffmpeg_path.as_deref(), "ffmpeg")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     sandbox::run(
         config,
+        job,
         sandbox::SandboxRequest {
             executable: &ffmpeg,
             stage: "video-poster",
@@ -594,14 +732,23 @@ async fn video_poster_source(
                 "-threads".into(),
                 "1".into(),
                 "-y".into(),
-                poster.display().to_string(),
+                output_dir.join(poster_name).display().to_string(),
             ],
             thumbhash_image: None,
             thumbhash_output: None,
         },
     )
     .await?;
-    Ok(poster)
+    let bytes = output_directory
+        .read_regular_file(poster_name, OUTPUT_LIMIT)
+        .await
+        .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    write_scratch_bytes(scratch, verified_poster_rel, &bytes).await?;
+    scratch
+        .dir()
+        .join(verified_poster_rel)
+        .canonicalize()
+        .map_err(|error| scratch_failure("poster-canonicalize", io_error_kind(error.kind())))
 }
 
 fn check_video_dimensions(
@@ -628,9 +775,11 @@ fn check_video_dimensions(
 
 struct RenderContext<'a> {
     config: &'a crate::PhotosConfig,
+    job: &'a JobCtx,
     vips: &'a Path,
     source: &'a Path,
     output_dir: &'a Path,
+    output_directory: &'a super::output::OutputDirectory,
     displayed: (u32, u32),
 }
 
@@ -693,11 +842,13 @@ async fn render_format(
     let Some((extension, format_name, mime, save_options)) = format_spec(format) else {
         return Ok(None);
     };
-    let path = context.output_dir.join(format!("{variant}.{extension}"));
+    let file_name = format!("{variant}.{extension}");
+    let path = context.output_dir.join(&file_name);
     let output_arg = format!("{}[{save_options}]", path.display());
-    let hash_path = (variant == "thumb").then(|| context.output_dir.join("thumbhash.bin"));
+    let primary_thumb = is_primary_thumb(variant, format);
     sandbox::run(
         context.config,
+        context.job,
         sandbox::SandboxRequest {
             executable: context.vips,
             stage: if variant == "thumb" {
@@ -717,22 +868,24 @@ async fn render_format(
                 "--size".into(),
                 "down".into(),
             ],
-            thumbhash_image: (variant == "thumb").then_some(path.as_path()),
-            thumbhash_output: hash_path.as_deref(),
+            thumbhash_image: primary_thumb.then_some(file_name.as_str()),
+            thumbhash_output: primary_thumb.then_some("thumbhash.bin"),
         },
     )
     .await?;
-    let metadata = tokio::fs::metadata(&path)
+    let bytes = context
+        .output_directory
+        .read_regular_file(&file_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
-    if metadata.len() == 0 || metadata.len() > OUTPUT_LIMIT {
-        return Err(DeriveFailure::Permanent("too-large"));
-    }
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|error| scratch_failure("output-read", io_error_kind(error.kind())))?;
-    let thumbhash = if variant == "thumb" {
-        Some(read_thumbhash(hash_path.as_deref()).await?)
+    let thumbhash = if primary_thumb {
+        Some(
+            context
+                .output_directory
+                .read_regular_file("thumbhash.bin", 25)
+                .await
+                .map_err(|_| DeriveFailure::Permanent("decode-failed"))?,
+        )
     } else {
         None
     };
@@ -758,26 +911,12 @@ fn format_spec(format: &str) -> Option<(&'static str, &'static str, &'static str
     }
 }
 
-async fn read_thumbhash(path: Option<&Path>) -> Result<Vec<u8>, DeriveFailure> {
-    let path = path.ok_or(DeriveFailure::Retry("scratch-unavailable"))?;
-    let hash = tokio::fs::read(path)
-        .await
-        .map_err(|error| scratch_failure("thumbhash-read", io_error_kind(error.kind())))?;
-    if hash.is_empty() || hash.len() > 25 {
-        return Err(DeriveFailure::Permanent("decode-failed"));
-    }
-    Ok(hash)
+fn is_primary_thumb(variant: &str, format: &str) -> bool {
+    variant == "thumb" && format == "webp"
 }
 
 fn find_tool(configured: Option<&Path>, name: &str) -> Option<PathBuf> {
-    if let Some(path) = configured {
-        return path.canonicalize().ok();
-    }
-    std::env::var_os("PATH")?
-        .to_string_lossy()
-        .split(':')
-        .map(|directory| Path::new(directory).join(name))
-        .find_map(|path| path.canonicalize().ok())
+    crate::config::resolve_tool_path(configured, name)
 }
 
 fn source_extension(media_type: &str) -> &'static str {
@@ -799,7 +938,6 @@ fn source_extension(media_type: &str) -> &'static str {
 
 async fn fail_asset(
     ctx: &ModuleCtx,
-    job: &JobCtx,
     scope: &TxScope,
     payload: DerivePayload,
     code: &'static str,
@@ -834,7 +972,6 @@ async fn fail_asset(
             .await
             .map_err(|_| ())?;
     }
-    job.complete_in(&mut tx).await.map_err(|_| ())?;
     tx.commit().await.map_err(|_| ())
 }
 
@@ -891,7 +1028,12 @@ fn permanent(code: &'static str) -> JobOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::target_dimensions;
+    use uuid::Uuid;
+
+    use super::{
+        DeriveFailure, check_scratch_capacity, derivative_scratch_paths, is_primary_thumb,
+        scratch_failure, target_dimensions,
+    };
 
     #[test]
     fn heic_oriented_sizes() {
@@ -904,5 +1046,75 @@ mod tests {
     #[test]
     fn no_upscale() {
         assert_eq!(target_dimensions(320, 180, None, 512), Some((320, 180)));
+    }
+
+    #[test]
+    fn stored_display_dimensions_are_not_oriented_a_second_time() {
+        assert_eq!(target_dimensions(3_024, 4_032, None, 256), Some((192, 256)));
+    }
+
+    #[test]
+    fn thumbhash_is_generated_once_from_the_primary_webp_thumbnail() {
+        assert!(is_primary_thumb("thumb", "webp"));
+        assert!(!is_primary_thumb("thumb", "avif"));
+        assert!(!is_primary_thumb("preview", "webp"));
+    }
+
+    #[test]
+    fn scratch_capacity_distinguishes_oversize_from_temporary_pressure() {
+        assert!(matches!(
+            check_scratch_capacity(11, 0, 10),
+            Err(DeriveFailure::Permanent("too-large"))
+        ));
+        assert!(matches!(
+            check_scratch_capacity(6, 5, 10),
+            Err(DeriveFailure::Retry("scratch-pressure"))
+        ));
+        assert!(check_scratch_capacity(6, 4, 10).is_ok());
+        assert!(matches!(
+            scratch_failure("source-write", "quota"),
+            DeriveFailure::Retry("scratch-pressure")
+        ));
+        assert!(matches!(
+            scratch_failure("source-write", "storage-full"),
+            DeriveFailure::Retry("scratch-pressure")
+        ));
+    }
+
+    #[test]
+    fn generated_scratch_paths_follow_the_sdk_contract() {
+        let (input, output, poster) = derivative_scratch_paths(
+            Uuid::parse_str("018f2b34-5c6d-7a8b-9c0d-1e2f3a4b5c6d").unwrap(),
+            42,
+            Uuid::parse_str("0190a123-4567-789a-bcde-f0123456789a").unwrap(),
+            "image/jpeg",
+        );
+
+        assert!(stube_sdk::scratch::validate_rel_path(&input).is_ok());
+        assert!(stube_sdk::scratch::validate_rel_path(&output).is_ok());
+        assert!(stube_sdk::scratch::validate_rel_path(&poster).is_ok());
+        assert!(input.len() <= stube_sdk::scratch::MAX_REL_PATH);
+        assert!(output.len() <= stube_sdk::scratch::MAX_REL_PATH);
+        assert!(poster.len() <= stube_sdk::scratch::MAX_REL_PATH);
+    }
+
+    #[test]
+    fn scratch_failure_codes_identify_each_post_path_stage() {
+        assert!(matches!(
+            scratch_failure("output-directory-permissions", "permission-denied"),
+            DeriveFailure::Retry("scratch-output-permissions-failed")
+        ));
+        assert!(matches!(
+            scratch_failure("poster-create", "not-found"),
+            DeriveFailure::Retry("scratch-poster-create-failed")
+        ));
+        assert!(matches!(
+            scratch_failure("poster-write", "storage-full"),
+            DeriveFailure::Retry("scratch-pressure")
+        ));
+        assert!(matches!(
+            scratch_failure("poster-flush", "other"),
+            DeriveFailure::Retry("scratch-poster-flush-failed")
+        ));
     }
 }

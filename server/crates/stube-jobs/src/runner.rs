@@ -472,7 +472,8 @@ impl JobControl for Control {
             let done = sqlx::query(
                 "UPDATE core.jobs SET state = 'succeeded', finished_at = now(), \
                         updated_at = now(), lease_expires_at = NULL, error_code = NULL \
-                 WHERE id = $1 AND claim_token = $2 AND state = 'running'",
+                 WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+                   AND NOT cancel_requested",
             )
             .bind(self.id)
             .bind(self.token)

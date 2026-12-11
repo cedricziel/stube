@@ -1,4 +1,4 @@
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -261,6 +261,20 @@ async fn extract(
         file_name: &row.file_name,
         file_time: read.meta.modified_at.to_offset(UtcOffset::UTC),
     });
+    let raster_dimensions = if row.media_type.starts_with("image/") {
+        raster_dimensions(&original).map(|(width, height)| {
+            if resolved
+                .orientation
+                .is_some_and(|orientation| (5..=8).contains(&orientation))
+            {
+                (height, width)
+            } else {
+                (width, height)
+            }
+        })
+    } else {
+        None
+    };
     let revision: Option<i64> = sqlx::query_scalar(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
@@ -281,8 +295,18 @@ async fn extract(
     .bind(resolved.geo.map(|geo| geo.latitude))
     .bind(resolved.geo.map(|geo| geo.longitude))
     .bind(resolved.geo.and_then(|geo| geo.altitude).and_then(to_f32))
-    .bind(resolved.width.and_then(|value| i32::try_from(value).ok()))
-    .bind(resolved.height.and_then(|value| i32::try_from(value).ok()))
+    .bind(
+        resolved
+            .width
+            .or_else(|| raster_dimensions.map(|(width, _)| width))
+            .and_then(|value| i32::try_from(value).ok()),
+    )
+    .bind(
+        resolved
+            .height
+            .or_else(|| raster_dimensions.map(|(_, height)| height))
+            .and_then(|value| i32::try_from(value).ok()),
+    )
     .bind(
         resolved
             .orientation
@@ -373,6 +397,14 @@ async fn extract(
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
     Ok(())
+}
+
+fn raster_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 async fn collect(
@@ -546,11 +578,13 @@ fn to_f32(value: f64) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::io::Cursor;
     use std::path::Path;
     use std::sync::{Arc, Mutex, OnceLock};
 
     use bytes::Bytes;
     use futures_util::StreamExt;
+    use image::{ImageFormat, RgbImage};
     use serde_json::json;
     use stube_db::ModuleTxSource;
     use stube_sdk::Principal;
@@ -732,6 +766,55 @@ mod tests {
             Some((decoded.width(), decoded.height())),
             expected_dimensions(thumbnail.1, thumbnail.2)
         );
+
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'failed', error_code = 'decode-failed' \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let retried = derive_handler
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            retried,
+            JobOutcome::Done,
+            "a failed asset retry is processed"
+        );
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
     }
 
     #[tokio::test]
@@ -1696,6 +1779,59 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(description.len(), stube_xmp::MAX_STRING_BYTES);
+    }
+
+    #[tokio::test]
+    async fn png_without_exif_persists_raster_dimensions_for_derivation() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(RgbImage::new(13, 9))
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("png-etag"),
+            "image/png",
+            "no-exif.png",
+            bytes.len(),
+        )
+        .await;
+        let jobs = Arc::new(JobsRecorder::default());
+
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes,
+                etag: "png-etag".to_owned(),
+                media_type: "image/png".to_owned(),
+                offline: false,
+            },
+            jobs,
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let dimensions: (Option<i32>, Option<i32>) = sqlx::query_as(
+            "SELECT width, height FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(dimensions, (Some(13), Some(9)));
     }
 
     #[test]

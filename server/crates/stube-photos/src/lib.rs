@@ -59,9 +59,8 @@ impl Module for Photos {
         Box::pin(async move {
             let _ = self.0.set(ctx.clone());
             let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
-            // Warnings wait for `start`: logging is not set up while the server loads.
-            for warning in config.tool_warnings() {
-                tracing::warn!(module = MODULE_ID, "{warning}");
+            if let Some(error) = config.tool_errors().into_iter().next() {
+                return Err(ModuleError(error));
             }
             Ok(())
         })

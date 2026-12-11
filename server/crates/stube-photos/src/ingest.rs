@@ -247,17 +247,25 @@ async fn handle_lifecycle(
         FILE_UPDATED | FILE_MOVED => update_file(ctx, tx, event).await,
         FILE_TRASHED | FILE_RESTORED => {
             let trashed = event.type_ == FILE_TRASHED;
-            sqlx::query(
+            let pending: Vec<(Uuid, i64)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND file_id = $2",
+                 WHERE household_id = $1 AND file_id = $2 \
+                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
+                   AND ($3 OR state = 'pending') \
+                 RETURNING id, content_version",
             )
             .bind(tx.household())
             .bind(event.subject.uuid())
             .bind(trashed)
-            .execute(tx.conn())
+            .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
+            if !trashed {
+                for (asset, content_version) in pending {
+                    crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+                }
+            }
             Ok(())
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
@@ -998,6 +1006,36 @@ pub(crate) mod tests {
             serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
             json!({"asset": created[0].subject.uuid(), "content_version": 1})
         );
+    }
+
+    #[tokio::test]
+    async fn restore_requeues_extraction_for_a_pending_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler =
+            handler_with_jobs(true, Arc::new(EventRecorder::default()), Arc::clone(&jobs));
+        let created = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        deliver(db, handler.as_ref(), &created).await;
+
+        let trashed = file_event(home, &file, "image/jpeg", "managed", FILE_TRASHED);
+        deliver(db, handler.as_ref(), &trashed).await;
+        let restored = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+        deliver(db, handler.as_ref(), &restored).await;
+
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].kind, "photos.extract");
+        assert_eq!(requests[1].kind, "photos.extract");
+        assert_eq!(requests[0].dedup_key, requests[1].dedup_key);
     }
 
     #[tokio::test]

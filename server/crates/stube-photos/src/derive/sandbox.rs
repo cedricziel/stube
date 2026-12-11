@@ -28,8 +28,8 @@ struct Request<'a> {
     arguments: Vec<String>,
     input: &'a Path,
     output_dir: &'a Path,
-    thumbhash_image: Option<&'a Path>,
-    thumbhash_output: Option<&'a Path>,
+    thumbhash_image: Option<&'a str>,
+    thumbhash_output: Option<&'a str>,
     memory_bytes: u64,
     cpu_seconds: u64,
     output_bytes: u64,
@@ -42,19 +42,21 @@ pub(super) struct SandboxRequest<'a> {
     pub(super) input: &'a Path,
     pub(super) output_dir: &'a Path,
     pub(super) arguments: Vec<String>,
-    pub(super) thumbhash_image: Option<&'a Path>,
-    pub(super) thumbhash_output: Option<&'a Path>,
+    pub(super) thumbhash_image: Option<&'a str>,
+    pub(super) thumbhash_output: Option<&'a str>,
 }
 
 pub(super) fn run<'a>(
     config: &'a crate::PhotosConfig,
+    job: &'a stube_sdk::jobs::JobCtx,
     request: SandboxRequest<'a>,
 ) -> BoxFuture<'a, Result<Vec<u8>, DeriveFailure>> {
-    Box::pin(run_inner(config, request))
+    Box::pin(run_inner(config, job, request))
 }
 
 async fn run_inner(
     config: &crate::PhotosConfig,
+    job: &stube_sdk::jobs::JobCtx,
     request: SandboxRequest<'_>,
 ) -> Result<Vec<u8>, DeriveFailure> {
     let SandboxRequest {
@@ -66,8 +68,7 @@ async fn run_inner(
         thumbhash_image,
         thumbhash_output,
     } = request;
-    let runner = runner_path(config)
-        .and_then(|path| path.canonicalize().ok())
+    let runner = crate::config::resolve_sandbox_runner(config.sandbox_runner_path.as_deref())
         .ok_or(DeriveFailure::Permanent("sandbox-unavailable"))?;
     let executable = executable
         .canonicalize()
@@ -96,6 +97,7 @@ async fn run_inner(
     let sanitized_path = tool_path(&executable);
     let output = Box::pin(execute(
         config,
+        job,
         runner,
         encoded,
         sanitized_path,
@@ -108,6 +110,7 @@ async fn run_inner(
 
 async fn execute(
     config: &crate::PhotosConfig,
+    job: &stube_sdk::jobs::JobCtx,
     runner: PathBuf,
     encoded_request: String,
     sanitized_path: String,
@@ -145,6 +148,17 @@ async fn execute(
         result = wait_with_bounded_output(&mut child, stdout, stderr) => {
             result.map_err(|_| DeriveFailure::Retry("decoder-unavailable"))
         }
+        () = job.cancelled() => {
+            #[cfg(unix)]
+            if let Some(group) = process_group {
+                let _ = nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(group),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
+            let _ = child.wait().await;
+            Err(DeriveFailure::Retry("cancelled"))
+        }
         () = tokio::time::sleep(config.decode_timeout) => {
             #[cfg(unix)]
             if let Some(group) = process_group {
@@ -153,6 +167,7 @@ async fn execute(
                     nix::sys::signal::Signal::SIGKILL,
                 );
             }
+            let _ = child.wait().await;
             tracing::warn!(stage, termination = "timeout", "Photos sandbox decoder timed out");
             #[cfg(test)]
             {
@@ -205,7 +220,17 @@ fn finish_output(stage: &'static str, output: CapturedOutput) -> Result<Vec<u8>,
             );
             let _ = stderr.flush();
         }
-        Err(DeriveFailure::Permanent("decode-failed"))
+        if diagnostic.contains("No space left on device")
+            || diagnostic.contains("Disk quota exceeded")
+            || diagnostic.contains("ENOSPC")
+            || diagnostic.contains("EDQUOT")
+        {
+            Err(DeriveFailure::Retry("scratch-pressure"))
+        } else if signal.is_some() {
+            Err(DeriveFailure::Permanent("sandbox-helper-signaled"))
+        } else {
+            Err(DeriveFailure::Permanent("decode-failed"))
+        }
     }
 }
 
@@ -296,26 +321,6 @@ fn tail_chars(text: &str, limit: usize) -> String {
         .into_iter()
         .rev()
         .collect()
-}
-
-fn runner_path(config: &crate::PhotosConfig) -> Option<PathBuf> {
-    let configured = config
-        .sandbox_runner_path
-        .clone()
-        .or_else(|| std::env::var_os("STUBE_PHOTOS_SANDBOX").map(PathBuf::from));
-    if let Some(path) = configured {
-        return path.is_file().then_some(path);
-    }
-    let executable = std::env::current_exe().ok()?;
-    let parent = executable.parent()?;
-    let candidates = [
-        parent.join("stube-photos-sandbox"),
-        parent
-            .parent()
-            .map(|path| path.join("stube-photos-sandbox"))
-            .unwrap_or_default(),
-    ];
-    candidates.into_iter().find(|path| path.is_file())
 }
 
 fn tool_path(executable: &Path) -> String {

@@ -35,6 +35,24 @@ class ImageRulesTest(unittest.TestCase):
     def test_valid_inputs_pass(self) -> None:
         self.assertEqual(image_errors(), [])
 
+    def test_photos_runtime_includes_av1_encoder_and_media_tools(self) -> None:
+        packages = {
+            line.split("#", 1)[0].strip()
+            for line in (check_deploy.ROOT / "deploy/image/runtime-packages.txt")
+            .read_text()
+            .splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+
+        self.assertTrue(
+            {
+                "ffmpeg",
+                "libheif-plugin-aomenc",
+                "libheif1",
+                "libvips-tools",
+            }.issubset(packages)
+        )
+
     def test_unpinned_from_is_reported(self) -> None:
         dockerfile = "FROM rust:1-trixie AS build\nFROM build AS again\n" + DOCKERFILE
         errors = image_errors(dockerfile)

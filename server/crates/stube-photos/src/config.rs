@@ -212,28 +212,33 @@ impl PhotosConfig {
         Ok(())
     }
 
-    /// The tools a decoder needs that are neither configured nor on `PATH`: warnings from
-    /// `start`, not errors, so a server without the decoders still serves everything
-    /// else (decoding itself fails closed once it lands, design D6).
+    /// Missing media tools required by the derivative worker, naming the configuration key.
+    ///
+    /// A Photos module must not start when its sandbox or decoder is absent: otherwise it
+    /// would accept assets and leave their derivative jobs failing indefinitely.
     #[must_use]
-    pub fn tool_warnings(&self) -> Vec<String> {
+    pub fn tool_errors(&self) -> Vec<String> {
         [
-            ("vips_path", &self.vips_path, "vips"),
-            ("ffmpeg_path", &self.ffmpeg_path, "ffmpeg"),
-            ("ffprobe_path", &self.ffprobe_path, "ffprobe"),
-            (
-                "sandbox_runner_path",
-                &self.sandbox_runner_path,
-                "stube-photos-sandbox",
-            ),
+            ("vips_path", self.vips_path.as_deref(), "vips"),
+            ("ffmpeg_path", self.ffmpeg_path.as_deref(), "ffmpeg"),
+            ("ffprobe_path", self.ffprobe_path.as_deref(), "ffprobe"),
         ]
         .into_iter()
-        .filter(|(_, path, tool)| path.is_none() && !on_path(tool))
+        .filter(|(_, path, tool)| resolve_tool_path(*path, tool).is_none())
         .map(|(key, _, tool)| {
             format!(
-                "{PREFIX}.{key}: `{tool}` is not on PATH; the derive jobs fail until it is installed"
+                "{PREFIX}.{key}: `{tool}` is unavailable; install it or set this path"
             )
         })
+        .chain(
+            resolve_sandbox_runner(self.sandbox_runner_path.as_deref())
+                .is_none()
+                .then(|| {
+            format!(
+                "{PREFIX}.sandbox_runner_path: `stube-photos-sandbox` is unavailable; install it, set this path, or set STUBE_PHOTOS_SANDBOX"
+            )
+                }),
+        )
         .collect()
     }
 }
@@ -265,14 +270,56 @@ fn check_executable(key: &str, path: &Path) -> Result<(), ModuleError> {
 }
 
 /// Whether `tool` is an executable file on `PATH`.
-fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            dir.join(tool)
-                .metadata()
-                .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
-        })
-    })
+pub(crate) fn resolve_tool_path(configured: Option<&Path>, tool: &str) -> Option<PathBuf> {
+    let path = configured.map_or_else(
+        || {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|directory| directory.join(tool))
+                .find(|path| executable_file(path))
+        },
+        |path| executable_file(path).then(|| path.to_path_buf()),
+    )?;
+    path.canonicalize()
+        .ok()
+        .filter(|path| executable_file(path))
+}
+
+fn executable_file(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
+}
+
+pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = configured {
+        return path
+            .canonicalize()
+            .ok()
+            .filter(|path| executable_file(path));
+    }
+    if let Some(path) = std::env::var_os("STUBE_PHOTOS_SANDBOX") {
+        return PathBuf::from(path)
+            .canonicalize()
+            .ok()
+            .filter(|path| executable_file(path));
+    }
+    let executable = std::env::current_exe().ok()?;
+    let Some(parent) = executable.parent() else {
+        return None;
+    };
+    let candidates = [
+        parent.join("stube-photos-sandbox"),
+        parent
+            .parent()
+            .map(|path| path.join("stube-photos-sandbox"))
+            .unwrap_or_default(),
+    ];
+    candidates
+        .into_iter()
+        .find(|path| executable_file(path))?
+        .canonicalize()
+        .ok()
+        .filter(|path| executable_file(path))
 }
 
 /// Whether `metadata` describes a file this process may execute.
@@ -408,6 +455,32 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("does not exist"), "{message}");
+    }
+
+    #[test]
+    fn missing_required_media_tools_are_startup_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = PhotosConfig::default();
+        config.vips_path = Some(dir.path().join("vips"));
+        config.ffmpeg_path = Some(dir.path().join("ffmpeg"));
+        config.ffprobe_path = Some(dir.path().join("ffprobe"));
+        config.sandbox_runner_path = Some(dir.path().join("stube-photos-sandbox"));
+
+        let errors = config.tool_errors();
+
+        for key in [
+            "vips_path",
+            "ffmpeg_path",
+            "ffprobe_path",
+            "sandbox_runner_path",
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.starts_with(&format!("modules.photos.{key}:"))),
+                "missing startup error for {key}: {errors:?}"
+            );
+        }
     }
 
     #[test]
