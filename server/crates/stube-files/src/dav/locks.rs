@@ -2,9 +2,7 @@
 
 use axum::response::Response;
 use http::{HeaderMap, HeaderValue, StatusCode};
-use stube_dav::{
-    IfHeader, IfTerm, LockScope, PropName, Property, parse_if, parse_lock, parse_timeout,
-};
+use stube_dav::{LockScope, PropName, Property, parse_lock, parse_timeout};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobOutcome};
@@ -16,311 +14,233 @@ use crate::names::Name;
 use crate::tree::Kind;
 use crate::{nodes, uploads};
 
-use super::layout::{self, Resource};
+use super::layout;
 use super::{raw, xml};
 
-/// Adds or refreshes the exclusive write lock for one resource.
+use super::conditions::{DavIf, Submitted};
+
+/// A proposed lock inserted alongside its resource in the same transaction.
+pub(crate) struct Grant {
+    pub(crate) token: Uuid,
+    owner_xml: Option<String>,
+    timeout: u32,
+}
+
 pub(super) async fn lock(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
     headers: &HeaderMap,
+    dav_if: &DavIf,
     body: &[u8],
 ) -> Response {
-    let request = if body.is_empty() {
+    let Some(account) = principal.account_id() else {
+        return raw(StatusCode::FORBIDDEN);
+    };
+    let timeout = match headers
+        .get("timeout")
+        .map(HeaderValue::to_str)
+        .transpose()
+        .ok()
+        .and_then(|v| parse_timeout(v).ok())
+    {
+        Some(duration) => duration.as_secs(),
+        None => return raw(StatusCode::BAD_REQUEST),
+    };
+    let proposed = if body.is_empty() {
         None
     } else {
-        match parse_lock(body) {
-            Ok(request) if request.scope == LockScope::Exclusive => Some(request),
+        let request = match parse_lock(body) {
+            Ok(request) if request.scope == LockScope::Exclusive => request,
             _ => return raw(StatusCode::BAD_REQUEST),
-        }
-    };
-    if principal.account_id().is_none() {
-        return raw(StatusCode::FORBIDDEN);
-    }
-    let Ok(timeout) = headers
-        .get("timeout")
-        .and_then(|value| value.to_str().ok())
-        .map_or_else(|| parse_timeout(None), |value| parse_timeout(Some(value)))
-    else {
-        return raw(StatusCode::BAD_REQUEST);
+        };
+        let depth = match headers.get("depth").map(HeaderValue::to_str).transpose() {
+            Ok(raw) => stube_dav::parse_depth(raw),
+            Err(_) => return raw(StatusCode::BAD_REQUEST),
+        };
+        let Ok(depth @ (stube_dav::Depth::Zero | stube_dav::Depth::Infinity)) = depth else {
+            return raw(StatusCode::BAD_REQUEST);
+        };
+        Some((
+            depth,
+            Grant {
+                token: Uuid::now_v7(),
+                owner_xml: request.owner,
+                timeout,
+            },
+        ))
     };
     let Ok(scope) = TxScope::from_principal(principal) else {
         return raw(StatusCode::FORBIDDEN);
     };
     let mut tx = match ctx.begin(&scope).await {
         Ok(tx) => tx,
-        Err(problem) => return raw(problem.status()),
+        Err(p) => return raw(p.status()),
     };
-    let existing = match layout::resolve(ctx, &mut tx, principal, segments, false).await {
+    let resource = match layout::resolve(ctx, &mut tx, principal, segments, false).await {
         Ok(resource) => resource,
-        Err(problem) => return raw(problem.status()),
+        Err(p) => return raw(p.status()),
     };
-    let Some(resource) = existing else {
-        return lock_null(
-            ctx,
-            principal,
-            tx,
-            LockNullSetup {
-                segments,
-                scope,
-                headers,
-                request,
-                timeout: timeout.as_secs(),
-            },
-        )
-        .await;
+    let Some(resource) = resource else {
+        let Some((_, grant)) = proposed else {
+            return raw(StatusCode::NOT_FOUND);
+        };
+        return lock_null(ctx, principal, tx, segments, dav_if, &grant).await;
     };
-    create_lock(
-        ctx,
-        principal,
-        tx,
-        &resource,
-        LockSetup {
-            headers,
-            request,
-            timeout: timeout.as_secs(),
-            created: false,
-        },
-    )
-    .await
+    let Some(node) = resource.node.as_ref() else {
+        return raw(StatusCode::CONFLICT);
+    };
+    let result = async {
+        let id = nodes::node_id(&node.id)?;
+        allow(ctx, &mut tx, principal, node, "edit").await?;
+        lock_live_chain(&mut tx, id).await?;
+        let submitted = dav_if.evaluate(ctx, &mut tx, principal).await?;
+        let acquired = proposed.is_some();
+        let (token, owner) = if let Some((depth, grant)) = proposed {
+            if depth == stube_dav::Depth::Infinity && node.kind != "file" {
+                return Ok(raw(StatusCode::BAD_REQUEST));
+            }
+            grant.insert(&mut tx, account.uuid(), id).await?;
+            (grant.token, grant.owner_xml)
+        } else {
+            refresh(&mut tx, id, account.uuid(), &submitted, timeout).await?
+        };
+        tx.commit().await?;
+        Ok::<_, Problem>(response(
+            StatusCode::OK,
+            acquired,
+            token,
+            &resource.href,
+            owner.as_deref(),
+            timeout,
+        ))
+    }
+    .await;
+    result.unwrap_or_else(|p| raw(p.status()))
 }
 
-struct LockNullSetup<'a> {
-    segments: &'a [String],
-    scope: TxScope,
-    headers: &'a HeaderMap,
-    request: Option<stube_dav::LockRequest>,
+async fn refresh(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    account: Uuid,
+    submitted: &Submitted,
     timeout: u32,
+) -> Result<(Uuid, Option<String>), Problem> {
+    let accepted: Vec<_> = submitted.get(&id).into_iter().flatten().copied().collect();
+    sqlx::query_as(
+        "UPDATE m_files.dav_locks SET expires_at = clock_timestamp() + make_interval(secs => $3)
+         WHERE household_id = core.current_household() AND node_id = $1 AND token = ANY($2)
+         AND account_id = $4 AND expires_at > clock_timestamp() RETURNING token, owner_xml",
+    )
+    .bind(id)
+    .bind(accepted)
+    .bind(f64::from(timeout))
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::PreconditionFailed))
 }
 
 async fn lock_null(
     ctx: &ModuleCtx,
     principal: &Principal,
     mut tx: HouseholdTx,
-    setup: LockNullSetup<'_>,
+    segments: &[String],
+    dav_if: &DavIf,
+    grant: &Grant,
 ) -> Response {
-    let LockNullSetup {
-        segments,
-        scope,
-        headers,
-        request,
-        timeout,
-    } = setup;
-    let Some(request) = request else {
-        return raw(StatusCode::NOT_FOUND);
-    };
-    let Some((name, parent_segments)) = segments.split_last() else {
-        return raw(StatusCode::NOT_FOUND);
+    let Some((name, parents)) = segments.split_last() else {
+        return raw(StatusCode::CONFLICT);
     };
     if Name::parse(name, "/name").is_err() {
         return raw(StatusCode::BAD_REQUEST);
     }
-    let Some(parent) = (match layout::resolve(ctx, &mut tx, principal, parent_segments, false).await
-    {
-        Ok(parent) => parent,
-        Err(problem) => return raw(problem.status()),
-    }) else {
-        return raw(StatusCode::NOT_FOUND);
-    };
-    let Some(parent_node) = parent.node.as_ref() else {
-        return raw(StatusCode::CONFLICT);
-    };
-    let Ok(parent_id) = nodes::node_id(&parent_node.id) else {
-        return raw(StatusCode::NOT_FOUND);
-    };
-    if let Err(problem) = allow(ctx, &mut tx, principal, parent_node, "edit").await {
-        return raw(problem.status());
-    }
-    if let Err(problem) = tx.rollback().await {
-        return raw(problem.status());
-    }
-    let body = Box::pin(futures_util::stream::empty());
-    let (status, node) = match uploads::write(
-        ctx,
-        principal,
-        parent_id,
-        name,
-        None,
-        crate::tree::OnConflict::Fail,
-        body,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(problem) => return raw(problem.status()),
-    };
-    let resource = Resource {
-        href: format!(
+    let result = async {
+        let parent = layout::resolve(ctx, &mut tx, principal, parents, false)
+            .await?
+            .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
+        let Some(parent_node) = parent.node.as_ref() else {
+            return Ok(raw(StatusCode::CONFLICT));
+        };
+        let parent_id = nodes::node_id(&parent_node.id)?;
+        allow(ctx, &mut tx, principal, parent_node, "edit").await?;
+        tx.rollback().await?;
+        let options = uploads::WriteOptions {
+            parent: parent_id,
+            name,
+            media_type: None,
+            on_conflict: crate::tree::OnConflict::Fail,
+            if_match: None,
+            if_none_match: None,
+        };
+        let (status, _) = uploads::write_dav(
+            ctx,
+            principal,
+            options,
+            Box::pin(futures_util::stream::empty()),
+            dav_if,
+            Some(grant),
+        )
+        .await?;
+        let href = format!(
             "{}/{}",
             parent.href.trim_end_matches('/'),
             super::encode(name)
-        ),
-        name: name.clone(),
-        node: Some(node),
-        children: Vec::new(),
-    };
-    let tx = match ctx.begin(&scope).await {
-        Ok(tx) => tx,
-        Err(problem) => return raw(problem.status()),
-    };
-    create_lock(
-        ctx,
-        principal,
-        tx,
-        &resource,
-        LockSetup {
-            headers,
-            request: Some(request),
-            timeout,
-            created: status == StatusCode::CREATED,
-        },
-    )
-    .await
+        );
+        Ok::<_, Problem>(response(
+            status,
+            true,
+            grant.token,
+            &href,
+            grant.owner_xml.as_deref(),
+            grant.timeout,
+        ))
+    }
+    .await;
+    result.unwrap_or_else(|p| raw(p.status()))
 }
 
-struct LockSetup<'a> {
-    headers: &'a HeaderMap,
-    request: Option<stube_dav::LockRequest>,
+fn response(
+    status: StatusCode,
+    acquired: bool,
+    token: Uuid,
+    href: &str,
+    owner: Option<&str>,
     timeout: u32,
-    created: bool,
-}
-
-async fn create_lock(
-    ctx: &ModuleCtx,
-    principal: &Principal,
-    mut tx: HouseholdTx,
-    resource: &Resource,
-    setup: LockSetup<'_>,
 ) -> Response {
-    let LockSetup {
-        headers,
-        request,
-        timeout,
-        created,
-    } = setup;
-    let Some(node) = resource.node.as_ref() else {
-        return raw(StatusCode::CONFLICT);
-    };
-    let id = match nodes::node_id(&node.id) {
-        Ok(id) => id,
-        Err(problem) => return raw(problem.status()),
-    };
-    if let Err(problem) = allow(ctx, &mut tx, principal, node, "edit").await {
-        return raw(problem.status());
-    }
-    let token = if let Some(request) = request.as_ref() {
-        acquire_lock(&mut tx, principal, id, request, timeout).await
-    } else {
-        refresh_lock(&mut tx, principal, id, headers, &resource.href, timeout).await
-    };
-    let token = match token {
-        Ok(token) => token,
-        Err(response) => return response,
-    };
-    if let Err(problem) = tx.commit().await {
-        return raw(problem.status());
-    }
-    let body = lock_response(token, resource.href.as_str(), timeout);
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    let mut response = xml(status, body);
-    if let Ok(value) = HeaderValue::from_str(&format!("<urn:uuid:{token}>")) {
+    let active = discovery(token, href, owner, timeout, false);
+    let mut response = xml(
+        status,
+        format!("<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>{active}</D:lockdiscovery></D:prop>"),
+    );
+    if acquired && let Ok(value) = HeaderValue::from_str(&format!("<urn:uuid:{token}>")) {
         response.headers_mut().insert("lock-token", value);
     }
     response
 }
 
-async fn refresh_lock(
-    tx: &mut HouseholdTx,
-    principal: &Principal,
-    id: Uuid,
-    headers: &HeaderMap,
-    href: &str,
-    timeout: u32,
-) -> Result<Uuid, Response> {
-    let Some(token) = if_token(headers, href).and_then(|token| parse_token(&token)) else {
-        return Err(raw(StatusCode::BAD_REQUEST));
-    };
-    let updated = sqlx::query(
-        "UPDATE m_files.dav_locks SET expires_at = now() + make_interval(secs => $3) \
-         WHERE household_id = core.current_household() AND node_id = $1 AND token = $2 \
-           AND expires_at > now() AND account_id = $4",
-    )
-    .bind(id)
-    .bind(token)
-    .bind(i32::try_from(timeout).unwrap_or(3600))
-    .bind(principal.account_id().map(|account| account.uuid()))
-    .execute(tx.conn())
-    .await;
-    match updated {
-        Ok(result) if result.rows_affected() == 1 => Ok(token),
-        Ok(_) => Err(raw(StatusCode::LOCKED)),
-        Err(error) => Err(raw(Problem::internal(&error).status())),
+impl Grant {
+    pub(crate) async fn insert(
+        &self,
+        tx: &mut HouseholdTx,
+        account: Uuid,
+        id: Uuid,
+    ) -> Result<(), Problem> {
+        sqlx::query("DELETE FROM m_files.dav_locks WHERE household_id = core.current_household() AND node_id = $1 AND expires_at <= clock_timestamp()")
+            .bind(id).execute(tx.conn()).await.map_err(|e| Problem::internal(&e))?;
+        let inserted = sqlx::query("INSERT INTO m_files.dav_locks (household_id, token, node_id, depth_infinity, account_id, owner_xml, expires_at) \
+            VALUES (core.current_household(), $1, $2, false, $3, $4, clock_timestamp() + make_interval(secs => $5)) \
+            ON CONFLICT (household_id,node_id) DO NOTHING")
+            .bind(self.token).bind(id).bind(account).bind(&self.owner_xml).bind(f64::from(self.timeout))
+            .execute(tx.conn()).await.map_err(|e| Problem::internal(&e))?;
+        if inserted.rows_affected() == 0 {
+            return Err(locked(true));
+        }
+        Ok(())
     }
 }
 
-async fn acquire_lock(
-    tx: &mut HouseholdTx,
-    principal: &Principal,
-    id: Uuid,
-    request: &stube_dav::LockRequest,
-    timeout: u32,
-) -> Result<Uuid, Response> {
-    let expired = sqlx::query(
-        "DELETE FROM m_files.dav_locks WHERE household_id = core.current_household() \
-         AND node_id = $1 AND expires_at <= now()",
-    )
-    .bind(id)
-    .execute(tx.conn())
-    .await;
-    if let Err(error) = expired {
-        return Err(raw(Problem::internal(&error).status()));
-    }
-    let existing: Option<Uuid> = match sqlx::query_scalar(
-        "SELECT token FROM m_files.dav_locks WHERE household_id = core.current_household() \
-         AND node_id = $1 FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    {
-        Ok(existing) => existing,
-        Err(error) => return Err(raw(Problem::internal(&error).status())),
-    };
-    if existing.is_some() {
-        return Err(raw(StatusCode::LOCKED));
-    }
-    let token = Uuid::now_v7();
-    let owner = lock_owner_xml(request.owner.as_deref());
-    let insert = sqlx::query(
-        "INSERT INTO m_files.dav_locks \
-         (household_id, token, node_id, depth_infinity, account_id, owner_xml, expires_at) \
-         VALUES (core.current_household(), $1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
-    )
-    .bind(token)
-    .bind(id)
-    .bind(false)
-    .bind(principal.account_id().map(|account| account.uuid()))
-    .bind(owner)
-    .bind(i32::try_from(timeout).unwrap_or(3600))
-    .execute(tx.conn())
-    .await;
-    if let Err(error) = insert {
-        let unique = matches!(&error, sqlx::Error::Database(database) if database.code().as_deref() == Some("23505"));
-        return Err(raw(if unique {
-            StatusCode::LOCKED
-        } else {
-            Problem::internal(&error).status()
-        }));
-    }
-    Ok(token)
-}
-
-/// Releases the lock named by `Lock-Token`.
 pub(super) async fn unlock(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -329,162 +249,141 @@ pub(super) async fn unlock(
 ) -> Response {
     let Some(token) = headers
         .get("lock-token")
-        .and_then(|value| value.to_str().ok())
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix('<')?.strip_suffix('>'))
         .and_then(parse_token)
     else {
         return raw(StatusCode::BAD_REQUEST);
     };
-    let Ok(scope) = TxScope::from_principal(principal) else {
+    let Some(account) = principal.account_id() else {
         return raw(StatusCode::FORBIDDEN);
     };
-    let mut tx = match ctx.begin(&scope).await {
-        Ok(tx) => tx,
-        Err(problem) => return raw(problem.status()),
-    };
-    let Some(resource) = (match layout::resolve(ctx, &mut tx, principal, segments, false).await {
-        Ok(resource) => resource,
-        Err(problem) => return raw(problem.status()),
-    }) else {
-        return raw(StatusCode::NOT_FOUND);
-    };
-    let Some(node) = resource.node else {
-        return raw(StatusCode::NOT_FOUND);
-    };
-    let id = match nodes::node_id(&node.id) {
-        Ok(id) => id,
-        Err(problem) => return raw(problem.status()),
-    };
-    let result = sqlx::query(
-        "DELETE FROM m_files.dav_locks WHERE household_id = core.current_household() \
-         AND node_id = $1 AND token = $2 AND expires_at > now()",
-    )
-    .bind(id)
-    .bind(token)
-    .execute(tx.conn())
+    let result = async {
+        let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
+        let resource = layout::resolve(ctx, &mut tx, principal, segments, false)
+            .await?
+            .and_then(|r| r.node)
+            .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
+        let id = nodes::node_id(&resource.id)?;
+        lock_node(&mut tx, id).await?;
+        let deleted = sqlx::query(
+            "DELETE FROM m_files.dav_locks WHERE household_id=core.current_household() \
+            AND node_id=$1 AND token=$2 AND account_id=$3 AND expires_at>clock_timestamp()",
+        )
+        .bind(id)
+        .bind(token)
+        .bind(account.uuid())
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        tx.commit().await?;
+        Ok::<_, Problem>(if deleted.rows_affected() == 1 {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::CONFLICT
+        })
+    }
     .await;
-    match result {
-        Ok(result) if result.rows_affected() == 1 => match tx.commit().await {
-            Ok(()) => raw(StatusCode::NO_CONTENT),
-            Err(problem) => raw(problem.status()),
+    raw(result.unwrap_or_else(|p| p.status()))
+}
+
+/// Serializes transitions even before a resource has a lock record.
+pub(crate) async fn lock_node(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+    sqlx::query_scalar::<_,Uuid>("SELECT id FROM m_files.nodes WHERE household_id=core.current_household() AND id=$1 FOR UPDATE")
+        .bind(id).fetch_optional(tx.conn()).await.map_err(|e|Problem::internal(&e))?
+        .ok_or_else(||Problem::core(stube_sdk::CoreProblem::NotFound))?;
+    Ok(())
+}
+
+async fn lock_live_chain(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+    use crate::tree::Chain;
+    let missing = || Problem::core(stube_sdk::CoreProblem::NotFound);
+    let chain = Chain::load(tx, id).await?.ok_or_else(missing)?;
+    let ids: Vec<_> = chain.nodes().iter().map(|n| n.id).collect();
+    sqlx::query("SELECT id FROM m_files.nodes WHERE household_id=core.current_household() AND id=ANY($1) ORDER BY id FOR UPDATE")
+        .bind(&ids).fetch_all(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+    let live = Chain::load(tx, id).await?.ok_or_else(missing)?;
+    if !live.is_live() || !live.nodes().iter().map(|n| n.id).eq(ids) {
+        return Err(missing());
+    }
+    Ok(())
+}
+
+pub(super) async fn active_lock(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+) -> Result<Option<(Uuid, Uuid)>, Problem> {
+    sqlx::query_as("SELECT token,account_id FROM m_files.dav_locks WHERE household_id=core.current_household() AND node_id=$1 AND expires_at>clock_timestamp()")
+        .bind(id).fetch_optional(tx.conn()).await.map_err(|e|Problem::internal(&e))
+}
+
+fn locked(dav: bool) -> Problem {
+    Problem::module(
+        "files",
+        "locked",
+        if dav {
+            StatusCode::LOCKED
+        } else {
+            StatusCode::CONFLICT
         },
-        Ok(_) => raw(StatusCode::CONFLICT),
-        Err(error) => raw(Problem::internal(&error).status()),
-    }
+        "Resource is WebDAV locked",
+    )
 }
 
-/// Checks a `WebDAV` write's `If` state tokens against the live lock on its target.
-pub(super) async fn authorize_write(
-    ctx: &ModuleCtx,
-    principal: &Principal,
-    segments: &[String],
-    headers: &HeaderMap,
-) -> Option<Response> {
-    let Ok(scope) = TxScope::from_principal(principal) else {
-        return Some(raw(StatusCode::FORBIDDEN));
-    };
-    let mut tx = match ctx.begin(&scope).await {
-        Ok(tx) => tx,
-        Err(problem) => return Some(raw(problem.status())),
-    };
-    let resource = match layout::resolve(ctx, &mut tx, principal, segments, false).await {
-        Ok(Some(resource)) => resource,
-        Ok(None) => return None,
-        Err(problem) => return Some(raw(problem.status())),
-    };
-    let node = resource.node?;
-    let id = match nodes::node_id(&node.id) {
-        Ok(id) => id,
-        Err(problem) => return Some(raw(problem.status())),
-    };
-    let Ok(tokens) = write_tokens(headers, &resource.href) else {
-        return Some(raw(StatusCode::BAD_REQUEST));
-    };
-    match check_webdav_lock(&mut tx, id, &tokens).await {
-        Ok(true) => None,
-        Ok(false) => Some(raw(StatusCode::LOCKED)),
-        Err(problem) => Some(raw(problem.status())),
-    }
-}
-
-/// Allows an account's own lock, otherwise refuses a REST or shared-service write.
 pub(crate) async fn check_rest_lock(
     tx: &mut HouseholdTx,
     principal: &Principal,
     id: Uuid,
 ) -> Result<(), Problem> {
-    check_write_access(tx, principal, id, &[]).await
+    check_write_access(tx, principal, id, None).await
 }
 
-/// Checks a lock against the account or state tokens on a `WebDAV` write.
 pub(crate) async fn check_write_access(
     tx: &mut HouseholdTx,
     principal: &Principal,
     id: Uuid,
-    tokens: &[String],
+    submitted: Option<&Submitted>,
 ) -> Result<(), Problem> {
-    let account = principal.account_id().map(|value| value.uuid());
-    let lock: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT token, account_id FROM m_files.dav_locks \
-         WHERE household_id = core.current_household() AND node_id = $1 \
-           AND expires_at > now()",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    if lock.is_some_and(|(token, owner)| {
-        account != Some(owner) && !tokens.iter().any(|value| parse_token(value) == Some(token))
-    }) {
-        Err(Problem::module(
-            "files",
-            "locked",
-            StatusCode::CONFLICT,
-            "Resource is WebDAV locked",
-        ))
-    } else {
-        Ok(())
+    lock_node(tx, id).await?;
+    if let Some((token, owner)) = active_lock(tx, id).await? {
+        check_owner(principal, id, owner, token, submitted)?;
     }
+    Ok(())
 }
 
-/// State tokens accepted on a `WebDAV` write's `If` header.
-pub(crate) fn write_tokens(headers: &HeaderMap, href: &str) -> Result<Vec<String>, ()> {
-    let Some(value) = headers.get("if") else {
-        return Ok(Vec::new());
-    };
-    let value = value.to_str().map_err(|_| ())?;
-    let parsed = parse_if(value).map_err(|_| ())?;
-    let lists = match parsed {
-        IfHeader::Untagged(lists) => lists,
-        IfHeader::Tagged(tags) => tags
-            .into_iter()
-            .filter(|tag| tag.resource.ends_with(href))
-            .flat_map(|tag| tag.lists)
-            .collect(),
-    };
-    Ok(lists
-        .into_iter()
-        .flat_map(|list| list.0)
-        .filter_map(|condition| match (condition.negated, condition.term) {
-            (false, IfTerm::StateToken(token)) => Some(token),
-            _ => None,
-        })
-        .collect())
-}
-
-async fn check_webdav_lock(
-    tx: &mut HouseholdTx,
+fn check_owner(
+    principal: &Principal,
     id: Uuid,
-    tokens: &[String],
-) -> Result<bool, Problem> {
-    let row: Option<Uuid> = sqlx::query_scalar(
-        "SELECT token FROM m_files.dav_locks WHERE household_id = core.current_household() \
-         AND node_id = $1 AND expires_at > now()",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    Ok(row.is_none_or(|token| tokens.iter().any(|value| parse_token(value) == Some(token))))
+    owner: Uuid,
+    token: Uuid,
+    submitted: Option<&Submitted>,
+) -> Result<(), Problem> {
+    if principal.account_id().map(|a| a.uuid()) != Some(owner)
+        || submitted.is_some_and(|tokens| !tokens.get(&id).is_some_and(|ts| ts.contains(&token)))
+    {
+        return Err(locked(submitted.is_some()));
+    }
+    Ok(())
+}
+
+/// The root row serializes this check with lock acquisition on any descendant.
+pub(crate) async fn check_subtree(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    submitted: Option<&Submitted>,
+) -> Result<(), Problem> {
+    lock_node(tx, id).await?;
+    let rows: Vec<(Uuid,Uuid,Uuid)>=sqlx::query_as(
+        "WITH RECURSIVE tree(id) AS (SELECT $1::uuid UNION ALL SELECT n.id FROM m_files.nodes n \
+         JOIN tree ON n.parent_id=tree.id WHERE n.household_id=core.current_household() AND n.trashed_at IS NULL) \
+         SELECT l.node_id,l.account_id,l.token FROM m_files.dav_locks l JOIN tree ON tree.id=l.node_id \
+         WHERE l.household_id=core.current_household() AND l.expires_at>clock_timestamp()")
+        .bind(id).fetch_all(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+    for (node_id, owner, token) in rows {
+        check_owner(principal, node_id, owner, token, submitted)?;
+    }
+    Ok(())
 }
 
 /// The recurring job kind that removes expired `WebDAV` locks.
@@ -512,7 +411,7 @@ impl JobHandler for LockSweep {
                 let mut tx = module.begin(&scope).await?;
                 sqlx::query(
                     "DELETE FROM m_files.dav_locks WHERE household_id = core.current_household() \
-                     AND expires_at <= now()",
+                     AND expires_at <= clock_timestamp()",
                 )
                 .execute(tx.conn())
                 .await
@@ -532,12 +431,16 @@ impl JobHandler for LockSweep {
 }
 
 /// The supported lock entry and empty lock discovery for synthetic resources.
-pub(super) fn empty_properties() -> (Property, Property) {
+pub(super) fn empty_properties(supported: bool) -> (Property, Property) {
     (
-        Property::xml(
-            PropName::new(super::DAV, "supportedlock"),
-            "<D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>",
-        ),
+        if supported {
+            Property::xml(
+                PropName::new(super::DAV, "supportedlock"),
+                "<D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>",
+            )
+        } else {
+            Property::empty(PropName::new(super::DAV, "supportedlock"))
+        },
         Property::empty(PropName::new(super::DAV, "lockdiscovery")),
     )
 }
@@ -546,12 +449,13 @@ pub(super) fn empty_properties() -> (Property, Property) {
 pub(super) async fn properties_for_ids(
     tx: &mut HouseholdTx,
     ids: &[Uuid],
+    hrefs: &std::collections::BTreeMap<Uuid, &str>,
 ) -> Result<std::collections::BTreeMap<Uuid, (Property, Property)>, Problem> {
     let rows: Vec<(Uuid, Uuid, Option<String>, bool, i32)> = sqlx::query_as(
         "SELECT node_id, token, owner_xml, depth_infinity, \
-                GREATEST(CEIL(EXTRACT(EPOCH FROM expires_at - now()))::integer, 0) \
+                GREATEST(CEIL(EXTRACT(EPOCH FROM expires_at - clock_timestamp()))::integer, 0) \
          FROM m_files.dav_locks \
-         WHERE household_id = core.current_household() AND node_id = ANY($1) AND expires_at > now()",
+         WHERE household_id = core.current_household() AND node_id = ANY($1) AND expires_at > clock_timestamp()",
     )
     .bind(ids)
     .fetch_all(tx.conn())
@@ -559,15 +463,20 @@ pub(super) async fn properties_for_ids(
     .map_err(|error| Problem::internal(&error))?;
     let mut result = std::collections::BTreeMap::new();
     for (node_id, token, owner, depth, timeout) in rows {
-        let depth = if depth { "infinity" } else { "0" };
-        let owner = owner.unwrap_or_default();
+        let Some(href) = hrefs.get(&node_id) else {
+            continue;
+        };
         let discovery = Property::xml(
             PropName::new(super::DAV, "lockdiscovery"),
-            format!(
-                "<D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>{depth}</D:depth>{owner}<D:timeout>Second-{timeout}</D:timeout><D:locktoken><D:href>urn:uuid:{token}</D:href></D:locktoken></D:activelock>"
+            discovery(
+                token,
+                href,
+                owner.as_deref(),
+                timeout.try_into().unwrap_or_default(),
+                depth,
             ),
         );
-        let supported = empty_properties().0;
+        let supported = empty_properties(true).0;
         result.insert(node_id, (supported, discovery));
     }
     Ok(result)
@@ -596,49 +505,10 @@ async fn allow(
     Ok(())
 }
 
-fn if_token(headers: &HeaderMap, href: &str) -> Option<String> {
-    let value = headers.get("if")?.to_str().ok()?;
-    let parsed = parse_if(value).ok()?;
-    match parsed {
-        IfHeader::Untagged(lists) => {
-            lists
-                .into_iter()
-                .flat_map(|list| list.0)
-                .find_map(|condition| {
-                    if condition.negated {
-                        return None;
-                    }
-                    match condition.term {
-                        IfTerm::StateToken(token) => Some(token),
-                        IfTerm::EntityTag(_) => None,
-                    }
-                })
-        }
-        IfHeader::Tagged(tags) => tags
-            .into_iter()
-            .find(|tag| tag.resource.ends_with(href))
-            .and_then(|tag| {
-                tag.lists
-                    .into_iter()
-                    .flat_map(|list| list.0)
-                    .find_map(|condition| match condition.term {
-                        IfTerm::StateToken(token) if !condition.negated => Some(token),
-                        _ => None,
-                    })
-            }),
-    }
-}
-
-fn parse_token(value: &str) -> Option<Uuid> {
-    let value = value.trim();
-    let value = value.strip_prefix('<').unwrap_or(value);
-    let value = value.strip_suffix('>').unwrap_or(value);
-    let token = value.strip_prefix("urn:uuid:")?;
-    Uuid::parse_str(token).ok()
-}
-
-fn lock_owner_xml(owner: Option<&str>) -> Option<String> {
-    owner.map(|owner| format!("<D:owner>{}</D:owner>", xml_escape(owner)))
+pub(super) fn parse_token(value: &str) -> Option<Uuid> {
+    value
+        .strip_prefix("urn:uuid:")
+        .and_then(|u| Uuid::parse_str(u).ok())
 }
 
 fn xml_escape(value: &str) -> String {
@@ -648,9 +518,11 @@ fn xml_escape(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn lock_response(token: Uuid, href: &str, timeout: u32) -> String {
+fn discovery(token: Uuid, href: &str, owner: Option<&str>, timeout: u32, infinite: bool) -> String {
+    let depth = if infinite { "infinity" } else { "0" };
+    let owner = owner.unwrap_or_default();
     format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>0</D:depth><D:timeout>Second-{timeout}</D:timeout><D:locktoken><D:href>urn:uuid:{token}</D:href></D:locktoken><D:lockroot><D:href>{}</D:href></D:lockroot></D:activelock></D:lockdiscovery></D:prop>",
+        "<D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>{depth}</D:depth>{owner}<D:timeout>Second-{timeout}</D:timeout><D:locktoken><D:href>urn:uuid:{token}</D:href></D:locktoken><D:lockroot><D:href>{}</D:href></D:lockroot></D:activelock>",
         xml_escape(href)
     )
 }

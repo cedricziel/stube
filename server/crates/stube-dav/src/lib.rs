@@ -148,13 +148,16 @@ mod tests {
     fn lock_parses_scope_and_owner() {
         let body = d(
             "<D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope>\
-             <D:lockowner><D:href>mailto:ada@example.test</D:href></D:lockowner></D:lockinfo>",
+             <D:owner><D:href>mailto:ada@example.test</D:href></D:owner></D:lockinfo>",
         );
         assert_eq!(
             parse_lock(body.as_bytes()).unwrap(),
             LockRequest {
                 scope: LockScope::Exclusive,
-                owner: Some("mailto:ada@example.test".into()),
+                owner: Some(
+                    r#"<D:owner xmlns:D="DAV:"><D:href>mailto:ada@example.test</D:href></D:owner>"#
+                        .into()
+                ),
             }
         );
         let shared =

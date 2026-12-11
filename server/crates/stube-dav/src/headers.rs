@@ -90,12 +90,18 @@ pub fn parse_destination(value: &str, request_origin: &Uri) -> Result<Destinatio
     let request_authority = request_origin
         .authority()
         .ok_or(HeaderError::Invalid("request origin"))?;
-    if destination.scheme().is_none()
-        || request_origin.scheme().is_none()
+    let default_port = match request_origin.scheme_str() {
+        Some("http") => Some(80),
+        Some("https") => Some(443),
+        _ => return Err(HeaderError::ForeignHost),
+    };
+    if destination.scheme() != request_origin.scheme()
+        || destination_authority.as_str().contains('@')
         || !destination_authority
             .host()
             .eq_ignore_ascii_case(request_authority.host())
-        || destination_authority.port_u16() != request_authority.port_u16()
+        || destination_authority.port_u16().or(default_port)
+            != request_authority.port_u16().or(default_port)
     {
         return Err(HeaderError::ForeignHost);
     }

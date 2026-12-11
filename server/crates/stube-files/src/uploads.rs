@@ -135,6 +135,7 @@ pub async fn create(
             }
             Resolved::Replace(existing) => {
                 let file = writable_file(ctx, &mut tx, principal, existing).await?;
+                crate::dav::locks::check_rest_lock(&mut tx, principal, existing).await?;
                 if file.origin != "managed" {
                     return Err(read_only());
                 }
@@ -252,7 +253,8 @@ pub async fn write(
             if_none_match: None,
         },
         body,
-        &[],
+        None,
+        None,
     )
     .await
 }
@@ -286,23 +288,18 @@ pub async fn write_with_conditions(
     options: WriteOptions<'_>,
     body: ByteStream,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, &[]).await
+    write_inner(ctx, principal, options, body, None, None).await
 }
 
-/// Conditioned write variant for `WebDAV`, where a matching lock token authorizes the write.
-///
-/// # Errors
-///
-/// As [`write_with_conditions`], plus `409 files:locked` when a different account holds
-/// the lock and the supplied state tokens do not include it.
-pub async fn write_with_conditions_and_lock_tokens(
+pub(crate) async fn write_dav(
     ctx: &ModuleCtx,
     principal: &Principal,
     options: WriteOptions<'_>,
     body: ByteStream,
-    lock_tokens: &[String],
+    conditions: &crate::dav::conditions::DavIf,
+    grant: Option<&crate::dav::locks::Grant>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, lock_tokens).await
+    write_inner(ctx, principal, options, body, Some(conditions), grant).await
 }
 
 async fn write_inner(
@@ -310,29 +307,12 @@ async fn write_inner(
     principal: &Principal,
     options: WriteOptions<'_>,
     body: ByteStream,
-    lock_tokens: &[String],
+    dav: Option<&crate::dav::conditions::DavIf>,
+    grant: Option<&crate::dav::locks::Grant>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let name = Name::parse(options.name, "/name")?;
-    // Access and depth are checked before a byte is staged, so a refused write costs no
-    // upload at all.
-    let mut tx = ctx.begin(&scope).await?;
-    editable_parent(ctx, &mut tx, principal, options.parent).await?;
-    check_write_lock(&mut tx, principal, options.parent, &name, lock_tokens).await?;
-    if options.if_match.is_some() || options.if_none_match.is_some() {
-        check_write_conditions(
-            ctx,
-            &mut tx,
-            principal,
-            options.parent,
-            &name,
-            options.if_match,
-            options.if_none_match,
-        )
-        .await?;
-    }
-    tx.rollback().await?;
-
+    preflight_write(ctx, principal, &scope, &options, &name, dav).await?;
     let (meta, receipt) = ctx
         .blobs()
         .map_err(|e| Problem::internal(&e))?
@@ -341,7 +321,12 @@ async fn write_inner(
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
+    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
+    let submitted = match dav {
+        Some(conditions) => Some(conditions.evaluate(ctx, &mut tx, principal).await?),
+        None => None,
+    };
     let (status, id, verb) = match resolve_name(
         &mut tx,
         options.parent,
@@ -353,6 +338,13 @@ async fn write_inner(
     .await?
     {
         Resolved::Free(name) => {
+            crate::dav::locks::check_write_access(
+                &mut tx,
+                principal,
+                options.parent,
+                submitted.as_ref(),
+            )
+            .await?;
             check_conditions(options.if_match, options.if_none_match, None)?;
             let id = insert_file(
                 ctx,
@@ -377,6 +369,12 @@ async fn write_inner(
                 None,
             )
             .await?;
+            if let Some(grant) = grant {
+                let owner = principal
+                    .account_id()
+                    .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+                grant.insert(&mut tx, owner.uuid(), id).await?;
+            }
             (StatusCode::CREATED, id, Verb::Created)
         }
         Resolved::Replace(existing) => {
@@ -384,7 +382,7 @@ async fn write_inner(
             if file.origin != "managed" {
                 return Err(read_only());
             }
-            crate::dav::locks::check_write_access(&mut tx, principal, existing, lock_tokens)
+            crate::dav::locks::check_write_access(&mut tx, principal, existing, submitted.as_ref())
                 .await?;
             check_conditions(
                 options.if_match,
@@ -413,6 +411,38 @@ async fn write_inner(
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
     tx.commit().await?;
     Ok((status, item))
+}
+
+async fn preflight_write(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    scope: &TxScope,
+    options: &WriteOptions<'_>,
+    name: &Name,
+    dav: Option<&crate::dav::conditions::DavIf>,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    editable_parent(ctx, &mut tx, principal, options.parent).await?;
+    let submitted = match dav {
+        Some(conditions) => Some(conditions.evaluate(ctx, &mut tx, principal).await?),
+        None => None,
+    };
+    if options.on_conflict == OnConflict::Replace {
+        check_write_lock(&mut tx, principal, options.parent, name, submitted.as_ref()).await?;
+    }
+    if options.if_match.is_some() || options.if_none_match.is_some() {
+        check_write_conditions(
+            ctx,
+            &mut tx,
+            principal,
+            options.parent,
+            name,
+            options.if_match,
+            options.if_none_match,
+        )
+        .await?;
+    }
+    tx.rollback().await
 }
 
 /// Checks a write condition against a missing target or the existing content version.
@@ -470,12 +500,12 @@ async fn check_write_lock(
     principal: &Principal,
     parent: Uuid,
     name: &Name,
-    lock_tokens: &[String],
+    submitted: Option<&crate::dav::conditions::Submitted>,
 ) -> Result<(), Problem> {
     if let Resolved::Replace(existing) =
         resolve_name(tx, parent, name.clone(), None, OnConflict::Replace, true).await?
     {
-        crate::dav::locks::check_write_access(tx, principal, existing, lock_tokens).await?;
+        crate::dav::locks::check_write_access(tx, principal, existing, submitted).await?;
     }
     Ok(())
 }

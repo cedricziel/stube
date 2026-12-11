@@ -10,6 +10,8 @@ use common::{
 use http::{Method, StatusCode};
 use stube_db::testing::TestDb;
 use stube_files::spaces::{Audience, NewSpace, SpaceRole};
+use stube_sdk::jobs::{JobControl, JobError};
+use stube_sdk::{BoxFuture, HouseholdTx};
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
 
@@ -165,6 +167,7 @@ async fn lock_put_with_token_unlock_succeeds() {
     .await;
     assert_eq!(status, StatusCode::MULTI_STATUS);
     assert!(String::from_utf8_lossy(&response).contains(&token));
+    assert!(String::from_utf8_lossy(&response).contains("<D:lockroot>"));
 
     let (status, _, response) = send(
         world.app(),
@@ -280,6 +283,30 @@ async fn viewer_cannot_lock() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{response:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_lock_creator_can_release_a_shared_file() {
+    let world = World::new().await;
+    let (path, _) = world.shared_file("draft.txt", SpaceRole::Editor).await;
+    let (status, body) = world.lock(&path, LOCK_BODY, "Second-600").await;
+    assert_eq!(status, StatusCode::OK);
+    let token = format!("<urn:uuid:{}>", lock_token(&body));
+    for (actor, expected) in [
+        (EDITOR, StatusCode::CONFLICT),
+        (OWNER, StatusCode::NO_CONTENT),
+    ] {
+        let (status, _, _) = send(
+            world.app(),
+            Method::from_bytes(b"UNLOCK").unwrap(),
+            &path,
+            actor,
+            &[("lock-token", &token)],
+            None,
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -416,4 +443,139 @@ async fn rclone_transcript_round_trip() {
     let body = br#"<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
         <D:locktype><D:write/></D:locktype></D:lockinfo>"#;
     replay_lock_write_unlock(&world, "/dav/files/home/rclone.txt", "rclone/v1", body).await;
+}
+
+struct NeverCancelled;
+
+impl JobControl for NeverCancelled {
+    fn cancelled(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn complete_in<'a>(&'a self, _: &'a mut HouseholdTx) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn sweep_removes_expired_locks_and_keeps_active_locks() {
+    use stube_sdk::Module;
+    use stube_sdk::jobs::{JobCtx, JobId, JobKind, JobOutcome};
+    let world = World::new().await;
+    let expired = world.file("expired.txt").await;
+    let active = world.file("active.txt").await;
+    for name in ["expired.txt", "active.txt"] {
+        assert_eq!(
+            world
+                .lock(&format!("/dav/files/home/{name}"), LOCK_BODY, "Second-600")
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let mut tx = begin(world.db.db(), world.household).await;
+    stube_sdk::db::sqlx::query(
+        "UPDATE m_files.dav_locks SET expires_at=clock_timestamp() WHERE node_id=$1",
+    )
+    .bind(expired)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    stube_files::Files
+        .worker_context_ready(world.ctx.clone())
+        .unwrap();
+    let all = common::contributions();
+    let (_, kind) = all
+        .get::<JobKind>()
+        .find(|(_, k)| k.kind == "files.dav-lock-sweep")
+        .unwrap();
+    let job = JobCtx::new(
+        JobId::new(),
+        "files.dav-lock-sweep",
+        Some(world.household),
+        1,
+        std::sync::Arc::new(NeverCancelled),
+    );
+    assert_eq!(kind.handler.run(job, "{}".into()).await, JobOutcome::Done);
+    let mut tx = begin(world.db.db(), world.household).await;
+    let ids: Vec<Uuid> = stube_sdk::db::sqlx::query_scalar("SELECT node_id FROM m_files.dav_locks")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![active]);
+}
+
+#[tokio::test]
+async fn tagged_refresh_matches_decoded_path_and_all_list_conditions() {
+    let world = World::new().await;
+    world.file("plan.txt").await;
+    let path = "/dav/files/home/plan.txt";
+    let (status, body) = world.lock(path, LOCK_BODY, "Second-60").await;
+    assert_eq!(status, StatusCode::OK);
+    let token = lock_token(&body);
+    for (conditions, expected) in [
+        (
+            format!(
+                r#"<http://stube.test/dav/files/home/%70lan.txt> (<urn:uuid:{token}> ["stale"])"#
+            ),
+            StatusCode::PRECONDITION_FAILED,
+        ),
+        (
+            format!(
+                r#"</dav/files/home/%70lan.txt> (["stale"]) (<urn:uuid:{token}> Not ["stale"])"#
+            ),
+            StatusCode::OK,
+        ),
+    ] {
+        let (status, _, _) = send(
+            world.app(),
+            Method::from_bytes(b"LOCK").unwrap(),
+            path,
+            OWNER,
+            &[("host", "stube.test"), ("if", &conditions)],
+            None,
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
+}
+
+#[tokio::test]
+async fn collection_depth_zero_lock_controls_new_members() {
+    let world = World::new().await;
+    let root = "/dav/files/home/";
+    let (default_status, _) = world.lock(root, LOCK_BODY, "Second-60").await;
+    assert_eq!(default_status, StatusCode::BAD_REQUEST);
+    let (status, headers, _) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        root,
+        OWNER,
+        &[("depth", "0")],
+        Some(LOCK_BODY),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = headers["lock-token"].to_str().unwrap();
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"MKCOL").unwrap(),
+        "/dav/files/home/drafts",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::LOCKED);
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"MKCOL").unwrap(),
+        "/dav/files/home/drafts",
+        OWNER,
+        &[("if", &format!("<{root}> ({token})"))],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
 }

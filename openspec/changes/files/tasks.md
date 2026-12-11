@@ -176,8 +176,8 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 ## 23. WebDAV locks
 
-- [x] 23.1 Implement `LOCK`/`UNLOCK`, lock-null creation, `lockdiscovery` and `If` evaluation; prove with `lock_put_with_token_unlock_succeeds`, `put_without_token_on_locked_file_is_423`, `lock_on_unmapped_url_creates_empty_file` and `viewer_cannot_lock`
-- [x] 23.2 Enforce locks for REST and shared Files write services and sweep expired locks; prove with `rest_rename_of_file_locked_by_other_account_is_files_locked`, `lock_owner_rest_write_passes` and `expired_lock_no_longer_blocks_writes` (the current branch has no Files MCP write tools; future tools must use these guarded services)
+- [x] 23.1 Implement `LOCK`/`UNLOCK`, lock-null creation, `lockdiscovery` and `If` evaluation; prove with `lock_put_with_token_unlock_succeeds`, `put_without_token_on_locked_file_is_423`, `lock_on_unmapped_url_creates_empty_file`, `viewer_cannot_lock` and `refresh_preserves_owner_and_returns_discovery_without_a_new_token`
+- [x] 23.2 Enforce locks for REST and shared Files write services and sweep expired locks; prove with `rest_rename_of_file_locked_by_other_account_is_files_locked`, `lock_owner_rest_write_passes` and `expired_lock_no_longer_blocks_writes`; prove sweep deletion with `sweep_removes_expired_locks_and_keeps_active_locks` (the current branch has no Files MCP write tools; future tools must use these guarded services)
 - [x] 23.3 Add client interop tests from checked-in representative request fixtures (Finder, Windows Mini-Redirector, GNOME gvfs, rclone); prove with `finder_transcript_round_trip`, `windows_transcript_round_trip`, `gvfs_transcript_round_trip` and `rclone_transcript_round_trip`
 
 ## 24. External mounts: safe opener

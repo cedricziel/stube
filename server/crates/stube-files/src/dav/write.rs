@@ -15,13 +15,15 @@ use crate::names::Name;
 use crate::tree::{Kind, OnConflict, global_id};
 use crate::{copy, folders, nodes, trash, uploads};
 
+use super::conditions::{DavIf, Submitted};
 use super::{Conditions, layout, locks, raw, xml};
 
+#[derive(Clone, Copy)]
 struct TransferOptions<'a> {
     if_match: Option<&'a stube_sdk::IfMatch>,
     moving: bool,
     overwrite: stube_dav::Overwrite,
-    destination_lock_tokens: &'a [String],
+    dav_if: &'a DavIf,
 }
 
 /// Writes one file through `Blobs::put` and applies entity-tag conditions before staging
@@ -30,7 +32,7 @@ pub(super) async fn put(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
-    headers: &HeaderMap,
+    dav_if: &DavIf,
     media_type: Option<&str>,
     conditions: &Conditions,
     body: Body,
@@ -45,20 +47,8 @@ pub(super) async fn put(
         Ok(parent) => parent,
         Err(response) => return response,
     };
-    let href = format!(
-        "{}/{}",
-        super::PREFIX,
-        segments
-            .iter()
-            .map(|segment| super::encode(segment))
-            .collect::<Vec<_>>()
-            .join("/")
-    );
-    let Ok(lock_tokens) = locks::write_tokens(headers, &href) else {
-        return raw(StatusCode::BAD_REQUEST);
-    };
     let stream = Box::pin(body.into_data_stream().map_err(std::io::Error::other));
-    match uploads::write_with_conditions_and_lock_tokens(
+    match uploads::write_dav(
         ctx,
         principal,
         uploads::WriteOptions {
@@ -70,7 +60,8 @@ pub(super) async fn put(
             if_none_match: Some(&conditions.if_none_match),
         },
         stream,
-        &lock_tokens,
+        dav_if,
+        None,
     )
     .await
     {
@@ -86,7 +77,12 @@ pub(super) async fn put(
 }
 
 /// Creates one folder below an existing collection.
-pub(super) async fn mkcol(ctx: &ModuleCtx, principal: &Principal, segments: &[String]) -> Response {
+pub(super) async fn mkcol(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    segments: &[String],
+    dav_if: &DavIf,
+) -> Response {
     let Some((name, parent_segments)) = segments.split_last() else {
         return raw(StatusCode::CONFLICT);
     };
@@ -104,10 +100,16 @@ pub(super) async fn mkcol(ctx: &ModuleCtx, principal: &Principal, segments: &[St
         path: None,
         ensure: false,
     };
-    match folders::create(ctx, principal, request).await {
-        Ok((status, _)) => raw(status),
-        Err(problem) => raw_problem(&problem),
+    let result = async {
+        let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
+        let submitted = dav_if.evaluate(ctx, &mut tx, principal).await?;
+        locks::check_write_access(&mut tx, principal, parent, Some(&submitted)).await?;
+        let (status, _) = folders::create_in(ctx, &mut tx, principal, request).await?;
+        tx.commit().await?;
+        Ok::<_, Problem>(status)
     }
+    .await;
+    result.map_or_else(|p| raw_problem(&p), raw)
 }
 
 /// Trashes one visible node.
@@ -115,7 +117,7 @@ pub(super) async fn delete(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
-    headers: &HeaderMap,
+    dav_if: &DavIf,
     conditions: &Conditions,
 ) -> Response {
     let scope = match TxScope::from_principal(principal) {
@@ -138,8 +140,9 @@ pub(super) async fn delete(
         Ok(id) => id,
         Err(problem) => return raw_problem(&problem),
     };
-    let Ok(tokens) = locks::write_tokens(headers, &resource.href) else {
-        return raw(StatusCode::BAD_REQUEST);
+    let submitted = match dav_if.evaluate(ctx, &mut tx, principal).await {
+        Ok(tokens) => tokens,
+        Err(p) => return raw_problem(&p),
     };
     if let Err(problem) = trash::trash_in(
         ctx,
@@ -147,7 +150,7 @@ pub(super) async fn delete(
         principal,
         id,
         Some(&conditions.if_match),
-        &tokens,
+        Some(&submitted),
     )
     .await
     {
@@ -167,6 +170,7 @@ pub(super) async fn move_node(
     headers: &HeaderMap,
     segments: &[String],
     conditions: &Conditions,
+    dav_if: &DavIf,
 ) -> Response {
     transfer(
         ctx,
@@ -175,7 +179,7 @@ pub(super) async fn move_node(
         headers,
         segments,
         Some(&conditions.if_match),
-        true,
+        dav_if,
     )
     .await
 }
@@ -187,8 +191,9 @@ pub(super) async fn copy_node(
     uri: &http::Uri,
     headers: &HeaderMap,
     segments: &[String],
+    dav_if: &DavIf,
 ) -> Response {
-    transfer(ctx, principal, uri, headers, segments, None, false).await
+    transfer(ctx, principal, uri, headers, segments, None, dav_if).await
 }
 
 async fn transfer(
@@ -198,7 +203,7 @@ async fn transfer(
     headers: &HeaderMap,
     source_segments: &[String],
     if_match: Option<&stube_sdk::IfMatch>,
-    moving: bool,
+    dav_if: &DavIf,
 ) -> Response {
     let Some(destination_header) = headers.get("destination").and_then(|v| v.to_str().ok()) else {
         return raw(StatusCode::BAD_REQUEST);
@@ -237,9 +242,6 @@ async fn transfer(
         },
         None => stube_dav::Overwrite::Yes,
     };
-    let Ok(destination_lock_tokens) = locks::write_tokens(headers, destination.path()) else {
-        return raw(StatusCode::BAD_REQUEST);
-    };
     let scope = match TxScope::from_principal(principal) {
         Ok(scope) => scope,
         Err(problem) => return raw_problem(&problem),
@@ -257,9 +259,9 @@ async fn transfer(
         destination.path(),
         TransferOptions {
             if_match,
-            moving,
+            moving: if_match.is_some(),
             overwrite,
-            destination_lock_tokens: &destination_lock_tokens,
+            dav_if,
         },
     )
     .await
@@ -278,7 +280,7 @@ async fn transfer_in(
         if_match,
         moving,
         overwrite,
-        destination_lock_tokens,
+        ..
     } = options;
     let Some((name, _)) = destination_segments.split_last() else {
         return raw(StatusCode::CONFLICT);
@@ -303,6 +305,11 @@ async fn transfer_in(
     if replacing && overwrite == stube_dav::Overwrite::No {
         return raw(StatusCode::PRECONDITION_FAILED);
     }
+    let submitted =
+        match check_transfer_locks(ctx, &mut tx, principal, parent, source_id, options).await {
+            Ok(tokens) => tokens,
+            Err(p) => return raw_problem(&p),
+        };
     if !moving && let Err(response) = check_dav_copy_limit(&mut tx, source_id).await {
         return response;
     }
@@ -312,7 +319,7 @@ async fn transfer_in(
         principal,
         destination_resource,
         source_id,
-        destination_lock_tokens,
+        &submitted,
     )
     .await
     {
@@ -371,20 +378,41 @@ async fn transfer_in(
     })
 }
 
+async fn check_transfer_locks(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    source: Uuid,
+    options: TransferOptions<'_>,
+) -> Result<Submitted, Problem> {
+    let submitted = options.dav_if.evaluate(ctx, tx, principal).await?;
+    locks::check_write_access(tx, principal, parent, Some(&submitted)).await?;
+    if options.moving {
+        locks::check_subtree(tx, principal, source, Some(&submitted)).await?;
+        if let Some(chain) = crate::tree::Chain::load(tx, source).await?
+            && let Some(parent) = chain.node().parent
+        {
+            locks::check_write_access(tx, principal, parent, Some(&submitted)).await?;
+        }
+    }
+    Ok(submitted)
+}
+
 async fn trash_replaced_target(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     resource: Option<layout::Resource>,
     source_id: Uuid,
-    tokens: &[String],
+    tokens: &Submitted,
 ) -> Result<(), Response> {
     let Some(node) = resource.and_then(|resource| resource.node) else {
         return Ok(());
     };
     let id = nodes::node_id(&node.id).map_err(|problem| raw_problem(&problem))?;
     if id != source_id {
-        trash::trash_in(ctx, tx, principal, id, None, tokens)
+        trash::trash_in(ctx, tx, principal, id, None, Some(tokens))
             .await
             .map_err(|problem| raw_problem(&problem))?;
     }
@@ -439,6 +467,9 @@ async fn resolve_transfer(
         return Err(raw(StatusCode::CONFLICT));
     };
     let parent = resolve_folder(ctx, tx, principal, parent_segments).await?;
+    locks::lock_node(tx, parent)
+        .await
+        .map_err(|p| raw_problem(&p))?;
     let destination_resource = layout::resolve(ctx, tx, principal, destination_segments, false)
         .await
         .map_err(|problem| raw_problem(&problem))?;
@@ -483,6 +514,7 @@ pub(super) async fn proppatch(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
+    dav_if: &DavIf,
     body: &[u8],
 ) -> Response {
     let patch = match stube_dav::parse_proppatch(body) {
@@ -528,6 +560,13 @@ pub(super) async fn proppatch(
     .await
     {
         return raw_problem(&problem);
+    }
+    let submitted = match dav_if.evaluate(ctx, &mut tx, principal).await {
+        Ok(tokens) => tokens,
+        Err(p) => return raw_problem(&p),
+    };
+    if let Err(p) = locks::check_write_access(&mut tx, principal, id, Some(&submitted)).await {
+        return raw_problem(&p);
     }
     let mut ok = Vec::new();
     let mut forbidden = Vec::new();

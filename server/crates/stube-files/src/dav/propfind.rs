@@ -50,22 +50,21 @@ pub(super) async fn handle(
             Ok(None) => return raw(StatusCode::NOT_FOUND),
             Err(problem) => return raw(status_of(&problem)),
         };
-    let mut ids: Vec<Uuid> = Vec::new();
-    if let Some(node) = &resource.node
-        && let Some(id) = uuid_of(&node.id)
-    {
-        ids.push(id);
+    let mut hrefs = BTreeMap::new();
+    if let Some(id) = resource.node.as_ref().and_then(|node| uuid_of(&node.id)) {
+        hrefs.insert(id, resource.href.as_str());
     }
     for child in &resource.children {
         if let Some(id) = child.node.as_ref().and_then(|node| uuid_of(&node.id)) {
-            ids.push(id);
+            hrefs.insert(id, child.href.as_str());
         }
     }
+    let ids: Vec<_> = hrefs.keys().copied().collect();
     let dead = match dead_properties(&mut tx, &ids).await {
         Ok(dead) => dead,
         Err(problem) => return raw(status_of(&problem)),
     };
-    let locks = match super::locks::properties_for_ids(&mut tx, &ids).await {
+    let locks = match super::locks::properties_for_ids(&mut tx, &ids, &hrefs).await {
         Ok(locks) => locks,
         Err(problem) => return raw(status_of(&problem)),
     };
@@ -195,7 +194,7 @@ fn propstats(
         .and_then(|node| uuid_of(&node.id))
         .and_then(|id| locks.get(&id))
         .cloned()
-        .unwrap_or_else(super::locks::empty_properties);
+        .unwrap_or_else(|| super::locks::empty_properties(node.is_some()));
     let properties = properties(name, node, collection, dead, &lock_properties);
     match mode {
         PropFindMode::AllProp => vec![PropStat::ok(
@@ -305,7 +304,7 @@ fn live_properties(
 /// The `getetag` value of a node: the strong `ETag` of what the node represents, so a
 /// conditional `GET` with it succeeds. A file's representation is its content, whose
 /// validator is the content version; a folder has only its metadata version.
-fn etag(node: &crate::items::NodeItem) -> String {
+pub(super) fn etag(node: &crate::items::NodeItem) -> String {
     let version = if node.kind == "file" {
         node.content_version
     } else {

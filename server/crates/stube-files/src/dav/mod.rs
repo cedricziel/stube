@@ -6,6 +6,7 @@
 //! Every answer is a `WebDAV` one: raw status codes and `207 Multistatus` bodies, never a
 //! problem document.
 
+pub(crate) mod conditions;
 mod layout;
 pub(crate) mod locks;
 mod propfind;
@@ -91,17 +92,14 @@ async fn handle(
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };
-    if matches!(
-        method.as_str(),
-        "PUT" | "MKCOL" | "DELETE" | "MOVE" | "COPY" | "PROPPATCH"
-    ) && let Some(response) = locks::authorize_write(&ctx, &principal, &segments, &headers).await
-    {
-        return response;
-    }
+    let dav_if = match conditions::DavIf::parse(&uri, &headers, &segments) {
+        Ok(value) => value,
+        Err(()) => return raw(StatusCode::BAD_REQUEST),
+    };
     match method.as_str() {
         "OPTIONS" => options(),
         "LOCK" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
-            Ok(body) => locks::lock(&ctx, &principal, &segments, &headers, &body).await,
+            Ok(body) => locks::lock(&ctx, &principal, &segments, &headers, &dav_if, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
         },
         "UNLOCK" => locks::unlock(&ctx, &principal, &segments, &headers).await,
@@ -128,19 +126,30 @@ async fn handle(
                 &ctx,
                 &principal,
                 &segments,
-                &headers,
+                &dav_if,
                 media_type,
                 &conditions,
                 body,
             )
             .await
         }
-        "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
-        "DELETE" => write::delete(&ctx, &principal, &segments, &headers, &conditions).await,
-        "MOVE" => write::move_node(&ctx, &principal, &uri, &headers, &segments, &conditions).await,
-        "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments).await,
+        "MKCOL" => write::mkcol(&ctx, &principal, &segments, &dav_if).await,
+        "DELETE" => write::delete(&ctx, &principal, &segments, &dav_if, &conditions).await,
+        "MOVE" => {
+            write::move_node(
+                &ctx,
+                &principal,
+                &uri,
+                &headers,
+                &segments,
+                &conditions,
+                &dav_if,
+            )
+            .await
+        }
+        "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments, &dav_if).await,
         "PROPPATCH" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
-            Ok(body) => write::proppatch(&ctx, &principal, &segments, &body).await,
+            Ok(body) => write::proppatch(&ctx, &principal, &segments, &dav_if, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
         },
         _ => {
@@ -156,8 +165,7 @@ async fn handle(
 /// The decoded segments below [`PREFIX`]: `/dav/files/home/a%20b.txt` →
 /// `["home", "a b.txt"]`.
 fn segments(path: &str) -> Option<Vec<String>> {
-    let rest = path.strip_prefix(PREFIX)?;
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    let rest = path.strip_prefix(PREFIX)?.strip_prefix('/')?;
     rest.split('/')
         .filter(|segment| !segment.is_empty())
         .map(|segment| {
