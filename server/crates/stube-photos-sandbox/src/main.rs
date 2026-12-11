@@ -132,7 +132,7 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
     let (stdout, stdout_truncated) = stdout_reader
         .join()
         .map_err(|_| "decoder stdout reader failed")??;
-    let (stderr, stderr_truncated) = stderr_reader
+    let (stderr, stderr_truncated, storage_full) = stderr_reader
         .join()
         .map_err(|_| "decoder stderr reader failed")??;
     checkpoint("child-exited");
@@ -157,6 +157,9 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
             sanitize_stderr(&stderr, stderr_truncated, request),
         );
         let _ = diagnostic.flush();
+        if storage_full {
+            return Ok(SCRATCH_PRESSURE_EXIT);
+        }
     }
     if status.success()
         && let (Some(image_path), Some(hash_path)) =
@@ -250,14 +253,30 @@ fn read_bounded(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, boo
     Ok((output, truncated))
 }
 
-fn read_bounded_tail(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+fn read_bounded_tail(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool, bool)> {
     let mut output = VecDeque::with_capacity(limit);
     let mut buffer = [0; 8192];
     let mut truncated = false;
+    let markers: &[&[u8]] = &[
+        b"ENOSPC",
+        b"EDQUOT",
+        b"No space left on device",
+        b"Disk quota exceeded",
+    ];
+    let overlap = markers.iter().map(|marker| marker.len()).max().unwrap_or(1) - 1;
+    let mut scan = Vec::with_capacity(buffer.len() + overlap);
+    let mut storage_full = false;
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
+        }
+        if !storage_full {
+            scan.extend_from_slice(&buffer[..read]);
+            storage_full = markers
+                .iter()
+                .any(|marker| scan.windows(marker.len()).any(|part| part == *marker));
+            scan.drain(..scan.len().saturating_sub(overlap));
         }
         truncated |= read > limit.saturating_sub(output.len());
         for byte in &buffer[..read] {
@@ -267,7 +286,7 @@ fn read_bounded_tail(mut reader: impl Read, limit: usize) -> io::Result<(Vec<u8>
             output.push_back(*byte);
         }
     }
-    Ok((output.into_iter().collect(), truncated))
+    Ok((output.into_iter().collect(), truncated, storage_full))
 }
 
 fn sanitize_arguments(arguments: &[String]) -> String {
@@ -708,12 +727,24 @@ mod tests {
     #[test]
     fn child_capture_retains_only_bounded_bytes_and_stderr_tail() -> std::io::Result<()> {
         let (stdout, truncated) = read_bounded(&b"123456"[..], 3)?;
-        let (stderr, stderr_truncated) = read_bounded_tail(&b"123456"[..], 3)?;
+        let (stderr, stderr_truncated, storage_full) = read_bounded_tail(&b"123456"[..], 3)?;
 
         assert_eq!(stdout, b"123");
         assert!(truncated);
         assert_eq!(stderr, b"456");
         assert!(stderr_truncated);
+        assert!(!storage_full);
+        Ok(())
+    }
+
+    #[test]
+    fn scratch_pressure_survives_split_reads_and_truncated_stderr() -> std::io::Result<()> {
+        let mut bytes = vec![b'x'; 8190];
+        bytes.extend_from_slice(b"No space left on device");
+        bytes.extend_from_slice(&[b'y'; 1024]);
+        let (tail, truncated, storage_full) = read_bounded_tail(bytes.as_slice(), 400)?;
+        assert_eq!(tail, vec![b'y'; 400]);
+        assert!(truncated && storage_full);
         Ok(())
     }
 
