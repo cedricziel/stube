@@ -280,6 +280,32 @@ async fn rest_rename_of_file_locked_by_other_account_is_files_locked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rest_trash_of_file_locked_by_other_account_is_files_locked() {
+    let world = World::new().await;
+    let (_, file) = world.shared_file("budget.xlsx", SpaceRole::Editor).await;
+    let (status, response) = world
+        .lock(
+            "/dav/files/spaces/Shared/budget.xlsx",
+            LOCK_BODY,
+            "Second-600",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    let (status, body) = common::call(
+        world.app(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{file}"),
+        EDITOR,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:files:locked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lock_owner_rest_write_passes() {
     let world = World::new().await;
     let file = world.file("budget.xlsx").await;
