@@ -384,6 +384,116 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn upload_records_create_activity_visible_to_viewers() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let file = create_markdown(&f, &token, root, "shared.txt", "viewable text").await;
+            let viewer = uuid::Uuid::now_v7();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, 'person', $2, 'Viewer', now())",
+            )
+            .bind(viewer)
+            .bind(format!("u{}", viewer.simple()))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'member', now())",
+            )
+            .bind(f.home)
+            .bind(viewer)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 VALUES ($1, $2, 'files/file', $3, 'viewer', 'core/account', $4, now())",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(file)
+            .bind(viewer)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            let activity: Option<(String, String, uuid::Uuid, String, uuid::Uuid)> = sqlx::query_as(
+                "SELECT type, actor_kind, actor_id, object_kind, object_id FROM core.activities \
+                 WHERE household_id = $1 AND object_id = $2 AND type = 'Create'",
+            )
+            .bind(f.home)
+            .bind(file)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                activity,
+                Some((
+                    "Create".to_owned(),
+                    "core/account".to_owned(),
+                    f.account.uuid(),
+                    "files/file".to_owned(),
+                    file,
+                ))
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn move_records_origin_and_target() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let source = create_folder(&f, &token, root, "source").await;
+            let target = create_folder(&f, &token, root, "target").await;
+            let file = create_markdown(&f, &token, &source, "move.txt", "move me").await;
+            let response = f.rest_with_headers(
+                &token,
+                "PATCH",
+                &format!("/api/files/v1/nodes/{file}"),
+                &[("If-Match", "*".to_owned())],
+                Some(&json!({"parent": target}).to_string()),
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            let source = uuid::Uuid::parse_str(source.rsplit(':').next().unwrap()).unwrap();
+            let target = uuid::Uuid::parse_str(target.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let activity: Option<(String, Option<uuid::Uuid>, Option<uuid::Uuid>)> =
+                sqlx::query_as(
+                    "SELECT type, origin_id, target_id FROM core.activities \
+                 WHERE household_id = $1 AND object_id = $2 AND type = 'Move'",
+                )
+                .bind(f.home)
+                .bind(file)
+                .fetch_optional(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                activity,
+                Some(("Move".to_owned(), Some(source), Some(target)))
+            );
+            f.stop().await;
+        }
+
         async fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
             let folder = f.rest(
                 token,

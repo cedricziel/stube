@@ -22,6 +22,7 @@ use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_gateway::{AuthzEpoch, PgChanges};
+use stube_sdk::activity::{Activity, ActivityError, FeedPage, FeedQuery, NewActivity};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::events::{Events, NewEvent};
@@ -33,8 +34,8 @@ use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::settings::{EffectiveSettings, Settings};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
-    ByteStream, Capability, Content, ContentRead, GlobalId, Grant, HouseholdId, Manifest, Module,
-    Principal, Problem, PutReceipt,
+    ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
+    Manifest, Module, Principal, Problem, PutReceipt,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -267,6 +268,7 @@ pub fn context_with_services(
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
+    .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -314,6 +316,7 @@ pub fn context_with_recorders(
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
+    .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -373,6 +376,52 @@ impl Events for RecordedEvents {
         _: stube_sdk::events::EventId,
     ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
         Box::pin(async { Ok(true) })
+    }
+}
+
+/// Stores module activities in the test database without publishing core events.
+#[derive(Debug)]
+struct TestActivity;
+
+impl Activity for TestActivity {
+    fn record<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        activity: NewActivity,
+    ) -> BoxFuture<'a, Result<Uuid, ActivityError>> {
+        Box::pin(async move {
+            activity.validate(stube_files::MODULE_ID)?;
+            let id = Uuid::now_v7();
+            let id_kind = |id: &GlobalId| format!("{}/{}", id.module(), id.type_name());
+            sqlx::query(
+                "INSERT INTO core.activities \
+                 (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
+                  target_kind, target_id, origin_kind, origin_id, published) \
+                 VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
+            )
+            .bind(id)
+            .bind(activity.kind.as2_name())
+            .bind(id_kind(&activity.actor))
+            .bind(activity.actor.uuid())
+            .bind(id_kind(&activity.object))
+            .bind(activity.object.uuid())
+            .bind(activity.target.as_ref().map(id_kind))
+            .bind(activity.target.as_ref().map(GlobalId::uuid))
+            .bind(activity.origin.as_ref().map(id_kind))
+            .bind(activity.origin.as_ref().map(GlobalId::uuid))
+            .execute(tx.conn())
+            .await
+            .map_err(|error| ActivityError::Storage(error.to_string()))?;
+            Ok(id)
+        })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: FeedQuery,
+    ) -> BoxFuture<'a, Result<FeedPage, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
     }
 }
 
