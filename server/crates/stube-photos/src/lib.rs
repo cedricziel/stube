@@ -57,11 +57,12 @@ impl Module for Photos {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            let _ = self.0.set(ctx.clone());
             let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             if let Some(error) = config.tool_errors().into_iter().next() {
                 return Err(ModuleError(error));
             }
+            config.validate_decoder_formats().await?;
+            let _ = self.0.set(ctx);
             Ok(())
         })
     }

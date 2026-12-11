@@ -212,10 +212,41 @@ impl PhotosConfig {
         Ok(())
     }
 
+    pub(crate) async fn validate_decoder_formats(&self) -> Result<(), ModuleError> {
+        if self.allow_weak_sandbox {
+            return Ok(());
+        }
+        let runner =
+            resolve_sandbox_runner(self.sandbox_runner_path.as_deref()).ok_or_else(|| {
+                ModuleError(format!("{PREFIX}.sandbox_runner_path: helper unavailable"))
+            })?;
+        for (setting, configured, name) in [
+            ("vips_path", self.vips_path.as_deref(), "vips"),
+            ("ffmpeg_path", self.ffmpeg_path.as_deref(), "ffmpeg"),
+            ("ffprobe_path", self.ffprobe_path.as_deref(), "ffprobe"),
+        ] {
+            let path = resolve_tool_path(configured, name)
+                .ok_or_else(|| ModuleError(format!("{PREFIX}.{setting}: decoder unavailable")))?;
+            let mut probe = tokio::process::Command::new(&runner);
+            probe
+                .env_clear()
+                .arg("--check-decoder")
+                .arg(path)
+                .kill_on_drop(true);
+            if !matches!(tokio::time::timeout(Duration::from_secs(5), probe.status()).await, Ok(Ok(status)) if status.success())
+            {
+                return Err(ModuleError(format!(
+                    "{PREFIX}.{setting}: sandbox could not validate the decoder executable"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Missing media tools required by the derivative worker, naming the configuration key.
     ///
-    /// A Photos module must not start when its sandbox or decoder is absent: otherwise it
-    /// would accept assets and leave their derivative jobs failing indefinitely.
+    /// Startup checks the installed tools. The helper checks kernel confinement for each job
+    /// and reports `sandbox-unavailable` before launching a decoder if enforcement fails.
     #[must_use]
     pub fn tool_errors(&self) -> Vec<String> {
         [

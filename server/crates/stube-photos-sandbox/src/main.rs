@@ -54,7 +54,15 @@ fn main() {
 }
 
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
-    let encoded = env::args_os().nth(1).ok_or("missing runner request")?;
+    let mut args = env::args_os().skip(1);
+    let encoded = args.next().ok_or("missing runner request")?;
+    if encoded == "--check-decoder" {
+        let path = args.next().ok_or("missing decoder path")?;
+        if let Some(loader) = elf_interpreter(Path::new(&path))? {
+            fs::metadata(loader)?;
+        }
+        return Ok(0);
+    }
     checkpoint("request-argument-read");
     let request: Request = serde_json::from_slice(encoded.as_encoded_bytes())?;
     checkpoint("request-deserialized");

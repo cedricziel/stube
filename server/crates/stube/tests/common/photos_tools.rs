@@ -11,7 +11,12 @@ pub(crate) fn startup_env() -> impl Iterator<Item = (String, String)> {
     .map(|setting| {
         (
             format!("STUBE_MODULES__PHOTOS__{setting}"),
-            "/usr/bin/false".to_owned(),
+            if setting == "SANDBOX_RUNNER_PATH" {
+                "/usr/bin/true"
+            } else {
+                "/usr/bin/false"
+            }
+            .to_owned(),
         )
     })
 }
