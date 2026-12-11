@@ -72,7 +72,10 @@ impl Module for Archive {
 }
 
 /// The core: its authorization built-ins and the household-module part.
-struct Core(stube::household_modules::ApiHandle);
+struct Core(
+    stube::household_modules::ApiHandle,
+    stube::household_jobs::InstanceApiHandle,
+);
 
 impl Module for Core {
     fn manifest(&self) -> Manifest {
@@ -88,7 +91,7 @@ impl Module for Core {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         stube_authz::builtins::contribute(contributions)?;
         stube::household_modules::contribute(&self.0)(contributions)?;
-        stube::household_jobs::contribute(contributions)
+        stube::household_jobs::contribute(contributions, &self.1)
     }
 }
 
@@ -152,12 +155,14 @@ async fn fixture() -> Fixture {
 fn api(db: &stube_db::Db, tokens: Tokens) -> Router {
     let db = db.clone();
     let handle = stube::household_modules::ApiHandle::default();
+    let jobs_handle = stube::household_jobs::InstanceApiHandle::default();
+    jobs_handle.set(db.clone());
     let mut registry = Registry::default();
     registry.provide(stube_sdk::Capability::Db);
     registry.provide(stube_sdk::Capability::Authz);
     registry.provide(stube_sdk::Capability::Events);
     registry
-        .register_core(Box::new(Core(handle.clone())))
+        .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
     registry.register(Box::new(Notes)).unwrap();
     registry.register(Box::new(Tasks)).unwrap();
@@ -1725,6 +1730,8 @@ async fn files_listing() -> (
     .with_membership_role(Role::Admin);
 
     let handle = stube::household_modules::ApiHandle::default();
+    let jobs_handle = stube::household_jobs::InstanceApiHandle::default();
+    jobs_handle.set(db.clone());
     let mut registry = Registry::default();
     registry.provide(stube_sdk::Capability::Db);
     registry.provide(stube_sdk::Capability::Authz);
@@ -1734,7 +1741,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry
-        .register_core(Box::new(Core(handle.clone())))
+        .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let manifests = registry.manifests();

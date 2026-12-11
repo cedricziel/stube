@@ -415,6 +415,24 @@ mod tests {
             .with_membership_role(role)
     }
 
+    fn register_test_core(registry: &mut Registry) {
+        registry
+            .register_core(Box::new(crate::server::core_module(
+                &stube_identity::api::ApiHandle::default(),
+                &stube_web::manifest::ManifestHandle::default(),
+                &stube_blobs::api::BlobsApiHandle::default(),
+                &crate::household_modules::ApiHandle::default(),
+                &crate::household_jobs::InstanceApiHandle::default(),
+                &crate::settings::ApiHandle::default(),
+                &crate::exports::ApiHandle::default(),
+                &stube_authz::http::ApiHandle::default(),
+                &crate::objects::ApiHandle::default(),
+                &stube_search::ApiHandle::default(),
+                stube_blobs::BlobsConfig::default().max_upload_size.0,
+            )))
+            .unwrap();
+    }
+
     /// The `notes` module's context, over a migrated database with household `H`.
     async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
         let test_db = TestDb::new().await.unwrap();
@@ -439,20 +457,7 @@ mod tests {
         registry.provide(Capability::Jobs);
         registry.provide(Capability::Mcp);
         registry.provide(Capability::Search);
-        registry
-            .register_core(Box::new(crate::server::core_module(
-                &stube_identity::api::ApiHandle::default(),
-                &stube_web::manifest::ManifestHandle::default(),
-                &stube_blobs::api::BlobsApiHandle::default(),
-                &crate::household_modules::ApiHandle::default(),
-                &crate::settings::ApiHandle::default(),
-                &crate::exports::ApiHandle::default(),
-                &stube_authz::http::ApiHandle::default(),
-                &crate::objects::ApiHandle::default(),
-                &stube_search::ApiHandle::default(),
-                stube_blobs::BlobsConfig::default().max_upload_size.0,
-            )))
-            .unwrap();
+        register_test_core(&mut registry);
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();
         let order = registry.resolve(&config).unwrap();

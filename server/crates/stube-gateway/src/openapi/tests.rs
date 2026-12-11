@@ -148,11 +148,12 @@ fn post_operation_has_idempotency_key_scopes_and_problem_responses() {
 }
 
 #[test]
-fn instance_admin_route_is_tagged_admin_and_needs_no_idempotency() {
+fn instance_admin_route_documents_replay_for_mutating_posts() {
     let doc = document(vec![module("files", || {
         vec![
             route(Method::GET, "/mounts", "listMounts").with_instance_admin(),
             route(Method::PUT, "/mounts/{id}", "setMount").with_instance_admin(),
+            route(Method::POST, "/mounts/{id}/retry", "retryMount").with_instance_admin(),
         ]
     })]);
 
@@ -171,6 +172,17 @@ fn instance_admin_route_is_tagged_admin_and_needs_no_idempotency() {
             .contains(&json!({"name": "admin"}))
     );
     assert_eq!(doc["components"]["schemas"]["Problem"]["type"], "object");
+    let post = &doc["paths"]["/api/v1/admin/files/mounts/{id}/retry"]["post"];
+    assert_eq!(post["security"], json!([{ "oidc": ["instance:admin"] }]));
+    assert!(
+        post["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|parameter| {
+                parameter["name"] == "Idempotency-Key" && parameter["in"] == "header"
+            })
+    );
 }
 
 #[test]

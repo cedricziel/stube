@@ -130,24 +130,32 @@ pub(crate) fn with_idempotency(routes: Router, service: Service) -> Router {
 }
 
 async fn idempotency(State(service): State<Service>, request: Request, next: Next) -> Response {
-    let (mode, timeout) = match entry(&request) {
-        Ok(entry) => (entry.meta.idempotency, entry.meta.timeout),
+    let (mode, timeout, instance_admin_route) = match entry(&request) {
+        Ok(entry) => (
+            entry.meta.idempotency,
+            entry.meta.timeout,
+            entry.instance_admin,
+        ),
         Err(response) => return response,
     };
     let unsafe_method = matches!(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
-    let has_household = request
-        .extensions()
-        .get::<Principal>()
-        .is_some_and(|principal| principal.household_id().is_some());
+    let principal = request.extensions().get::<Principal>();
+    let has_idempotency_scope = principal.is_some_and(|principal| {
+        if instance_admin_route {
+            principal.household_id().is_none() && principal.is_instance_admin()
+        } else {
+            principal.household_id().is_some()
+        }
+    });
     if !unsafe_method
         || !matches!(
             mode,
             IdempotencyMode::Replay | IdempotencyMode::ReplaySealed
         )
-        || !has_household
+        || !has_idempotency_scope
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
     {
         return next.run(request).await;

@@ -10,11 +10,9 @@ use sqlx::query::{Query, QueryAs};
 use sqlx::{PgConnection, query, query_as};
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::problem::{CoreProblem, Problem};
-use stube_sdk::scope::{TxScope, TxSource};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, Sealer};
-use stube_sdk::{
-    BoxFuture, CORE_ID, HouseholdId, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse,
-};
+use stube_sdk::{BoxFuture, CORE_ID, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 use uuid::Uuid;
 
 /// The purpose sealed response bodies are derived for (design §8).
@@ -29,6 +27,7 @@ const ROUNDS: usize = 3;
 #[derive(Clone)]
 pub struct PgIdempotency {
     source: ModuleTxSource,
+    db: Db,
     sealer: Arc<dyn Sealer>,
 }
 
@@ -49,7 +48,8 @@ impl PgIdempotency {
     /// Never in practice: the core id is a valid schema name.
     pub fn new(db: Db, sealer: Arc<dyn Sealer>) -> Result<Self, DbError> {
         Ok(Self {
-            source: ModuleTxSource::new(db, CORE_ID)?,
+            source: ModuleTxSource::new(db.clone(), CORE_ID)?,
+            db,
             sealer,
         })
     }
@@ -71,7 +71,8 @@ fn sealing_key(sealer: &dyn Sealer, record: &RecordKey, key: &str) -> DerivedKey
 /// A record's primary key, bound as `$1` to `$4` by [`RecordKey::bind`].
 #[derive(Debug, Clone)]
 struct RecordKey {
-    household: HouseholdId,
+    /// Household UUID, or UUID nil for the isolated instance-admin keyspace.
+    household: Uuid,
     principal_id: Uuid,
     client_id: String,
     key_hash: [u8; 32],
@@ -92,7 +93,7 @@ impl RecordKey {
     fn owner(&self) -> Vec<u8> {
         let client = self.client_id.as_bytes();
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(self.household.uuid().as_bytes());
+        bytes.extend_from_slice(self.household.as_bytes());
         bytes.extend_from_slice(self.principal_id.as_bytes());
         bytes.extend_from_slice(
             &u32::try_from(client.len())
@@ -126,10 +127,57 @@ impl RecordKey {
 /// What a ticket holds: the record, the lock token that may complete it and, for a
 /// sealed route, the key that seals its body.
 struct Lock {
-    scope: TxScope,
+    scope: StoreScope,
     record: RecordKey,
     token: Uuid,
     seal: Option<DerivedKey>,
+}
+
+#[derive(Debug, Clone)]
+enum StoreScope {
+    Household(TxScope),
+    Instance,
+}
+
+enum StoreTx {
+    Household(HouseholdTx),
+    Instance(stube_db::InstanceTx),
+}
+
+impl StoreTx {
+    fn conn(&mut self) -> &mut PgConnection {
+        match self {
+            Self::Household(tx) => tx.conn(),
+            Self::Instance(tx) => tx.conn(),
+        }
+    }
+
+    async fn commit(self) -> Result<(), Problem> {
+        match self {
+            Self::Household(tx) => tx.commit().await,
+            Self::Instance(tx) => tx.commit().await.map_err(|error| Problem::internal(&error)),
+        }
+    }
+}
+
+impl StoreScope {
+    async fn begin(&self, source: &ModuleTxSource, db: &Db) -> Result<StoreTx, Problem> {
+        match self {
+            Self::Household(scope) => Ok(StoreTx::Household(source.begin(scope).await?)),
+            Self::Instance => db
+                .instance_tx()
+                .await
+                .map(StoreTx::Instance)
+                .map_err(|error| Problem::internal(&error)),
+        }
+    }
+
+    fn household_uuid(&self) -> Uuid {
+        match self {
+            Self::Household(scope) => scope.household().uuid(),
+            Self::Instance => Uuid::nil(),
+        }
+    }
 }
 
 /// The existing record `begin` found.
@@ -152,7 +200,13 @@ struct Existing {
 impl Idempotency for PgIdempotency {
     fn begin<'a>(&'a self, key: IdemKey<'a>) -> BoxFuture<'a, Result<IdemBegin, Problem>> {
         Box::pin(async move {
-            let scope = TxScope::from_principal(key.principal)?;
+            let scope = if key.principal.household_id().is_some() {
+                StoreScope::Household(TxScope::from_principal(key.principal)?)
+            } else if key.principal.is_instance_admin() {
+                StoreScope::Instance
+            } else {
+                return Err(Problem::core(CoreProblem::HouseholdRequired));
+            };
             let principal = key.principal;
             let principal_id = principal
                 .account_id()
@@ -160,7 +214,7 @@ impl Idempotency for PgIdempotency {
                 .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))
                 .ok_or_else(|| Problem::core(CoreProblem::Unauthenticated))?;
             let record = RecordKey {
-                household: scope.household(),
+                household: scope.household_uuid(),
                 principal_id,
                 client_id: principal
                     .client_id()
@@ -170,7 +224,7 @@ impl Idempotency for PgIdempotency {
             };
             let seal = key.sealed.then(|| self.sealing_key(&record, key.key));
 
-            let mut tx = self.source.begin(&scope).await?;
+            let mut tx = scope.begin(&self.source, &self.db).await?;
             for _ in 0..ROUNDS {
                 let conn = tx.conn();
                 let token = Uuid::now_v7();
@@ -262,7 +316,7 @@ impl Idempotency for PgIdempotency {
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
             let lock = foreign_ticket(ticket)?;
-            let mut tx = self.source.begin(&lock.scope).await?;
+            let mut tx = lock.scope.begin(&self.source, &self.db).await?;
             // A takeover may have superseded this ticket; in that case the update is
             // intentionally a no-op and the newer request owns the record.
             store_response(&lock, tx.conn(), response).await?;
@@ -296,7 +350,7 @@ impl Idempotency for PgIdempotency {
                 return;
             };
             let result = async {
-                let mut tx = self.source.begin(&lock.scope).await?;
+                let mut tx = lock.scope.begin(&self.source, &self.db).await?;
                 delete(tx.conn(), &lock.record, Some(lock.token)).await?;
                 tx.commit().await
             };
@@ -342,7 +396,12 @@ async fn store_response(
     Ok(result.rows_affected() == 1)
 }
 
-fn execute(scope: TxScope, record: RecordKey, token: Uuid, seal: Option<DerivedKey>) -> IdemBegin {
+fn execute(
+    scope: StoreScope,
+    record: RecordKey,
+    token: Uuid,
+    seal: Option<DerivedKey>,
+) -> IdemBegin {
     IdemBegin::Execute(IdemTicket::new(Lock {
         scope,
         record,
@@ -413,7 +472,7 @@ mod tests {
     fn sealed_body_cannot_be_opened_with_other_key() {
         let sealer = crate::testing::sealer();
         let record = RecordKey {
-            household: HouseholdId::new(),
+            household: Uuid::now_v7(),
             principal_id: Uuid::now_v7(),
             client_id: "phone".to_owned(),
             key_hash: [7; 32],

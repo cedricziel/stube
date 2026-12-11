@@ -4,7 +4,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/gateway`, applied after `core/db`.
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "idempotency_keys",
@@ -14,6 +14,11 @@ const MIGRATIONS: [Migration; 2] = [
         version: 2,
         name: "changes",
         sql: include_str!("../migrations/0002_changes.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "instance_idempotency",
+        sql: include_str!("../migrations/0003_instance_idempotency.sql"),
     },
 ];
 

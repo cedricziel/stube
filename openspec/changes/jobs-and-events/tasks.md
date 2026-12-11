@@ -109,7 +109,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 9. Instance job admin REST and client
 
-- [ ] 9.1 Add the `/api/v1/admin/jobs…` endpoints with `instance:admin` and step-up on mutations. Prove with failing tests:
+- [x] 9.1 Add the `/api/v1/admin/jobs…` endpoints with `instance:admin` and step-up on mutations. Prove with failing tests:
   - `instance_admin_sees_all_households_without_payload`
   - `household_owner_on_instance_endpoint_is_403`
   - `stale_auth_time_retry_is_401_step_up_required`

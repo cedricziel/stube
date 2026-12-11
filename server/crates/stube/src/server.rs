@@ -59,6 +59,9 @@ pub struct Loaded {
     /// Filled with the settings store once the core started; the settings routes
     /// answer `not-ready` until then.
     settings: crate::settings::ApiHandle,
+    /// Filled with the core database once startup has migrated it; instance job
+    /// administration is unavailable until then.
+    household_jobs: crate::household_jobs::InstanceApiHandle,
     /// Filled with the export service once the core started; the export routes answer
     /// `not-ready` until then.
     exports: crate::exports::ApiHandle,
@@ -381,6 +384,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         manifest,
         blobs_api,
         household_modules,
+        household_jobs,
         settings,
         exports,
         authz_http,
@@ -468,6 +472,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         manifest,
         blobs_api,
         household_modules,
+        household_jobs,
         settings,
         exports,
         authz_http,
@@ -652,6 +657,7 @@ type CoreHandles = (
     stube_web::manifest::ManifestHandle,
     stube_blobs::api::BlobsApiHandle,
     crate::household_modules::ApiHandle,
+    crate::household_jobs::InstanceApiHandle,
     crate::settings::ApiHandle,
     crate::exports::ApiHandle,
     stube_authz::http::ApiHandle,
@@ -678,6 +684,7 @@ pub(crate) fn registry_with_core(
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
+    let household_jobs = crate::household_jobs::InstanceApiHandle::default();
     let settings = crate::settings::ApiHandle::default();
     let exports = crate::exports::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
@@ -688,6 +695,7 @@ pub(crate) fn registry_with_core(
         &manifest,
         &blobs_api,
         &household_modules,
+        &household_jobs,
         &settings,
         &exports,
         &authz_http,
@@ -705,6 +713,7 @@ pub(crate) fn registry_with_core(
             manifest,
             blobs_api,
             household_modules,
+            household_jobs,
             settings,
             exports,
             authz_http,
@@ -784,6 +793,7 @@ pub(crate) fn core_module(
     manifest: &stube_web::manifest::ManifestHandle,
     blobs_api: &stube_blobs::api::BlobsApiHandle,
     household_modules: &crate::household_modules::ApiHandle,
+    household_jobs: &crate::household_jobs::InstanceApiHandle,
     settings: &crate::settings::ApiHandle,
     exports: &crate::exports::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
@@ -802,7 +812,12 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
-        .with_part("household-jobs", crate::household_jobs::contribute)
+        .with_part("household-jobs", {
+            let handle = household_jobs.clone();
+            move |contributions: &mut stube_sdk::Contributions| {
+                crate::household_jobs::contribute(contributions, &handle)
+            }
+        })
         .with_part("settings", crate::settings::contribute(settings))
         .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))
@@ -916,6 +931,7 @@ pub async fn serve(
         manifest,
         blobs_api,
         household_modules,
+        household_jobs,
         settings,
         exports,
         authz_http,
@@ -1029,6 +1045,7 @@ pub async fn serve(
         &search_config,
     );
     blobs_api.set(services.blobs.clone());
+    household_jobs.set(services.db.clone());
     set_household_modules_api(&household_modules, &services);
     settings.set(crate::settings::Api::new(Arc::clone(&services.settings)));
     if let Some(api) = &services.exports {
