@@ -540,6 +540,29 @@ async fn tagged_refresh_matches_decoded_path_and_all_list_conditions() {
 }
 
 #[tokio::test]
+async fn origin_form_refresh_accepts_the_configured_https_scheme() {
+    let world = World::new().await;
+    world.file("plan.txt").await;
+    let path = "/dav/files/home/plan.txt";
+    let (status, body) = world.lock(path, LOCK_BODY, "Second-60").await;
+    assert_eq!(status, StatusCode::OK);
+    let token = lock_token(&body);
+    for (scheme, expected) in [("https", StatusCode::OK), ("http", StatusCode::BAD_REQUEST)] {
+        let condition = format!("<{scheme}://stube.test{path}> (<urn:uuid:{token}>)");
+        let (status, _, _) = send(
+            world.app().layer(axum::Extension(http::uri::Scheme::HTTPS)),
+            Method::from_bytes(b"LOCK").unwrap(),
+            path,
+            OWNER,
+            &[("host", "stube.test"), ("if", &condition)],
+            None,
+        )
+        .await;
+        assert_eq!(status, expected, "{scheme}");
+    }
+}
+
+#[tokio::test]
 async fn collection_depth_zero_lock_controls_new_members() {
     let world = World::new().await;
     let root = "/dav/files/home/";
