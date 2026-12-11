@@ -86,7 +86,7 @@ fn assert_dog_top1_matches_reference(
     expected: &ModelVectors,
     actual_images: &[Vec<f32>],
     actual_texts: &[Vec<f32>],
-) {
+) -> Result<(), String> {
     let dog_text = data
         .texts
         .iter()
@@ -147,18 +147,20 @@ fn assert_dog_top1_matches_reference(
     ranked_images.sort_by(|left, right| left.1.total_cmp(&right.1));
     let mut reference_ranking = reference_scores;
     reference_ranking.sort_by(|left, right| left.1.total_cmp(&right.1));
-    assert!(
-        dog_images.contains(&ranked_images[0].0),
-        "the dog prompt must retrieve a dog fixture for {key}; Rust ranking: {:?}; reference ranking: {:?}; max score delta: {max_score_delta:.6}",
-        ranked_images
-            .iter()
-            .map(|(index, distance)| (&data.images[*index].file, distance))
-            .collect::<Vec<_>>(),
-        reference_ranking
-            .iter()
-            .map(|(index, distance)| (&data.images[*index].file, distance))
-            .collect::<Vec<_>>()
-    );
+    if !dog_images.contains(&ranked_images[0].0) {
+        return Err(format!(
+            "the dog prompt must retrieve a dog fixture; Rust ranking: {:?}; reference ranking: {:?}; max score delta: {max_score_delta:.6}",
+            ranked_images
+                .iter()
+                .map(|(index, distance)| (&data.images[*index].file, distance))
+                .collect::<Vec<_>>(),
+            reference_ranking
+                .iter()
+                .map(|(index, distance)| (&data.images[*index].file, distance))
+                .collect::<Vec<_>>()
+        ));
+    }
+    Ok(())
 }
 
 fn entry<'a>(catalog: &'a Catalog, key: &str) -> &'a CatalogEntry {
@@ -168,7 +170,7 @@ fn entry<'a>(catalog: &'a Catalog, key: &str) -> &'a CatalogEntry {
         .unwrap_or_else(|| panic!("missing catalog entry {key}"))
 }
 
-fn check_model_vectors(key: &str, data: &GoldenVectors) {
+fn check_model_vectors(key: &str, data: &GoldenVectors) -> Result<(), String> {
     let expected = data
         .models
         .get(key)
@@ -182,7 +184,9 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         .unwrap();
     let (inference, errors) =
         runtime.block_on(async { InferenceSet::load(&[model], &model_dir()) });
-    assert!(errors.is_empty(), "could not load {key}: {errors:?}");
+    if !errors.is_empty() {
+        return Err(format!("could not load model: {errors:?}"));
+    }
 
     let images: Vec<_> = data
         .images
@@ -197,50 +201,45 @@ fn check_model_vectors(key: &str, data: &GoldenVectors) {
         .collect();
     let texts: Vec<_> = data.texts.iter().map(|text| text.text.clone()).collect();
 
-    let actual_images: Vec<_> = images
-        .iter()
-        .map(|(image, bytes)| {
-            let actual = inference.image(&model.key, bytes).unwrap_or_else(|error| {
-                panic!("image {} failed for {key}: {error}", image.file);
-            });
-            let vector = expected.images.get(&image.file).unwrap_or_else(|| {
-                panic!("no golden image vector for {key}/{}", image.file);
-            });
-            let distance = cosine_distance(&actual, vector);
-            assert!(
-                distance <= expected.image_cosine_tolerance,
-                "{key}/{} cosine distance {distance} exceeds {}",
-                image.file,
-                expected.image_cosine_tolerance
-            );
-            actual
-        })
-        .collect();
+    let mut actual_images = Vec::with_capacity(images.len());
+    for (image, bytes) in &images {
+        let actual = inference.image(&model.key, bytes).unwrap_or_else(|error| {
+            panic!("image {} failed for {key}: {error}", image.file);
+        });
+        let vector = expected.images.get(&image.file).unwrap_or_else(|| {
+            panic!("no golden image vector for {key}/{}", image.file);
+        });
+        let distance = cosine_distance(&actual, vector);
+        if distance > expected.image_cosine_tolerance {
+            return Err(format!(
+                "{} cosine distance {distance} exceeds {}",
+                image.file, expected.image_cosine_tolerance
+            ));
+        }
+        actual_images.push(actual);
+    }
 
     let actual_texts = runtime
         .block_on(inference.texts(&model.key, &texts))
         .unwrap();
-    let actual_texts: Vec<_> = actual_texts
-        .into_iter()
-        .zip(&data.texts)
-        .map(|(result, text)| {
-            let actual = result
-                .unwrap_or_else(|error| panic!("text {:?} failed for {key}: {error}", text.text));
-            let vector = expected.texts.get(&text.text).unwrap_or_else(|| {
-                panic!("no golden text vector for {key}/{:?}", text.text);
-            });
-            let distance = cosine_distance(&actual, vector);
-            assert!(
-                distance <= expected.text_cosine_tolerance,
-                "{key}/{:?} cosine distance {distance} exceeds {}",
-                text.text,
-                expected.text_cosine_tolerance
-            );
-            actual
-        })
-        .collect();
+    let mut checked_texts = Vec::with_capacity(actual_texts.len());
+    for (result, text) in actual_texts.into_iter().zip(&data.texts) {
+        let actual =
+            result.unwrap_or_else(|error| panic!("text {:?} failed for {key}: {error}", text.text));
+        let vector = expected.texts.get(&text.text).unwrap_or_else(|| {
+            panic!("no golden text vector for {key}/{:?}", text.text);
+        });
+        let distance = cosine_distance(&actual, vector);
+        if distance > expected.text_cosine_tolerance {
+            return Err(format!(
+                "text {:?} cosine distance {distance} exceeds {}",
+                text.text, expected.text_cosine_tolerance
+            ));
+        }
+        checked_texts.push(actual);
+    }
 
-    assert_dog_top1_matches_reference(key, data, expected, &actual_images, &actual_texts);
+    assert_dog_top1_matches_reference(key, data, expected, &actual_images, &checked_texts)
 }
 
 fn face_result(key: &str, file: &str) -> (Vec<f32>, f32, FaceThresholds) {
@@ -298,9 +297,20 @@ fn golden_vectors_match() {
             "golden vectors are missing {key}"
         );
     }
-    for key in data.models.keys() {
-        check_model_vectors(key, &data);
-    }
+    let failures: Vec<_> = data
+        .models
+        .keys()
+        .filter_map(|key| {
+            check_model_vectors(key, &data)
+                .err()
+                .map(|error| format!("{key}: {error}"))
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "golden model checks failed:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
