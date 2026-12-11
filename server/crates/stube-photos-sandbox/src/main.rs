@@ -296,6 +296,7 @@ fn toolchain_root(executable: &Path) -> Option<PathBuf> {
 }
 
 fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
+    checkpoint("seccomp-rules-start");
     let mut syscalls = BTreeMap::new();
     let socket_rule = SeccompRule::new(vec![SeccompCondition::new(
         0,
@@ -311,13 +312,20 @@ fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         syscalls.insert(syscall, Vec::new());
     }
-    let filter: BpfProgram = SeccompFilter::new(
+    checkpoint("seccomp-rules-built");
+    checkpoint("seccomp-filter-construction-start");
+    let filter = SeccompFilter::new(
         syscalls,
         SeccompAction::Allow,
         SeccompAction::Errno(u32::try_from(nix::libc::EPERM)?),
         env::consts::ARCH.try_into()?,
-    )?
-    .try_into()?;
+    )?;
+    checkpoint("seccomp-filter-constructed");
+    checkpoint("seccomp-bpf-conversion-start");
+    let filter: BpfProgram = filter.try_into()?;
+    checkpoint("seccomp-bpf-converted");
+    checkpoint("seccomp-apply-start");
     seccompiler::apply_filter(&filter)?;
+    checkpoint("seccomp-apply-returned");
     Ok(())
 }
