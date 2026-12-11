@@ -237,6 +237,22 @@ impl EventHandler for FilesEvents {
     }
 }
 
+async fn enqueue_restored(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    changed: Vec<(Uuid, i64, bool)>,
+    trashed: bool,
+) -> Result<(), ErrorCode> {
+    if !trashed {
+        for (asset, version, pending) in changed {
+            if pending {
+                crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn handle_lifecycle(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -260,15 +276,7 @@ async fn handle_lifecycle(
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            if !trashed {
-                for (asset, content_version, pending) in changed {
-                    if !pending {
-                        continue;
-                    }
-                    crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
-                }
-            }
-            Ok(())
+            enqueue_restored(ctx, tx, changed, trashed).await
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
@@ -279,18 +287,20 @@ async fn handle_lifecycle(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
             let trashed = event.type_ == FOLDER_TRASHED;
-            sqlx::query(
+            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
+                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
+                 RETURNING id, content_version, state = 'pending'",
             )
             .bind(tx.household())
             .bind(path)
             .bind(trashed)
-            .execute(tx.conn())
+            .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            Ok(())
+            enqueue_restored(ctx, tx, changed, trashed).await
         }
         FOLDER_DELETED => {
             let path = event
@@ -1033,8 +1043,24 @@ pub(crate) mod tests {
         let restored = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
         deliver(db, handler.as_ref(), &restored).await;
 
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        for kind in [FOLDER_TRASHED, FOLDER_RESTORED] {
+            let folder_event = EventEnvelope::new(
+                EventId::new(),
+                home,
+                "files",
+                kind,
+                folder.clone(),
+                json!({"path": "Camera"}),
+                OffsetDateTime::now_utc(),
+            );
+            deliver(db, handler.as_ref(), &folder_event).await;
+        }
+        deliver(db, handler.as_ref(), &restored).await;
+
         let requests = jobs.0.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2].dedup_key, requests[1].dedup_key);
         assert_eq!(requests[0].kind, "photos.extract");
         assert_eq!(requests[1].kind, "photos.extract");
         assert_eq!(requests[0].dedup_key, requests[1].dedup_key);
