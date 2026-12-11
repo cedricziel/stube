@@ -231,8 +231,12 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # WebDAV challenges with Basic and Bearer before any content.
-curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PROPFIND "http://127.0.0.1:$port/dav/files/" | grep -q '^401$'
-test "$(grep -ci '^www-authenticate:' "$work/h")" -eq 2
+for method in PROPFIND LOCK UNLOCK; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/dav/files/" | grep -q '^401$'
+  for scheme in Basic Bearer; do
+    grep -Eiq "^www-authenticate:[[:space:]]+$scheme([[:space:],]|$)" "$work/h"
+  done
+done
 # The instance-admin mount API answers a problem, never a listing, without a token.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/files/mounts" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

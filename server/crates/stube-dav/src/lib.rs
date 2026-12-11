@@ -148,13 +148,16 @@ mod tests {
     fn lock_parses_scope_and_owner() {
         let body = d(
             "<D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope>\
-             <D:lockowner><D:href>mailto:ada@example.test</D:href></D:lockowner></D:lockinfo>",
+             <D:owner><D:href>mailto:ada@example.test</D:href></D:owner></D:lockinfo>",
         );
         assert_eq!(
             parse_lock(body.as_bytes()).unwrap(),
             LockRequest {
                 scope: LockScope::Exclusive,
-                owner: Some("mailto:ada@example.test".into()),
+                owner: Some(
+                    r#"<D:owner xmlns:D="DAV:"><D:href>mailto:ada@example.test</D:href></D:owner>"#
+                        .into()
+                ),
             }
         );
         let shared =
@@ -243,6 +246,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(destination.0.path(), "/dav/files/home/photo.jpg");
+    }
+
+    #[test]
+    fn destination_accepts_only_valid_equivalent_ports() {
+        let origin = http::Uri::from_static("https://[::1]:443");
+        for (port, valid) in [
+            ("", true),
+            (":443", true),
+            (":444", false),
+            (":65536", false),
+        ] {
+            let uri = format!("https://[::1]{port}/dav/files/home/");
+            assert_eq!(parse_destination(&uri, &origin).is_ok(), valid, "{uri}");
+        }
     }
 
     #[test]

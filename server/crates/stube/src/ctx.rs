@@ -14,6 +14,7 @@ use stube_db::settings::SettingsStore;
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::{KindRegistry, ModuleJobs};
+use stube_sdk::Activity;
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
@@ -270,6 +271,8 @@ pub(crate) fn module_ctx(
 ) -> Result<ModuleCtx, StartupError> {
     let concrete: Arc<stube_search::SearchService> = Arc::clone(&services.search);
     let search: Arc<dyn stube_sdk::Search> = concrete;
+    let concrete: Arc<stube_search::SearchService> = Arc::clone(&services.search);
+    let activity: Arc<dyn Activity> = concrete;
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -290,6 +293,8 @@ pub(crate) fn module_ctx(
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.
     .search(search)
+    // Kept only when the manifest declares `activity`.
+    .activity(activity)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
     // Kept only when the manifest declares `blobs`.
@@ -404,7 +409,7 @@ mod tests {
         fn manifest(&self) -> Manifest {
             Manifest::new("notes", "0.1.0")
                 .contract("^1")
-                .capabilities(&[Capability::Db, Capability::Authz])
+                .capabilities(&[Capability::Db, Capability::Authz, Capability::Activity])
         }
     }
 
@@ -433,6 +438,20 @@ mod tests {
             .unwrap();
     }
 
+    fn provide_notes_capabilities(registry: &mut Registry) {
+        for capability in [
+            Capability::Db,
+            Capability::Authz,
+            Capability::Activity,
+            Capability::Events,
+            Capability::Jobs,
+            Capability::Mcp,
+            Capability::Search,
+        ] {
+            registry.provide(capability);
+        }
+    }
+
     /// The `notes` module's context, over a migrated database with household `H`.
     async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
         let test_db = TestDb::new().await.unwrap();
@@ -451,12 +470,7 @@ mod tests {
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
         let staging = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
-        registry.provide(Capability::Db);
-        registry.provide(Capability::Authz);
-        registry.provide(Capability::Events);
-        registry.provide(Capability::Jobs);
-        registry.provide(Capability::Mcp);
-        registry.provide(Capability::Search);
+        provide_notes_capabilities(&mut registry);
         register_test_core(&mut registry);
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();
@@ -588,6 +602,12 @@ mod tests {
             matches!(error, stube_sdk::AuthzError::Forbidden),
             "a notes job cannot write a files tuple: {error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn module_context_exposes_declared_activity_service() {
+        let (_db, _household, ctx) = notes_ctx().await;
+        assert!(ctx.activity().is_ok());
     }
 
     fn test_search(

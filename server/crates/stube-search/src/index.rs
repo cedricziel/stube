@@ -230,6 +230,10 @@ impl std::fmt::Debug for SearchService {
 }
 
 impl SearchService {
+    pub(crate) const fn activity_retention_days(&self) -> u32 {
+        self.config.activity_retention_days
+    }
+
     /// The service over the search sources in `contributions`, queueing jobs through
     /// `registry` and counting failures in `metrics`.
     #[must_use]
@@ -1770,6 +1774,8 @@ pub fn contribute(
             JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
                 .lease(Duration::from_secs(300)),
         );
+        crate::activity::contribute(contributions);
+        crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
         crate::purge::contribute(&handle, contributions);
         crate::reindex::contribute(&handle, contributions);

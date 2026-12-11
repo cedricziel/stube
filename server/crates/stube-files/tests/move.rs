@@ -101,6 +101,53 @@ async fn move_into_descendant_is_cycle() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn concurrent_move_and_trash_observe_a_consistent_parent() {
+    let db = migrated().await;
+    let h = household(db.db(), "Home").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let origin = linked_folder(&mut tx, &alice, space, root, "Origin").await;
+    let target = linked_folder(&mut tx, &alice, space, root, "Target").await;
+    let file = linked_file(&mut tx, &alice, space, origin, "draft").await;
+    tx.commit().await.unwrap();
+
+    let app = app(&db, ctx, alice, "test");
+    let path = format!("/api/files/v1/nodes/{file}");
+    let body = serde_json::json!({"parent": folder_gid(target)}).to_string();
+    let ((moved, _), (trashed, _)) = tokio::join!(
+        call(app.clone(), Method::PATCH, &path, "test", None, Some(&body)),
+        call(app, Method::DELETE, &path, "test", None, None),
+    );
+    let mut tx = begin(db.db(), h).await;
+    let (parent, trash_parent): (Option<Uuid>, Option<Uuid>) =
+        sqlx::query_as("SELECT parent_id, trash_parent_id FROM m_files.nodes WHERE id = $1")
+            .bind(file)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    if trashed == StatusCode::PRECONDITION_FAILED {
+        assert_eq!(moved, StatusCode::OK);
+        assert_eq!((parent, trash_parent), (Some(target), None));
+    } else {
+        assert_eq!(trashed, StatusCode::NO_CONTENT);
+        assert!(
+            matches!(moved, StatusCode::OK | StatusCode::NOT_FOUND),
+            "{moved}"
+        );
+        assert_eq!(
+            trash_parent,
+            Some(if moved == StatusCode::OK {
+                target
+            } else {
+                origin
+            })
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn concurrent_opposite_moves_one_wins() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;

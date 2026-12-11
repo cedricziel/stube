@@ -75,6 +75,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "content_modified_at",
         sql: include_str!("../migrations/0006_content_modified_at.sql"),
     },
+    Migration {
+        version: 7,
+        name: "exclusive_dav_locks",
+        sql: include_str!("../migrations/0007_exclusive_dav_locks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -199,7 +204,7 @@ impl Module for Files {
             RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
                 .per_household(),
         );
-        contributions.add(copy::job_kind());
+        add_copy_and_lock_jobs(contributions);
         Ok(())
     }
 
@@ -231,6 +236,22 @@ impl Module for Files {
         install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_copy_and_lock_jobs(contributions: &mut Contributions) {
+    contributions.add(copy::job_kind());
+    contributions.add(JobKind::new(
+        dav::locks::LOCK_SWEEP_JOB,
+        Arc::new(dav::locks::LockSweep),
+    ));
+    contributions.add(
+        RecurringJob::new(
+            dav::locks::LOCK_SWEEP_JOB,
+            dav::locks::LOCK_SWEEP_JOB,
+            "0 * * * *",
+        )
+        .per_household(),
+    );
 }
 
 fn install_job_context(ctx: &ModuleCtx) {

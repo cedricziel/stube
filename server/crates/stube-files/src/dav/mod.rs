@@ -6,7 +6,9 @@
 //! Every answer is a `WebDAV` one: raw status codes and `207 Multistatus` bodies, never a
 //! problem document.
 
+pub(crate) mod conditions;
 mod layout;
+pub(crate) mod locks;
 mod propfind;
 mod read;
 mod write;
@@ -17,7 +19,8 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
-use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use http::uri::{Authority, Scheme};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use percent_encoding::percent_decode_str;
 use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, PrincipalKind, ProtocolSpec};
 
@@ -40,7 +43,8 @@ pub fn protocols() -> Vec<ProtocolSpec> {
 }
 
 /// The methods this module serves.
-const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH";
+const ALLOWED: &str =
+    "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH, LOCK, UNLOCK";
 
 /// The conditional headers of a `WebDAV` download.
 #[derive(Debug, Clone)]
@@ -76,7 +80,7 @@ async fn handle(
     State(ctx): State<ModuleCtx>,
     Extension(principal): Extension<Principal>,
     method: Method,
-    uri: http::Uri,
+    (uri, scheme): (Uri, Option<Extension<Scheme>>),
     headers: HeaderMap,
     conditions: Conditions,
     body: Body,
@@ -89,8 +93,25 @@ async fn handle(
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };
+    let origin = request_origin(&uri, &headers, scheme.as_ref().map(|value| &value.0));
+    let Ok(dav_if) = conditions::DavIf::parse(origin.as_ref(), &headers, &segments) else {
+        return raw(StatusCode::BAD_REQUEST);
+    };
     match method.as_str() {
         "OPTIONS" => options(),
+        "LOCK" => {
+            locks::lock(
+                &ctx,
+                &principal,
+                &segments,
+                &headers,
+                &dav_if,
+                body,
+                &conditions,
+            )
+            .await
+        }
+        "UNLOCK" => locks::unlock(&ctx, &principal, &segments, &headers, &dav_if).await,
         "PROPFIND" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
             Ok(body) => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
@@ -110,14 +131,44 @@ async fn handle(
             let media_type = headers
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok());
-            write::put(&ctx, &principal, &segments, media_type, &conditions, body).await
+            write::put(
+                &ctx,
+                &principal,
+                &segments,
+                &dav_if,
+                media_type,
+                &conditions,
+                body,
+            )
+            .await
         }
-        "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
-        "DELETE" => write::delete(&ctx, &principal, &segments, &conditions).await,
-        "MOVE" => write::move_node(&ctx, &principal, &uri, &headers, &segments, &conditions).await,
-        "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments).await,
+        "MKCOL" => write::mkcol(&ctx, &principal, &segments, &dav_if).await,
+        "DELETE" => write::delete(&ctx, &principal, &segments, &dav_if, &conditions).await,
+        "MOVE" => {
+            write::move_node(
+                &ctx,
+                &principal,
+                origin.as_ref(),
+                &headers,
+                &segments,
+                &conditions,
+                &dav_if,
+            )
+            .await
+        }
+        "COPY" => {
+            write::copy_node(
+                &ctx,
+                &principal,
+                origin.as_ref(),
+                &headers,
+                &segments,
+                &dav_if,
+            )
+            .await
+        }
         "PROPPATCH" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
-            Ok(body) => write::proppatch(&ctx, &principal, &segments, &body).await,
+            Ok(body) => write::proppatch(&ctx, &principal, &segments, &dav_if, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
         },
         _ => {
@@ -130,11 +181,34 @@ async fn handle(
     }
 }
 
+fn request_origin(uri: &Uri, headers: &HeaderMap, configured: Option<&Scheme>) -> Option<Uri> {
+    let authority = uri.authority().cloned().or_else(|| {
+        headers
+            .get(http::header::HOST)?
+            .to_str()
+            .ok()?
+            .parse::<Authority>()
+            .ok()
+    })?;
+    let scheme = configured
+        .or_else(|| uri.scheme())
+        .cloned()
+        .unwrap_or(Scheme::HTTP);
+    Uri::builder()
+        .scheme(scheme)
+        .authority(authority)
+        .path_and_query("/")
+        .build()
+        .ok()
+}
+
 /// The decoded segments below [`PREFIX`]: `/dav/files/home/a%20b.txt` →
 /// `["home", "a b.txt"]`.
 fn segments(path: &str) -> Option<Vec<String>> {
-    let rest = path.strip_prefix(PREFIX)?;
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    if path == PREFIX {
+        return Some(Vec::new());
+    }
+    let rest = path.strip_prefix(PREFIX)?.strip_prefix('/')?;
     rest.split('/')
         .filter(|segment| !segment.is_empty())
         .map(|segment| {
@@ -210,6 +284,7 @@ mod tests {
             ])
         );
         assert_eq!(segments("/api/files/v1"), None);
+        assert_eq!(segments("/dav/files-other/home"), None);
     }
 
     #[test]
