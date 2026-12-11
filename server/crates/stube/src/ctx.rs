@@ -420,6 +420,20 @@ mod tests {
             .with_membership_role(role)
     }
 
+    fn provide_notes_capabilities(registry: &mut Registry) {
+        for capability in [
+            Capability::Db,
+            Capability::Authz,
+            Capability::Activity,
+            Capability::Events,
+            Capability::Jobs,
+            Capability::Mcp,
+            Capability::Search,
+        ] {
+            registry.provide(capability);
+        }
+    }
+
     /// The `notes` module's context, over a migrated database with household `H`.
     async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
         let test_db = TestDb::new().await.unwrap();
@@ -438,17 +452,7 @@ mod tests {
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
         let staging = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
-        for capability in [
-            Capability::Db,
-            Capability::Authz,
-            Capability::Activity,
-            Capability::Events,
-            Capability::Jobs,
-            Capability::Mcp,
-            Capability::Search,
-        ] {
-            registry.provide(capability);
-        }
+        provide_notes_capabilities(&mut registry);
         registry
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
