@@ -21,7 +21,6 @@ use super::{Conditions, layout, locks, raw, xml};
 #[derive(Clone, Copy)]
 struct TransferOptions<'a> {
     if_match: Option<&'a stube_sdk::IfMatch>,
-    moving: bool,
     overwrite: stube_dav::Overwrite,
     dav_if: &'a DavIf,
 }
@@ -259,7 +258,6 @@ async fn transfer(
         destination.path(),
         TransferOptions {
             if_match,
-            moving: if_match.is_some(),
             overwrite,
             dav_if,
         },
@@ -276,12 +274,6 @@ async fn transfer_in(
     destination_href: &str,
     options: TransferOptions<'_>,
 ) -> Response {
-    let TransferOptions {
-        if_match,
-        moving,
-        overwrite,
-        ..
-    } = options;
     let Some((name, _)) = destination_segments.split_last() else {
         return raw(StatusCode::CONFLICT);
     };
@@ -302,7 +294,7 @@ async fn transfer_in(
         .and_then(|r| r.node.as_ref())
         .and_then(|n| nodes::node_id(&n.id).ok())
         .is_some_and(|id| id != source_id);
-    if replacing && overwrite == stube_dav::Overwrite::No {
+    if replacing && options.overwrite == stube_dav::Overwrite::No {
         return raw(StatusCode::PRECONDITION_FAILED);
     }
     let submitted =
@@ -310,7 +302,9 @@ async fn transfer_in(
             Ok(tokens) => tokens,
             Err(p) => return raw_problem(&p),
         };
-    if !moving && let Err(response) = check_dav_copy_limit(&mut tx, source_id).await {
+    if options.if_match.is_none()
+        && let Err(response) = check_dav_copy_limit(&mut tx, source_id).await
+    {
         return response;
     }
     if let Err(response) = trash_replaced_target(
@@ -325,10 +319,7 @@ async fn transfer_in(
     {
         return response;
     }
-    let copy_payload = if moving {
-        let Some(if_match) = if_match else {
-            return raw(StatusCode::INTERNAL_SERVER_ERROR);
-        };
+    let copy_payload = if let Some(if_match) = options.if_match {
         if let Err(problem) = nodes::patch_in(
             ctx,
             &mut tx,
@@ -388,7 +379,7 @@ async fn check_transfer_locks(
 ) -> Result<Submitted, Problem> {
     let submitted = options.dav_if.evaluate(ctx, tx, principal).await?;
     locks::check_write_access(tx, principal, parent, Some(&submitted)).await?;
-    if options.moving {
+    if options.if_match.is_some() {
         locks::check_subtree(tx, principal, source, Some(&submitted)).await?;
         if let Some(chain) = crate::tree::Chain::load(tx, source).await?
             && let Some(parent) = chain.node().parent

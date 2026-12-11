@@ -92,9 +92,8 @@ async fn handle(
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };
-    let dav_if = match conditions::DavIf::parse(&uri, &headers, &segments) {
-        Ok(value) => value,
-        Err(()) => return raw(StatusCode::BAD_REQUEST),
+    let Ok(dav_if) = conditions::DavIf::parse(&uri, &headers, &segments) else {
+        return raw(StatusCode::BAD_REQUEST);
     };
     match method.as_str() {
         "OPTIONS" => options(),
@@ -165,6 +164,9 @@ async fn handle(
 /// The decoded segments below [`PREFIX`]: `/dav/files/home/a%20b.txt` →
 /// `["home", "a b.txt"]`.
 fn segments(path: &str) -> Option<Vec<String>> {
+    if path == PREFIX {
+        return Some(Vec::new());
+    }
     let rest = path.strip_prefix(PREFIX)?.strip_prefix('/')?;
     rest.split('/')
         .filter(|segment| !segment.is_empty())
@@ -241,6 +243,7 @@ mod tests {
             ])
         );
         assert_eq!(segments("/api/files/v1"), None);
+        assert_eq!(segments("/dav/files-other/home"), None);
     }
 
     #[test]

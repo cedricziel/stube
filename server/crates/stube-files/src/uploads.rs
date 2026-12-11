@@ -323,10 +323,7 @@ async fn write_inner(
     let mut tx = ctx.begin(&scope).await?;
     crate::dav::locks::lock_node(&mut tx, options.parent).await?;
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
-    let submitted = match dav {
-        Some(conditions) => Some(conditions.evaluate(ctx, &mut tx, principal).await?),
-        None => None,
-    };
+    let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     let (status, id, verb) = match resolve_name(
         &mut tx,
         options.parent,
@@ -413,6 +410,18 @@ async fn write_inner(
     Ok((status, item))
 }
 
+async fn evaluate_dav_if(
+    dav: Option<&crate::dav::conditions::DavIf>,
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<Option<crate::dav::conditions::Submitted>, Problem> {
+    match dav {
+        Some(conditions) => conditions.evaluate(ctx, tx, principal).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 async fn preflight_write(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -423,10 +432,7 @@ async fn preflight_write(
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
-    let submitted = match dav {
-        Some(conditions) => Some(conditions.evaluate(ctx, &mut tx, principal).await?),
-        None => None,
-    };
+    let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {
         check_write_lock(&mut tx, principal, options.parent, name, submitted.as_ref()).await?;
     }
