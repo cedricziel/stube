@@ -1,15 +1,14 @@
 use std::io::{self, Read as _};
 use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use nix::fcntl::{OFlag, open, openat};
-use nix::sys::stat::{FileType, Mode, fstat};
+use nix::sys::stat::{Mode, SFlag, fstat};
 
 /// Keeps a trusted output directory descriptor for all decoder output reads.
 #[derive(Clone)]
 pub(super) struct OutputDirectory {
-    path: PathBuf,
     descriptor: Arc<OwnedFd>,
 }
 
@@ -22,13 +21,8 @@ impl OutputDirectory {
         )
         .map_err(io::Error::from)?;
         Ok(Self {
-            path: path.to_path_buf(),
             descriptor: Arc::new(descriptor),
         })
-    }
-
-    pub(super) fn path(&self) -> &Path {
-        &self.path
     }
 
     /// Reads one output relative to the retained descriptor, without following links.
@@ -56,7 +50,7 @@ fn read_at(directory: &OwnedFd, name: &str, limit: u64) -> io::Result<Vec<u8>> {
     )
     .map_err(io::Error::from)?;
     let metadata = fstat(&file).map_err(io::Error::from)?;
-    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+    if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "decoder output is not a regular file",

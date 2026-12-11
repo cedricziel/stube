@@ -249,7 +249,7 @@ async fn derive(
     let output_dir = output_dir
         .canonicalize()
         .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
-    let output_directory = super::output::OutputDirectory::open(&output_dir)
+    let output_directory = output::OutputDirectory::open(&output_dir)
         .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
     let process_result = Box::pin(process_outputs(
         ctx,
@@ -593,7 +593,7 @@ async fn process_outputs(
     row: &AssetRow,
     input: &Path,
     output_dir: &Path,
-    output_directory: &super::output::OutputDirectory,
+    output_directory: &output::OutputDirectory,
     scratch: &dyn stube_sdk::scratch::Scratch,
     verified_poster_rel: &str,
 ) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
@@ -661,7 +661,7 @@ async fn video_poster_source(
     row: &AssetRow,
     input: &Path,
     output_dir: &Path,
-    output_directory: &super::output::OutputDirectory,
+    output_directory: &output::OutputDirectory,
     scratch: &dyn stube_sdk::scratch::Scratch,
     verified_poster_rel: &str,
     dimensions: (u32, u32),
@@ -780,7 +780,7 @@ struct RenderContext<'a> {
     vips: &'a Path,
     source: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a super::output::OutputDirectory,
+    output_directory: &'a output::OutputDirectory,
     displayed: (u32, u32),
 }
 

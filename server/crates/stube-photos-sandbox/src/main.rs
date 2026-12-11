@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::convert::TryInto;
 use std::env;
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read, Write as _};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,7 +16,7 @@ use landlock::{
 use nix::fcntl::{OFlag, open, openat};
 use nix::sys::prctl::set_no_new_privs;
 use nix::sys::resource::{Resource, setrlimit};
-use nix::sys::stat::{FileType, Mode, fstat};
+use nix::sys::stat::{Mode, SFlag, fstat};
 use nix::unistd::close;
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
@@ -45,7 +45,7 @@ fn main() {
     match result {
         Ok(status) => std::process::exit(status),
         Err(error) => {
-            let mut stderr = std::io::stderr().lock();
+            let mut stderr = io::stderr().lock();
             let _ = writeln!(stderr, "photos sandbox: {error}");
             let _ = stderr.flush();
             std::process::exit(125);
@@ -140,7 +140,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         } else {
             format!("signal:{}", status.signal().unwrap_or_default())
         };
-        let mut stderr = std::io::stderr().lock();
+        let mut stderr = io::stderr().lock();
         let _ = writeln!(
             stderr,
             "photos sandbox decoder failure: stage={} termination={} args={} detail={}",
@@ -162,14 +162,14 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
             request.output_bytes,
         )?;
     }
-    std::io::stdout().write_all(&stdout)?;
+    io::stdout().write_all(&stdout)?;
     Ok(exit_code)
 }
 
 fn checkpoint(stage: &'static str) {
     #[cfg(debug_assertions)]
     {
-        let mut stderr = std::io::stderr().lock();
+        let mut stderr = io::stderr().lock();
         let _ = writeln!(stderr, "photos sandbox checkpoint: {stage}");
         let _ = stderr.flush();
     }
@@ -271,7 +271,7 @@ fn write_thumbhash(
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         Mode::RUSR | Mode::WUSR,
     )?;
-    let mut hash_file = std::fs::File::from(hash_fd);
+    let mut hash_file = fs::File::from(hash_fd);
     let image = image::load_from_memory(&bytes)?;
     let image = image.thumbnail(100, 100).to_rgba8();
     let hash = thumbhash::rgba_to_thumb_hash(
@@ -299,14 +299,14 @@ fn open_regular_at(
         Mode::empty(),
     )?;
     let metadata = fstat(&file)?;
-    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+    if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
         return Err("decoder output is not a regular file".into());
     }
     let size = u64::try_from(metadata.st_size)?;
     if size == 0 || size > limit {
         return Err("decoder output size is outside the permitted range".into());
     }
-    let file = std::fs::File::from(file);
+    let file = fs::File::from(file);
     let mut bytes = Vec::with_capacity(usize::try_from(size)?);
     file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len())? != size {
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn resolves_the_elf_loader_for_exact_tool_execution() -> Result<(), Box<dyn std::error::Error>>
     {
-        let executable = std::env::current_exe()?;
+        let executable = env::current_exe()?;
         let interpreter = elf_interpreter(&executable)?;
 
         assert!(interpreter.is_some_and(|path| path.is_absolute()));
