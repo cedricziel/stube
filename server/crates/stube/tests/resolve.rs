@@ -239,6 +239,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     for (module, object_type) in [
