@@ -497,6 +497,7 @@ async fn process_outputs(
         let probe = sandbox::run(
             &config,
             &ffprobe,
+            "video-probe",
             input,
             output_dir,
             vec![
@@ -539,6 +540,7 @@ async fn process_outputs(
         sandbox::run(
             &config,
             &ffmpeg,
+            "video-poster",
             input,
             output_dir,
             vec![
@@ -608,6 +610,11 @@ async fn process_outputs(
             sandbox::run(
                 &config,
                 &vips,
+                if variant == "thumb" {
+                    "thumbnail"
+                } else {
+                    "preview"
+                },
                 &source,
                 output_dir,
                 vec![

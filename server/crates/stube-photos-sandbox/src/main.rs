@@ -22,6 +22,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 struct Request {
     executable: PathBuf,
+    stage: String,
     arguments: Vec<String>,
     input: PathBuf,
     output_dir: PathBuf,
@@ -87,10 +88,24 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .env("VIPS_BLOCK_UNTRUSTED", "1")
         .current_dir(output_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped());
     let output = command.output()?;
     let status = output.status.code().unwrap_or(128);
+    if !output.status.success() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let termination = if let Some(code) = output.status.code() {
+            format!("exit:{code}")
+        } else {
+            format!("signal:{}", output.status.signal().unwrap_or_default())
+        };
+        eprintln!(
+            "photos sandbox decoder failure: stage={} termination={} args={} detail={}",
+            request.stage,
+            termination,
+            sanitize_arguments(&request.arguments),
+            sanitize_stderr(&output.stderr, request),
+        );
+    }
     if output.status.success()
         && let (Some(image_path), Some(hash_path)) =
             (&request.thumbhash_image, &request.thumbhash_output)
@@ -100,6 +115,41 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     use std::io::Write as _;
     std::io::stdout().write_all(&output.stdout)?;
     Ok(status)
+}
+
+fn sanitize_stderr(stderr: &[u8], request: &Request) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let input = request.input.to_string_lossy();
+    let output_dir = request.output_dir.to_string_lossy();
+    let executable = request.executable.to_string_lossy();
+    let text = text
+        .replace(input.as_ref(), "[input]")
+        .replace(output_dir.as_ref(), "[output]")
+        .replace(executable.as_ref(), "[program]");
+    text.split_whitespace()
+        .map(|part| if part.contains('/') { "[path]" } else { part })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(400)
+        .collect()
+}
+
+fn sanitize_arguments(arguments: &[String]) -> String {
+    arguments
+        .iter()
+        .map(|arg| {
+            if arg.contains('/') {
+                "[path]".to_owned()
+            } else {
+                arg.chars().take(80).collect()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(400)
+        .collect()
 }
 
 fn write_thumbhash(image_path: &Path, hash_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -122,6 +172,8 @@ fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>>
         || !request.input.is_file()
         || !request.output_dir.is_dir()
         || !request.executable.is_absolute()
+        || !["video-probe", "video-poster", "thumbnail", "preview"]
+            .contains(&request.stage.as_str())
         || request.arguments.iter().any(|arg| arg.contains('\0'))
     {
         return Err("invalid runner request".into());

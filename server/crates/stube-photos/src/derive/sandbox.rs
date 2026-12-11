@@ -7,6 +7,7 @@ use super::{DeriveFailure, OUTPUT_LIMIT};
 #[derive(Debug, Serialize)]
 struct Request<'a> {
     executable: &'a Path,
+    stage: &'a str,
     arguments: Vec<String>,
     input: &'a Path,
     output_dir: &'a Path,
@@ -21,6 +22,7 @@ struct Request<'a> {
 pub(super) async fn run(
     config: &crate::PhotosConfig,
     executable: &Path,
+    stage: &'static str,
     input: &Path,
     output_dir: &Path,
     arguments: Vec<String>,
@@ -41,6 +43,7 @@ pub(super) async fn run(
     })?;
     let request = Request {
         executable: &executable,
+        stage,
         arguments,
         input: &input,
         output_dir: &output_dir,
@@ -82,14 +85,27 @@ pub(super) async fn run(
                     nix::sys::signal::Signal::SIGKILL,
                 );
             }
+            tracing::warn!(stage, termination = "timeout", "Photos sandbox decoder timed out");
+            #[cfg(test)]
+            eprintln!("photos sandbox decoder failure: stage={stage} termination=timeout");
             return Err(DeriveFailure::Permanent("timeout"));
         }
     };
     if output.status.success() {
         Ok(output.stdout)
-    } else if output.status.code() == Some(125) {
+    } else if output.status.code() == Some(125)
+        && !output
+            .stderr
+            .starts_with(b"photos sandbox decoder failure:")
+    {
         Err(DeriveFailure::Permanent("sandbox-unavailable"))
     } else {
+        let termination = output.status.code().map_or("signal", |_| "exit");
+        let exit_code = output.status.code().unwrap_or_default();
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        tracing::warn!(stage, termination, exit_code, diagnostic = %diagnostic, "Photos sandbox decoder failed");
+        #[cfg(test)]
+        eprintln!("{}", diagnostic.trim());
         Err(DeriveFailure::Permanent("decode-failed"))
     }
 }
