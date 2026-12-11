@@ -515,6 +515,16 @@ async fn created(
         id,
         &[],
     )
+    .await?;
+    crate::activity::record_user(
+        ctx,
+        tx,
+        principal,
+        stube_sdk::activity::ActivityType::Create,
+        crate::activity::node_id(Kind::Folder, id)?,
+        None,
+        None,
+    )
     .await
 }
 
