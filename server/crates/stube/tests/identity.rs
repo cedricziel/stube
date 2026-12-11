@@ -30,7 +30,7 @@ impl Drop for Killed {
 }
 
 /// The server on `db`, at `http://{addr}`, once it is ready.
-fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Killed {
+fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Result<Killed, String> {
     let tools = install_media_tool_stubs(dir);
     let stderr_path = dir.path().join("server.stderr");
     let stderr = File::create(&stderr_path).unwrap();
@@ -55,8 +55,8 @@ fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Killed {
             .unwrap(),
         stderr_path,
     };
-    wait_until_ready(&mut server, addr);
-    server
+    wait_until_ready(&mut server, addr)?;
+    Ok(server)
 }
 
 fn install_media_tool_stubs(dir: &tempfile::TempDir) -> std::path::PathBuf {
@@ -72,21 +72,24 @@ fn install_media_tool_stubs(dir: &tempfile::TempDir) -> std::path::PathBuf {
     tools
 }
 
-fn wait_until_ready(server: &mut Killed, addr: &str) {
+fn wait_until_ready(server: &mut Killed, addr: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if get(addr, "/readyz").is_some_and(|response| status(&response) == "200") {
-            return;
+            return Ok(());
         }
         if let Some(exit) = server.child.try_wait().unwrap() {
             let stderr = fs::read_to_string(&server.stderr_path).unwrap_or_default();
-            panic!("server exited before /readyz: status={exit}; stderr={stderr}");
+            return Err(format!(
+                "server exited before /readyz: status={exit}; stderr={stderr}"
+            ));
         }
-        assert!(
-            Instant::now() < deadline,
-            "server did not become ready; stderr={}",
-            fs::read_to_string(&server.stderr_path).unwrap_or_default()
-        );
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "server did not become ready; stderr={}",
+                fs::read_to_string(&server.stderr_path).unwrap_or_default()
+            ));
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -119,14 +122,13 @@ async fn setup_page_reachable_on_fresh_start() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = serve(&db, &dir, &addr);
+    let _server = serve(&db, &dir, &addr).unwrap();
     let token_file = dir.path().join("data").join("setup-token");
-    let token = std::fs::read_to_string(&token_file).unwrap();
+    let token = fs::read_to_string(&token_file).unwrap();
     let token = token.trim();
     assert_eq!(
-        std::os::unix::fs::PermissionsExt::mode(
-            &std::fs::metadata(&token_file).unwrap().permissions()
-        ) & 0o777,
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&token_file).unwrap().permissions())
+            & 0o777,
         0o600
     );
 
@@ -207,7 +209,7 @@ async fn api_accepts_identity_issued_token() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = serve(&db, &dir, &addr);
+    let _server = serve(&db, &dir, &addr).unwrap();
 
     // A member of a household, and an access token signed with the
     // server's own key, as its token endpoint would issue it.
@@ -288,7 +290,7 @@ async fn invite_page_served_under_the_server_mount() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = serve(&db, &dir, &addr);
+    let _server = serve(&db, &dir, &addr).unwrap();
 
     let unknown = get(&addr, "/invite/AbCdEf123").unwrap();
     assert_eq!(status(&unknown), "404", "{unknown}");

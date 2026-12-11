@@ -13,6 +13,28 @@ use super::{DeriveFailure, OUTPUT_LIMIT};
 
 const STDERR_CAPTURE_LIMIT: usize = 4 * 1024;
 
+#[cfg(unix)]
+struct ProcessGroupGuard(Option<i32>);
+
+#[cfg(unix)]
+impl ProcessGroupGuard {
+    fn terminate(&self) {
+        if let Some(group) = self.0 {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(group),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
 struct CapturedOutput {
     status: ExitStatus,
     stdout: Vec<u8>,
@@ -135,7 +157,8 @@ async fn execute(
         .spawn()
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
     let mut child = child;
-    let process_group = child.id().and_then(|id| i32::try_from(id).ok());
+    #[cfg(unix)]
+    let process_group = ProcessGroupGuard(child.id().and_then(|id| i32::try_from(id).ok()));
     let stdout = child
         .stdout
         .take()
@@ -150,23 +173,13 @@ async fn execute(
         }
         () = job.cancelled() => {
             #[cfg(unix)]
-            if let Some(group) = process_group {
-                let _ = nix::sys::signal::killpg(
-                    nix::unistd::Pid::from_raw(group),
-                    nix::sys::signal::Signal::SIGKILL,
-                );
-            }
+            process_group.terminate();
             let _ = child.wait().await;
             Err(DeriveFailure::Retry("cancelled"))
         }
         () = tokio::time::sleep(config.decode_timeout) => {
             #[cfg(unix)]
-            if let Some(group) = process_group {
-                let _ = nix::sys::signal::killpg(
-                    nix::unistd::Pid::from_raw(group),
-                    nix::sys::signal::Signal::SIGKILL,
-                );
-            }
+            process_group.terminate();
             let _ = child.wait().await;
             tracing::warn!(stage, termination = "timeout", "Photos sandbox decoder timed out");
             #[cfg(test)]

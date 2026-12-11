@@ -1381,6 +1381,28 @@ mod tests {
 
     impl stube_sdk::jobs::JobControl for JobControl {
         fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_probe_returns_false_for_an_active_job() {
+        let job = JobCtx::new(JobId::new(), "photos.derive", None, 1, Arc::new(JobControl));
+
+        assert!(!super::cancellation_requested(&job).await);
+    }
+
+    struct CancelledJobControl;
+
+    impl stube_sdk::jobs::JobControl for CancelledJobControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
             Box::pin(async {})
         }
 
@@ -1390,6 +1412,19 @@ mod tests {
         ) -> BoxFuture<'a, Result<(), JobError>> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    #[tokio::test]
+    async fn cancellation_probe_returns_true_for_a_cancelled_job() {
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.derive",
+            None,
+            1,
+            Arc::new(CancelledJobControl),
+        );
+
+        assert!(super::cancellation_requested(&job).await);
     }
 
     fn context(

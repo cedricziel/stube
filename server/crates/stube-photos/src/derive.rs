@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::StreamExt as _;
+use futures_util::{FutureExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use stube_sdk::blobs::{BlobHash, ByteRange, ByteStream};
 use stube_sdk::db::sqlx;
@@ -466,11 +466,7 @@ async fn write_source(
 }
 
 async fn cancellation_requested(job: &JobCtx) -> bool {
-    tokio::select! {
-        biased;
-        () = job.cancelled() => true,
-        else => false,
-    }
+    job.cancelled().now_or_never().is_some()
 }
 
 fn check_scratch_capacity(source: u64, used: u64, quota: u64) -> Result<(), DeriveFailure> {
