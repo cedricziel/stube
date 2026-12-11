@@ -35,6 +35,7 @@ struct Request {
 }
 
 fn main() {
+    checkpoint("helper-main");
     let result = run();
     match result {
         Ok(status) => std::process::exit(status),
@@ -47,11 +48,15 @@ fn main() {
 
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
     let encoded = env::args_os().nth(1).ok_or("missing runner request")?;
+    checkpoint("request-argument-read");
     let request: Request = serde_json::from_slice(encoded.as_encoded_bytes())?;
+    checkpoint("request-deserialized");
     validate_request(&request)?;
+    checkpoint("request-validated");
 
     // Drop any non-standard descriptors before restricting filesystem access.
     close_inherited_descriptors()?;
+    checkpoint("inherited-descriptors-closed");
     setrlimit(
         Resource::RLIMIT_AS,
         request.memory_bytes,
@@ -68,15 +73,21 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         request.output_bytes,
     )?;
     setrlimit(Resource::RLIMIT_NOFILE, 64, 64)?;
+    checkpoint("resource-limits-set");
     set_no_new_privs()?;
+    checkpoint("no-new-privileges-set");
+    checkpoint("landlock-start");
     let landlock = apply_landlock(&request);
+    checkpoint("landlock-returned");
     if !landlock && !request.allow_weak_sandbox {
         return Err("Landlock is unavailable or not fully enforced".into());
     }
     install_seccomp()?;
+    checkpoint("seccomp-installed");
 
     let output_dir = request.output_dir.canonicalize()?;
     let executable = request.executable.canonicalize()?;
+    checkpoint("child-paths-canonicalized");
     let path = env::var("PATH").unwrap_or_default();
     let mut command = Command::new(executable);
     command
@@ -89,7 +100,9 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .current_dir(output_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
+    checkpoint("child-spawn-start");
     let output = command.output()?;
+    checkpoint("child-exited");
     let status = output.status.code().unwrap_or(128);
     if !output.status.success() {
         use std::os::unix::process::ExitStatusExt as _;
@@ -115,6 +128,19 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     use std::io::Write as _;
     std::io::stdout().write_all(&output.stdout)?;
     Ok(status)
+}
+
+fn checkpoint(stage: &'static str) {
+    #[cfg(debug_assertions)]
+    {
+        use std::io::Write as _;
+
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "photos sandbox checkpoint: {stage}");
+        let _ = stderr.flush();
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = stage;
 }
 
 fn sanitize_stderr(stderr: &[u8], request: &Request) -> String {
