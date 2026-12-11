@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
@@ -158,7 +159,7 @@ async fn wait_with_bounded_output(
     let (status, (stdout, stdout_truncated), (stderr, stderr_truncated)) = tokio::try_join!(
         child.wait(),
         read_bounded(stdout, usize::try_from(OUTPUT_LIMIT).unwrap_or(usize::MAX)),
-        read_bounded(stderr, STDERR_CAPTURE_LIMIT),
+        read_bounded_tail(stderr, STDERR_CAPTURE_LIMIT),
     )?;
     Ok(CapturedOutput {
         status,
@@ -189,19 +190,54 @@ where
     Ok((output, truncated))
 }
 
+async fn read_bounded_tail<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut output = VecDeque::with_capacity(limit);
+    let mut buffer = [0; 8192];
+    let mut truncated = false;
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        if limit == 0 {
+            truncated = true;
+            continue;
+        }
+        truncated |= read > limit.saturating_sub(output.len());
+        for byte in &buffer[..read] {
+            if output.len() == limit {
+                output.pop_front();
+            }
+            output.push_back(*byte);
+        }
+    }
+    Ok((output.into_iter().collect(), truncated))
+}
+
 fn sanitize_helper_stderr(stderr: &[u8], truncated: bool) -> String {
-    let mut diagnostic = String::from_utf8_lossy(stderr)
+    let sanitized = String::from_utf8_lossy(stderr)
         .split_whitespace()
         .map(|part| if part.contains('/') { "[path]" } else { part })
         .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(400)
-        .collect::<String>();
+        .join(" ");
+    let mut diagnostic = tail_chars(&sanitized, 400);
     if truncated {
         diagnostic.push_str(" [truncated]");
     }
     diagnostic
+}
+
+fn tail_chars(text: &str, limit: usize) -> String {
+    text.chars()
+        .rev()
+        .take(limit)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
 }
 
 fn runner_path(config: &crate::PhotosConfig) -> Option<PathBuf> {
@@ -242,7 +278,7 @@ fn tool_path(executable: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::read_bounded;
+    use super::{read_bounded, read_bounded_tail};
     use tokio::io::AsyncWriteExt as _;
 
     #[tokio::test]
@@ -258,6 +294,23 @@ mod tests {
         writer.await??;
 
         assert_eq!(bytes, b"0123");
+        assert!(truncated);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_tail_capture_keeps_recent_output_and_drains_prefix()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut writer, reader) = tokio::io::duplex(16);
+        let writer = tokio::spawn(async move {
+            writer.write_all(b"0123456789").await?;
+            Ok::<_, std::io::Error>(())
+        });
+
+        let (bytes, truncated) = read_bounded_tail(reader, 4).await?;
+        writer.await??;
+
+        assert_eq!(bytes, b"6789");
         assert!(truncated);
         Ok(())
     }

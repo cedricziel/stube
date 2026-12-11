@@ -152,12 +152,18 @@ fn sanitize_stderr(stderr: &[u8], request: &Request) -> String {
         .replace(input.as_ref(), "[input]")
         .replace(output_dir.as_ref(), "[output]")
         .replace(executable.as_ref(), "[program]");
-    text.split_whitespace()
+    let sanitized = text
+        .split_whitespace()
         .map(|part| if part.contains('/') { "[path]" } else { part })
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    sanitized
         .chars()
+        .rev()
         .take(400)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
         .collect()
 }
 
