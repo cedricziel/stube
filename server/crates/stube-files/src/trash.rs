@@ -88,7 +88,7 @@ pub async fn trash(
 ) -> Result<(), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    trash_in(ctx, &mut tx, principal, id, Some(if_match)).await?;
+    trash_in(ctx, &mut tx, principal, id, Some(if_match), &[]).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -99,6 +99,7 @@ pub(crate) async fn trash_in(
     principal: &stube_sdk::Principal,
     id: Uuid,
     if_match: Option<&IfMatch>,
+    lock_tokens: &[String],
 ) -> Result<(), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let Some(chain) = Chain::load(tx, id).await? else {
@@ -113,6 +114,7 @@ pub(crate) async fn trash_in(
         return Err(not_trashable());
     }
     allow(authz, tx, principal, "delete", chain.node().object()).await?;
+    crate::dav::locks::check_write_access(tx, principal, id, lock_tokens).await?;
     let (origin, trashed, version): (String, Option<OffsetDateTime>, i64) = sqlx::query_as(
         "SELECT origin, trashed_at, version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1",

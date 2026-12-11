@@ -15,12 +15,13 @@ use crate::names::Name;
 use crate::tree::{Kind, OnConflict, global_id};
 use crate::{copy, folders, nodes, trash, uploads};
 
-use super::{Conditions, layout, raw, xml};
+use super::{Conditions, layout, locks, raw, xml};
 
 struct TransferOptions<'a> {
     if_match: Option<&'a stube_sdk::IfMatch>,
     moving: bool,
     overwrite: stube_dav::Overwrite,
+    destination_lock_tokens: &'a [String],
 }
 
 /// Writes one file through `Blobs::put` and applies entity-tag conditions before staging
@@ -53,7 +54,7 @@ pub(super) async fn put(
             .collect::<Vec<_>>()
             .join("/")
     );
-    let Ok(lock_tokens) = super::locks::write_tokens(headers, &href) else {
+    let Ok(lock_tokens) = locks::write_tokens(headers, &href) else {
         return raw(StatusCode::BAD_REQUEST);
     };
     let stream = Box::pin(body.into_data_stream().map_err(std::io::Error::other));
@@ -114,6 +115,7 @@ pub(super) async fn delete(
     ctx: &ModuleCtx,
     principal: &Principal,
     segments: &[String],
+    headers: &HeaderMap,
     conditions: &Conditions,
 ) -> Response {
     let scope = match TxScope::from_principal(principal) {
@@ -136,8 +138,18 @@ pub(super) async fn delete(
         Ok(id) => id,
         Err(problem) => return raw_problem(&problem),
     };
-    if let Err(problem) =
-        trash::trash_in(ctx, &mut tx, principal, id, Some(&conditions.if_match)).await
+    let Ok(tokens) = locks::write_tokens(headers, &resource.href) else {
+        return raw(StatusCode::BAD_REQUEST);
+    };
+    if let Err(problem) = trash::trash_in(
+        ctx,
+        &mut tx,
+        principal,
+        id,
+        Some(&conditions.if_match),
+        &tokens,
+    )
+    .await
     {
         return raw_problem(&problem);
     }
@@ -225,6 +237,9 @@ async fn transfer(
         },
         None => stube_dav::Overwrite::Yes,
     };
+    let Ok(destination_lock_tokens) = locks::write_tokens(headers, destination.path()) else {
+        return raw(StatusCode::BAD_REQUEST);
+    };
     let scope = match TxScope::from_principal(principal) {
         Ok(scope) => scope,
         Err(problem) => return raw_problem(&problem),
@@ -244,6 +259,7 @@ async fn transfer(
             if_match,
             moving,
             overwrite,
+            destination_lock_tokens: &destination_lock_tokens,
         },
     )
     .await
@@ -262,6 +278,7 @@ async fn transfer_in(
         if_match,
         moving,
         overwrite,
+        destination_lock_tokens,
     } = options;
     let Some((name, _)) = destination_segments.split_last() else {
         return raw(StatusCode::CONFLICT);
@@ -286,23 +303,20 @@ async fn transfer_in(
     if replacing && overwrite == stube_dav::Overwrite::No {
         return raw(StatusCode::PRECONDITION_FAILED);
     }
-    if !moving && let Err(problem) = copy::check_dav_limit(&mut tx, source_id).await {
-        return if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
-            copy_too_large()
-        } else {
-            raw_problem(&problem)
-        };
+    if !moving && let Err(response) = check_dav_copy_limit(&mut tx, source_id).await {
+        return response;
     }
-    if let Some(target) = destination_resource.and_then(|r| r.node) {
-        let target_id = match nodes::node_id(&target.id) {
-            Ok(id) => id,
-            Err(problem) => return raw_problem(&problem),
-        };
-        if target_id != source_id
-            && let Err(problem) = trash::trash_in(ctx, &mut tx, principal, target_id, None).await
-        {
-            return raw_problem(&problem);
-        }
+    if let Err(response) = trash_replaced_target(
+        ctx,
+        &mut tx,
+        principal,
+        destination_resource,
+        source_id,
+        destination_lock_tokens,
+    )
+    .await
+    {
+        return response;
     }
     let copy_payload = if moving {
         let Some(if_match) = if_match else {
@@ -355,6 +369,38 @@ async fn transfer_in(
     } else {
         StatusCode::CREATED
     })
+}
+
+async fn trash_replaced_target(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    resource: Option<layout::Resource>,
+    source_id: Uuid,
+    tokens: &[String],
+) -> Result<(), Response> {
+    let Some(node) = resource.and_then(|resource| resource.node) else {
+        return Ok(());
+    };
+    let id = nodes::node_id(&node.id).map_err(|problem| raw_problem(&problem))?;
+    if id != source_id {
+        trash::trash_in(ctx, tx, principal, id, None, tokens)
+            .await
+            .map_err(|problem| raw_problem(&problem))?;
+    }
+    Ok(())
+}
+
+async fn check_dav_copy_limit(tx: &mut HouseholdTx, source_id: Uuid) -> Result<(), Response> {
+    copy::check_dav_limit(tx, source_id)
+        .await
+        .map_err(|problem| {
+            if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
+                copy_too_large()
+            } else {
+                raw_problem(&problem)
+            }
+        })
 }
 
 async fn run_dav_copy(

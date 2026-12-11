@@ -136,7 +136,7 @@ async fn handle(
             .await
         }
         "MKCOL" => write::mkcol(&ctx, &principal, &segments).await,
-        "DELETE" => write::delete(&ctx, &principal, &segments, &conditions).await,
+        "DELETE" => write::delete(&ctx, &principal, &segments, &headers, &conditions).await,
         "MOVE" => write::move_node(&ctx, &principal, &uri, &headers, &segments, &conditions).await,
         "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments).await,
         "PROPPATCH" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
