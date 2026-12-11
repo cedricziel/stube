@@ -17,7 +17,7 @@ categories have one or two examples.
 | `cat-larry.jpg` | [Larry the Cat](https://commons.wikimedia.org/wiki/File:Larry_the_Cat_-_May_2011.jpg) | White House photograph, public domain |
 | `cat-domestic.jpg` | [Domestic Cat](https://commons.wikimedia.org/wiki/File:Domestic_Cat.jpg) | CC0 1.0 |
 | `beach-uk.jpg` | [Beach in England](https://commons.wikimedia.org/wiki/File:Beach0113.jpg) | CC0 1.0, own work by Gohe007 |
-| `beach-shore.jpg` | [On the beach](https://commons.wikimedia.org/wiki/File:On_the_beach0.jpg) | CC0 1.0, own work by Toshtemirova Mushtariy |
+| `beach-ocean.jpg` | [Beach and people](https://commons.wikimedia.org/wiki/File:Beach_and_people.jpg), by Reshmamohamed | CC0 1.0 |
 | `birthday-cake.jpg` | [Birthday Cake](https://commons.wikimedia.org/wiki/File:Birthday_Cake.jpg) | Public domain, released by Adam Monkhouse |
 | `mountain-landscape.jpg` | [20190831 Montagne](https://commons.wikimedia.org/wiki/File:20190831_Montagne.jpg) | CC0 1.0, own work by Gb89.2 |
 | `car-arlington.jpg` | [Car in Arlington, Massachusetts](https://commons.wikimedia.org/wiki/File:Car_-_Arlington,_MA.jpg) | CC0 1.0, own work by Daderot |
