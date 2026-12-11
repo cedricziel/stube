@@ -19,6 +19,7 @@ mod sandbox;
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
 const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct DerivePayload {
@@ -551,6 +552,8 @@ async fn process_outputs(
                 "file".into(),
                 "-ss".into(),
                 format!("{seek:.3}"),
+                "-threads".into(),
+                "1".into(),
                 "-i".into(),
                 format!("file:{}", input.display()),
                 "-map".into(),
@@ -558,9 +561,11 @@ async fn process_outputs(
                 "-frames:v".into(),
                 "1".into(),
                 "-vf".into(),
-                "scale=3840:3840:force_original_aspect_ratio=decrease".into(),
+                VIDEO_POSTER_SCALE.into(),
                 "-q:v".into(),
                 "2".into(),
+                "-threads".into(),
+                "1".into(),
                 "-y".into(),
                 poster.display().to_string(),
             ],
