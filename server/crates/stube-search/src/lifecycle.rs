@@ -204,7 +204,7 @@ mod tests {
     use crate::index::SearchService;
 
     struct Fixture {
-        _test_db: TestDb,
+        test_db: TestDb,
         service: Arc<SearchService>,
         handle: ApiHandle,
         household: stube_sdk::HouseholdId,
@@ -241,7 +241,7 @@ mod tests {
             let handle = ApiHandle::default();
             handle.set(Arc::clone(&service));
             Self {
-                _test_db: test_db,
+                test_db,
                 service,
                 handle,
                 household,
@@ -423,7 +423,7 @@ mod tests {
     #[tokio::test]
     async fn delete_does_not_touch_another_households_activity() {
         let fixture = Fixture::new(SearchConfig::default()).await;
-        let other_household = Households::new(fixture._test_db.db().clone())
+        let other_household = Households::new(fixture.test_db.db().clone())
             .create("other")
             .await
             .unwrap()
@@ -458,7 +458,7 @@ mod tests {
             .unwrap();
         delivery.into_household().unwrap().commit().await.unwrap();
 
-        assert!(fixture.activity_types(&object).await.is_empty());
+        assert_eq!(fixture.activity_types(&object).await, Vec::<String>::new());
         assert_eq!(
             fixture.activity_types_in(other_household, &object).await,
             ["Create"]
@@ -498,14 +498,14 @@ mod tests {
                 .await,
             JobOutcome::Done
         );
-        assert!(fixture.activity_types(&photo).await.is_empty());
+        assert_eq!(fixture.activity_types(&photo).await, Vec::<String>::new());
         assert_eq!(fixture.activity_count().await, 1);
     }
 
     #[tokio::test]
     async fn retention_purge_does_not_touch_another_household() {
         let fixture = Fixture::new(SearchConfig::default()).await;
-        let other_household = Households::new(fixture._test_db.db().clone())
+        let other_household = Households::new(fixture.test_db.db().clone())
             .create("other")
             .await
             .unwrap()

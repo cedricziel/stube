@@ -242,7 +242,7 @@ mod tests {
                 .unwrap()
         }
 
-        fn sample(&self) -> NewActivity {
+        fn sample() -> NewActivity {
             NewActivity::new(
                 ActivityType::Create,
                 GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
@@ -277,7 +277,7 @@ mod tests {
         let mut tx = fixture.begin().await;
         fixture
             .service
-            .record(&mut tx, fixture.sample())
+            .record(&mut tx, Fixture::sample())
             .await
             .unwrap();
         tx.rollback().await.unwrap();
@@ -288,7 +288,7 @@ mod tests {
     #[tokio::test]
     async fn committed_activity_emits_created_event() {
         let fixture = Fixture::new().await;
-        let activity = fixture.sample();
+        let activity = Fixture::sample();
         let object = activity.object.to_string();
         let mut tx = fixture.begin().await;
         let id = fixture.service.record(&mut tx, activity).await.unwrap();
@@ -316,7 +316,7 @@ mod tests {
         let mut tx = fixture.begin().await;
         fixture
             .service
-            .record(&mut tx, fixture.sample().published(future))
+            .record(&mut tx, Fixture::sample().published(future))
             .await
             .unwrap();
         let clamped: bool = sqlx::query_scalar(
@@ -336,7 +336,7 @@ mod tests {
         let mut tx = fixture.begin().await;
         let error = fixture
             .service
-            .record(&mut tx, fixture.sample())
+            .record(&mut tx, Fixture::sample())
             .await
             .unwrap_err();
         assert!(matches!(error, ActivityError::Storage(_)));
@@ -361,7 +361,7 @@ mod tests {
         let mut tx = fixture.begin().await;
         let id = fixture
             .service
-            .record(&mut tx, fixture.sample().published(published))
+            .record(&mut tx, Fixture::sample().published(published))
             .await
             .unwrap();
 
