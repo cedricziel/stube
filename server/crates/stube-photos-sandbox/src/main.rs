@@ -168,27 +168,30 @@ fn apply_landlock(request: &Request) -> bool {
             .create()?
             .add_rule(PathBeneath::new(PathFd::new("/usr")?, read_execute))?
             .add_rule(PathBeneath::new(PathFd::new("/lib")?, read_execute))?;
-        for path in [
-            "/lib64",
-            "/usr/local",
-            "/etc/ld.so.cache",
-            "/etc/fonts",
-            "/dev/null",
-            "/dev/urandom",
+        for path in ["/lib64", "/usr/local"] {
+            if Path::new(path).exists() {
+                ruleset = ruleset.add_rule(PathBeneath::new(PathFd::new(path)?, read_execute))?;
+            }
+        }
+        if Path::new("/etc/fonts").is_dir() {
+            ruleset = ruleset.add_rule(PathBeneath::new(
+                PathFd::new("/etc/fonts")?,
+                AccessFs::from_read(abi),
+            ))?;
+        }
+        for (path, access) in [
+            ("/etc/ld.so.cache", AccessFs::ReadFile),
+            ("/dev/null", AccessFs::ReadFile | AccessFs::WriteFile),
+            ("/dev/urandom", AccessFs::ReadFile),
         ] {
             if Path::new(path).exists() {
-                let access = if Path::new(path).is_dir() {
-                    read_execute
-                } else {
-                    AccessFs::from_read(abi)
-                };
                 ruleset = ruleset.add_rule(PathBeneath::new(PathFd::new(path)?, access))?;
             }
         }
         ruleset = ruleset
             .add_rule(PathBeneath::new(
                 PathFd::new(&request.input)?,
-                AccessFs::from_read(abi),
+                AccessFs::ReadFile,
             ))?
             .add_rule(PathBeneath::new(
                 PathFd::new(&request.output_dir)?,
