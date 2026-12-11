@@ -304,9 +304,7 @@ pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBu
             .filter(|path| executable_file(path));
     }
     let executable = std::env::current_exe().ok()?;
-    let Some(parent) = executable.parent() else {
-        return None;
-    };
+    let parent = executable.parent()?;
     let candidates = [
         parent.join("stube-photos-sandbox"),
         parent

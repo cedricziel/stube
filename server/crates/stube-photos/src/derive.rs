@@ -90,7 +90,6 @@ struct AssetRow {
     etag: Option<String>,
     width: Option<i32>,
     height: Option<i32>,
-    orientation: Option<i16>,
     duration_ms: Option<i32>,
 }
 
@@ -128,11 +127,10 @@ async fn derive(
             Option<String>,
             Option<i32>,
             Option<i32>,
-            Option<i16>,
             Option<i32>,
         ),
     >(
-        "SELECT file_id, size, media_type, content_version, file_etag, width, height, orientation, duration_ms \
+        "SELECT file_id, size, media_type, content_version, file_etag, width, height, duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL",
     )
@@ -142,17 +140,7 @@ async fn derive(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
-    let Some((
-        file_id,
-        size,
-        media_type,
-        content_version,
-        etag,
-        width,
-        height,
-        orientation,
-        duration_ms,
-    )) = row
+    let Some((file_id, size, media_type, content_version, etag, width, height, duration_ms)) = row
     else {
         job.complete_in(&mut tx)
             .await
@@ -173,7 +161,6 @@ async fn derive(
         etag,
         width,
         height,
-        orientation,
         duration_ms,
     };
 
@@ -251,16 +238,16 @@ async fn derive(
         .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
     let output_directory = output::OutputDirectory::open(&output_dir)
         .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
-    let process_result = Box::pin(process_outputs(
+    let process_result = Box::pin(process_outputs(ProcessContext {
         ctx,
         job,
-        &row,
-        &input_path,
-        &output_dir,
-        &output_directory,
+        row: &row,
+        input: &input_path,
+        output_dir: &output_dir,
+        output_directory: &output_directory,
         scratch,
-        &verified_poster_rel,
-    ))
+        verified_poster_rel: &verified_poster_rel,
+    }))
     .await;
     let _ = scratch.remove(&input_rel).await;
     let _ = scratch.remove(&verified_poster_rel).await;
@@ -587,25 +574,32 @@ fn io_error_kind(kind: std::io::ErrorKind) -> &'static str {
     }
 }
 
+struct ProcessContext<'a> {
+    ctx: &'a ModuleCtx,
+    job: &'a JobCtx,
+    row: &'a AssetRow,
+    input: &'a Path,
+    output_dir: &'a Path,
+    output_directory: &'a output::OutputDirectory,
+    scratch: &'a dyn stube_sdk::scratch::Scratch,
+    verified_poster_rel: &'a str,
+}
+
 async fn process_outputs(
-    ctx: &ModuleCtx,
-    job: &JobCtx,
-    row: &AssetRow,
-    input: &Path,
-    output_dir: &Path,
-    output_directory: &output::OutputDirectory,
-    scratch: &dyn stube_sdk::scratch::Scratch,
-    verified_poster_rel: &str,
+    context: ProcessContext<'_>,
 ) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
-    let config: crate::PhotosConfig = ctx
+    let config: crate::PhotosConfig = context
+        .ctx
         .config()
         .map_err(|_| DeriveFailure::Retry("config-unavailable"))?;
-    let width = row
+    let width = context
+        .row
         .width
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value > 0)
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
-    let height = row
+    let height = context
+        .row
         .height
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value > 0)
@@ -617,65 +611,47 @@ async fn process_outputs(
         return Err(DeriveFailure::Permanent("too-large"));
     }
 
-    let video = row.media_type.starts_with("video/");
+    let video = context.row.media_type.starts_with("video/");
     let source = if video {
-        video_poster_source(
-            &config,
-            job,
-            row,
-            input,
-            output_dir,
-            output_directory,
-            scratch,
-            verified_poster_rel,
-            (width, height),
-        )
-        .await?
-    } else if row.media_type.starts_with("image/") {
-        input.to_path_buf()
+        video_poster_source(&config, &context, (width, height)).await?
+    } else if context.row.media_type.starts_with("image/") {
+        context.input.to_path_buf()
     } else {
         return Err(DeriveFailure::Permanent("unsupported-format"));
     };
     let vips = find_tool(config.vips_path.as_deref(), "vips")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     // Extraction persists display-oriented dimensions; libvips applies EXIF orientation
-    // while decoding, so applying `orientation` to these dimensions would turn twice.
+    // while decoding, so do not swap the stored dimensions a second time.
     let displayed = target_dimensions(width, height, None, 3840)
         .ok_or(DeriveFailure::Permanent("decode-failed"))?;
     let context = RenderContext {
         config: &config,
-        job,
+        job: context.job,
         vips: &vips,
         source: &source,
-        output_dir,
-        output_directory,
+        output_dir: context.output_dir,
+        output_directory: context.output_directory,
         displayed,
     };
-    let result = render_derivatives(&context).await;
-    result
+    render_derivatives(&context).await
 }
 
 async fn video_poster_source(
     config: &crate::PhotosConfig,
-    job: &JobCtx,
-    row: &AssetRow,
-    input: &Path,
-    output_dir: &Path,
-    output_directory: &output::OutputDirectory,
-    scratch: &dyn stube_sdk::scratch::Scratch,
-    verified_poster_rel: &str,
+    context: &ProcessContext<'_>,
     dimensions: (u32, u32),
 ) -> Result<PathBuf, DeriveFailure> {
     let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     let probe = sandbox::run(
         config,
-        job,
+        context.job,
         sandbox::SandboxRequest {
             executable: &ffprobe,
             stage: "video-probe",
-            input,
-            output_dir,
+            input: context.input,
+            output_dir: context.output_dir,
             arguments: vec![
                 "-v".into(),
                 "error".into(),
@@ -686,7 +662,7 @@ async fn video_poster_source(
                 "-of".into(),
                 "json".into(),
                 "-i".into(),
-                format!("file:{}", input.display()),
+                format!("file:{}", context.input.display()),
             ],
             thumbhash_image: None,
             thumbhash_output: None,
@@ -697,19 +673,19 @@ async fn video_poster_source(
         serde_json::from_slice(&probe).map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
     check_video_dimensions(config, &probe, dimensions)?;
 
-    let duration = f64::from(row.duration_ms.unwrap_or(0).max(0)) / 1000.0;
+    let duration = f64::from(context.row.duration_ms.unwrap_or(0).max(0)) / 1000.0;
     let seek = (duration * 0.1).min(1.0);
     let poster_name = "poster.jpg";
     let ffmpeg = find_tool(config.ffmpeg_path.as_deref(), "ffmpeg")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     sandbox::run(
         config,
-        job,
+        context.job,
         sandbox::SandboxRequest {
             executable: &ffmpeg,
             stage: "video-poster",
-            input,
-            output_dir,
+            input: context.input,
+            output_dir: context.output_dir,
             arguments: vec![
                 "-nostdin".into(),
                 "-v".into(),
@@ -721,7 +697,7 @@ async fn video_poster_source(
                 "-threads".into(),
                 "1".into(),
                 "-i".into(),
-                format!("file:{}", input.display()),
+                format!("file:{}", context.input.display()),
                 "-map".into(),
                 "0:v:0".into(),
                 "-frames:v".into(),
@@ -733,21 +709,23 @@ async fn video_poster_source(
                 "-threads".into(),
                 "1".into(),
                 "-y".into(),
-                output_dir.join(poster_name).display().to_string(),
+                context.output_dir.join(poster_name).display().to_string(),
             ],
             thumbhash_image: None,
             thumbhash_output: None,
         },
     )
     .await?;
-    let bytes = output_directory
+    let bytes = context
+        .output_directory
         .read_regular_file(poster_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
-    write_scratch_bytes(scratch, verified_poster_rel, &bytes).await?;
-    scratch
+    write_scratch_bytes(context.scratch, context.verified_poster_rel, &bytes).await?;
+    context
+        .scratch
         .dir()
-        .join(verified_poster_rel)
+        .join(context.verified_poster_rel)
         .canonicalize()
         .map_err(|error| scratch_failure("poster-canonicalize", io_error_kind(error.kind())))
 }
