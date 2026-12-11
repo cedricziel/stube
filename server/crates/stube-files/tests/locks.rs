@@ -474,13 +474,11 @@ async fn sweep_removes_expired_locks_and_keeps_active_locks() {
         );
     }
     let mut tx = begin(world.db.db(), world.household).await;
-    stube_sdk::db::sqlx::query(
-        "UPDATE m_files.dav_locks SET expires_at=clock_timestamp() WHERE node_id=$1",
-    )
-    .bind(expired)
-    .execute(tx.conn())
-    .await
-    .unwrap();
+    sqlx::query("UPDATE m_files.dav_locks SET expires_at=clock_timestamp() WHERE node_id=$1")
+        .bind(expired)
+        .execute(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     stube_files::Files
         .worker_context_ready(world.ctx.clone())
@@ -499,7 +497,7 @@ async fn sweep_removes_expired_locks_and_keeps_active_locks() {
     );
     assert_eq!(kind.handler.run(job, "{}".into()).await, JobOutcome::Done);
     let mut tx = begin(world.db.db(), world.household).await;
-    let ids: Vec<Uuid> = stube_sdk::db::sqlx::query_scalar("SELECT node_id FROM m_files.dav_locks")
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT node_id FROM m_files.dav_locks")
         .fetch_all(tx.conn())
         .await
         .unwrap();
