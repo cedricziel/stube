@@ -363,8 +363,7 @@ fn select_derivative<'a>(
                     let mut fields = range.trim().split(';');
                     let media = fields.next()?.trim();
                     let q = fields
-                        .filter_map(|field| field.trim().strip_prefix("q="))
-                        .next()
+                        .find_map(|field| field.trim().strip_prefix("q="))
                         .and_then(|value| value.parse::<f32>().ok())
                         .unwrap_or(1.0);
                     let matches = media == mime

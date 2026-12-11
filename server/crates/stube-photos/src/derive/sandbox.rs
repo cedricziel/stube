@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
 use serde::Serialize;
+use stube_sdk::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, ChildStderr, ChildStdout};
 
@@ -33,16 +34,36 @@ struct Request<'a> {
     allow_weak_sandbox: bool,
 }
 
-pub(super) async fn run(
+pub(super) struct SandboxRequest<'a> {
+    pub(super) executable: &'a Path,
+    pub(super) stage: &'static str,
+    pub(super) input: &'a Path,
+    pub(super) output_dir: &'a Path,
+    pub(super) arguments: Vec<String>,
+    pub(super) thumbhash_image: Option<&'a Path>,
+    pub(super) thumbhash_output: Option<&'a Path>,
+}
+
+pub(super) fn run<'a>(
+    config: &'a crate::PhotosConfig,
+    request: SandboxRequest<'a>,
+) -> BoxFuture<'a, Result<Vec<u8>, DeriveFailure>> {
+    Box::pin(run_inner(config, request))
+}
+
+async fn run_inner(
     config: &crate::PhotosConfig,
-    executable: &Path,
-    stage: &'static str,
-    input: &Path,
-    output_dir: &Path,
-    arguments: Vec<String>,
-    thumbhash_image: Option<&Path>,
-    thumbhash_output: Option<&Path>,
+    request: SandboxRequest<'_>,
 ) -> Result<Vec<u8>, DeriveFailure> {
+    let SandboxRequest {
+        executable,
+        stage,
+        input,
+        output_dir,
+        arguments,
+        thumbhash_image,
+        thumbhash_output,
+    } = request;
     let runner = runner_path(config)
         .and_then(|path| path.canonicalize().ok())
         .ok_or(DeriveFailure::Permanent("sandbox-unavailable"))?;
@@ -71,9 +92,21 @@ pub(super) async fn run(
     let encoded = serde_json::to_string(&request)
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
     let sanitized_path = tool_path(&executable);
+    let output = execute(config, runner, encoded, sanitized_path, &output_dir, stage).await?;
+    finish_output(stage, output)
+}
+
+async fn execute(
+    config: &crate::PhotosConfig,
+    runner: PathBuf,
+    encoded_request: String,
+    sanitized_path: String,
+    output_dir: &Path,
+    stage: &'static str,
+) -> Result<CapturedOutput, DeriveFailure> {
     let mut command = tokio::process::Command::new(runner);
     command
-        .arg(encoded)
+        .arg(encoded_request)
         .env_clear()
         .env("PATH", sanitized_path)
         .env("LANG", "C.UTF-8")
@@ -98,9 +131,9 @@ pub(super) async fn run(
         .stderr
         .take()
         .ok_or(DeriveFailure::Permanent("sandbox-unavailable"))?;
-    let output = tokio::select! {
+    tokio::select! {
         result = wait_with_bounded_output(&mut child, stdout, stderr) => {
-            result.map_err(|_| DeriveFailure::Retry("decoder-unavailable"))?
+            result.map_err(|_| DeriveFailure::Retry("decoder-unavailable"))
         }
         () = tokio::time::sleep(config.decode_timeout) => {
             #[cfg(unix)]
@@ -113,9 +146,12 @@ pub(super) async fn run(
             tracing::warn!(stage, termination = "timeout", "Photos sandbox decoder timed out");
             #[cfg(test)]
             eprintln!("photos sandbox decoder failure: stage={stage} termination=timeout");
-            return Err(DeriveFailure::Permanent("timeout"));
+            Err(DeriveFailure::Permanent("timeout"))
         }
-    };
+    }
+}
+
+fn finish_output(stage: &'static str, output: CapturedOutput) -> Result<Vec<u8>, DeriveFailure> {
     if output.stdout_truncated {
         tracing::warn!(
             stage,
@@ -271,9 +307,10 @@ fn tool_path(executable: &Path) -> String {
         }
     }
     paths.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
-    std::env::join_paths(paths)
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "/usr/bin:/bin".to_owned())
+    std::env::join_paths(paths).map_or_else(
+        |_| "/usr/bin:/bin".to_owned(),
+        |value| value.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(test)]

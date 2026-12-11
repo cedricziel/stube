@@ -58,7 +58,7 @@ impl JobHandler for DeriveJob {
             let Some(scope) = job.scope() else {
                 return permanent("wrong-scope");
             };
-            match derive(ctx, &job, &scope, payload).await {
+            match Box::pin(derive(ctx, &job, &scope, payload)).await {
                 Ok(()) => JobOutcome::Done,
                 Err(DeriveFailure::Retry(code)) => retry(code),
                 Err(DeriveFailure::Permanent(code)) => {
@@ -232,7 +232,7 @@ async fn derive(
         return Err(failure);
     }
 
-    let process_result = process_outputs(ctx, &row, &input_path, &output_dir).await;
+    let process_result = Box::pin(process_outputs(ctx, &row, &input_path, &output_dir)).await;
     let _ = scratch.remove(&input_rel).await;
     let _ = tokio::fs::remove_dir_all(&output_dir).await;
     let (outputs, thumbhash) = process_result?;
@@ -493,15 +493,52 @@ async fn process_outputs(
 
     let video = row.media_type.starts_with("video/");
     let source = if video {
-        let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
-            .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
-        let probe = sandbox::run(
-            &config,
-            &ffprobe,
-            "video-probe",
+        video_poster_source(&config, row, input, output_dir, (width, height)).await?
+    } else if row.media_type.starts_with("image/") {
+        input.to_path_buf()
+    } else {
+        return Err(DeriveFailure::Permanent("unsupported-format"));
+    };
+    let vips = find_tool(config.vips_path.as_deref(), "vips")
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    let displayed = target_dimensions(
+        width,
+        height,
+        if video { None } else { row.orientation },
+        3840,
+    )
+    .ok_or(DeriveFailure::Permanent("decode-failed"))?;
+    let context = RenderContext {
+        config: &config,
+        vips: &vips,
+        source: &source,
+        output_dir,
+        displayed,
+    };
+    let result = render_derivatives(&context).await;
+    if video {
+        let _ = tokio::fs::remove_file(&source).await;
+    }
+    result
+}
+
+async fn video_poster_source(
+    config: &crate::PhotosConfig,
+    row: &AssetRow,
+    input: &Path,
+    output_dir: &Path,
+    dimensions: (u32, u32),
+) -> Result<PathBuf, DeriveFailure> {
+    let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    let probe = sandbox::run(
+        config,
+        sandbox::SandboxRequest {
+            executable: &ffprobe,
+            stage: "video-probe",
             input,
             output_dir,
-            vec![
+            arguments: vec![
                 "-v".into(),
                 "error".into(),
                 "-protocol_whitelist".into(),
@@ -513,38 +550,28 @@ async fn process_outputs(
                 "-i".into(),
                 format!("file:{}", input.display()),
             ],
-            None,
-            None,
-        )
-        .await?;
-        let probe: serde_json::Value = serde_json::from_slice(&probe)
-            .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
-        let stream_width = probe["streams"][0]["width"]
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(width);
-        let stream_height = probe["streams"][0]["height"]
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(height);
-        let source_pixels = u64::from(stream_width)
-            .checked_mul(u64::from(stream_height))
-            .ok_or(DeriveFailure::Permanent("too-large"))?;
-        if source_pixels > config.max_pixels {
-            return Err(DeriveFailure::Permanent("too-large"));
-        }
-        let duration = row.duration_ms.unwrap_or(0).max(0) as f64 / 1000.0;
-        let seek = (duration * 0.1).min(1.0);
-        let poster = output_dir.join("poster.jpg");
-        let ffmpeg = find_tool(config.ffmpeg_path.as_deref(), "ffmpeg")
-            .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
-        sandbox::run(
-            &config,
-            &ffmpeg,
-            "video-poster",
+            thumbhash_image: None,
+            thumbhash_output: None,
+        },
+    )
+    .await?;
+    let probe: serde_json::Value =
+        serde_json::from_slice(&probe).map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    check_video_dimensions(config, &probe, dimensions)?;
+
+    let duration = f64::from(row.duration_ms.unwrap_or(0).max(0)) / 1000.0;
+    let seek = (duration * 0.1).min(1.0);
+    let poster = output_dir.join("poster.jpg");
+    let ffmpeg = find_tool(config.ffmpeg_path.as_deref(), "ffmpeg")
+        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
+    sandbox::run(
+        config,
+        sandbox::SandboxRequest {
+            executable: &ffmpeg,
+            stage: "video-poster",
             input,
             output_dir,
-            vec![
+            arguments: vec![
                 "-nostdin".into(),
                 "-v".into(),
                 "error".into(),
@@ -569,112 +596,177 @@ async fn process_outputs(
                 "-y".into(),
                 poster.display().to_string(),
             ],
-            None,
-            None,
-        )
-        .await?;
-        poster
-    } else if row.media_type.starts_with("image/") {
-        input.to_path_buf()
-    } else {
-        return Err(DeriveFailure::Permanent("unsupported-format"));
-    };
-    let vips = find_tool(config.vips_path.as_deref(), "vips")
-        .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
-    let displayed = target_dimensions(
-        width,
-        height,
-        if video { None } else { row.orientation },
-        3840,
+            thumbhash_image: None,
+            thumbhash_output: None,
+        },
     )
-    .ok_or(DeriveFailure::Permanent("decode-failed"))?;
+    .await?;
+    Ok(poster)
+}
+
+fn check_video_dimensions(
+    config: &crate::PhotosConfig,
+    probe: &serde_json::Value,
+    fallback: (u32, u32),
+) -> Result<(), DeriveFailure> {
+    let width = probe["streams"][0]["width"]
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(fallback.0);
+    let height = probe["streams"][0]["height"]
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(fallback.1);
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or(DeriveFailure::Permanent("too-large"))?;
+    if pixels > config.max_pixels {
+        return Err(DeriveFailure::Permanent("too-large"));
+    }
+    Ok(())
+}
+
+struct RenderContext<'a> {
+    config: &'a crate::PhotosConfig,
+    vips: &'a Path,
+    source: &'a Path,
+    output_dir: &'a Path,
+    displayed: (u32, u32),
+}
+
+async fn render_derivatives(
+    context: &RenderContext<'_>,
+) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
     let mut outputs = Vec::new();
     let mut thumbhash = None;
     for (variant, max_side, default_format) in [("thumb", 512, "webp"), ("preview", 1920, "jpeg")] {
-        let Some((target_width, target_height)) =
-            target_dimensions(displayed.0, displayed.1, None, max_side)
-        else {
-            return Err(DeriveFailure::Permanent("decode-failed"));
-        };
-        let mut formats = vec![default_format.to_owned()];
-        formats.extend(config.derivatives.extra_formats.iter().cloned());
-        let mut seen = BTreeSet::new();
-        for format in formats {
-            if !seen.insert(format.clone()) {
-                continue;
-            }
-            let (extension, format_name, mime, save_options) = match format.as_str() {
-                "webp" => ("webp", "webp", "image/webp", "Q=75,strip"),
-                "jpeg" => ("jpg", "jpeg", "image/jpeg", "Q=85,strip,interlace"),
-                "avif" => ("avif", "avif", "image/avif", "Q=50,strip"),
-                _ => continue,
-            };
-            let path = output_dir.join(format!("{variant}.{extension}"));
-            let output_arg = format!("{}[{save_options}]", path.display());
-            let hash_path = (variant == "thumb").then(|| output_dir.join("thumbhash.bin"));
-            sandbox::run(
-                &config,
-                &vips,
-                if variant == "thumb" {
-                    "thumbnail"
-                } else {
-                    "preview"
-                },
-                &source,
-                output_dir,
-                vec![
-                    "thumbnail".into(),
-                    source.display().to_string(),
-                    output_arg,
-                    target_width.to_string(),
-                    "--height".into(),
-                    target_height.to_string(),
-                    "--size".into(),
-                    "down".into(),
-                ],
-                (variant == "thumb").then_some(path.as_path()),
-                hash_path.as_deref(),
-            )
-            .await?;
-            let metadata = tokio::fs::metadata(&path)
-                .await
-                .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
-            if metadata.len() == 0 || metadata.len() > OUTPUT_LIMIT {
-                return Err(DeriveFailure::Permanent("too-large"));
-            }
-            let bytes = tokio::fs::read(&path)
-                .await
-                .map_err(|error| scratch_failure("output-read", io_error_kind(error.kind())))?;
-            if variant == "thumb" && thumbhash.is_none() {
-                let hash = tokio::fs::read(
-                    hash_path
-                        .as_ref()
-                        .ok_or(DeriveFailure::Retry("scratch-unavailable"))?,
-                )
-                .await
-                .map_err(|error| scratch_failure("thumbhash-read", io_error_kind(error.kind())))?;
-                if hash.is_empty() || hash.len() > 25 {
-                    return Err(DeriveFailure::Permanent("decode-failed"));
-                }
-                thumbhash = Some(hash);
-            }
-            outputs.push(Output {
-                variant,
-                format: format_name,
-                mime,
-                width: target_width,
-                height: target_height,
-                bytes: Bytes::from(bytes),
-            });
+        let (rendered, hash) = render_variant(context, variant, max_side, default_format).await?;
+        if thumbhash.is_none() {
+            thumbhash = hash;
         }
-    }
-    if video {
-        let _ = tokio::fs::remove_file(source).await;
+        outputs.extend(rendered);
     }
     if outputs.is_empty() {
         return Err(DeriveFailure::Permanent("decode-failed"));
     }
     Ok((outputs, thumbhash))
+}
+
+async fn render_variant(
+    context: &RenderContext<'_>,
+    variant: &'static str,
+    max_side: u32,
+    default_format: &str,
+) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
+    let Some((target_width, target_height)) =
+        target_dimensions(context.displayed.0, context.displayed.1, None, max_side)
+    else {
+        return Err(DeriveFailure::Permanent("decode-failed"));
+    };
+    let mut formats = vec![default_format.to_owned()];
+    formats.extend(context.config.derivatives.extra_formats.iter().cloned());
+    let mut seen = BTreeSet::new();
+    let mut outputs = Vec::new();
+    let mut thumbhash = None;
+    for format in formats {
+        if !seen.insert(format.clone()) {
+            continue;
+        }
+        if let Some((output, hash)) =
+            render_format(context, variant, (target_width, target_height), &format).await?
+        {
+            outputs.push(output);
+            if thumbhash.is_none() {
+                thumbhash = hash;
+            }
+        }
+    }
+    Ok((outputs, thumbhash))
+}
+
+async fn render_format(
+    context: &RenderContext<'_>,
+    variant: &'static str,
+    dimensions: (u32, u32),
+    format: &str,
+) -> Result<Option<(Output, Option<Vec<u8>>)>, DeriveFailure> {
+    let Some((extension, format_name, mime, save_options)) = format_spec(format) else {
+        return Ok(None);
+    };
+    let path = context.output_dir.join(format!("{variant}.{extension}"));
+    let output_arg = format!("{}[{save_options}]", path.display());
+    let hash_path = (variant == "thumb").then(|| context.output_dir.join("thumbhash.bin"));
+    sandbox::run(
+        context.config,
+        sandbox::SandboxRequest {
+            executable: context.vips,
+            stage: if variant == "thumb" {
+                "thumbnail"
+            } else {
+                "preview"
+            },
+            input: context.source,
+            output_dir: context.output_dir,
+            arguments: vec![
+                "thumbnail".into(),
+                context.source.display().to_string(),
+                output_arg,
+                dimensions.0.to_string(),
+                "--height".into(),
+                dimensions.1.to_string(),
+                "--size".into(),
+                "down".into(),
+            ],
+            thumbhash_image: (variant == "thumb").then_some(path.as_path()),
+            thumbhash_output: hash_path.as_deref(),
+        },
+    )
+    .await?;
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    if metadata.len() == 0 || metadata.len() > OUTPUT_LIMIT {
+        return Err(DeriveFailure::Permanent("too-large"));
+    }
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|error| scratch_failure("output-read", io_error_kind(error.kind())))?;
+    let thumbhash = if variant == "thumb" {
+        Some(read_thumbhash(hash_path.as_deref())?)
+    } else {
+        None
+    };
+    Ok(Some((
+        Output {
+            variant,
+            format: format_name,
+            mime,
+            width: dimensions.0,
+            height: dimensions.1,
+            bytes: Bytes::from(bytes),
+        },
+        thumbhash,
+    )))
+}
+
+fn format_spec(format: &str) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+    match format {
+        "webp" => Some(("webp", "webp", "image/webp", "Q=75,strip")),
+        "jpeg" => Some(("jpg", "jpeg", "image/jpeg", "Q=85,strip,interlace")),
+        "avif" => Some(("avif", "avif", "image/avif", "Q=50,strip")),
+        _ => None,
+    }
+}
+
+async fn read_thumbhash(path: Option<&Path>) -> Result<Vec<u8>, DeriveFailure> {
+    let path = path.ok_or(DeriveFailure::Retry("scratch-unavailable"))?;
+    let hash = tokio::fs::read(path)
+        .await
+        .map_err(|error| scratch_failure("thumbhash-read", io_error_kind(error.kind())))?;
+    if hash.is_empty() || hash.len() > 25 {
+        return Err(DeriveFailure::Permanent("decode-failed"));
+    }
+    Ok(hash)
 }
 
 fn find_tool(configured: Option<&Path>, name: &str) -> Option<PathBuf> {
