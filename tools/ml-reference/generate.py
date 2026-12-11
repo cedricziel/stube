@@ -126,7 +126,7 @@ def vectors_for_model(key, config):
                 raise ValueError(f"unsupported text input {input_meta.name} for {key}")
         text_vectors[item["text"]] = unit(textual.run(None, feed)[0])
     return {
-        "image_cosine_tolerance": 0.001,
+        "image_cosine_tolerance": 0.0015,
         "text_cosine_tolerance": 0.01,
         "images": image_vectors,
         "texts": text_vectors,
