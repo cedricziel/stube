@@ -319,7 +319,12 @@ mod http {
             let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
             let node_ids: Vec<_> = (0..1001).map(|_| uuid::Uuid::now_v7()).collect();
             let tuple_ids: Vec<_> = (0..node_ids.len()).map(|_| uuid::Uuid::now_v7()).collect();
-            let mut tx = f.db().instance_tx().await.unwrap();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
             sqlx::query(
                 "INSERT INTO m_files.nodes \
                  (household_id, id, kind, space_id, parent_id, name, name_key, origin, size, version, content_version) \
