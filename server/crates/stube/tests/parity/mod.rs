@@ -469,6 +469,26 @@ impl Fixture {
         request(&self.addr, method, path, &headers, body.as_deref())
     }
 
+    /// A REST call with caller-supplied headers and an optional raw body.
+    pub fn rest_with_headers(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: Option<&str>,
+    ) -> Reply {
+        let mut headers: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
+        if let Some(body) = body {
+            headers.push(("Content-Length".to_owned(), body.len().to_string()));
+        }
+        request(&self.addr, method, path, &headers, body)
+    }
+
     /// A REST call with an additional idempotency key.
     pub fn rest_with_idempotency(
         &self,
