@@ -313,8 +313,8 @@ fn install_seccomp() -> Result<(), Box<dyn std::error::Error>> {
     }
     let filter: BpfProgram = SeccompFilter::new(
         syscalls,
-        SeccompAction::Errno(u32::try_from(nix::libc::EPERM)?),
         SeccompAction::Allow,
+        SeccompAction::Errno(u32::try_from(nix::libc::EPERM)?),
         env::consts::ARCH.try_into()?,
     )?
     .try_into()?;
