@@ -8,7 +8,7 @@ Connects Files to the rest of Stube: unified search, the activity feed, object r
 
 ### Requirement: Search source
 
-Files SHALL index live files and folders outside request transactions, with the name as title, the first 256 KiB of text of text files up to 1 MiB as body, and facets `kind`, `media`, `space` and `origin`, never indexing paths or ancestor IDs; it SHALL remove documents of trashed or deleted nodes and re-index restored ones.
+Files SHALL index live files and folders outside request transactions, with the name as title, the first 256 KiB of text of managed text files up to the configured cap (at most 1 MiB) as body, and facets `kind`, `media`, `space` and `origin`, never indexing paths or ancestor IDs; it SHALL remove documents of trashed or deleted nodes and re-index restored ones. External files SHALL remain metadata-only until Files task 24.3 provides authorized safe reads.
 
 #### Scenario: Find a file by content
 
