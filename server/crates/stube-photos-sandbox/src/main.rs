@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use landlock::{
-    ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, RestrictionStatus,
-    Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
+    ABI, Access, AccessFs, BitFlags, CompatLevel, Compatible, PathBeneath, PathFd,
+    RestrictionStatus, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
 };
 use nix::fcntl::{OFlag, open, openat};
 use nix::sys::prctl::set_no_new_privs;
@@ -101,6 +101,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     let executable = request.executable.canonicalize()?;
     checkpoint("child-paths-canonicalized");
     let path = env::var("PATH").unwrap_or_default();
+    let _ = nix::sys::stat::umask(Mode::from_bits_truncate(0o077));
     let mut command = Command::new(executable);
     command
         .args(&request.arguments)
@@ -110,7 +111,6 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .env("TMPDIR", output_dir.as_os_str())
         .env("VIPS_BLOCK_UNTRUSTED", "1")
         .current_dir(output_dir)
-        .umask(0o077)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -140,16 +140,16 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         } else {
             format!("signal:{}", status.signal().unwrap_or_default())
         };
-        let mut stderr = io::stderr().lock();
+        let mut diagnostic = io::stderr().lock();
         let _ = writeln!(
-            stderr,
+            diagnostic,
             "photos sandbox decoder failure: stage={} termination={} args={} detail={}",
             request.stage,
             termination,
             sanitize_arguments(&request.arguments),
             sanitize_stderr(&stderr, stderr_truncated, &request),
         );
-        let _ = stderr.flush();
+        let _ = diagnostic.flush();
     }
     if status.success()
         && let (Some(image_path), Some(hash_path)) =
@@ -269,7 +269,7 @@ fn write_thumbhash(
         output_dir,
         hash_name,
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
+        Mode::S_IRUSR | Mode::S_IWUSR,
     )?;
     let mut hash_file = fs::File::from(hash_fd);
     let image = image::load_from_memory(&bytes)?;
@@ -414,7 +414,7 @@ fn apply_landlock(request: &Request) -> bool {
     matches!(result, Ok(status) if status.ruleset == RulesetStatus::FullyEnforced)
 }
 
-fn output_access() -> AccessFs {
+fn output_access() -> BitFlags<AccessFs> {
     AccessFs::ReadFile
         | AccessFs::ReadDir
         | AccessFs::WriteFile
@@ -423,7 +423,7 @@ fn output_access() -> AccessFs {
         | AccessFs::Truncate
 }
 
-fn toolchain_access() -> AccessFs {
+fn toolchain_access() -> BitFlags<AccessFs> {
     AccessFs::ReadFile | AccessFs::ReadDir
 }
 
@@ -626,6 +626,8 @@ fn blocked_syscalls() -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+
     use landlock::AccessFs;
 
     use super::{
