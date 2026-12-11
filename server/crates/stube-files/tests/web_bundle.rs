@@ -31,6 +31,7 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -71,6 +72,7 @@ fn contributes_the_purge_and_retention_jobs() {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
