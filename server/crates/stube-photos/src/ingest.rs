@@ -363,6 +363,7 @@ async fn update_file(
         "UPDATE m_photos.assets SET \
          content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
          content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+         size = CASE WHEN $3 THEN $9 ELSE size END, \
          file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
          state = CASE WHEN $3 THEN 'pending' ELSE state END, \
          file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
@@ -378,6 +379,7 @@ async fn update_file(
     .bind(name_changed)
     .bind(&data.name)
     .bind(folder)
+    .bind(data.size)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
@@ -1095,11 +1097,12 @@ pub(crate) mod tests {
         let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
         event.data["changed"] = json!(["content"]);
         event.data["content_version"] = json!(2);
+        event.data["size"] = json!(456);
         deliver(db, handler.as_ref(), &event).await;
 
         let mut tx = begin(db, home).await;
-        let row: (String, i64, Option<String>) = sqlx::query_as(
-            "SELECT state, content_version, file_etag FROM m_photos.assets \
+        let row: (String, i64, Option<String>, i64) = sqlx::query_as(
+            "SELECT state, content_version, file_etag, size FROM m_photos.assets \
              WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
@@ -1108,7 +1111,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(row, ("pending".to_owned(), 2, None));
+        assert_eq!(row, ("pending".to_owned(), 2, None, 456));
         let requests = jobs.0.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].kind, "photos.extract");
