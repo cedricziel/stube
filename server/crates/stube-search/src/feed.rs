@@ -90,7 +90,9 @@ pub(crate) async fn feed(
     enrich_summaries(service, &scope, &mut page).await?;
     let next_cursor = if has_more {
         page.last()
-            .map(|last| seal_cursor(cursors, principal, fingerprint, last))
+            .map(crate::aggregate::keyset)
+            .or_else(|| rows.last().map(|row| (row.published, row.id)))
+            .map(|keyset| seal_cursor(cursors, principal, fingerprint, keyset))
             .transpose()?
     } else {
         None
@@ -121,9 +123,8 @@ fn seal_cursor(
     cursors: &dyn Cursors,
     principal: &Principal,
     fingerprint: [u8; 32],
-    item: &ActivityRecord,
+    (published, id): (OffsetDateTime, Uuid),
 ) -> Result<String, Problem> {
-    let (published, id) = crate::aggregate::keyset(item);
     let published = published
         .format(&Rfc3339)
         .map_err(|error| Problem::internal(&error))?;
@@ -199,17 +200,27 @@ async fn filter_visible(
 ) -> Result<Vec<ActivityRow>, Problem> {
     let mut row_refs = vec![Vec::<ObjectRef>::new(); rows.len()];
     for (index, row) in rows.iter().enumerate() {
-        let Some(module) = row.object_kind.split_once('/').map(|parts| parts.0) else {
-            continue;
-        };
-        if !module_can_read(principal, enabled, module) {
+        if !kind_module_can_read(principal, enabled, &row.object_kind)
+            || row
+                .target_kind
+                .as_deref()
+                .is_some_and(|kind| !kind_module_can_read(principal, enabled, kind))
+            || row
+                .origin_kind
+                .as_deref()
+                .is_some_and(|kind| !kind_module_can_read(principal, enabled, kind))
+        {
             continue;
         }
         let refs = if row.r#type == "Delete" {
-            match (&row.origin_kind, row.origin_id) {
+            let mut refs = match (&row.origin_kind, row.origin_id) {
                 (Some(kind), Some(id)) => vec![ObjectRef::new(kind.clone(), id)],
                 _ => Vec::new(),
+            };
+            if let (Some(kind), Some(id)) = (&row.target_kind, row.target_id) {
+                refs.push(ObjectRef::new(kind.clone(), id));
             }
+            refs
         } else {
             let mut refs = vec![ObjectRef::new(row.object_kind.clone(), row.object_id)];
             if let (Some(kind), Some(id)) = (&row.target_kind, row.target_id) {
@@ -276,6 +287,11 @@ fn clone_row(row: &ActivityRow) -> ActivityRow {
 fn module_can_read(principal: &Principal, enabled: &BTreeSet<String>, module: &str) -> bool {
     principal.scopes().has(&format!("{module}:read"))
         && (module == stube_sdk::CORE_ID || enabled.contains(module))
+}
+
+fn kind_module_can_read(principal: &Principal, enabled: &BTreeSet<String>, kind: &str) -> bool {
+    kind.split_once('/')
+        .is_some_and(|(module, _)| module_can_read(principal, enabled, module))
 }
 
 fn row_to_activity(row: &ActivityRow) -> Result<ActivityRecord, Problem> {
@@ -467,6 +483,157 @@ mod tests {
             .unwrap();
 
         assert_eq!(page.items.as_slice(), &[]);
+    }
+
+    #[tokio::test]
+    async fn empty_capped_scan_has_cursor_to_older_visible_activity() {
+        let fixture = Fixture::new().await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(file.uuid(), true);
+        fixture
+            .record(
+                NewActivity::new(
+                    ActivityType::Create,
+                    GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
+                    file.clone(),
+                )
+                .published(OffsetDateTime::now_utc() - Duration::seconds(50_000)),
+            )
+            .await;
+        fixture.seed_hidden_photo_activities(20_000).await;
+        let principal = fixture.principal(&["core:read", "files:read"]);
+
+        let first = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert!(first.items.is_empty());
+        assert!(
+            first.next_cursor.is_some(),
+            "a capped scan with no visible rows must still continue"
+        );
+        let second = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(first.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].object, file);
+    }
+
+    #[tokio::test]
+    async fn cross_module_target_without_scope_hides_activity() {
+        let fixture = Fixture::new().await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(file.uuid(), true);
+        fixture.authz.grant(album.uuid(), true);
+        fixture
+            .record(
+                NewActivity::new(
+                    ActivityType::Add,
+                    GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
+                    file,
+                )
+                .target(album),
+            )
+            .await;
+        let principal = fixture.principal(&["core:read", "files:read"]);
+
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert!(page.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cross_module_origin_without_scope_hides_activity() {
+        let fixture = Fixture::new().await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(file.uuid(), true);
+        fixture.authz.grant(album.uuid(), true);
+        fixture
+            .record(
+                NewActivity::new(
+                    ActivityType::Remove,
+                    GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
+                    file,
+                )
+                .origin(album),
+            )
+            .await;
+        let principal = fixture.principal(&["core:read", "files:read"]);
+
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert!(page.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_target_requires_visibility_but_deleted_object_does_not() {
+        let fixture = Fixture::new().await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(folder.uuid(), true);
+        fixture
+            .record(
+                NewActivity::new(
+                    ActivityType::Delete,
+                    GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
+                    file.clone(),
+                )
+                .origin(folder)
+                .target(album.clone()),
+            )
+            .await;
+
+        let with_target_scope = fixture.principal(&["core:read", "files:read", "photos:read"]);
+        let hidden = fixture
+            .service
+            .feed(&with_target_scope, FeedQuery::new())
+            .await
+            .unwrap();
+        assert!(
+            hidden.items.is_empty(),
+            "the target still needs a view grant"
+        );
+
+        fixture.authz.grant(album.uuid(), true);
+        let without_target_scope = fixture.principal(&["core:read", "files:read"]);
+        let hidden = fixture
+            .service
+            .feed(&without_target_scope, FeedQuery::new())
+            .await
+            .unwrap();
+        assert!(
+            hidden.items.is_empty(),
+            "the target module still needs read scope"
+        );
+
+        let visible = fixture
+            .service
+            .feed(&with_target_scope, FeedQuery::new())
+            .await
+            .unwrap();
+        assert_eq!(visible.items.len(), 1);
+        assert!(visible.items[0].object_tombstone);
+        assert_eq!(visible.items[0].object, file);
+        assert_eq!(visible.items[0].target.as_ref(), Some(&album));
     }
 
     #[tokio::test]
