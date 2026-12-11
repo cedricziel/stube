@@ -24,6 +24,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("search", &MIGRATIONS)
 }
 
+mod activity;
 mod authz;
 pub mod config;
 mod cursor;
@@ -50,6 +51,3 @@ pub use query::{Candidate, Filters};
 pub use reindex::ReindexRun;
 pub use settings::Settings;
 pub use spaces::{QueryEmbedderValidator, Spaces, SpacesError};
-
-#[cfg(test)]
-mod activity;

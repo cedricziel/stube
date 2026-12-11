@@ -63,8 +63,8 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 12. Activity recording and lifecycle
 
-- [ ] 12.1 Implement `Activity::record` (validation, `published` clamp, outbox event `dev.stube.core.activity.created`); prove with `activity::tests::rolled_back_transaction_records_nothing`, `committed_activity_emits_created_event`, `future_published_is_clamped`, `without_capability_is_capability_error`.
-- [ ] 12.2 Implement `core.activity-object-deleted`, activity deletion in the household and module purge subscribers, and recurring `core.activity-purge`; prove with `lifecycle::tests::delete_keeps_only_delete_activity`, `household_purge_removes_activities`, `module_purge_removes_module_activities`, `purges_older_than_retention`.
+- [x] 12.1 Implement `Activity::record` (validation, `published` clamp, outbox event `dev.stube.core.activity.created`); prove with `activity::tests::rolled_back_transaction_records_nothing`, `activity::tests::committed_activity_emits_created_event`, `activity::tests::future_published_is_clamped`, and `stube_sdk::ctx::tests::activity_without_capability_is_capability_error`.
+- [ ] 12.2 Implement `core.activity-object-deleted`, activity deletion in the household and module purge subscribers, and recurring `core.activity-purge`; prove with `lifecycle::tests::delete_keeps_only_delete_activity`, `purge::tests::deleted_household_leaves_no_rows_even_if_household_jobs_cancelled`, `purge::tests::module_purge_removes_only_that_module`, and `lifecycle::tests::purges_older_than_retention`.
 
 ## 13. Activity feed reads
 

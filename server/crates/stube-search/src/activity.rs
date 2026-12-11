@@ -1,3 +1,150 @@
+//! Activity recording (search-and-activity D7).
+
+use serde_json::json;
+use stube_sdk::activity::{Activity, ActivityError, FeedPage, FeedQuery, NewActivity};
+use stube_sdk::events::{EventType, NewEvent};
+use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, Principal, Problem};
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+use crate::SearchService;
+
+const ACTIVITY_CREATED: &str = "dev.stube.core.activity.created";
+
+/// Contributes the server-only event emitted for each recorded activity.
+pub(crate) fn contribute(contributions: &mut Contributions) {
+    contributions.add(EventType::new(ACTIVITY_CREATED));
+}
+
+impl SearchService {
+    async fn record_activity(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        activity: NewActivity,
+    ) -> Result<Uuid, ActivityError> {
+        activity.validate(activity.object.module())?;
+        let id = Uuid::now_v7();
+        sqlx::query("SAVEPOINT stube_activity_record")
+            .execute(tx.conn())
+            .await
+            .map_err(storage)?;
+
+        let result = self.record_activity_inner(tx, &activity, id).await;
+        match result {
+            Ok(()) => {
+                sqlx::query("RELEASE SAVEPOINT stube_activity_record")
+                    .execute(tx.conn())
+                    .await
+                    .map_err(storage)?;
+                Ok(id)
+            }
+            Err(error) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT stube_activity_record")
+                    .execute(tx.conn())
+                    .await
+                    .map_err(storage)?;
+                sqlx::query("RELEASE SAVEPOINT stube_activity_record")
+                    .execute(tx.conn())
+                    .await
+                    .map_err(storage)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn record_activity_inner(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        activity: &NewActivity,
+        id: Uuid,
+    ) -> Result<(), ActivityError> {
+        let transaction_time: time::OffsetDateTime =
+            sqlx::query_scalar("SELECT transaction_timestamp()")
+                .fetch_one(tx.conn())
+                .await
+                .map_err(storage)?;
+        let published = activity
+            .published
+            .map_or(transaction_time, |value| value.min(transaction_time));
+        sqlx::query(
+            "INSERT INTO core.activities \
+             (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
+              target_kind, target_id, origin_kind, origin_id, published) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .bind(activity.kind.as2_name())
+        .bind(id_kind(&activity.actor))
+        .bind(activity.actor.uuid())
+        .bind(id_kind(&activity.object))
+        .bind(activity.object.uuid())
+        .bind(activity.target.as_ref().map(id_kind))
+        .bind(activity.target.as_ref().map(GlobalId::uuid))
+        .bind(activity.origin.as_ref().map(id_kind))
+        .bind(activity.origin.as_ref().map(GlobalId::uuid))
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
+
+        let published = published
+            .format(&Rfc3339)
+            .map_err(|error| ActivityError::Storage(error.to_string()))?;
+        let mut data = json!({
+            "id": format!("urn:uuid:{id}"),
+            "type": activity.kind.as2_name(),
+            "actor": activity.actor.to_string(),
+            "object": activity.object.to_string(),
+            "published": published,
+        });
+        if let Some(target) = &activity.target {
+            data["target"] = json!(target.to_string());
+        }
+        if let Some(origin) = &activity.origin {
+            data["origin"] = json!(origin.to_string());
+        }
+        let event = NewEvent::new(ACTIVITY_CREATED, activity.object.clone(), data.to_string());
+        self.events
+            .as_ref()
+            .ok_or_else(|| ActivityError::Storage("event publisher unavailable".to_owned()))?
+            .publish(tx, event)
+            .await
+            .map_err(|error| ActivityError::Storage(error.to_string()))?;
+        Ok(())
+    }
+}
+
+fn id_kind(id: &GlobalId) -> String {
+    format!("{}/{}", id.module(), id.type_name())
+}
+
+impl Activity for SearchService {
+    fn record<'a>(
+        &'a self,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        activity: NewActivity,
+    ) -> BoxFuture<'a, Result<Uuid, ActivityError>> {
+        Box::pin(self.record_activity(tx, activity))
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _principal: &'a Principal,
+        _query: FeedQuery,
+    ) -> BoxFuture<'a, Result<FeedPage, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+    }
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as map_err for SQLx failures"
+)]
+fn storage(error: sqlx::Error) -> ActivityError {
+    ActivityError::Storage(error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
