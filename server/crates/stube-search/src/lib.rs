@@ -51,3 +51,6 @@ pub use query::{Candidate, Filters};
 pub use reindex::ReindexRun;
 pub use settings::Settings;
 pub use spaces::{QueryEmbedderValidator, Spaces, SpacesError};
+
+#[cfg(test)]
+mod lifecycle;
