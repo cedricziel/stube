@@ -11,6 +11,62 @@ class AdminApi {
 
   final StubeClient _client;
 
+  /// coreAdminCancelJob
+  Future<AdminJobItem> coreAdminCancelJob({required String id}) =>
+      _client.post<AdminJobItem>(
+        '/api/v1/admin/jobs/${id}/cancel',
+        decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// coreAdminListJobs
+  Future<AdminJobPage> coreAdminListJobs({
+    String? household,
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.get<AdminJobPage>(
+    '/api/v1/admin/jobs',
+    query: {
+      'household': household?.toString(),
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => AdminJobPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreAdminListJobs, all pages.
+  Stream<AdminJobItem> coreAdminListJobsAll({
+    String? household,
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/admin/jobs',
+    query: {
+      'household': household?.toString(),
+      'state': state?.toString(),
+      'queue': queue?.toString(),
+      'kind': kind?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreAdminRetryJob
+  Future<AdminJobItem> coreAdminRetryJob({required String id}) =>
+      _client.post<AdminJobItem>(
+        '/api/v1/admin/jobs/${id}/retry',
+        decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listAdminMounts
   Future<AdminMounts> listAdminMounts() => _client.get<AdminMounts>(
     '/api/v1/admin/files/mounts',

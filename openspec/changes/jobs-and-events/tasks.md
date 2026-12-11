@@ -115,7 +115,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `stale_auth_time_retry_is_401_step_up_required`
   - `instance_retry_idempotent`
   - `instance_cancel_idempotent`
-- [ ] 9.2 Regenerate `server/openapi.json` and the Dart client (`make openapi api-client`) and update `stube_core` if affected. Verify that `make api-check` passes.
+- [x] 9.2 Regenerate `server/openapi.json` and the Dart client (`make openapi api-client`) and update `stube_core` if affected. Verify that `make api-check` passes.
 
 ## 10. Job admin MCP tools
 
