@@ -6,6 +6,10 @@
 )]
 
 #[path = "common/net.rs"]
+#[expect(
+    dead_code,
+    reason = "this target does not use every shared network helper"
+)]
 mod net;
 
 use std::fs::{self, File};

@@ -28,10 +28,6 @@ pub(crate) fn get(addr: &str, path: &str) -> Option<String> {
 }
 
 /// Polls `path` until `accept` holds for a response, for up to `within`.
-#[expect(
-    dead_code,
-    reason = "Shared integration-test targets use different subsets of the network helpers."
-)]
 pub(crate) fn wait_for(
     addr: &str,
     path: &str,
