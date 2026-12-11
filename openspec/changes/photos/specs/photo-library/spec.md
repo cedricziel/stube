@@ -127,6 +127,12 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** an iPhone `.MOV` with `com.apple.quicktime.creationdate` `2026-03-01T09:00:00-0500` and an ISO 6709 location is indexed
 - **THEN** the asset has `kind` `video`, its duration, dimensions after rotation, `taken_at` `2026-03-01T14:00:00Z` and the location
 
+#### Scenario: An unset movie creation time
+
+- **WHEN** a movie header gives zero seconds since the QuickTime epoch and no higher-priority date exists
+- **THEN** extraction uses the filename date or the modification time from Files, including on re-extraction
+- **AND** household snapshot recovery reprocesses matching existing container dates while preserving member date overrides
+
 #### Scenario: Oversized metadata does not fail the asset
 
 - **WHEN** an image carries a 5 MiB XMP packet

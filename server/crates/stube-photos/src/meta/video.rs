@@ -37,22 +37,33 @@ pub struct VideoMeta {
 /// # Errors
 ///
 /// [`ParseError::Malformed`] when the container cannot be read at all.
-pub fn parse<R: Read + Seek>(source: R) -> Result<VideoMeta, ParseError> {
+pub fn parse<R: Read + Seek>(mut source: R) -> Result<VideoMeta, ParseError> {
+    let mut header = [0; 8];
+    source
+        .read_exact(&mut header)
+        .and_then(|()| source.seek_relative(-8))
+        .map_err(|error| ParseError::Malformed(error.to_string()))?;
+    let movie_header = matches!(&header[4..], b"ftyp" | b"wide" | b"pnot" | b"mdat");
     let source =
         MediaSource::seekable(source).map_err(|error| ParseError::Malformed(error.to_string()))?;
     let track = MediaParser::new()
         .parse_track(source)
         .map_err(|error| ParseError::Malformed(error.to_string()))?;
-    Ok(extract(&track))
+    Ok(extract(&track, movie_header))
 }
 
 /// The fields Photos keeps, from the parsed track.
-fn extract(track: &TrackInfo) -> VideoMeta {
+fn extract(track: &TrackInfo, movie_header: bool) -> VideoMeta {
     VideoMeta {
         taken: track
             .get(TrackInfoTag::CreateDate)
             .and_then(nom_exif::EntryValue::as_datetime)
             .and_then(|value| crate::meta::taken_from(value, TakenSource::Container))
+            .filter(|taken| {
+                !movie_header
+                    || taken.local != ::time::macros::datetime!(1904-01-01 00:00)
+                    || taken.offset != Some(::time::UtcOffset::UTC)
+            })
             .map(|taken| {
                 // The movie header states UTC, not the wall clock's zone; a zero offset
                 // says nothing about where the camera was (design D4).
@@ -118,6 +129,18 @@ mod tests {
     }
 
     #[test]
+    fn zero_movie_time_is_absent() {
+        let mut spec = Movie::default();
+        spec.creation = 0;
+        assert!(parse_bytes(&movie(&spec)).unwrap().taken.is_none());
+        spec.creation = 1;
+        assert_eq!(
+            parse_bytes(&movie(&spec)).unwrap().taken.unwrap().instant(),
+            datetime!(1904-01-01 00:00:01 UTC)
+        );
+    }
+
+    #[test]
     fn iphone_mov_location_and_creationdate() {
         // 2026-03-01T14:00:00Z in seconds since 1904-01-01.
         let creation = 3_855_218_400_u32;
@@ -149,6 +172,7 @@ mod tests {
         let mut spec = Movie::default();
         spec.filler = filler;
         spec.duration = 30_000;
+        spec.creation = 3_855_218_400;
         let mp4 = movie(&spec);
         let mut source = Counting {
             inner: Cursor::new(mp4),
