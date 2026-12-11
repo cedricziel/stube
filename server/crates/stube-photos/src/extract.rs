@@ -11,7 +11,7 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
-use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
+use time::{PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
 const EXTRACT_KIND: &str = "photos.extract";
@@ -122,7 +122,6 @@ struct AssetRow {
     media_type: String,
     content_version: i64,
     file_etag: Option<String>,
-    taken_at: OffsetDateTime,
 }
 
 #[expect(
@@ -137,8 +136,8 @@ async fn extract(
     expected_version: i64,
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>, OffsetDateTime)>(
-        "SELECT file_id, file_name, media_type, content_version, file_etag, taken_at \
+    let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
+        "SELECT file_id, file_name, media_type, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
     )
@@ -148,7 +147,7 @@ async fn extract(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
-    let Some((file_id, file_name, media_type, content_version, file_etag, taken_at)) = row else {
+    let Some((file_id, file_name, media_type, content_version, file_etag)) = row else {
         job.complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
@@ -161,7 +160,6 @@ async fn extract(
         media_type,
         content_version,
         file_etag,
-        taken_at,
     };
     drop(tx);
 
@@ -281,7 +279,7 @@ async fn extract(
         exif: parsed.as_ref(),
         video: video.as_ref(),
         file_name: &row.file_name,
-        file_time: row.taken_at,
+        file_time: read.meta.modified_at.to_offset(UtcOffset::UTC),
     });
     let revision: Option<i64> = sqlx::query_scalar(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
@@ -695,7 +693,7 @@ mod tests {
                     self.bytes.len() as u64,
                     Some("image/jpeg".to_owned()),
                     self.etag.clone(),
-                    OffsetDateTime::UNIX_EPOCH,
+                    time::macros::datetime!(2026-03-04 05:06 UTC),
                 );
                 let range = range.start as u64..range.end as u64;
                 let stream: ByteStream =
@@ -1084,6 +1082,39 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
             json!({"asset": asset, "content_version": 1})
+        );
+    }
+
+    #[tokio::test]
+    async fn extraction_falls_back_to_files_mtime() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut movie = stube_testkit::media::Movie::default();
+        movie.creation = 0;
+        let bytes = stube_testkit::media::movie(&movie);
+        let (asset, _) =
+            insert_asset(db, home, None, "video/quicktime", "clip.mov", bytes.len()).await;
+        let content = FixtureContent {
+            bytes,
+            etag: "v1".into(),
+            offline: false,
+        };
+        let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = crate::test_support::begin(db, home).await;
+        let result: (String, OffsetDateTime) =
+            sqlx::query_as("SELECT taken_source, taken_at FROM m_photos.assets WHERE id = $1")
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(
+            result,
+            (
+                "file-time".into(),
+                time::macros::datetime!(2026-03-04 05:06 UTC)
+            )
         );
     }
 

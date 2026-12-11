@@ -171,3 +171,9 @@ Requires: client-architecture group 38 ("Public share page")
 - [ ] 24.1 Update `.claude/skills/stube-module/SKILL.md` (derived-data pattern: `content_reads` and `Content::read`/`read_for`, `Grant::Receipt` derivatives in job scope, purge with owner; helper crates such as `stube-xmp`; runtime packages in `deploy/image/runtime-packages.txt`) and `.claude/skills/stube-ui/SKILL.md` (a module web bundle lives in its crate's `web/` folder and is embedded at build time); verify with a review that both skills name the new patterns.
 - [ ] 24.2 Add the end-to-end test `server/crates/stube/tests/photos.rs`: upload three images and a Live Photo through the fake Files module, wait for `ready`, check timeline buckets, an album shared by link and with a member (notification), a single-asset link, the person filter with the fake intelligence hook, search by place, and household export contents for two members with different access; verify it passes.
 - [ ] 24.3 Run `make check` and the project `verify` skill; both pass.
+
+## QuickTime capture-time correction
+
+- [x] Prove zero and adjacent movie-header timestamps with `zero_movie_time_is_absent`, and the Files fallback with `extraction_falls_back_to_files_mtime`.
+- [x] Prove scoped recovery and date override preservation with `snapshot_recovers_zero_movie_time`.
+- [x] Run make check and the verify skill.

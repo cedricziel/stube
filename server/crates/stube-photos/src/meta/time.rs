@@ -81,7 +81,7 @@ pub fn from_file_time(mtime: OffsetDateTime) -> Taken {
 /// `YYYYMMDD_HHMMSS` with an optional millisecond tail, as camera names carry it.
 fn compact(text: &str) -> Option<PrimitiveDateTime> {
     let (date, clock) = text.split_once('_')?;
-    if date.len() != 8 {
+    if !text.is_ascii() || date.len() != 8 {
         return None;
     }
     let (clock, millis) = match clock.len() {
@@ -185,6 +185,17 @@ mod tests {
         // Beyond 14 hours the stamp is wrong, not the time zone.
         let gps = datetime!(2026-07-03 16:00:00);
         assert_eq!(super::offset_from_gps_time(gps, local), None);
+    }
+
+    #[test]
+    fn unicode_camera_fields_have_no_filename_date() {
+        for name in [
+            "VID_20260304_12345é00.mov",
+            "VID_20260304_1é345.mov",
+            "VID_202é304_123456.mov",
+        ] {
+            assert_eq!(from_file_name(name), None);
+        }
     }
 
     #[test]

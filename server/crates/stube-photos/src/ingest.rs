@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 const FILE_SUBSCRIBER: &str = "photos.files";
 const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
-const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery";
+const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
 const ASSET_UPDATED: &str = "dev.stube.photos.asset.updated";
 const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
@@ -109,25 +109,41 @@ impl EventHandler for ExtractionRecovery {
                 return Err(error_code("wrong-scope"));
             };
             let content_version = event
-                .subject_version
-                .or_else(|| {
-                    event
-                        .data
-                        .get("content_version")
-                        .and_then(serde_json::Value::as_i64)
-                })
+                .data
+                .get("content_version")
+                .and_then(serde_json::Value::as_i64)
+                .or(event.subject_version)
                 .ok_or_else(|| error_code("invalid-event"))?;
-            let asset: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
-                 AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+            sqlx::query(
+                "UPDATE m_photos.assets AS a SET state = 'pending' \
+                 WHERE household_id = $1 AND file_id = $2 AND content_version IN ($3, $4) \
+                   AND kind = 'video' AND media_type IN ('video/mp4','video/quicktime','video/3gpp') \
+                   AND taken_source = 'container' AND taken_at = '1904-01-01 00:00:00+00' \
+                   AND taken_local = '1904-01-01' AND NOT tz_known \
+                   AND state <> 'pending' AND trashed_at IS NULL \
+                   AND NOT EXISTS (SELECT 1 FROM m_photos.asset_overrides o \
+                       WHERE o.household_id = a.household_id AND o.asset_id = a.id \
+                         AND o.taken_local IS NOT NULL)",
             )
             .bind(tx.household())
             .bind(event.subject.uuid())
             .bind(content_version)
+            .bind(event.subject_version)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            let asset: Option<(Uuid, i64)> = sqlx::query_as(
+                "SELECT id, content_version FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+                 AND content_version IN ($3, $4) AND state = 'pending' AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(content_version)
+            .bind(event.subject_version)
             .fetch_optional(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            if let Some(asset) = asset {
+            if let Some((asset, content_version)) = asset {
                 crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
             }
             Ok(())
@@ -815,6 +831,14 @@ pub(crate) mod tests {
         events: Arc<EventRecorder>,
         jobs: Arc<JobsRecorder>,
     ) -> Arc<dyn super::EventHandler> {
+        handler_from_context(test_context(enabled, events, jobs))
+    }
+
+    fn test_context(
+        enabled: bool,
+        events: Arc<EventRecorder>,
+        jobs: Arc<JobsRecorder>,
+    ) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Events,
             Capability::Authz,
@@ -827,7 +851,7 @@ pub(crate) mod tests {
         ));
         let events_service: Arc<dyn Events> = events;
         let jobs_service: Arc<dyn Jobs> = jobs;
-        let ctx: ModuleCtx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events_service)
             .service(Capability::Jobs, jobs_service)
@@ -835,8 +859,7 @@ pub(crate) mod tests {
             .household_modules(Arc::new(TestModules(enabled)))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
-            .unwrap();
-        handler_from_context(ctx)
+            .unwrap()
     }
 
     pub(crate) fn handler_from_context(ctx: ModuleCtx) -> Arc<dyn super::EventHandler> {
@@ -1108,6 +1131,69 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(version, 7);
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn snapshot_recovers_zero_movie_time() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let event = file_event(
+            home,
+            &file,
+            "video/quicktime",
+            "managed",
+            "dev.stube.files.file.snapshot",
+        )
+        .with_snapshot();
+        let events = Arc::new(EventRecorder::default());
+        deliver(db, handler(true, events.clone()).as_ref(), &event).await;
+        let event = event.with_subject_version(Some(7));
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "UPDATE m_photos.assets SET state = 'ready', taken_source = 'container', \
+             taken_at = '1904-01-01 00:00:00+00', taken_local = '1904-01-01' \
+             WHERE file_id = $1 RETURNING id",
+        )
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.asset_overrides \
+            (household_id, asset_id, taken_local, updated_by) VALUES ($1,$2,'1980-01-01',$3)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = Arc::new(OnceLock::from(test_context(true, events, jobs.clone())));
+        let recovery = super::extraction_recovery_subscriber(ctx).handler;
+        deliver(db, recovery.as_ref(), &event).await;
+        assert!(jobs.0.lock().unwrap().is_empty());
+
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.asset_overrides SET taken_local = NULL WHERE asset_id = $1")
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        deliver(db, recovery.as_ref(), &event).await;
+        assert_eq!(jobs.0.lock().unwrap().len(), 1);
+        let mut tx = begin(db, home).await;
+        let state: String = sqlx::query_scalar("SELECT state FROM m_photos.assets WHERE id = $1")
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(state, "pending");
     }
 
     #[tokio::test]
