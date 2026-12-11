@@ -1,8 +1,11 @@
+//! Sandboxed image and video decoder process for the Photos module.
+
 use std::collections::BTreeMap;
 use std::convert::TryInto;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -40,7 +43,9 @@ fn main() {
     match result {
         Ok(status) => std::process::exit(status),
         Err(error) => {
-            eprintln!("photos sandbox: {error}");
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(stderr, "photos sandbox: {error}");
+            let _ = stderr.flush();
             std::process::exit(125);
         }
     }
@@ -111,13 +116,16 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         } else {
             format!("signal:{}", output.status.signal().unwrap_or_default())
         };
-        eprintln!(
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(
+            stderr,
             "photos sandbox decoder failure: stage={} termination={} args={} detail={}",
             request.stage,
             termination,
             sanitize_arguments(&request.arguments),
             sanitize_stderr(&output.stderr, &request),
         );
+        let _ = stderr.flush();
     }
     if output.status.success()
         && let (Some(image_path), Some(hash_path)) =
@@ -125,7 +133,6 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     {
         write_thumbhash(image_path, hash_path)?;
     }
-    use std::io::Write as _;
     std::io::stdout().write_all(&output.stdout)?;
     Ok(status)
 }
@@ -133,8 +140,6 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
 fn checkpoint(stage: &'static str) {
     #[cfg(debug_assertions)]
     {
-        use std::io::Write as _;
-
         let mut stderr = std::io::stderr().lock();
         let _ = writeln!(stderr, "photos sandbox checkpoint: {stage}");
         let _ = stderr.flush();
@@ -280,11 +285,10 @@ fn apply_landlock(request: &Request) -> bool {
                 AccessFs::from_all(abi),
             ))?;
         let executable = request.executable.canonicalize()?;
-        if let Some(toolchain) = toolchain_root(&executable) {
-            if toolchain != Path::new("/usr/local") {
-                ruleset =
-                    ruleset.add_rule(PathBeneath::new(PathFd::new(toolchain)?, read_execute))?;
-            }
+        if let Some(toolchain) = toolchain_root(&executable)
+            && toolchain != Path::new("/usr/local")
+        {
+            ruleset = ruleset.add_rule(PathBeneath::new(PathFd::new(toolchain)?, read_execute))?;
         }
         let status = ruleset.restrict_self()?;
         Ok(status)
