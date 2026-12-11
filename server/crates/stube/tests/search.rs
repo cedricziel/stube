@@ -312,20 +312,14 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let space_id =
+                uuid::Uuid::parse_str(spaces.body["items"][0]["id"].as_str().unwrap()).unwrap();
             let folder = create_folder(&f, &token, root, "scope").await;
             let root_uuid = uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
             let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
             let node_ids: Vec<_> = (0..1001).map(|_| uuid::Uuid::now_v7()).collect();
             let tuple_ids: Vec<_> = (0..node_ids.len()).map(|_| uuid::Uuid::now_v7()).collect();
             let mut tx = f.db().instance_tx().await.unwrap();
-            let space_id: uuid::Uuid = sqlx::query_scalar(
-                "SELECT space_id FROM m_files.nodes WHERE household_id = $1 AND id = $2",
-            )
-            .bind(f.home)
-            .bind(root_uuid)
-            .fetch_one(tx.conn())
-            .await
-            .unwrap();
             sqlx::query(
                 "INSERT INTO m_files.nodes \
                  (household_id, id, kind, space_id, parent_id, name, name_key, origin, size, version, content_version) \

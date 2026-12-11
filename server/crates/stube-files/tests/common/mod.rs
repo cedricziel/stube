@@ -31,6 +31,7 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, Schedul
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
 use stube_sdk::settings::{EffectiveSettings, Settings};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
@@ -269,6 +270,7 @@ pub fn context_with_services(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -317,6 +319,7 @@ pub fn context_with_recorders(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -422,6 +425,37 @@ impl Activity for TestActivity {
         _: FeedQuery,
     ) -> BoxFuture<'a, Result<FeedPage, Problem>> {
         Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+    }
+}
+
+/// A no-op Search service for Files tests that do not exercise indexing or queries.
+#[derive(Debug)]
+struct TestSearch;
+
+impl Search for TestSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::search::IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: SearchQuery,
+    ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
+        Box::pin(async { Ok(SearchPage::new(Vec::new(), None, Vec::new(), true)) })
     }
 }
 
