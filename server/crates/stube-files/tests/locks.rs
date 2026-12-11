@@ -1,4 +1,4 @@
-//! WebDAV locks (Files task 23, design D13).
+//! `WebDAV` locks (Files task 23, design D13).
 
 #![expect(clippy::unwrap_used, reason = "test fixtures fail by panicking")]
 
