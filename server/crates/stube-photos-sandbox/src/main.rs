@@ -92,6 +92,10 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     install_seccomp()?;
     checkpoint("seccomp-installed");
 
+    run_decoder(&request)
+}
+
+fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
     let output_dir = request.output_dir.canonicalize()?;
     let output_directory = open(
         &output_dir,
