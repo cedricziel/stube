@@ -103,7 +103,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
             request.stage,
             termination,
             sanitize_arguments(&request.arguments),
-            sanitize_stderr(&output.stderr, request),
+            sanitize_stderr(&output.stderr, &request),
         );
     }
     if output.status.success()
