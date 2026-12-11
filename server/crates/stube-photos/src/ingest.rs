@@ -237,6 +237,22 @@ impl EventHandler for FilesEvents {
     }
 }
 
+async fn enqueue_restored(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    changed: Vec<(Uuid, i64, bool)>,
+    trashed: bool,
+) -> Result<(), ErrorCode> {
+    if !trashed {
+        for (asset, version, pending) in changed {
+            if pending {
+                crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn handle_lifecycle(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -247,18 +263,20 @@ async fn handle_lifecycle(
         FILE_UPDATED | FILE_MOVED => update_file(ctx, tx, event).await,
         FILE_TRASHED | FILE_RESTORED => {
             let trashed = event.type_ == FILE_TRASHED;
-            sqlx::query(
+            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND file_id = $2",
+                 WHERE household_id = $1 AND file_id = $2 \
+                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
+                 RETURNING id, content_version, state = 'pending'",
             )
             .bind(tx.household())
             .bind(event.subject.uuid())
             .bind(trashed)
-            .execute(tx.conn())
+            .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            Ok(())
+            enqueue_restored(ctx, tx, changed, trashed).await
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
@@ -269,18 +287,20 @@ async fn handle_lifecycle(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
             let trashed = event.type_ == FOLDER_TRASHED;
-            sqlx::query(
+            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
+                   AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
+                 RETURNING id, content_version, state = 'pending'",
             )
             .bind(tx.household())
             .bind(path)
             .bind(trashed)
-            .execute(tx.conn())
+            .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            Ok(())
+            enqueue_restored(ctx, tx, changed, trashed).await
         }
         FOLDER_DELETED => {
             let path = event
@@ -343,6 +363,7 @@ async fn update_file(
         "UPDATE m_photos.assets SET \
          content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
          content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+         size = CASE WHEN $3 THEN $9 ELSE size END, \
          file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
          state = CASE WHEN $3 THEN 'pending' ELSE state END, \
          file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
@@ -358,6 +379,7 @@ async fn update_file(
     .bind(name_changed)
     .bind(&data.name)
     .bind(folder)
+    .bind(data.size)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
@@ -675,7 +697,7 @@ fn split_stem(path: &str) -> (&str, &str) {
     (folder, stem)
 }
 
-fn media_kind(media_type: &str, name: &str) -> Option<&'static str> {
+pub(super) fn media_kind(media_type: &str, name: &str) -> Option<&'static str> {
     let kind = match media_type {
         "image/jpeg"
         | "image/png"
@@ -1001,6 +1023,52 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn restore_requeues_extraction_for_a_pending_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler =
+            handler_with_jobs(true, Arc::new(EventRecorder::default()), Arc::clone(&jobs));
+        let created = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        deliver(db, handler.as_ref(), &created).await;
+
+        let trashed = file_event(home, &file, "image/jpeg", "managed", FILE_TRASHED);
+        deliver(db, handler.as_ref(), &trashed).await;
+        let restored = file_event(home, &file, "image/jpeg", "managed", FILE_RESTORED);
+        deliver(db, handler.as_ref(), &restored).await;
+
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        for kind in [FOLDER_TRASHED, FOLDER_RESTORED] {
+            let folder_event = EventEnvelope::new(
+                EventId::new(),
+                home,
+                "files",
+                kind,
+                folder.clone(),
+                json!({"path": "Camera"}),
+                OffsetDateTime::now_utc(),
+            );
+            deliver(db, handler.as_ref(), &folder_event).await;
+        }
+        deliver(db, handler.as_ref(), &restored).await;
+
+        let requests = jobs.0.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2].dedup_key, requests[1].dedup_key);
+        assert_eq!(requests[0].kind, "photos.extract");
+        assert_eq!(requests[1].kind, "photos.extract");
+        assert_eq!(requests[0].dedup_key, requests[1].dedup_key);
+    }
+
+    #[tokio::test]
     async fn content_update_requeues_extraction_for_new_version() {
         let test_db = migrated().await;
         let db = test_db.db();
@@ -1029,11 +1097,12 @@ pub(crate) mod tests {
         let mut event = file_event(home, &file, "image/jpeg", "managed", FILE_UPDATED);
         event.data["changed"] = json!(["content"]);
         event.data["content_version"] = json!(2);
+        event.data["size"] = json!(456);
         deliver(db, handler.as_ref(), &event).await;
 
         let mut tx = begin(db, home).await;
-        let row: (String, i64, Option<String>) = sqlx::query_as(
-            "SELECT state, content_version, file_etag FROM m_photos.assets \
+        let row: (String, i64, Option<String>, i64) = sqlx::query_as(
+            "SELECT state, content_version, file_etag, size FROM m_photos.assets \
              WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
@@ -1042,7 +1111,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(row, ("pending".to_owned(), 2, None));
+        assert_eq!(row, ("pending".to_owned(), 2, None, 456));
         let requests = jobs.0.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].kind, "photos.extract");

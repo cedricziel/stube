@@ -290,7 +290,7 @@ pub trait JobControl: Send + Sync {
     /// Resolves once the job is cancelled, its lease is lost or the process shuts down.
     fn cancelled(&self) -> BoxFuture<'static, ()>;
 
-    /// Marks the job succeeded inside `tx`, fenced by the claim token.
+    /// Marks the job succeeded inside `tx`, fenced by the claim token and cancellation flag.
     fn complete_in<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<(), JobError>>;
 }
 
@@ -369,8 +369,8 @@ impl JobCtx {
     ///
     /// # Errors
     ///
-    /// [`JobError::LeaseLost`] when this attempt no longer owns the job; `tx` must then
-    /// roll back.
+    /// [`JobError::LeaseLost`] when this attempt no longer owns the job or cancellation
+    /// was requested; `tx` must then roll back.
     pub fn complete_in<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

@@ -6,6 +6,8 @@
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
+#[path = "common/photos_tools.rs"]
+mod photos_tools;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -59,6 +61,7 @@ async fn startup_backfill_exposes_existing_managed_file_in_photos_timeline() {
         "STUBE_SERVER__DATA_DIR".to_owned(),
         dir.path().join("data").display().to_string(),
     );
+    env.extend(photos_tools::startup_env());
     let sources = Sources {
         config_arg: None,
         env,
@@ -284,6 +287,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         "STUBE_SERVER__DATA_DIR".to_owned(),
         dir.path().join("data").display().to_string(),
     );
+    env.extend(photos_tools::startup_env());
     let sources = Sources {
         config_arg: None,
         env,

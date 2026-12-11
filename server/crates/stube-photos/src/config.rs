@@ -66,6 +66,8 @@ pub struct PhotosConfig {
     pub ffmpeg_path: Option<PathBuf>,
     /// The `ffprobe` binary; `None` looks it up on `PATH`.
     pub ffprobe_path: Option<PathBuf>,
+    /// The restricted launcher that applies resource and OS sandbox limits.
+    pub sandbox_runner_path: Option<PathBuf>,
     /// `[modules.photos.derivatives]`.
     pub derivatives: DerivativesConfig,
     /// `[modules.photos.geocoding]`.
@@ -87,6 +89,7 @@ impl Default for PhotosConfig {
             vips_path: None,
             ffmpeg_path: None,
             ffprobe_path: None,
+            sandbox_runner_path: None,
             derivatives: DerivativesConfig::default(),
             geocoding: GeocodingConfig::default(),
             map: MapConfig::default(),
@@ -182,6 +185,7 @@ impl PhotosConfig {
             ("vips_path", &self.vips_path),
             ("ffmpeg_path", &self.ffmpeg_path),
             ("ffprobe_path", &self.ffprobe_path),
+            ("sandbox_runner_path", &self.sandbox_runner_path),
         ] {
             if let Some(path) = path {
                 check_executable(&format!("{PREFIX}.{key}"), path)?;
@@ -208,23 +212,64 @@ impl PhotosConfig {
         Ok(())
     }
 
-    /// The tools a decoder needs that are neither configured nor on `PATH`: warnings from
-    /// `start`, not errors, so a server without the decoders still serves everything
-    /// else (decoding itself fails closed once it lands, design D6).
+    pub(crate) async fn validate_decoder_formats(&self) -> Result<(), ModuleError> {
+        if self.allow_weak_sandbox {
+            return Ok(());
+        }
+        let runner =
+            resolve_sandbox_runner(self.sandbox_runner_path.as_deref()).ok_or_else(|| {
+                ModuleError(format!("{PREFIX}.sandbox_runner_path: helper unavailable"))
+            })?;
+        for (setting, configured, name) in [
+            ("vips_path", self.vips_path.as_deref(), "vips"),
+            ("ffmpeg_path", self.ffmpeg_path.as_deref(), "ffmpeg"),
+            ("ffprobe_path", self.ffprobe_path.as_deref(), "ffprobe"),
+        ] {
+            let path = resolve_tool_path(configured, name)
+                .ok_or_else(|| ModuleError(format!("{PREFIX}.{setting}: decoder unavailable")))?;
+            let mut probe = tokio::process::Command::new(&runner);
+            probe
+                .env_clear()
+                .arg("--check-decoder")
+                .arg(path)
+                .kill_on_drop(true);
+            if !matches!(tokio::time::timeout(Duration::from_secs(5), probe.status()).await, Ok(Ok(status)) if status.success())
+            {
+                return Err(ModuleError(format!(
+                    "{PREFIX}.{setting}: sandbox could not validate the decoder executable"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Missing media tools required by the derivative worker, naming the configuration key.
+    ///
+    /// Startup checks the installed tools. The helper checks kernel confinement for each job
+    /// and reports `sandbox-unavailable` before launching a decoder if enforcement fails.
     #[must_use]
-    pub fn tool_warnings(&self) -> Vec<String> {
+    pub fn tool_errors(&self) -> Vec<String> {
         [
-            ("vips_path", &self.vips_path, "vips"),
-            ("ffmpeg_path", &self.ffmpeg_path, "ffmpeg"),
-            ("ffprobe_path", &self.ffprobe_path, "ffprobe"),
+            ("vips_path", self.vips_path.as_deref(), "vips"),
+            ("ffmpeg_path", self.ffmpeg_path.as_deref(), "ffmpeg"),
+            ("ffprobe_path", self.ffprobe_path.as_deref(), "ffprobe"),
         ]
         .into_iter()
-        .filter(|(_, path, tool)| path.is_none() && !on_path(tool))
+        .filter(|(_, path, tool)| resolve_tool_path(*path, tool).is_none())
         .map(|(key, _, tool)| {
             format!(
-                "{PREFIX}.{key}: `{tool}` is not on PATH; the derive jobs fail until it is installed"
+                "{PREFIX}.{key}: `{tool}` is unavailable; install it or set this path"
             )
         })
+        .chain(
+            resolve_sandbox_runner(self.sandbox_runner_path.as_deref())
+                .is_none()
+                .then(|| {
+            format!(
+                "{PREFIX}.sandbox_runner_path: `stube-photos-sandbox` is unavailable; install it, set this path, or set STUBE_PHOTOS_SANDBOX"
+            )
+                }),
+        )
         .collect()
     }
 }
@@ -256,14 +301,54 @@ fn check_executable(key: &str, path: &Path) -> Result<(), ModuleError> {
 }
 
 /// Whether `tool` is an executable file on `PATH`.
-fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| {
-            dir.join(tool)
-                .metadata()
-                .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
-        })
-    })
+pub(crate) fn resolve_tool_path(configured: Option<&Path>, tool: &str) -> Option<PathBuf> {
+    let path = configured.map_or_else(
+        || {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|directory| directory.join(tool))
+                .find(|path| executable_file(path))
+        },
+        |path| executable_file(path).then(|| path.to_path_buf()),
+    )?;
+    path.canonicalize()
+        .ok()
+        .filter(|path| executable_file(path))
+}
+
+fn executable_file(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
+}
+
+pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = configured {
+        return path
+            .canonicalize()
+            .ok()
+            .filter(|path| executable_file(path));
+    }
+    if let Some(path) = std::env::var_os("STUBE_PHOTOS_SANDBOX") {
+        return PathBuf::from(path)
+            .canonicalize()
+            .ok()
+            .filter(|path| executable_file(path));
+    }
+    let executable = std::env::current_exe().ok()?;
+    let parent = executable.parent()?;
+    let candidates = [
+        parent.join("stube-photos-sandbox"),
+        parent
+            .parent()
+            .map(|path| path.join("stube-photos-sandbox"))
+            .unwrap_or_default(),
+    ];
+    candidates
+        .into_iter()
+        .find(|path| executable_file(path))?
+        .canonicalize()
+        .ok()
+        .filter(|path| executable_file(path))
 }
 
 /// Whether `metadata` describes a file this process may execute.
@@ -356,6 +441,7 @@ mod tests {
         assert_eq!(config.vips_path, None);
         assert_eq!(config.ffmpeg_path, None);
         assert_eq!(config.ffprobe_path, None);
+        assert_eq!(config.sandbox_runner_path, None);
         assert_eq!(config.derivatives.extra_formats, Vec::<String>::new());
         assert_eq!(config.geocoding.dataset, None);
         assert_eq!(config.map.tile_url, None);
@@ -398,6 +484,34 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("does not exist"), "{message}");
+    }
+
+    #[test]
+    fn missing_required_media_tools_are_startup_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = PhotosConfig {
+            vips_path: Some(dir.path().join("vips")),
+            ffmpeg_path: Some(dir.path().join("ffmpeg")),
+            ffprobe_path: Some(dir.path().join("ffprobe")),
+            sandbox_runner_path: Some(dir.path().join("stube-photos-sandbox")),
+            ..PhotosConfig::default()
+        };
+
+        let errors = config.tool_errors();
+
+        for key in [
+            "vips_path",
+            "ffmpeg_path",
+            "ffprobe_path",
+            "sandbox_runner_path",
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.starts_with(&format!("modules.photos.{key}:"))),
+                "missing startup error for {key}: {errors:?}"
+            );
+        }
     }
 
     #[test]

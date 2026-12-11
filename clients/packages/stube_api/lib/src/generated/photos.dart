@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -10,6 +12,17 @@ class PhotosApi {
   const PhotosApi(this._client);
 
   final StubeClient _client;
+
+  /// getAssetThumbnail
+  Future<Stream<List<int>>> getAssetThumbnail({
+    required String id,
+    required String variant,
+    String? v,
+    bool? includeHidden,
+  }) => _client.getStream(
+    '/api/photos/v1/assets/${id}/thumbnail/${variant}',
+    query: {'v': v?.toString(), 'include_hidden': includeHidden?.toString()},
+  );
 
   /// getTimelineBucket
   Future<PhotosTimelineBucketContents> getTimelineBucket({

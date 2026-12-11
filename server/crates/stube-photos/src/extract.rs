@@ -1,4 +1,4 @@
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,6 @@ use time::{PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
 const EXTRACT_KIND: &str = "photos.extract";
-const DERIVE_KIND: &str = "photos.derive";
 const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
@@ -31,17 +30,12 @@ impl JobPayload for ExtractPayload {
 
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(
-        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context)))
+        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context.clone())))
             .queue("photos")
             .lease(Duration::from_secs(120))
             .max_attempts(8),
     );
-    contributions.add(
-        JobKind::new(DERIVE_KIND, Arc::new(DeriveUnavailable))
-            .queue("photos")
-            .lease(Duration::from_secs(120))
-            .max_attempts(8),
-    );
+    crate::derive::contribute(contributions, context);
 }
 
 pub(crate) async fn enqueue_extract(
@@ -65,20 +59,6 @@ pub(crate) async fn enqueue_extract(
 }
 
 pub(crate) struct ExtractJob(Arc<OnceLock<ModuleCtx>>);
-
-#[derive(Debug)]
-struct DeriveUnavailable;
-
-impl JobHandler for DeriveUnavailable {
-    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
-        Box::pin(async {
-            JobOutcome::Retry {
-                after: Some(Duration::from_secs(60)),
-                code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
-            }
-        })
-    }
-}
 
 impl ExtractJob {
     #[cfg(test)]
@@ -119,7 +99,7 @@ impl JobHandler for ExtractJob {
 struct AssetRow {
     file_id: Uuid,
     file_name: String,
-    media_type: String,
+    kind: String,
     content_version: i64,
     file_etag: Option<String>,
 }
@@ -137,7 +117,7 @@ async fn extract(
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
-        "SELECT file_id, file_name, media_type, content_version, file_etag \
+        "SELECT file_id, file_name, kind, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
     )
@@ -147,7 +127,7 @@ async fn extract(
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
-    let Some((file_id, file_name, media_type, content_version, file_etag)) = row else {
+    let Some((file_id, file_name, kind, content_version, file_etag)) = row else {
         job.complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
@@ -157,7 +137,7 @@ async fn extract(
     let row = AssetRow {
         file_id,
         file_name,
-        media_type,
+        kind,
         content_version,
         file_etag,
     };
@@ -197,7 +177,7 @@ async fn extract(
         .map_err(|_| retry("source-unavailable"))?;
 
     let parsed = crate::meta::exif::parse(&original).ok();
-    let video = if row.media_type.starts_with("video/") {
+    let video = if row.kind == "video" {
         let tail = if source_size > HEADER_BYTES {
             let first = source_size.saturating_sub(HEADER_BYTES);
             let tail_read = content
@@ -281,6 +261,20 @@ async fn extract(
         file_name: &row.file_name,
         file_time: read.meta.modified_at.to_offset(UtcOffset::UTC),
     });
+    let raster_dimensions = if row.kind == "photo" {
+        raster_dimensions(&original).map(|(width, height)| {
+            if resolved
+                .orientation
+                .is_some_and(|orientation| (5..=8).contains(&orientation))
+            {
+                (height, width)
+            } else {
+                (width, height)
+            }
+        })
+    } else {
+        None
+    };
     let revision: Option<i64> = sqlx::query_scalar(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
@@ -301,8 +295,18 @@ async fn extract(
     .bind(resolved.geo.map(|geo| geo.latitude))
     .bind(resolved.geo.map(|geo| geo.longitude))
     .bind(resolved.geo.and_then(|geo| geo.altitude).and_then(to_f32))
-    .bind(resolved.width.and_then(|value| i32::try_from(value).ok()))
-    .bind(resolved.height.and_then(|value| i32::try_from(value).ok()))
+    .bind(
+        resolved
+            .width
+            .and_then(|value| i32::try_from(value).ok())
+            .or_else(|| raster_dimensions.and_then(|(width, _)| i32::try_from(width).ok())),
+    )
+    .bind(
+        resolved
+            .height
+            .and_then(|value| i32::try_from(value).ok())
+            .or_else(|| raster_dimensions.and_then(|(_, height)| i32::try_from(height).ok())),
+    )
     .bind(
         resolved
             .orientation
@@ -364,7 +368,7 @@ async fn extract(
         return Ok(());
     };
     let derive = EnqueueRequest::new(
-        DERIVE_KIND,
+        crate::derive::DERIVE_KIND,
         serde_json::json!({"asset": asset, "content_version": row.content_version}).to_string(),
     )
     .dedup_key(format!("derive:{asset}:{}:{etag}", row.content_version));
@@ -393,6 +397,14 @@ async fn extract(
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
     Ok(())
+}
+
+fn raster_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 async fn collect(
@@ -565,10 +577,14 @@ fn to_f32(value: f64) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::io::Cursor;
+    use std::path::Path;
     use std::sync::{Arc, Mutex, OnceLock};
 
     use bytes::Bytes;
     use futures_util::StreamExt;
+    use image::{ImageFormat, RgbImage};
     use serde_json::json;
     use stube_db::ModuleTxSource;
     use stube_sdk::Principal;
@@ -587,6 +603,7 @@ mod tests {
         ScheduleRequest,
     };
     use stube_sdk::scope::{HouseholdTx, TxScope};
+    use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
     use stube_sdk::{BoxFuture, Capability, GlobalId, Manifest, ModuleCtx, Problem, TxSource};
     use time::{OffsetDateTime, PrimitiveDateTime};
     use uuid::Uuid;
@@ -646,6 +663,379 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_persists_decodable_thumbnail_for_pending_photo() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let original = include_bytes!("../testdata/derive-worker.jpg").to_vec();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "application/octet-stream",
+            "IMG_1.jpg",
+            original.len(),
+        )
+        .await;
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 32, height = 24 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ctx = context_with_blobs(
+            db,
+            original,
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let derive_handler = registered_derive_handler(ctx.clone());
+        let outcome = derive_handler
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            outcome,
+            JobOutcome::Done,
+            "pending photo derivation must finish"
+        );
+
+        assert_pending_photo_thumbnail(&ctx, db, home, asset).await;
+        assert_failed_photo_retries(&derive_handler, db, home, asset).await;
+    }
+
+    async fn assert_pending_photo_thumbnail(
+        ctx: &ModuleCtx,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
+        let scope = TxScope::for_job(home, "photos.test");
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let thumbnail: (String, i32, i32, i64, String) = sqlx::query_as(
+            "SELECT format, width, height, bytes, blob_hash FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2 AND variant = 'thumb'",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
+        assert_eq!(thumbnail.0, "webp");
+        assert!(thumbnail.1 > 0 && thumbnail.2 > 0);
+        assert!(thumbnail.3 > 0);
+
+        let owner = GlobalId::from_parts("photos", "asset", asset).unwrap();
+        let hash = thumbnail.4.parse::<BlobHash>().unwrap();
+        let read = ctx
+            .blobs()
+            .unwrap()
+            .read(&scope, &owner, &hash, ByteRange::Full)
+            .await
+            .unwrap();
+        let mut body = Vec::new();
+        let mut stream = read.body;
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        let decoded = image::load_from_memory(&body).expect("stored thumbnail decodes");
+        assert_eq!(
+            Some((decoded.width(), decoded.height())),
+            expected_dimensions(thumbnail.1, thumbnail.2)
+        );
+    }
+
+    async fn assert_failed_photo_retries(
+        derive_handler: &Arc<dyn JobHandler>,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
+        let scope = TxScope::for_job(home, "photos.test");
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'failed', error_code = 'decode-failed' \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let retried = derive_handler
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            retried,
+            JobOutcome::Done,
+            "a failed asset retry is processed"
+        );
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_persists_decodable_thumbnail_for_pending_video() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, original) = pending_video_asset(db, home).await;
+        let ctx = context_with_content(
+            db,
+            FixtureContent {
+                bytes: original,
+                etag: "etag-v1".to_owned(),
+                media_type: "video/mp4".to_owned(),
+                offline: false,
+            },
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let outcome = registered_derive_handler(ctx.clone())
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                serde_json::to_string(&json!({"asset": asset, "content_version": 1})).unwrap(),
+            )
+            .await;
+        assert_eq!(
+            outcome,
+            JobOutcome::Done,
+            "pending video derivation must finish"
+        );
+
+        let scope = TxScope::for_job(home, "photos.test");
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let preview: (String, i32, i32, i64, String) = sqlx::query_as(
+            "SELECT format, width, height, bytes, blob_hash FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2 AND variant = 'preview'",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state, "ready");
+        assert_eq!(preview.0, "jpeg");
+        assert_eq!((preview.1, preview.2), (64, 48));
+        assert!(preview.3 > 0);
+
+        let owner = GlobalId::from_parts("photos", "asset", asset).unwrap();
+        let hash = preview.4.parse::<BlobHash>().unwrap();
+        let read = ctx
+            .blobs()
+            .unwrap()
+            .read(&scope, &owner, &hash, ByteRange::Full)
+            .await
+            .unwrap();
+        let mut body = Vec::new();
+        let mut stream = read.body;
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        let decoded = image::load_from_memory(&body).expect("stored video preview decodes");
+        assert_eq!(
+            Some((decoded.width(), decoded.height())),
+            expected_dimensions(preview.1, preview.2)
+        );
+    }
+
+    async fn pending_video_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+    ) -> (Uuid, Vec<u8>) {
+        use tokio::process::Command;
+
+        let media_dir = tempfile::tempdir().unwrap();
+        let video_path = media_dir.path().join("fixture.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=65x49:duration=1",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv444p",
+                "-movflags",
+                "+faststart",
+                "-y",
+            ])
+            .arg(&video_path)
+            .status()
+            .await
+            .expect("ffmpeg is available in the media validation environment");
+        assert!(status.success(), "ffmpeg must create the video fixture");
+        let original = tokio::fs::read(&video_path).await.unwrap();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "video/mp4",
+            "VID_1.mp4",
+            original.len(),
+        )
+        .await;
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', width = 65, height = 49, duration_ms = 1000 \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (asset, original)
+    }
+
+    fn expected_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
+        Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+    }
+
+    fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
+        struct AuthzTypes;
+        impl ContributionValidator for AuthzTypes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct RestRoutes;
+        impl ContributionValidator for RestRoutes {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+        struct WebBundles;
+        impl ContributionValidator for WebBundles {
+            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+                Ok(())
+            }
+        }
+
+        let module_context = Arc::new(OnceLock::new());
+        module_context.set(ctx).unwrap();
+        let manifest = crate::manifest::manifest();
+        let mut registry = stube_sdk::Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(crate::Photos(module_context)))
+            .unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let mut validators = stube_sdk::Validators::new();
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
+            .unwrap();
+        validators
+            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .unwrap();
+        let contributions = collect(&order, &validators).unwrap();
+        contributions
+            .contributions
+            .get::<JobKind>()
+            .find(|(_, kind)| kind.kind == "photos.derive")
+            .map(|(_, kind)| kind.handler.clone())
+            .expect("Photos contributes the derivative worker")
+    }
+
     #[test]
     fn ranged_video_reader_reaches_a_tail_moov_without_media_payload() {
         let mut spec = stube_testkit::media::Movie::default();
@@ -670,6 +1060,7 @@ mod tests {
     struct FixtureContent {
         bytes: Vec<u8>,
         etag: String,
+        media_type: String,
         offline: bool,
     }
 
@@ -691,7 +1082,7 @@ mod tests {
                 let body = Bytes::copy_from_slice(&self.bytes[range.clone()]);
                 let meta = ContentMeta::new(
                     self.bytes.len() as u64,
-                    Some("image/jpeg".to_owned()),
+                    Some(self.media_type.clone()),
                     self.etag.clone(),
                     time::macros::datetime!(2026-03-04 05:06 UTC),
                 );
@@ -718,6 +1109,168 @@ mod tests {
 
     #[derive(Debug)]
     struct UnusedBlobs;
+
+    #[derive(Debug, Default)]
+    struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
+
+    #[derive(Debug)]
+    struct TestScratch(tempfile::TempDir);
+
+    impl TestScratch {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+    }
+
+    impl Scratch for TestScratch {
+        fn dir(&self) -> &Path {
+            self.0.path()
+        }
+
+        fn create<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+            Box::pin(async move {
+                stube_sdk::scratch::validate_rel_path(rel)?;
+                let path = self.0.path().join(rel);
+                if let Some(parent) = path.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                let file = tokio::fs::File::create(path).await?;
+                Ok(ScratchFile::new(
+                    file,
+                    Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                    1 << 30,
+                ))
+            })
+        }
+
+        fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+            Box::pin(async move {
+                stube_sdk::scratch::validate_rel_path(rel)?;
+                match tokio::fs::remove_file(self.0.path().join(rel)).await {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(ScratchError::Io(error)),
+                }
+            })
+        }
+
+        fn usage(&self) -> ScratchUsage {
+            ScratchUsage::new(0, 1 << 30)
+        }
+    }
+
+    impl Blobs for MemoryBlobs {
+        fn put<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            mut body: ByteStream,
+            expect: Option<BlobHash>,
+            media_type: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+            Box::pin(async move {
+                let mut collected = Vec::new();
+                while let Some(chunk) = body.next().await {
+                    let chunk = chunk.map_err(|error| BlobError::Backend(error.to_string()))?;
+                    collected.extend_from_slice(&chunk);
+                }
+                let bytes = Bytes::from(collected);
+                let hash = BlobHash::from_bytes(*blake3::hash(&bytes).as_bytes());
+                if expect.is_some_and(|expected| expected != hash) {
+                    return Err(BlobError::DigestMismatch);
+                }
+                let meta = BlobMeta::new(
+                    hash,
+                    bytes.len() as u64,
+                    [0; 32],
+                    media_type.map(str::to_owned),
+                    OffsetDateTime::now_utc(),
+                );
+                self.0.lock().unwrap().insert(hash, bytes);
+                let receipt = PutReceipt::mint(hash, scope.household(), "photos");
+                Ok((meta, receipt))
+            })
+        }
+
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            hash: &'a BlobHash,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            Box::pin(async move {
+                let bytes = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .get(hash)
+                    .cloned()
+                    .ok_or(BlobError::NotFound)?;
+                let size = u64::try_from(bytes.len()).map_err(|_| BlobError::Corrupted)?;
+                let selected = range
+                    .resolve(size)
+                    .ok_or(BlobError::RangeNotSatisfiable { size })?;
+                let start = usize::try_from(selected.start).map_err(|_| BlobError::Corrupted)?;
+                let end = usize::try_from(selected.end).map_err(|_| BlobError::Corrupted)?;
+                let body = bytes.slice(start..end);
+                let stream: ByteStream =
+                    futures_util::stream::once(async move { Ok(body) }).boxed();
+                Ok(BlobRead::new(
+                    BlobMeta::new(
+                        *hash,
+                        bytes.len() as u64,
+                        [0; 32],
+                        Some("image/webp".to_owned()),
+                        OffsetDateTime::UNIX_EPOCH,
+                    ),
+                    selected,
+                    stream,
+                ))
+            })
+        }
+
+        fn reference<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a Principal,
+            _: &'a BlobHash,
+            _: &'a GlobalId,
+            _: Grant<'a>,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
+        }
+
+        fn release<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a GlobalId,
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn reference_scoped<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            scope: &'a TxScope,
+            hash: &'a BlobHash,
+            _: &'a GlobalId,
+            receipt: &'a PutReceipt,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async move {
+                if receipt.hash() == hash
+                    && receipt.household() == scope.household()
+                    && receipt.module() == "photos"
+                {
+                    Ok(())
+                } else {
+                    Err(BlobError::NotFound)
+                }
+            })
+        }
+    }
 
     impl Blobs for UnusedBlobs {
         fn put<'a>(
@@ -828,6 +1381,28 @@ mod tests {
 
     impl stube_sdk::jobs::JobControl for JobControl {
         fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_probe_returns_false_for_an_active_job() {
+        let job = JobCtx::new(JobId::new(), "photos.derive", None, 1, Arc::new(JobControl));
+
+        assert!(!crate::derive::cancellation_requested(&job));
+    }
+
+    struct CancelledJobControl;
+
+    impl stube_sdk::jobs::JobControl for CancelledJobControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
             Box::pin(async {})
         }
 
@@ -839,21 +1414,46 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn cancellation_probe_returns_true_for_a_cancelled_job() {
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.derive",
+            None,
+            1,
+            Arc::new(CancelledJobControl),
+        );
+
+        assert!(crate::derive::cancellation_requested(&job));
+    }
+
     fn context(
         db: &stube_db::Db,
         content: Vec<u8>,
         jobs: Arc<JobsRecorder>,
         events: Arc<EventRecorder>,
     ) -> ModuleCtx {
+        context_with_blobs(db, content, jobs, events, Arc::new(UnusedBlobs))
+    }
+
+    fn context_with_blobs(
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
+    ) -> ModuleCtx {
         context_with_content(
             db,
             FixtureContent {
                 bytes: content,
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs,
             events,
+            blobs,
         )
     }
 
@@ -862,28 +1462,37 @@ mod tests {
         content: FixtureContent,
         jobs: Arc<JobsRecorder>,
         events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Blobs,
             Capability::Jobs,
             Capability::Events,
+            Capability::Scratch,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
         let events_service: Arc<dyn Events> = events;
         let content_service: Arc<dyn Content> = Arc::new(content);
-        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
-            .service(Capability::Blobs, Arc::new(UnusedBlobs))
+            .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
+            .service::<dyn Scratch>(Capability::Scratch, scratch_service)
             .content(content_service)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
-            .unwrap()
+            .unwrap();
+        assert!(
+            ctx.scratch().is_ok(),
+            "Photos test manifest declares and registers scratch"
+        );
+        ctx
     }
 
     fn exif_jpeg() -> Vec<u8> {
@@ -939,7 +1548,7 @@ mod tests {
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
-             VALUES ($1, $2, $3, 1, $4, 'managed', 'photo', $5, $6, \
+             VALUES ($1, $2, $3, 1, $4, 'managed', $10, $5, $6, \
                      $7, 'Camera', 'pending', $8, $9, false, 'file-time')",
         )
         .bind(home)
@@ -954,6 +1563,7 @@ mod tests {
             time::Time::from_hms(3, 4, 5).unwrap(),
         ))
         .bind(OffsetDateTime::UNIX_EPOCH)
+        .bind(crate::ingest::media_kind(media_type, file_name).unwrap())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -968,7 +1578,13 @@ mod tests {
         content: FixtureContent,
         jobs: Arc<JobsRecorder>,
     ) -> JobOutcome {
-        let ctx = context_with_content(db, content, jobs, Arc::new(EventRecorder::default()));
+        let ctx = context_with_content(
+            db,
+            content,
+            jobs,
+            Arc::new(EventRecorder::default()),
+            Arc::new(UnusedBlobs),
+        );
         let module_context = Arc::new(OnceLock::new());
         module_context.set(ctx).unwrap();
         ExtractJob::new(module_context)
@@ -1098,6 +1714,7 @@ mod tests {
         let content = FixtureContent {
             bytes,
             etag: "v1".into(),
+            media_type: "video/quicktime".into(),
             offline: false,
         };
         let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
@@ -1132,6 +1749,7 @@ mod tests {
             FixtureContent {
                 bytes: b"offline".to_vec(),
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: true,
             },
             jobs.clone(),
@@ -1160,6 +1778,7 @@ mod tests {
             FixtureContent {
                 bytes: exif_jpeg(),
                 etag: "new-etag".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs.clone(),
@@ -1191,6 +1810,7 @@ mod tests {
             FixtureContent {
                 bytes: packet,
                 etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
                 offline: false,
             },
             jobs,
@@ -1213,6 +1833,59 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(description.len(), stube_xmp::MAX_STRING_BYTES);
+    }
+
+    #[tokio::test]
+    async fn png_without_exif_persists_raster_dimensions_for_derivation() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(RgbImage::new(13, 9))
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("png-etag"),
+            "application/octet-stream",
+            "no-exif.png",
+            bytes.len(),
+        )
+        .await;
+        let jobs = Arc::new(JobsRecorder::default());
+
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes,
+                etag: "png-etag".to_owned(),
+                media_type: "application/octet-stream".to_owned(),
+                offline: false,
+            },
+            jobs,
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let dimensions: (Option<i32>, Option<i32>) = sqlx::query_as(
+            "SELECT width, height FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(dimensions, (Some(13), Some(9)));
     }
 
     #[test]

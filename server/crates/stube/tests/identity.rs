@@ -6,44 +6,96 @@
 )]
 
 #[path = "common/net.rs"]
+#[expect(
+    dead_code,
+    reason = "this target does not use every shared network helper"
+)]
 mod net;
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt as _;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use net::{closed_port, get, wait_for};
+use net::{closed_port, get};
 use stube_db::testing::TestDb;
 
 /// Kills the server when dropped, also when an assertion fails.
-struct Killed(std::process::Child);
+struct Killed {
+    child: Child,
+    stderr_path: std::path::PathBuf,
+}
 
 impl Drop for Killed {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 /// The server on `db`, at `http://{addr}`, once it is ready.
-fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Killed {
-    let server = Killed(
-        Command::new(env!("CARGO_BIN_EXE_stube"))
+fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Result<Killed, String> {
+    let tools = install_media_tool_stubs(dir);
+    let stderr_path = dir.path().join("server.stderr");
+    let stderr = File::create(&stderr_path).unwrap();
+    let search_path = std::env::join_paths(std::iter::once(tools.clone()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let mut server = Killed {
+        child: Command::new(env!("CARGO_BIN_EXE_stube"))
             .current_dir(dir.path())
             .env_clear()
+            .env("PATH", search_path)
+            .env("STUBE_PHOTOS_SANDBOX", tools.join("stube-photos-sandbox"))
             .env("STUBE_SERVER__LISTEN", addr)
             .env("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}"))
             .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
             .env("STUBE_DATABASE__URL", db.url())
             .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(stderr))
             .spawn()
             .unwrap(),
-    );
-    wait_for(addr, "/readyz", Duration::from_secs(60), |r| {
-        status(r) == "200"
-    });
-    server
+        stderr_path,
+    };
+    wait_until_ready(&mut server, addr)?;
+    Ok(server)
+}
+
+fn install_media_tool_stubs(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    // These server tests exercise identity routes, not media decoding. Keep the
+    // production startup prerequisite check enabled while supplying inert executables.
+    let tools = dir.path().join("photos-tools");
+    fs::create_dir(&tools).unwrap();
+    for name in ["vips", "ffmpeg", "ffprobe", "stube-photos-sandbox"] {
+        let path = tools.join(name);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    tools
+}
+
+fn wait_until_ready(server: &mut Killed, addr: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if get(addr, "/readyz").is_some_and(|response| status(&response) == "200") {
+            return Ok(());
+        }
+        if let Some(exit) = server.child.try_wait().unwrap() {
+            let stderr = fs::read_to_string(&server.stderr_path).unwrap_or_default();
+            return Err(format!(
+                "server exited before /readyz: status={exit}; stderr={stderr}"
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "server did not become ready; stderr={}",
+                fs::read_to_string(&server.stderr_path).unwrap_or_default()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A same-origin form POST with an empty body.
@@ -74,30 +126,13 @@ async fn setup_page_reachable_on_fresh_start() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = Killed(
-        Command::new(env!("CARGO_BIN_EXE_stube"))
-            .current_dir(dir.path())
-            .env_clear()
-            .env("STUBE_SERVER__LISTEN", &addr)
-            .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
-            .env("STUBE_DATABASE__URL", db.url())
-            .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-
-    wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
-        status(r) == "200"
-    });
+    let _server = serve(&db, &dir, &addr).unwrap();
     let token_file = dir.path().join("data").join("setup-token");
-    let token = std::fs::read_to_string(&token_file).unwrap();
+    let token = fs::read_to_string(&token_file).unwrap();
     let token = token.trim();
     assert_eq!(
-        std::os::unix::fs::PermissionsExt::mode(
-            &std::fs::metadata(&token_file).unwrap().permissions()
-        ) & 0o777,
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&token_file).unwrap().permissions())
+            & 0o777,
         0o600
     );
 
@@ -178,7 +213,7 @@ async fn api_accepts_identity_issued_token() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = serve(&db, &dir, &addr);
+    let _server = serve(&db, &dir, &addr).unwrap();
 
     // A member of a household, and an access token signed with the
     // server's own key, as its token endpoint would issue it.
@@ -259,7 +294,7 @@ async fn invite_page_served_under_the_server_mount() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = serve(&db, &dir, &addr);
+    let _server = serve(&db, &dir, &addr).unwrap();
 
     let unknown = get(&addr, "/invite/AbCdEf123").unwrap();
     assert_eq!(status(&unknown), "404", "{unknown}");

@@ -2,3 +2,12 @@
 # (distribution design D2). One per line: `<package>  # <owning change>: <reason>`.
 # A module that runs an external program adds its package here.
 ca-certificates  # distribution: TLS roots for outbound HTTPS (OTLP, web push, egress)
+ffmpeg  # photos: sandboxed video poster extraction and probing
+libavif16  # photos: AVIF derivative encoding and decoding
+libde265-0  # photos: HEIC/HEIF decoding through libheif
+libheif1  # photos: HEIC/HEIF decoding through libvips
+libheif-plugin-aomenc  # photos: libheif AVIF derivative encoding through libvips
+libjpeg62-turbo  # photos: JPEG decoding and preview encoding
+libraw23  # photos: RAW decoding through libvips
+libvips-tools  # photos: sandboxed image resize, orientation and format conversion
+libwebp7  # photos: WebP thumbnail encoding and decoding

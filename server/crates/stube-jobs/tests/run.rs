@@ -238,6 +238,43 @@ async fn complete_in_after_lost_lease_rolls_back_handler_tx() {
 }
 
 #[tokio::test]
+async fn complete_in_after_cancellation_rolls_back_handler_tx() {
+    let db = Arc::new(OnceLock::new());
+    let fx = Fixture::from_registry(5, registry(vec![chaining(Arc::clone(&db), None)])).await;
+    db.set(fx.db().clone()).unwrap();
+    let household = fx.household("A").await;
+    let id = fx.pending("files", household, "files.chain").await;
+    let job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET cancel_requested = true WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let running = Arc::new(Running::default());
+    let cancelled = running.begin(job.claim_token);
+    run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job,
+        cancelled,
+        running,
+    )
+    .await;
+
+    assert_eq!(fx.job(id).await.0, "cancelled");
+    assert_eq!(
+        fx.jobs_in_db().await.len(),
+        1,
+        "handler writes must roll back"
+    );
+}
+
+#[tokio::test]
 async fn heartbeat_update_is_hot() {
     let fx = Fixture::new().await;
     let a = fx.household("A").await;

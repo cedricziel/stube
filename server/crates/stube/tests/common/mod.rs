@@ -1,6 +1,7 @@
 //! Helpers for tests that run the server binary.
 
 pub(crate) mod net;
+mod photos_tools;
 
 pub(crate) use net::{closed_port, get, wait_for};
 
@@ -22,6 +23,7 @@ pub(crate) fn server(
     command
         .current_dir(data_dir)
         .env_clear()
+        .envs(photos_tools::startup_env())
         .env("STUBE_SERVER__LISTEN", listen)
         .env("STUBE_SERVER__DATA_DIR", data_dir.join("data"))
         .env("STUBE_DATABASE__CONNECT_TIMEOUT", connect_timeout)
