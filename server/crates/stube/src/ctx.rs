@@ -420,6 +420,24 @@ mod tests {
             .with_membership_role(role)
     }
 
+    fn register_test_core(registry: &mut Registry) {
+        registry
+            .register_core(Box::new(crate::server::core_module(
+                &stube_identity::api::ApiHandle::default(),
+                &stube_web::manifest::ManifestHandle::default(),
+                &stube_blobs::api::BlobsApiHandle::default(),
+                &crate::household_modules::ApiHandle::default(),
+                &crate::household_jobs::InstanceApiHandle::default(),
+                &crate::settings::ApiHandle::default(),
+                &crate::exports::ApiHandle::default(),
+                &stube_authz::http::ApiHandle::default(),
+                &crate::objects::ApiHandle::default(),
+                &stube_search::ApiHandle::default(),
+                stube_blobs::BlobsConfig::default().max_upload_size.0,
+            )))
+            .unwrap();
+    }
+
     fn provide_notes_capabilities(registry: &mut Registry) {
         for capability in [
             Capability::Db,
@@ -453,20 +471,7 @@ mod tests {
         let staging = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
         provide_notes_capabilities(&mut registry);
-        registry
-            .register_core(Box::new(crate::server::core_module(
-                &stube_identity::api::ApiHandle::default(),
-                &stube_web::manifest::ManifestHandle::default(),
-                &stube_blobs::api::BlobsApiHandle::default(),
-                &crate::household_modules::ApiHandle::default(),
-                &crate::settings::ApiHandle::default(),
-                &crate::exports::ApiHandle::default(),
-                &stube_authz::http::ApiHandle::default(),
-                &crate::objects::ApiHandle::default(),
-                &stube_search::ApiHandle::default(),
-                stube_blobs::BlobsConfig::default().max_upload_size.0,
-            )))
-            .unwrap();
+        register_test_core(&mut registry);
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();
         let order = registry.resolve(&config).unwrap();

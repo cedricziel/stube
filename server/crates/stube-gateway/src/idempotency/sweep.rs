@@ -15,14 +15,19 @@ pub async fn sweep_expired(db: &Db) -> Result<u64, DbError> {
     let mut deleted = 0;
     loop {
         let mut tx = db.instance_tx().await?;
-        let batch = sqlx::query(
-            "DELETE FROM core.idempotency_keys WHERE ctid IN ( \
-               SELECT ctid FROM core.idempotency_keys WHERE expires_at < now() LIMIT $1)",
-        )
-        .bind(BATCH)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
+        let mut batch = 0;
+        for table in ["core.idempotency_keys", "core.instance_idempotency_keys"] {
+            let sql = format!(
+                "DELETE FROM {table} WHERE ctid IN ( \
+                   SELECT ctid FROM {table} WHERE expires_at < now() LIMIT $1)"
+            );
+            // These are the only two fixed replay tables; no user input enters the identifier.
+            batch += sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(BATCH)
+                .execute(tx.conn())
+                .await?
+                .rows_affected();
+        }
         tx.commit().await?;
         deleted += batch;
         if batch < BATCH.unsigned_abs() {

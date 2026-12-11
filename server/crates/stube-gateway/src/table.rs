@@ -95,10 +95,15 @@ impl std::fmt::Debug for RouteTable {
 
 /// The full path of a REST route: `/api/v<major><path>` for the core,
 /// `/api/<owner>/v<major><path>` for a module, and
-/// `/api/v<major>/admin/<owner><path>` for an instance-admin route.
+/// `/api/v<major>/admin/<owner><path>` for a module instance-admin route, or
+/// `/api/v<major>/admin<path>` for a core instance-admin route.
 fn rest_path(owner: &str, spec: &RouteSpec) -> String {
     if spec.instance_admin {
-        format!("/api/v{}/admin/{owner}{}", spec.major, spec.path)
+        if owner == CORE_ID {
+            format!("/api/v{}/admin{}", spec.major, spec.path)
+        } else {
+            format!("/api/v{}/admin/{owner}{}", spec.major, spec.path)
+        }
     } else if owner == CORE_ID {
         format!("/api/v{}{}", spec.major, spec.path)
     } else {
@@ -128,12 +133,7 @@ impl RouteTable {
         let mut documented = Vec::new();
         for (owner, spec) in all.get::<RouteSpec>() {
             let path = rest_path(owner, spec);
-            // Instance-admin routes are full-state sets: the gateway ignores
-            // `Idempotency-Key` there (no household), whatever the meta says.
-            let mut meta = spec.meta.clone();
-            if spec.instance_admin {
-                meta.idempotency = IdempotencyMode::None;
-            }
+            let meta = spec.meta.clone();
             documented.push(Documented {
                 owner,
                 path: path.clone(),
@@ -489,13 +489,18 @@ impl ContributionValidator for RestRouteValidator {
                 );
             }
             if spec.instance_admin
-                && ![http::Method::GET, http::Method::PUT, http::Method::DELETE]
-                    .contains(&spec.method)
+                && ![
+                    http::Method::GET,
+                    http::Method::PUT,
+                    http::Method::DELETE,
+                    http::Method::POST,
+                ]
+                .contains(&spec.method)
             {
                 check.reject(
                     owner,
                     &item(),
-                    "instance-admin routes are `GET`, `PUT` or `DELETE`",
+                    "instance-admin routes use `GET`, `PUT`, `POST` or `DELETE`",
                 );
             }
             if MethodFilter::try_from(spec.method.clone()).is_err() {
@@ -791,17 +796,35 @@ mod tests {
     }
 
     #[test]
-    fn post_instance_admin_route_fails_startup() {
-        let found = errors(vec![TestModule::new("files", |c| {
+    fn post_instance_admin_route_is_accepted() {
+        let all = contributions(vec![TestModule::new("files", |c| {
             c.add(rest(1, Method::POST, "/mounts", "x").with_instance_admin());
-        })]);
+        })])
+        .unwrap();
+        let table = RouteTable::build(&all).unwrap();
 
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, ["files"]);
-        assert_eq!(found[0].1, "POST /api/v1/admin/files/mounts");
-        assert_eq!(
-            found[0].2,
-            "instance-admin routes are `GET`, `PUT` or `DELETE`"
+        let route = table
+            .documented
+            .iter()
+            .find(|route| route.path == "/api/v1/admin/files/mounts")
+            .unwrap();
+        assert_eq!(route.method, Method::POST);
+        assert_eq!(route.meta.idempotency, IdempotencyMode::Replay);
+    }
+
+    #[test]
+    fn core_instance_admin_route_uses_admin_root() {
+        let all = contributions(vec![TestModule::new("core", |c| {
+            c.add(rest(1, Method::GET, "/jobs", "jobs").with_instance_admin());
+        })])
+        .unwrap();
+        let table = RouteTable::build(&all).unwrap();
+
+        assert!(
+            table
+                .documented
+                .iter()
+                .any(|route| route.path == "/api/v1/admin/jobs")
         );
     }
 

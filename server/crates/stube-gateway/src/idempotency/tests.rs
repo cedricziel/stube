@@ -8,6 +8,10 @@ use stube_db::testing::TestDb;
 use crate::testing::{household, household_tx, migrated};
 
 async fn insert(conn: &mut PgConnection, household: HouseholdId) -> Result<(), sqlx::Error> {
+    insert_uuid(conn, household.uuid()).await
+}
+
+async fn insert_uuid(conn: &mut PgConnection, household: uuid::Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO core.idempotency_keys \
          (household_id, principal_id, client_id, key_hash, fingerprint, state, lock_token, locked_until) \
@@ -18,6 +22,25 @@ async fn insert(conn: &mut PgConnection, household: HouseholdId) -> Result<(), s
     .execute(conn)
     .await
     .map(drop)
+}
+
+async fn insert_instance(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO core.instance_idempotency_keys \
+         (principal_id, client_id, key_hash, fingerprint, state, lock_token, locked_until) \
+         VALUES (gen_random_uuid(), 'app', sha256(gen_random_uuid()::text::bytea), \
+                 sha256('f'), 'in_flight', gen_random_uuid(), now() + interval '60 seconds')",
+    )
+    .execute(conn)
+    .await
+    .map(drop)
+}
+
+async fn instance_count(conn: &mut PgConnection) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM core.instance_idempotency_keys")
+        .fetch_one(conn)
+        .await
+        .unwrap()
 }
 
 async fn count(conn: &mut PgConnection) -> i64 {
@@ -50,7 +73,7 @@ async fn idempotency_table_is_household_isolated() {
 }
 
 #[tokio::test]
-async fn instance_scope_can_select_and_delete_but_not_insert() {
+async fn instance_scope_can_write_only_the_instance_idempotency_keyspace() {
     let db = migrated().await;
     let a = household(&db, "A").await;
     let b = household(&db, "B").await;
@@ -62,16 +85,52 @@ async fn instance_scope_can_select_and_delete_but_not_insert() {
 
     let mut tx = db.db().instance_tx().await.unwrap();
     assert_eq!(count(tx.conn()).await, 2);
-    assert!(insert(tx.conn(), a).await.is_err());
+    assert!(insert_uuid(tx.conn(), uuid::Uuid::nil()).await.is_err());
     tx.rollback().await.unwrap();
 
     let mut tx = db.db().instance_tx().await.unwrap();
-    let deleted = sqlx::query("DELETE FROM core.idempotency_keys")
+    insert_instance(tx.conn()).await.unwrap();
+    assert_eq!(instance_count(tx.conn()).await, 1);
+    let non_nil_instance_record = sqlx::query(
+        "INSERT INTO core.instance_idempotency_keys \
+         (household_id, principal_id, client_id, key_hash, fingerprint, state, lock_token, locked_until) \
+         VALUES ($1, gen_random_uuid(), 'app', sha256(gen_random_uuid()::text::bytea), \
+                 sha256('f'), 'in_flight', gen_random_uuid(), now() + interval '60 seconds')",
+    )
+    .bind(a)
+    .execute(tx.conn())
+    .await;
+    assert!(non_nil_instance_record.is_err());
+    tx.rollback().await.unwrap();
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    insert_instance(tx.conn()).await.unwrap();
+    let updated = sqlx::query(
+        "UPDATE core.instance_idempotency_keys SET state = 'completed', status = 200, headers = '{}'::jsonb",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(updated, 1);
+    let household_update = sqlx::query(
+        "UPDATE core.idempotency_keys SET expires_at = now() \
+         WHERE household_id = $1",
+    )
+    .bind(a)
+    .execute(tx.conn())
+    .await;
+    assert_eq!(household_update.unwrap().rows_affected(), 0);
+    tx.commit().await.unwrap();
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let deleted = sqlx::query("DELETE FROM core.instance_idempotency_keys")
         .execute(tx.conn())
         .await
         .unwrap()
         .rows_affected();
-    assert_eq!(deleted, 2);
+    assert_eq!(deleted, 1);
+    assert_eq!(count(tx.conn()).await, 2);
     tx.commit().await.unwrap();
 }
 
@@ -96,7 +155,20 @@ async fn sweeper_deletes_only_expired_rows() {
         tx.commit().await.unwrap();
     }
 
-    assert_eq!(super::sweep_expired(db.db()).await.unwrap(), 4);
+    let mut tx = db.db().instance_tx().await.unwrap();
+    for _ in 0..3 {
+        insert_instance(tx.conn()).await.unwrap();
+    }
+    sqlx::query(
+        "UPDATE core.instance_idempotency_keys SET expires_at = now() - interval '1 second' \
+         WHERE ctid IN (SELECT ctid FROM core.instance_idempotency_keys LIMIT 2)",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(super::sweep_expired(db.db()).await.unwrap(), 6);
 
     let mut tx = db.db().instance_tx().await.unwrap();
     let live: i64 =
@@ -105,6 +177,7 @@ async fn sweeper_deletes_only_expired_rows() {
             .await
             .unwrap();
     assert_eq!((count(tx.conn()).await, live), (2, 2));
+    assert_eq!(instance_count(tx.conn()).await, 1);
 }
 
 #[tokio::test]

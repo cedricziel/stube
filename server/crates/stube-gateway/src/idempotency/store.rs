@@ -1,4 +1,4 @@
-//! `PgIdempotency`: the [`Idempotency`] service on `core.idempotency_keys` (design §8).
+//! `PgIdempotency`: the [`Idempotency`] service on the household and instance replay tables (design §8).
 
 use std::fmt;
 use std::sync::Arc;
@@ -10,11 +10,9 @@ use sqlx::query::{Query, QueryAs};
 use sqlx::{PgConnection, query, query_as};
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::problem::{CoreProblem, Problem};
-use stube_sdk::scope::{TxScope, TxSource};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, Sealer};
-use stube_sdk::{
-    BoxFuture, CORE_ID, HouseholdId, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse,
-};
+use stube_sdk::{BoxFuture, CORE_ID, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 use uuid::Uuid;
 
 /// The purpose sealed response bodies are derived for (design §8).
@@ -29,6 +27,7 @@ const ROUNDS: usize = 3;
 #[derive(Clone)]
 pub struct PgIdempotency {
     source: ModuleTxSource,
+    db: Db,
     sealer: Arc<dyn Sealer>,
 }
 
@@ -49,7 +48,8 @@ impl PgIdempotency {
     /// Never in practice: the core id is a valid schema name.
     pub fn new(db: Db, sealer: Arc<dyn Sealer>) -> Result<Self, DbError> {
         Ok(Self {
-            source: ModuleTxSource::new(db, CORE_ID)?,
+            source: ModuleTxSource::new(db.clone(), CORE_ID)?,
+            db,
             sealer,
         })
     }
@@ -71,7 +71,8 @@ fn sealing_key(sealer: &dyn Sealer, record: &RecordKey, key: &str) -> DerivedKey
 /// A record's primary key, bound as `$1` to `$4` by [`RecordKey::bind`].
 #[derive(Debug, Clone)]
 struct RecordKey {
-    household: HouseholdId,
+    /// Household UUID, or UUID nil for the isolated instance-admin keyspace.
+    household: Uuid,
     principal_id: Uuid,
     client_id: String,
     key_hash: [u8; 32],
@@ -79,7 +80,7 @@ struct RecordKey {
 
 impl RecordKey {
     /// `sql` with this key bound as `$1` to `$4`; further parameters follow from `$5`.
-    fn bind(&self, sql: &'static str) -> Query<'_, Postgres, PgArguments> {
+    fn bind(&self, sql: impl sqlx::SqlSafeStr) -> Query<'_, Postgres, PgArguments> {
         query(sql)
             .bind(self.household)
             .bind(self.principal_id)
@@ -92,7 +93,7 @@ impl RecordKey {
     fn owner(&self) -> Vec<u8> {
         let client = self.client_id.as_bytes();
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(self.household.uuid().as_bytes());
+        bytes.extend_from_slice(self.household.as_bytes());
         bytes.extend_from_slice(self.principal_id.as_bytes());
         bytes.extend_from_slice(
             &u32::try_from(client.len())
@@ -111,7 +112,7 @@ impl RecordKey {
     }
 
     /// [`RecordKey::bind`] for a query that returns rows of `O`.
-    fn bind_as<O>(&self, sql: &'static str) -> QueryAs<'_, Postgres, O, PgArguments>
+    fn bind_as<O>(&self, sql: impl sqlx::SqlSafeStr) -> QueryAs<'_, Postgres, O, PgArguments>
     where
         O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
     {
@@ -126,10 +127,120 @@ impl RecordKey {
 /// What a ticket holds: the record, the lock token that may complete it and, for a
 /// sealed route, the key that seals its body.
 struct Lock {
-    scope: TxScope,
+    scope: StoreScope,
     record: RecordKey,
     token: Uuid,
     seal: Option<DerivedKey>,
+}
+
+#[derive(Debug, Clone)]
+enum StoreScope {
+    Household(TxScope),
+    Instance,
+}
+
+enum StoreTx {
+    Household(HouseholdTx),
+    Instance(stube_db::InstanceTx),
+}
+
+impl StoreTx {
+    fn conn(&mut self) -> &mut PgConnection {
+        match self {
+            Self::Household(tx) => tx.conn(),
+            Self::Instance(tx) => tx.conn(),
+        }
+    }
+
+    async fn commit(self) -> Result<(), Problem> {
+        match self {
+            Self::Household(tx) => tx.commit().await,
+            Self::Instance(tx) => tx.commit().await.map_err(|error| Problem::internal(&error)),
+        }
+    }
+}
+
+impl StoreScope {
+    // Both names are fixed here; no request or database value can influence SQL identifiers.
+    fn table(&self) -> &'static str {
+        match self {
+            Self::Household(_) => "core.idempotency_keys",
+            Self::Instance => "core.instance_idempotency_keys",
+        }
+    }
+
+    fn insert_sql(&self) -> String {
+        format!(
+            "INSERT INTO {} (household_id, principal_id, \
+               client_id, key_hash, fingerprint, state, lock_token, locked_until) \
+             VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, \
+               now() + interval '60 seconds') \
+             ON CONFLICT DO NOTHING",
+            self.table()
+        )
+    }
+
+    fn select_sql(&self) -> String {
+        format!(
+            "SELECT fingerprint, state = 'completed' AS completed, \
+               coalesce(locked_until > now(), false) AS locked, \
+               expires_at < now() AS expired, sealed, status, headers::text AS headers, body \
+             FROM {} \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 \
+             FOR UPDATE",
+            self.table()
+        )
+    }
+
+    fn takeover_sql(&self) -> String {
+        format!(
+            "UPDATE {} \
+             SET lock_token = $5, locked_until = now() + interval '60 seconds', \
+               expires_at = greatest(expires_at, now() + interval '60 seconds') \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4",
+            self.table()
+        )
+    }
+
+    fn complete_sql(&self) -> String {
+        format!(
+            "UPDATE {} \
+             SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
+               sealed = $9, lock_token = NULL, locked_until = NULL \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND lock_token = $5",
+            self.table()
+        )
+    }
+
+    fn delete_sql(&self) -> String {
+        format!(
+            "DELETE FROM {} \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND ($5::uuid IS NULL OR lock_token = $5)",
+            self.table()
+        )
+    }
+
+    async fn begin(&self, source: &ModuleTxSource, db: &Db) -> Result<StoreTx, Problem> {
+        match self {
+            Self::Household(scope) => Ok(StoreTx::Household(source.begin(scope).await?)),
+            Self::Instance => db
+                .instance_tx()
+                .await
+                .map(StoreTx::Instance)
+                .map_err(|error| Problem::internal(&error)),
+        }
+    }
+
+    fn household_uuid(&self) -> Uuid {
+        match self {
+            Self::Household(scope) => scope.household().uuid(),
+            Self::Instance => Uuid::nil(),
+        }
+    }
 }
 
 /// The existing record `begin` found.
@@ -152,7 +263,13 @@ struct Existing {
 impl Idempotency for PgIdempotency {
     fn begin<'a>(&'a self, key: IdemKey<'a>) -> BoxFuture<'a, Result<IdemBegin, Problem>> {
         Box::pin(async move {
-            let scope = TxScope::from_principal(key.principal)?;
+            let scope = if key.principal.household_id().is_some() {
+                StoreScope::Household(TxScope::from_principal(key.principal)?)
+            } else if key.principal.is_instance_admin() {
+                StoreScope::Instance
+            } else {
+                return Err(Problem::core(CoreProblem::HouseholdRequired));
+            };
             let principal = key.principal;
             let principal_id = principal
                 .account_id()
@@ -160,7 +277,7 @@ impl Idempotency for PgIdempotency {
                 .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))
                 .ok_or_else(|| Problem::core(CoreProblem::Unauthenticated))?;
             let record = RecordKey {
-                household: scope.household(),
+                household: scope.household_uuid(),
                 principal_id,
                 client_id: principal
                     .client_id()
@@ -170,20 +287,14 @@ impl Idempotency for PgIdempotency {
             };
             let seal = key.sealed.then(|| self.sealing_key(&record, key.key));
 
-            let mut tx = self.source.begin(&scope).await?;
+            let mut tx = scope.begin(&self.source, &self.db).await?;
             for _ in 0..ROUNDS {
                 let conn = tx.conn();
                 let token = Uuid::now_v7();
                 // A request holds its key for 60 s, above the 30 s request timeout, so a
                 // live request never loses its lock to a retry.
                 let inserted = record
-                    .bind(
-                        "INSERT INTO core.idempotency_keys (household_id, principal_id, \
-                           client_id, key_hash, fingerprint, state, lock_token, locked_until) \
-                         VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, \
-                           now() + interval '60 seconds') \
-                         ON CONFLICT DO NOTHING",
-                    )
+                    .bind(sqlx::AssertSqlSafe(scope.insert_sql()))
                     .bind(&key.fingerprint[..])
                     .bind(token)
                     .execute(&mut *conn)
@@ -195,15 +306,7 @@ impl Idempotency for PgIdempotency {
                 }
 
                 let existing: Option<Existing> = record
-                    .bind_as(
-                        "SELECT fingerprint, state = 'completed' AS completed, \
-                       coalesce(locked_until > now(), false) AS locked, \
-                       expires_at < now() AS expired, sealed, status, headers::text AS headers, body \
-                     FROM core.idempotency_keys \
-                     WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                       AND key_hash = $4 \
-                     FOR UPDATE",
-                    )
+                    .bind_as(sqlx::AssertSqlSafe(scope.select_sql()))
                     .fetch_optional(&mut *conn)
                     .await
                     .map_err(|e| Problem::internal(&e))?;
@@ -212,7 +315,7 @@ impl Idempotency for PgIdempotency {
                     continue;
                 };
                 if existing.expired {
-                    delete(conn, &record, None).await?;
+                    delete(&scope, conn, &record, None).await?;
                     continue;
                 }
                 // Before any takeover: another request never runs under this key.
@@ -236,13 +339,7 @@ impl Idempotency for PgIdempotency {
                 // must outlive the new lock, or a retry would find it expired and run
                 // the request a second time while this one still runs.
                 record
-                    .bind(
-                        "UPDATE core.idempotency_keys \
-                         SET lock_token = $5, locked_until = now() + interval '60 seconds', \
-                           expires_at = greatest(expires_at, now() + interval '60 seconds') \
-                         WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                           AND key_hash = $4",
-                    )
+                    .bind(sqlx::AssertSqlSafe(scope.takeover_sql()))
                     .bind(token)
                     .execute(&mut *conn)
                     .await
@@ -262,7 +359,7 @@ impl Idempotency for PgIdempotency {
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
             let lock = foreign_ticket(ticket)?;
-            let mut tx = self.source.begin(&lock.scope).await?;
+            let mut tx = lock.scope.begin(&self.source, &self.db).await?;
             // A takeover may have superseded this ticket; in that case the update is
             // intentionally a no-op and the newer request owns the record.
             store_response(&lock, tx.conn(), response).await?;
@@ -296,8 +393,8 @@ impl Idempotency for PgIdempotency {
                 return;
             };
             let result = async {
-                let mut tx = self.source.begin(&lock.scope).await?;
-                delete(tx.conn(), &lock.record, Some(lock.token)).await?;
+                let mut tx = lock.scope.begin(&self.source, &self.db).await?;
+                delete(&lock.scope, tx.conn(), &lock.record, Some(lock.token)).await?;
                 tx.commit().await
             };
             // The record then expires with its lock: a retry takes it over.
@@ -324,13 +421,7 @@ async fn store_response(
     };
     let result = lock
         .record
-        .bind(
-            "UPDATE core.idempotency_keys \
-             SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
-               sealed = $9, lock_token = NULL, locked_until = NULL \
-             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-               AND key_hash = $4 AND lock_token = $5",
-        )
+        .bind(sqlx::AssertSqlSafe(lock.scope.complete_sql()))
         .bind(lock.token)
         .bind(status)
         .bind(headers)
@@ -342,7 +433,12 @@ async fn store_response(
     Ok(result.rows_affected() == 1)
 }
 
-fn execute(scope: TxScope, record: RecordKey, token: Uuid, seal: Option<DerivedKey>) -> IdemBegin {
+fn execute(
+    scope: StoreScope,
+    record: RecordKey,
+    token: Uuid,
+    seal: Option<DerivedKey>,
+) -> IdemBegin {
     IdemBegin::Execute(IdemTicket::new(Lock {
         scope,
         record,
@@ -361,16 +457,13 @@ fn foreign_ticket(ticket: IdemTicket) -> Result<Lock, Problem> {
 
 /// Deletes the record, only while `token` still holds it when given.
 async fn delete(
+    scope: &StoreScope,
     conn: &mut PgConnection,
     record: &RecordKey,
     token: Option<Uuid>,
 ) -> Result<(), Problem> {
     record
-        .bind(
-            "DELETE FROM core.idempotency_keys \
-             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-               AND key_hash = $4 AND ($5::uuid IS NULL OR lock_token = $5)",
-        )
+        .bind(sqlx::AssertSqlSafe(scope.delete_sql()))
         .bind(token)
         .execute(conn)
         .await
@@ -413,7 +506,7 @@ mod tests {
     fn sealed_body_cannot_be_opened_with_other_key() {
         let sealer = crate::testing::sealer();
         let record = RecordKey {
-            household: HouseholdId::new(),
+            household: Uuid::now_v7(),
             principal_id: Uuid::now_v7(),
             client_id: "phone".to_owned(),
             key_hash: [7; 32],

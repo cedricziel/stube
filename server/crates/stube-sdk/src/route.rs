@@ -345,7 +345,7 @@ pub struct RouteSpec {
     /// What the gateway enforces.
     pub meta: RouteMeta,
     /// Serves instance administrators: the gateway mounts the route at
-    /// `/api/v<major>/admin/<module>/<path>`, needs `instance:admin` with step-up for
+    /// `/api/v<major>/admin/<module>/<path>` (or `/api/v<major>/admin<path>` for core), needs `instance:admin` with step-up for
     /// unsafe methods, and binds no household (files design D25).
     pub instance_admin: bool,
 }
@@ -387,13 +387,15 @@ impl RouteSpec {
         self
     }
 
-    /// Serves instance administrators on `/api/v<major>/admin/<module>/<path>`. The route
-    /// must be a `GET`, `PUT` or `DELETE`; the gateway ignores `Idempotency-Key` on it,
-    /// so it is a full-state set and needs no replay.
+    /// Serves instance administrators on `/api/v<major>/admin/<module>/<path>`. Unsafe
+    /// methods require recent authentication. POST routes retain replay metadata; GET,
+    /// PUT and DELETE retain their established no-replay behavior.
     #[must_use]
     pub fn with_instance_admin(mut self) -> Self {
         self.instance_admin = true;
-        self.meta.idempotency = IdempotencyMode::None;
+        if self.method != Method::POST {
+            self.meta.idempotency = IdempotencyMode::None;
+        }
         self
     }
 }
@@ -545,8 +547,19 @@ mod tests {
     }
 
     #[test]
-    fn instance_admin_turns_idempotency_off() {
+    fn instance_admin_keeps_replay_for_mutating_routes() {
         let spec = RouteSpec::new(
+            1,
+            Method::POST,
+            "/mounts/{id}/retry",
+            axum::routing::post(|| async {}),
+            Operation::new(),
+        )
+        .with_instance_admin();
+
+        assert!(spec.instance_admin);
+        assert_eq!(spec.meta.idempotency, IdempotencyMode::Replay);
+        let admin_put = RouteSpec::new(
             1,
             Method::PUT,
             "/mounts/{id}",
@@ -554,18 +567,8 @@ mod tests {
             Operation::new(),
         )
         .with_instance_admin();
-
-        assert!(spec.instance_admin);
-        assert_eq!(spec.meta.idempotency, IdempotencyMode::None);
-        let plain = RouteSpec::new(
-            1,
-            Method::PUT,
-            "/mounts/{id}",
-            axum::routing::put(|| async {}),
-            Operation::new(),
-        );
-        assert!(!plain.instance_admin);
-        assert_eq!(plain.meta.idempotency, IdempotencyMode::Replay);
+        assert!(admin_put.instance_admin);
+        assert_eq!(admin_put.meta.idempotency, IdempotencyMode::None);
     }
 
     #[test]
