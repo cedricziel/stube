@@ -208,7 +208,7 @@ async fn derive(
         "{}-{}-{}",
         payload.asset,
         payload.content_version,
-        job.job_id()
+        job.job_id().uuid()
     );
     let input_rel = format!(
         "photos-derive-{job_name}/source.{}",
