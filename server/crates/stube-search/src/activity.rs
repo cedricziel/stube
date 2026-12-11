@@ -156,7 +156,7 @@ mod tests {
     use stube_db::testing::TestDb;
     use stube_jobs::KindRegistry;
     use stube_jobs::events::{EventTypes, ModuleEvents};
-    use stube_sdk::activity::{Activity as _, ActivityType, NewActivity};
+    use stube_sdk::activity::{Activity as _, ActivityError, ActivityType, NewActivity};
     use stube_sdk::contributions::{self, Validators};
     use stube_sdk::events::EventType;
     use stube_sdk::{

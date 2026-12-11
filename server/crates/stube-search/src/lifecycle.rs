@@ -532,10 +532,7 @@ mod tests {
             ActivityPurge(fixture.handle.clone())
                 .run(ctx, "{}".to_owned())
                 .await,
-            JobOutcome::Retry {
-                code: ErrorCode::CANCELLED,
-                ..
-            }
+            JobOutcome::Retry { code, .. } if code == ErrorCode::CANCELLED
         ));
         assert_eq!(fixture.activity_count().await, 1);
     }
