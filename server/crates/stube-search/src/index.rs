@@ -1775,6 +1775,7 @@ pub fn contribute(
                 .lease(Duration::from_secs(300)),
         );
         crate::activity::contribute(contributions);
+        crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
         crate::purge::contribute(&handle, contributions);
         crate::reindex::contribute(&handle, contributions);

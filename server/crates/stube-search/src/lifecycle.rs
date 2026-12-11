@@ -1,3 +1,165 @@
+//! Activity cleanup for object deletion and retention (search-and-activity D9).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
+use stube_sdk::{BoxFuture, Contributions, TxSource};
+
+use crate::index::ApiHandle;
+
+/// Recurring household job that removes activities past the configured retention.
+pub(crate) const ACTIVITY_PURGE_JOB: &str = "core.activity-purge";
+
+/// One transaction of the retention job removes at most this many rows.
+const ACTIVITY_PURGE_BATCH: i64 = 10_000;
+
+/// Removes non-delete history after an object is deleted. Delete activities stay as
+/// tombstones, rendered through their origin.
+#[derive(Debug)]
+struct ActivityObjectDeleted(ApiHandle);
+
+impl EventHandler for ActivityObjectDeleted {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(_service) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            let Some(tx) = tx.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let kind = format!("{}/{}", event.subject.module(), event.subject.type_name());
+            if let Err(error) = sqlx::query(
+                "DELETE FROM core.activities WHERE household_id = $1 AND object_kind = $2 \
+                 AND object_id = $3 AND type <> 'Delete'",
+            )
+            .bind(tx.household())
+            .bind(kind)
+            .bind(event.subject.uuid())
+            .execute(tx.conn())
+            .await
+            {
+                tracing::warn!(%error, object = %event.subject, "deleting object activity failed");
+                return Err(error_code("database-error"));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Deletes old activities in household-scoped batches and completes the recurring job.
+#[derive(Debug)]
+struct ActivityPurge(ApiHandle);
+
+impl JobHandler for ActivityPurge {
+    fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+        let handle = self.0.clone();
+        Box::pin(async move {
+            let Some(service) = handle.get() else {
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_millis(500)),
+                    code: error_code("not-ready"),
+                };
+            };
+            let Some(household) = ctx.household() else {
+                return JobOutcome::Permanent {
+                    code: error_code("payload-invalid"),
+                };
+            };
+            let Some(scope) = ctx.scope() else {
+                return JobOutcome::Permanent {
+                    code: error_code("payload-invalid"),
+                };
+            };
+            let retention_days =
+                i32::try_from(service.activity_retention_days()).unwrap_or(i32::MAX);
+            loop {
+                let mut tx = match service.tx_source.begin(&scope).await {
+                    Ok(tx) => tx,
+                    Err(problem) => {
+                        tracing::warn!(problem = ?problem, %household, "starting activity purge failed");
+                        return JobOutcome::Retry {
+                            after: None,
+                            code: error_code("database-error"),
+                        };
+                    }
+                };
+                let deleted = sqlx::query(
+                    "DELETE FROM core.activities WHERE ctid IN \
+                     (SELECT ctid FROM core.activities WHERE household_id = $1 \
+                      AND published < now() - make_interval(days => $2) LIMIT $3)",
+                )
+                .bind(household)
+                .bind(retention_days)
+                .bind(ACTIVITY_PURGE_BATCH)
+                .execute(tx.conn())
+                .await;
+                let deleted = match deleted {
+                    Ok(done) => done.rows_affected(),
+                    Err(error) => {
+                        tracing::warn!(%error, %household, "purging old activities failed");
+                        return JobOutcome::Retry {
+                            after: None,
+                            code: error_code("database-error"),
+                        };
+                    }
+                };
+                if deleted == 0 {
+                    if let Err(error) = ctx.complete_in(&mut tx).await {
+                        tracing::warn!(%error, %household, "completing activity purge failed");
+                        return JobOutcome::Retry {
+                            after: None,
+                            code: error_code("database-error"),
+                        };
+                    }
+                    return match tx.commit().await {
+                        Ok(()) => JobOutcome::Done,
+                        Err(problem) => {
+                            tracing::warn!(problem = ?problem, %household, "committing activity purge failed");
+                            JobOutcome::Retry {
+                                after: None,
+                                code: error_code("database-error"),
+                            }
+                        }
+                    };
+                }
+                if let Err(problem) = tx.commit().await {
+                    tracing::warn!(problem = ?problem, %household, "committing activity purge batch failed");
+                    return JobOutcome::Retry {
+                        after: None,
+                        code: error_code("database-error"),
+                    };
+                }
+            }
+        })
+    }
+}
+
+/// Adds activity deletion and daily retention contributions.
+pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
+    contributions.add(EventSubscriber::new(
+        "core.activity-object-deleted",
+        ["dev.stube.*.*.deleted"],
+        Arc::new(ActivityObjectDeleted(handle.clone())),
+    ));
+    contributions.add(
+        JobKind::new(ACTIVITY_PURGE_JOB, Arc::new(ActivityPurge(handle.clone())))
+            .lease(Duration::from_secs(300)),
+    );
+    contributions.add(
+        RecurringJob::new(ACTIVITY_PURGE_JOB, ACTIVITY_PURGE_JOB, "0 4 * * *").per_household(),
+    );
+}
+
+fn error_code(name: &'static str) -> ErrorCode {
+    ErrorCode::new(name).unwrap_or(ErrorCode::PANICKED)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
