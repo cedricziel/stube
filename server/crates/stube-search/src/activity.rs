@@ -66,11 +66,12 @@ impl SearchService {
         let published = activity
             .published
             .map_or(transaction_time, |value| value.min(transaction_time));
-        sqlx::query(
+        let published: time::OffsetDateTime = sqlx::query_scalar(
             "INSERT INTO core.activities \
              (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
               target_kind, target_id, origin_kind, origin_id, published) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+             RETURNING published",
         )
         .bind(tx.household())
         .bind(id)
@@ -84,7 +85,7 @@ impl SearchService {
         .bind(activity.origin.as_ref().map(id_kind))
         .bind(activity.origin.as_ref().map(GlobalId::uuid))
         .bind(published)
-        .execute(tx.conn())
+        .fetch_one(tx.conn())
         .await
         .map_err(storage)?;
 

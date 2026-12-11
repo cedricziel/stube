@@ -7,6 +7,7 @@ use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
 use stube_sdk::{BoxFuture, Contributions, TxSource};
 
+use crate::SearchService;
 use crate::index::ApiHandle;
 
 /// Recurring household job that removes activities past the configured retention.
@@ -78,66 +79,79 @@ impl JobHandler for ActivityPurge {
             };
             let retention_days =
                 i32::try_from(service.activity_retention_days()).unwrap_or(i32::MAX);
+            let mut cancelled = std::pin::pin!(ctx.cancelled());
             loop {
-                let mut tx = match service.tx_source.begin(&scope).await {
-                    Ok(tx) => tx,
-                    Err(problem) => {
-                        tracing::warn!(problem = ?problem, %household, "starting activity purge failed");
+                tokio::select! {
+                    biased;
+                    () = &mut cancelled => {
                         return JobOutcome::Retry {
                             after: None,
-                            code: error_code("database-error"),
+                            code: ErrorCode::CANCELLED,
                         };
                     }
-                };
-                let deleted = sqlx::query(
-                    "DELETE FROM core.activities WHERE ctid IN \
-                     (SELECT ctid FROM core.activities WHERE household_id = $1 \
-                      AND published < now() - make_interval(days => $2) LIMIT $3)",
-                )
-                .bind(household)
-                .bind(retention_days)
-                .bind(ACTIVITY_PURGE_BATCH)
-                .execute(tx.conn())
-                .await;
-                let deleted = match deleted {
-                    Ok(done) => done.rows_affected(),
-                    Err(error) => {
-                        tracing::warn!(%error, %household, "purging old activities failed");
-                        return JobOutcome::Retry {
-                            after: None,
-                            code: error_code("database-error"),
-                        };
-                    }
-                };
-                if deleted == 0 {
-                    if let Err(error) = ctx.complete_in(&mut tx).await {
-                        tracing::warn!(%error, %household, "completing activity purge failed");
-                        return JobOutcome::Retry {
-                            after: None,
-                            code: error_code("database-error"),
-                        };
-                    }
-                    return match tx.commit().await {
-                        Ok(()) => JobOutcome::Done,
-                        Err(problem) => {
-                            tracing::warn!(problem = ?problem, %household, "committing activity purge failed");
-                            JobOutcome::Retry {
-                                after: None,
-                                code: error_code("database-error"),
-                            }
+                    result = purge_activity_batch(&service, &scope, household, retention_days, &ctx) => {
+                        match result {
+                            Ok(true) => return JobOutcome::Done,
+                            Ok(false) => {}
+                            Err(outcome) => return outcome,
                         }
-                    };
-                }
-                if let Err(problem) = tx.commit().await {
-                    tracing::warn!(problem = ?problem, %household, "committing activity purge batch failed");
-                    return JobOutcome::Retry {
-                        after: None,
-                        code: error_code("database-error"),
-                    };
+                    }
                 }
             }
         })
     }
+}
+
+/// Commits one bounded batch, returning whether the recurring job is complete.
+async fn purge_activity_batch(
+    service: &SearchService,
+    scope: &stube_sdk::TxScope,
+    household: stube_sdk::HouseholdId,
+    retention_days: i32,
+    ctx: &JobCtx,
+) -> Result<bool, JobOutcome> {
+    let mut tx = service.tx_source.begin(scope).await.map_err(|problem| {
+        tracing::warn!(problem = ?problem, %household, "starting activity purge failed");
+        JobOutcome::Retry {
+            after: None,
+            code: error_code("database-error"),
+        }
+    })?;
+    let deleted = sqlx::query(
+        "DELETE FROM core.activities WHERE ctid IN \
+         (SELECT ctid FROM core.activities WHERE household_id = $1 \
+          AND published < now() - make_interval(days => $2) LIMIT $3)",
+    )
+    .bind(household)
+    .bind(retention_days)
+    .bind(ACTIVITY_PURGE_BATCH)
+    .execute(tx.conn())
+    .await
+    .map(|done| done.rows_affected())
+    .map_err(|error| {
+        tracing::warn!(%error, %household, "purging old activities failed");
+        JobOutcome::Retry {
+            after: None,
+            code: error_code("database-error"),
+        }
+    })?;
+    if deleted == 0 {
+        ctx.complete_in(&mut tx).await.map_err(|error| {
+            tracing::warn!(%error, %household, "completing activity purge failed");
+            JobOutcome::Retry {
+                after: None,
+                code: error_code("database-error"),
+            }
+        })?;
+    }
+    tx.commit().await.map_err(|problem| {
+        tracing::warn!(problem = ?problem, %household, "committing activity purge batch failed");
+        JobOutcome::Retry {
+            after: None,
+            code: error_code("database-error"),
+        }
+    })?;
+    Ok(deleted == 0)
 }
 
 /// Adds activity deletion and daily retention contributions.
