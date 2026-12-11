@@ -352,6 +352,12 @@ async fn patch_change_in(
         return Err(Problem::core(CoreProblem::Internal));
     };
     let renamed = name.as_str() != chain.node().name;
+    if moved || renamed {
+        crate::dav::locks::check_rest_lock(tx, principal, current_parent).await?;
+    }
+    if moved {
+        crate::dav::locks::check_rest_lock(tx, principal, parent).await?;
+    }
     write_node(tx, principal, id, parent, space, &name).await?;
     if moved {
         let object = chain.node().object();
