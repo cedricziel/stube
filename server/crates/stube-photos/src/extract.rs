@@ -1565,6 +1565,7 @@ mod tests {
         let content = FixtureContent {
             bytes,
             etag: "v1".into(),
+            media_type: "video/quicktime".into(),
             offline: false,
         };
         let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;

@@ -732,7 +732,7 @@ async fn render_format(
         .await
         .map_err(|error| scratch_failure("output-read", io_error_kind(error.kind())))?;
     let thumbhash = if variant == "thumb" {
-        Some(read_thumbhash(hash_path.as_deref())?)
+        Some(read_thumbhash(hash_path.as_deref()).await?)
     } else {
         None
     };
