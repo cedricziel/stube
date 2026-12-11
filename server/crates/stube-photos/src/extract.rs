@@ -937,12 +937,12 @@ mod tests {
                 "-f",
                 "lavfi",
                 "-i",
-                "color=c=blue:s=64x48:d=1",
+                "testsrc=size=65x49:duration=1",
                 "-an",
                 "-c:v",
                 "libx264",
                 "-pix_fmt",
-                "yuv420p",
+                "yuv444p",
                 "-movflags",
                 "+faststart",
                 "-y",
@@ -968,7 +968,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "UPDATE m_photos.assets SET kind = 'video', width = 64, height = 48, duration_ms = 1000 \
+            "UPDATE m_photos.assets SET kind = 'video', width = 65, height = 49, duration_ms = 1000 \
              WHERE household_id = $1 AND id = $2",
         )
         .bind(home)

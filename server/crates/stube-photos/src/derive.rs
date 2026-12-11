@@ -615,10 +615,10 @@ async fn process_outputs(
     }
 
     let video = context.row.kind == "video";
-    let source = if video {
+    let (source, (width, height)) = if video {
         video_poster_source(&config, &context, (width, height)).await?
     } else if context.row.kind == "photo" {
-        context.input.to_path_buf()
+        (context.input.to_path_buf(), (width, height))
     } else {
         return Err(DeriveFailure::Permanent("unsupported-format"));
     };
@@ -644,7 +644,7 @@ async fn video_poster_source(
     config: &crate::PhotosConfig,
     context: &ProcessContext<'_>,
     dimensions: (u32, u32),
-) -> Result<PathBuf, DeriveFailure> {
+) -> Result<(PathBuf, (u32, u32)), DeriveFailure> {
     let ffprobe = find_tool(config.ffprobe_path.as_deref(), "ffprobe")
         .ok_or(DeriveFailure::Permanent("unsupported-format"))?;
     let probe = sandbox::run(
@@ -726,13 +726,18 @@ async fn video_poster_source(
         .read_regular_file(poster_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    let poster_dimensions =
+        image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Jpeg)
+            .into_dimensions()
+            .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
     write_scratch_bytes(context.scratch, context.verified_poster_rel, &bytes).await?;
-    context
+    let path = context
         .scratch
         .dir()
         .join(context.verified_poster_rel)
         .canonicalize()
-        .map_err(|error| scratch_failure("poster-canonicalize", io_error_kind(error.kind())))
+        .map_err(|error| scratch_failure("poster-canonicalize", io_error_kind(error.kind())))?;
+    Ok((path, poster_dimensions))
 }
 
 fn check_video_dimensions(
