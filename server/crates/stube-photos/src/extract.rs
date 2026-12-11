@@ -1548,7 +1548,7 @@ mod tests {
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
-             VALUES ($1, $2, $3, 1, $4, 'managed', 'photo', $5, $6, \
+             VALUES ($1, $2, $3, 1, $4, 'managed', $10, $5, $6, \
                      $7, 'Camera', 'pending', $8, $9, false, 'file-time')",
         )
         .bind(home)
@@ -1563,6 +1563,7 @@ mod tests {
             time::Time::from_hms(3, 4, 5).unwrap(),
         ))
         .bind(OffsetDateTime::UNIX_EPOCH)
+        .bind(crate::ingest::media_kind(media_type, file_name).unwrap())
         .execute(tx.conn())
         .await
         .unwrap();

@@ -695,7 +695,7 @@ fn split_stem(path: &str) -> (&str, &str) {
     (folder, stem)
 }
 
-fn media_kind(media_type: &str, name: &str) -> Option<&'static str> {
+pub(super) fn media_kind(media_type: &str, name: &str) -> Option<&'static str> {
     let kind = match media_type {
         "image/jpeg"
         | "image/png"
