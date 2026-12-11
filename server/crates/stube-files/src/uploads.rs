@@ -739,6 +739,7 @@ pub async fn settle(
 ) -> Result<NodeItem, Problem> {
     let meta = blob_meta(ctx, scope, id, hash).await?;
     let mut tx = ctx.begin(scope).await?;
+    crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
     store_meta(&mut tx, id, &meta, version, requested).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
     let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;

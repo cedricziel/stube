@@ -271,7 +271,7 @@ pub(super) async fn unlock(
             .and_then(|r| r.node)
             .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
         let id = nodes::node_id(&resource.id)?;
-        lock_node(&mut tx, id).await?;
+        lock_live_chain(&mut tx, id).await?;
         dav_if.evaluate(ctx, &mut tx, principal).await?;
         let deleted = sqlx::query(
             "DELETE FROM m_files.dav_locks WHERE household_id=core.current_household() \

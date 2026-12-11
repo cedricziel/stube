@@ -271,12 +271,18 @@ async fn transfer_in(
     let Some((name, _)) = destination_segments.split_last() else {
         return raw(StatusCode::CONFLICT);
     };
-    let (source_id, parent, destination_resource) = match resolve_transfer(
+    let TransferTarget {
+        source_id,
+        parent,
+        destination_resource,
+        move_rows,
+    } = match resolve_transfer(
         ctx,
         &mut tx,
         principal,
         source_segments,
         destination_segments,
+        options.if_match.is_some(),
     )
     .await
     {
@@ -325,6 +331,7 @@ async fn transfer_in(
                 parent: Some(global_id(Kind::Folder, parent)),
                 on_conflict: OnConflict::Fail,
             },
+            move_rows,
         )
         .await
         {
@@ -332,20 +339,9 @@ async fn transfer_in(
         }
         None
     } else {
-        let plan =
-            match copy::prepare_dav_in(ctx, &mut tx, principal, source_id, parent, name).await {
-                Ok(plan) => plan,
-                Err(problem) => {
-                    return if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
-                        copy_too_large()
-                    } else {
-                        raw_problem(&problem)
-                    };
-                }
-            };
-        match copy::copy_dav_in(ctx, &mut tx, principal, plan).await {
+        match copy_into(ctx, &mut tx, principal, source_id, parent, name).await {
             Ok(payload) => payload,
-            Err(problem) => return raw_problem(&problem),
+            Err(response) => return response,
         }
     };
     if let Err(problem) = tx.commit().await {
@@ -361,6 +357,28 @@ async fn transfer_in(
     } else {
         StatusCode::CREATED
     })
+}
+
+async fn copy_into(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source: Uuid,
+    parent: Uuid,
+    name: &str,
+) -> Result<Option<copy::CopyPayload>, Response> {
+    let plan = copy::prepare_dav_in(ctx, tx, principal, source, parent, name)
+        .await
+        .map_err(|problem| {
+            if problem.type_uri() == "urn:stube:problem:files:copy-too-large" {
+                copy_too_large()
+            } else {
+                raw_problem(&problem)
+            }
+        })?;
+    copy::copy_dav_in(ctx, tx, principal, plan)
+        .await
+        .map_err(|problem| raw_problem(&problem))
 }
 
 async fn check_transfer_locks(
@@ -436,13 +454,21 @@ async fn run_dav_copy(
     }
 }
 
+struct TransferTarget {
+    source_id: Uuid,
+    parent: Uuid,
+    destination_resource: Option<layout::Resource>,
+    move_rows: Option<nodes::MoveRows>,
+}
+
 async fn resolve_transfer(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     source_segments: &[String],
     destination_segments: &[String],
-) -> Result<(Uuid, Uuid, Option<layout::Resource>), Response> {
+    moving: bool,
+) -> Result<TransferTarget, Response> {
     let source = layout::resolve(ctx, tx, principal, source_segments, false)
         .await
         .map_err(|problem| raw_problem(&problem))?
@@ -455,13 +481,27 @@ async fn resolve_transfer(
         return Err(raw(StatusCode::CONFLICT));
     };
     let parent = resolve_folder(ctx, tx, principal, parent_segments).await?;
-    locks::lock_node(tx, parent)
-        .await
-        .map_err(|p| raw_problem(&p))?;
+    let move_rows = if moving {
+        Some(
+            nodes::lock_move(tx, source_id, Some(parent))
+                .await
+                .map_err(|p| raw_problem(&p))?,
+        )
+    } else {
+        locks::lock_node(tx, parent)
+            .await
+            .map_err(|p| raw_problem(&p))?;
+        None
+    };
     let destination_resource = layout::resolve(ctx, tx, principal, destination_segments, false)
         .await
         .map_err(|problem| raw_problem(&problem))?;
-    Ok((source_id, parent, destination_resource))
+    Ok(TransferTarget {
+        source_id,
+        parent,
+        destination_resource,
+        move_rows,
+    })
 }
 
 fn copy_too_large() -> Response {

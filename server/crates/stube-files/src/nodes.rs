@@ -1,5 +1,7 @@
 //! Node stat, batch stat and path (files task 7.2, design D27).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -231,7 +233,7 @@ pub async fn patch(
 ) -> Result<NodeItem, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let item = patch_in(ctx, &mut tx, principal, id, if_match, request).await?;
+    let item = patch_in(ctx, &mut tx, principal, id, if_match, request, None).await?;
     tx.commit().await?;
     Ok(item)
 }
@@ -243,6 +245,7 @@ pub(crate) async fn patch_in(
     id: Uuid,
     if_match: &IfMatch,
     request: PatchNode,
+    prelocked: Option<MoveRows>,
 ) -> Result<NodeItem, Problem> {
     if request.name.is_none() && request.parent.is_none() {
         return Err(Problem::validation([FieldError::new(
@@ -259,7 +262,11 @@ pub(crate) async fn patch_in(
             .transpose()?,
         on_conflict: request.on_conflict,
     };
-    patch_change_in(ctx, tx, principal, id, if_match, change).await
+    let locked = match prelocked {
+        Some(locked) => locked,
+        None => lock_move(tx, id, change.parent).await?,
+    };
+    patch_change_in(ctx, tx, principal, id, if_match, change, &locked).await
 }
 
 /// The requested rename and/or move of [`patch`].
@@ -277,11 +284,9 @@ async fn patch_change_in(
     id: Uuid,
     if_match: &IfMatch,
     change: Change,
+    locked: &MoveRows,
 ) -> Result<NodeItem, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    // The source and every ancestor of the destination are locked before any check, so
-    // a concurrent move cannot change the chain between the cycle check and the write.
-    let (locked, current_parent) = lock_move(tx, id, change.parent).await?;
     let Some(chain) = Chain::load(tx, id).await? else {
         return Err(not_found());
     };
@@ -292,18 +297,18 @@ async fn patch_change_in(
     if !chain.is_live() || chain.visible(tx, &view).await?.is_none() {
         return Err(not_found());
     }
-    let Some(current_parent) = current_parent else {
+    let source = locked.0.get(&id).ok_or_else(not_found)?;
+    let Some(current_parent) = source.parent else {
         // A space root has no parent tuple and is neither renamed nor moved.
         return Err(Problem::core(CoreProblem::Forbidden));
     };
     let parent = change.parent.unwrap_or(current_parent);
     let moved = parent != current_parent;
-    let source = locked.get(&id).ok_or_else(not_found)?;
     allow(authz, tx, principal, "delete", chain.node().object()).await?;
     crate::dav::locks::check_rest_lock(tx, principal, id).await?;
     // The destination is checked for a rename too: the spec requires `edit` there, and
     // it keeps the name-conflict reply from naming a sibling the caller cannot see.
-    let space = destination(ctx, tx, principal, id, parent, &view, &locked).await?;
+    let space = destination(ctx, tx, principal, id, parent, &view, &locked.0).await?;
     // An external subtree never takes a write: renaming or moving one of its entries, or
     // moving anything into it, is `files:read-only`. The mount folder itself has an
     // empty external path and stays manageable.
@@ -422,8 +427,7 @@ async fn changed(
     } else {
         None
     };
-    let mut by_collection: std::collections::BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> =
-        std::collections::BTreeMap::new();
+    let mut by_collection: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
     if let Some(old_root) = old_root {
         by_collection
             .entry(old_root)
@@ -475,61 +479,63 @@ struct LockedNode {
     version: i64,
 }
 
-/// Locks the source, the destination and the destination's ancestors in id order, adding
-/// any ancestor that appeared while locking, and returns the locked rows with the
-/// source's live parent.
-async fn lock_move(
+#[derive(Debug)]
+pub(crate) struct MoveRows(BTreeMap<Uuid, LockedNode>);
+
+/// Lock both paths from root to leaf, breaking ties between branches by UUID.
+pub(crate) async fn lock_move(
     tx: &mut HouseholdTx,
     source: Uuid,
-    requested_parent: Option<Uuid>,
-) -> Result<(std::collections::BTreeMap<Uuid, LockedNode>, Option<Uuid>), Problem> {
-    let not_found = || Problem::core(CoreProblem::NotFound);
-    let Some(chain) = Chain::load(tx, source).await? else {
-        return Err(not_found());
-    };
-    let mut ids: std::collections::BTreeSet<Uuid> = [source].into();
-    if let Some(parent) = requested_parent.or(chain.node().parent) {
-        ids.insert(parent);
-    }
-    // A concurrent move can add an ancestor only by locking a row we already hold, so
-    // three rounds are ample; more means the tree is being rewritten continuously.
+    destination: Option<Uuid>,
+) -> Result<MoveRows, Problem> {
+    sqlx::query("SAVEPOINT files_move_paths")
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let anchors: Vec<_> = std::iter::once(source).chain(destination).collect();
     for _ in 0..3 {
-        let locked = lock_nodes(tx, &ids).await?;
-        let current_parent = locked.get(&source).and_then(|node| node.parent);
-        let mut added = false;
-        for anchor in [requested_parent, current_parent].into_iter().flatten() {
-            if let Some(chain) = Chain::load(tx, anchor).await? {
-                for ancestor in chain.nodes() {
-                    added |= ids.insert(ancestor.id);
-                }
-            }
+        // Stabilize both spaces before choosing the order of their descendants.
+        let roots: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM m_files.nodes
+             WHERE household_id = core.current_household() AND id IN (
+                 SELECT s.root_id FROM m_files.spaces s JOIN m_files.nodes a
+                 ON a.space_id = s.id AND a.household_id = s.household_id
+                 WHERE a.household_id = core.current_household() AND a.id = ANY($1))
+             ORDER BY id FOR UPDATE",
+        )
+        .bind(&anchors)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if let Some(ids) = move_lock_order(tx, &anchors, &roots).await?
+            && let Some(locked) = lock_move_nodes(tx, &ids).await?
+        {
+            sqlx::query("RELEASE SAVEPOINT files_move_paths")
+                .execute(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            return Ok(locked);
         }
-        if !added {
-            return Ok((locked, current_parent));
-        }
+        // A cross-space move completed while waiting. Release the old roots before retrying.
+        sqlx::query("ROLLBACK TO SAVEPOINT files_move_paths")
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
     }
-    Err(Problem::internal(&UnstableTree))
+    Err(Problem::core(CoreProblem::PreconditionFailed))
 }
 
-/// Locks `ids` in one order; every id must exist.
-async fn lock_nodes(
-    tx: &mut HouseholdTx,
-    ids: &std::collections::BTreeSet<Uuid>,
-) -> Result<std::collections::BTreeMap<Uuid, LockedNode>, Problem> {
-    let ids: Vec<Uuid> = ids.iter().copied().collect();
+async fn lock_move_nodes(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Option<MoveRows>, Problem> {
     let rows: Vec<(Uuid, Option<Uuid>, Uuid, i64)> = sqlx::query_as(
-        "SELECT id, parent_id, space_id, version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = ANY($1) \
-         ORDER BY id FOR UPDATE",
+        "SELECT id, parent_id, space_id, version FROM m_files.nodes
+             WHERE household_id = core.current_household() AND id = ANY($1)
+             ORDER BY array_position($1, id) FOR UPDATE",
     )
-    .bind(&ids)
+    .bind(ids)
     .fetch_all(tx.conn())
     .await
-    .map_err(|e| Problem::internal(&e))?;
-    if rows.len() != ids.len() {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
-    Ok(rows
+    .map_err(|error| Problem::internal(&error))?;
+    let locked: BTreeMap<_, _> = rows
         .into_iter()
         .map(|(id, parent, space, version)| {
             (
@@ -541,7 +547,45 @@ async fn lock_nodes(
                 },
             )
         })
-        .collect())
+        .collect();
+    if locked.len() != ids.len() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let complete = locked.values().all(|node| {
+        node.parent
+            .is_none_or(|parent| locked.contains_key(&parent))
+    });
+    Ok(complete.then_some(MoveRows(locked)))
+}
+
+async fn move_lock_order(
+    tx: &mut HouseholdTx,
+    anchors: &[Uuid],
+    roots: &[Uuid],
+) -> Result<Option<Vec<Uuid>>, Problem> {
+    let mut order = BTreeSet::new();
+    for &id in anchors {
+        let chain = Chain::load(tx, id)
+            .await?
+            .filter(Chain::is_live)
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if !chain
+            .nodes()
+            .last()
+            .is_some_and(|root| roots.contains(&root.id))
+        {
+            return Ok(None);
+        }
+        order.extend(
+            chain
+                .nodes()
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(depth, node)| (depth, node.id)),
+        );
+    }
+    Ok(Some(order.into_iter().map(|(_, id)| id).collect()))
 }
 
 /// Checks the destination `parent` of `source` and returns its space.
@@ -552,7 +596,7 @@ async fn destination(
     source: Uuid,
     parent: Uuid,
     view: &AuthzView<'_>,
-    locked: &std::collections::BTreeMap<Uuid, LockedNode>,
+    locked: &BTreeMap<Uuid, LockedNode>,
 ) -> Result<Uuid, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let Some(target) = Chain::load(tx, parent).await? else {
@@ -579,10 +623,6 @@ async fn destination(
         .map(|node| node.space)
         .ok_or_else(not_found)
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("the tree kept changing while its rows were locked")]
-struct UnstableTree;
 
 /// Writes the moved or renamed row.
 async fn write_node(
