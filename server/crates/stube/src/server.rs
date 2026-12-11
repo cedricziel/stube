@@ -960,6 +960,13 @@ pub async fn serve(
         &mcp_late,
     );
     let (gateway, routes) = with_gateway_routes(routes);
+    // Origin-form requests behind the TLS terminator carry no URI scheme.
+    let scheme = if core.public_url.scheme() == "https" {
+        axum::http::uri::Scheme::HTTPS
+    } else {
+        axum::http::uri::Scheme::HTTP
+    };
+    let routes = routes.layer(axum::Extension(scheme));
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
         aborted,

@@ -50,28 +50,31 @@ pub(super) async fn handle(
             Ok(None) => return raw(StatusCode::NOT_FOUND),
             Err(problem) => return raw(status_of(&problem)),
         };
-    let mut ids: Vec<Uuid> = Vec::new();
-    if let Some(node) = &resource.node
-        && let Some(id) = uuid_of(&node.id)
-    {
-        ids.push(id);
+    let mut hrefs = BTreeMap::new();
+    if let Some(id) = resource.node.as_ref().and_then(|node| uuid_of(&node.id)) {
+        hrefs.insert(id, resource.href.as_str());
     }
     for child in &resource.children {
         if let Some(id) = child.node.as_ref().and_then(|node| uuid_of(&node.id)) {
-            ids.push(id);
+            hrefs.insert(id, child.href.as_str());
         }
     }
+    let ids: Vec<_> = hrefs.keys().copied().collect();
     let dead = match dead_properties(&mut tx, &ids).await {
         Ok(dead) => dead,
+        Err(problem) => return raw(status_of(&problem)),
+    };
+    let locks = match super::locks::properties_for_ids(&mut tx, &ids, &hrefs).await {
+        Ok(locks) => locks,
         Err(problem) => return raw(status_of(&problem)),
     };
     if tx.commit().await.is_err() {
         return raw(StatusCode::INTERNAL_SERVER_ERROR);
     }
     let mut document = Multistatus::new();
-    document.push(response_of(&resource, &find.mode, &dead));
+    document.push(response_of(&resource, &find.mode, &dead, &locks));
     for child in &resource.children {
-        document.push(child_response(child, &find.mode, &dead));
+        document.push(child_response(child, &find.mode, &dead, &locks));
     }
     xml(StatusCode::MULTI_STATUS, document.render())
 }
@@ -93,6 +96,7 @@ enum Depth {
 
 /// The stored dead properties of one node.
 type DeadProperties = BTreeMap<Uuid, Vec<(PropName, String)>>;
+type LockProperties = BTreeMap<Uuid, (Property, Property)>;
 
 pub(super) fn is_live_property(name: &PropName) -> bool {
     (name.namespace == super::DAV
@@ -136,7 +140,12 @@ async fn dead_properties(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<DeadPrope
 }
 
 /// The `response` of the resource itself.
-fn response_of(resource: &Resource, mode: &PropFindMode, dead: &DeadProperties) -> Response {
+fn response_of(
+    resource: &Resource,
+    mode: &PropFindMode,
+    dead: &DeadProperties,
+    locks: &LockProperties,
+) -> Response {
     let href = resource.href.clone();
     Response::props(
         href,
@@ -146,12 +155,18 @@ fn response_of(resource: &Resource, mode: &PropFindMode, dead: &DeadProperties) 
             resource.is_collection(),
             dead,
             mode,
+            locks,
         ),
     )
 }
 
 /// The `response` of one child.
-fn child_response(child: &layout::Child, mode: &PropFindMode, dead: &DeadProperties) -> Response {
+fn child_response(
+    child: &layout::Child,
+    mode: &PropFindMode,
+    dead: &DeadProperties,
+    locks: &LockProperties,
+) -> Response {
     Response::props(
         child.href.clone(),
         propstats(
@@ -160,6 +175,7 @@ fn child_response(child: &layout::Child, mode: &PropFindMode, dead: &DeadPropert
             child.collection,
             dead,
             mode,
+            locks,
         ),
     )
 }
@@ -172,8 +188,14 @@ fn propstats(
     collection: bool,
     dead: &DeadProperties,
     mode: &PropFindMode,
+    locks: &LockProperties,
 ) -> Vec<PropStat> {
-    let properties = properties(name, node, collection, dead);
+    let lock_properties = node
+        .and_then(|node| uuid_of(&node.id))
+        .and_then(|id| locks.get(&id))
+        .cloned()
+        .unwrap_or_else(|| super::locks::empty_properties(node.is_some()));
+    let properties = properties(name, node, collection, dead, &lock_properties);
     match mode {
         PropFindMode::AllProp => vec![PropStat::ok(
             properties
@@ -215,8 +237,9 @@ fn properties(
     node: Option<&crate::items::NodeItem>,
     collection: bool,
     dead: &DeadProperties,
+    locks: &(Property, Property),
 ) -> Vec<(PropName, Property)> {
-    let mut properties = live_properties(name, node, collection);
+    let mut properties = live_properties(name, node, collection, locks);
     if let Some(node) = node
         && let Some(id) = uuid_of(&node.id)
         && let Some(stored) = dead.get(&id)
@@ -233,6 +256,7 @@ fn live_properties(
     name: &str,
     node: Option<&crate::items::NodeItem>,
     collection: bool,
+    locks: &(Property, Property),
 ) -> Vec<(PropName, Property)> {
     let mut properties = Vec::new();
     if collection {
@@ -272,17 +296,15 @@ fn live_properties(
         ));
         properties.push((stube("id"), Property::text(stube("id"), node.id.as_str())));
     }
-    // Locks arrive with files task 23; until then the server advertises no lock support
-    // rather than claiming a method it answers with 501.
-    properties.push((dav("supportedlock"), Property::empty(dav("supportedlock"))));
-    properties.push((dav("lockdiscovery"), Property::empty(dav("lockdiscovery"))));
+    properties.push((dav("supportedlock"), locks.0.clone()));
+    properties.push((dav("lockdiscovery"), locks.1.clone()));
     properties
 }
 
 /// The `getetag` value of a node: the strong `ETag` of what the node represents, so a
 /// conditional `GET` with it succeeds. A file's representation is its content, whose
 /// validator is the content version; a folder has only its metadata version.
-fn etag(node: &crate::items::NodeItem) -> String {
+pub(super) fn etag(node: &crate::items::NodeItem) -> String {
     let version = if node.kind == "file" {
         node.content_version
     } else {

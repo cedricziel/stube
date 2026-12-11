@@ -98,7 +98,7 @@ pub enum LockScope {
 pub struct LockRequest {
     /// The requested scope.
     pub scope: LockScope,
-    /// The owner as the client wrote it (a name, or the text of an `href`).
+    /// The self-contained DAV owner element, including inherited namespace bindings.
     pub owner: Option<String>,
 }
 
@@ -457,6 +457,50 @@ fn element_text(reader: &mut Guarded<'_>) -> Result<String, XmlError> {
     }
 }
 
+/// Serializes a standalone owner fragment while retaining the parser's depth limit.
+fn owner_xml(
+    reader: &mut Guarded<'_>,
+    element: quick_xml::events::BytesStart<'_>,
+    empty: bool,
+) -> Result<String, XmlError> {
+    use quick_xml::name::PrefixDeclaration;
+
+    let mut root = element.into_owned();
+    for (prefix, namespace) in reader.reader.resolver().bindings() {
+        let key = match prefix {
+            PrefixDeclaration::Default => "xmlns".to_owned(),
+            PrefixDeclaration::Named(name) => format!("xmlns:{name}"),
+        };
+        if root
+            .try_get_attribute(key.as_str())
+            .map_err(|e| XmlError::Malformed(e.to_string()))?
+            .is_none()
+        {
+            root.push_attribute((key.as_str(), namespace.into_inner()));
+        }
+    }
+    let depth = reader.depth;
+    let mut writer = quick_xml::Writer::new(Vec::new());
+    let mut emit = |event| {
+        writer
+            .write_event(event)
+            .map_err(|e| XmlError::Malformed(e.to_string()))
+    };
+    if empty {
+        emit(Event::Empty(root))?;
+    } else {
+        emit(Event::Start(root))?;
+        while reader.depth >= depth {
+            let (_, event) = reader.next()?;
+            if matches!(event, Event::Eof | Event::DocType(_) | Event::Decl(_)) {
+                return Err(XmlError::Malformed("invalid DAV owner".into()));
+            }
+            emit(event.into_owned())?;
+        }
+    }
+    String::from_utf8(writer.into_inner()).map_err(|e| XmlError::Malformed(e.to_string()))
+}
+
 /// Parses a `LOCK` body (not a refresh, which has none).
 ///
 /// # Errors
@@ -473,9 +517,12 @@ pub fn parse_lock(body: &[u8]) -> Result<LockRequest, XmlError> {
         match event {
             Event::Start(element) if is_dav(&ns) => match element.local_name().as_ref() {
                 "lockscope" => scope = Some(lock_scope(&mut reader)?),
-                "lockowner" => owner = Some(element_text(&mut reader)?),
+                "owner" => owner = Some(owner_xml(&mut reader, element, false)?),
                 _ => skip_element(&mut reader)?,
             },
+            Event::Empty(element) if is_dav(&ns) && element.local_name().as_ref() == "owner" => {
+                owner = Some(owner_xml(&mut reader, element, true)?);
+            }
             Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "lockinfo" => {
                 break;
             }
