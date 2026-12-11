@@ -99,11 +99,19 @@ async fn handle(
     };
     match method.as_str() {
         "OPTIONS" => options(),
-        "LOCK" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
-            Ok(body) => locks::lock(&ctx, &principal, &segments, &headers, &dav_if, &body).await,
-            Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
-        },
-        "UNLOCK" => locks::unlock(&ctx, &principal, &segments, &headers).await,
+        "LOCK" => {
+            locks::lock(
+                &ctx,
+                &principal,
+                &segments,
+                &headers,
+                &dav_if,
+                body,
+                &conditions,
+            )
+            .await
+        }
+        "UNLOCK" => locks::unlock(&ctx, &principal, &segments, &headers, &dav_if).await,
         "PROPFIND" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
             Ok(body) => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),

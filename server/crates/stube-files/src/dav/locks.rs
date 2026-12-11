@@ -32,7 +32,8 @@ pub(super) async fn lock(
     segments: &[String],
     headers: &HeaderMap,
     dav_if: &DavIf,
-    body: &[u8],
+    body: axum::body::Body,
+    conditions: &super::Conditions,
 ) -> Response {
     let Some(account) = principal.account_id() else {
         return raw(StatusCode::FORBIDDEN);
@@ -47,10 +48,13 @@ pub(super) async fn lock(
         Some(duration) => duration.as_secs(),
         None => return raw(StatusCode::BAD_REQUEST),
     };
+    let Ok(body) = axum::body::to_bytes(body, stube_dav::MAX_XML_BYTES).await else {
+        return raw(StatusCode::PAYLOAD_TOO_LARGE);
+    };
     let proposed = if body.is_empty() {
         None
     } else {
-        let request = match parse_lock(body) {
+        let request = match parse_lock(&body) {
             Ok(request) if request.scope == LockScope::Exclusive => request,
             _ => return raw(StatusCode::BAD_REQUEST),
         };
@@ -85,7 +89,7 @@ pub(super) async fn lock(
         let Some((_, grant)) = proposed else {
             return raw(StatusCode::NOT_FOUND);
         };
-        return lock_null(ctx, principal, tx, segments, dav_if, &grant).await;
+        return lock_null(ctx, principal, tx, segments, dav_if, &grant, conditions).await;
     };
     let Some(node) = resource.node.as_ref() else {
         return raw(StatusCode::CONFLICT);
@@ -126,7 +130,7 @@ async fn refresh(
     submitted: &Submitted,
     timeout: u32,
 ) -> Result<(Uuid, Option<String>), Problem> {
-    let accepted: Vec<_> = submitted.get(&id).into_iter().flatten().copied().collect();
+    let accepted: Vec<_> = submitted.iter().copied().collect();
     sqlx::query_as(
         "UPDATE m_files.dav_locks SET expires_at = clock_timestamp() + make_interval(secs => $3)
          WHERE household_id = core.current_household() AND node_id = $1 AND token = ANY($2)
@@ -149,6 +153,7 @@ async fn lock_null(
     segments: &[String],
     dav_if: &DavIf,
     grant: &Grant,
+    conditions: &super::Conditions,
 ) -> Response {
     let Some((name, parents)) = segments.split_last() else {
         return raw(StatusCode::CONFLICT);
@@ -171,8 +176,8 @@ async fn lock_null(
             name,
             media_type: None,
             on_conflict: crate::tree::OnConflict::Fail,
-            if_match: None,
-            if_none_match: None,
+            if_match: Some(&conditions.if_match),
+            if_none_match: Some(&conditions.if_none_match),
         };
         let (status, _) = uploads::write_dav(
             ctx,
@@ -246,6 +251,7 @@ pub(super) async fn unlock(
     principal: &Principal,
     segments: &[String],
     headers: &HeaderMap,
+    dav_if: &DavIf,
 ) -> Response {
     let Some(token) = headers
         .get("lock-token")
@@ -266,6 +272,7 @@ pub(super) async fn unlock(
             .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
         let id = nodes::node_id(&resource.id)?;
         lock_node(&mut tx, id).await?;
+        dav_if.evaluate(ctx, &mut tx, principal).await?;
         let deleted = sqlx::query(
             "DELETE FROM m_files.dav_locks WHERE household_id=core.current_household() \
             AND node_id=$1 AND token=$2 AND account_id=$3 AND expires_at>clock_timestamp()",
@@ -300,8 +307,16 @@ async fn lock_live_chain(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> 
     let missing = || Problem::core(stube_sdk::CoreProblem::NotFound);
     let chain = Chain::load(tx, id).await?.ok_or_else(missing)?;
     let ids: Vec<_> = chain.nodes().iter().map(|n| n.id).collect();
-    sqlx::query("SELECT id FROM m_files.nodes WHERE household_id=core.current_household() AND id=ANY($1) ORDER BY id FOR UPDATE")
-        .bind(&ids).fetch_all(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+    // Chain::nodes starts at the leaf; membership changes lock the parent before its child.
+    sqlx::query(
+        "SELECT id FROM m_files.nodes
+         WHERE household_id = core.current_household() AND id = ANY($1)
+         ORDER BY array_position($1, id) DESC FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let live = Chain::load(tx, id).await?.ok_or_else(missing)?;
     if !live.is_live() || !live.nodes().iter().map(|n| n.id).eq(ids) {
         return Err(missing());
@@ -346,20 +361,19 @@ pub(crate) async fn check_write_access(
 ) -> Result<(), Problem> {
     lock_node(tx, id).await?;
     if let Some((token, owner)) = active_lock(tx, id).await? {
-        check_owner(principal, id, owner, token, submitted)?;
+        check_owner(principal, owner, token, submitted)?;
     }
     Ok(())
 }
 
 fn check_owner(
     principal: &Principal,
-    id: Uuid,
     owner: Uuid,
     token: Uuid,
     submitted: Option<&Submitted>,
 ) -> Result<(), Problem> {
     if principal.account_id().map(|a| a.uuid()) != Some(owner)
-        || submitted.is_some_and(|tokens| !tokens.get(&id).is_some_and(|ts| ts.contains(&token)))
+        || submitted.is_some_and(|tokens| !tokens.contains(&token))
     {
         return Err(locked(submitted.is_some()));
     }
@@ -372,18 +386,29 @@ pub(crate) async fn check_subtree(
     principal: &Principal,
     id: Uuid,
     submitted: Option<&Submitted>,
-) -> Result<(), Problem> {
+) -> Result<Vec<Uuid>, Problem> {
     lock_node(tx, id).await?;
-    let rows: Vec<(Uuid,Uuid,Uuid)>=sqlx::query_as(
-        "WITH RECURSIVE tree(id) AS (SELECT $1::uuid UNION ALL SELECT n.id FROM m_files.nodes n \
-         JOIN tree ON n.parent_id=tree.id WHERE n.household_id=core.current_household() AND n.trashed_at IS NULL) \
-         SELECT l.node_id,l.account_id,l.token FROM m_files.dav_locks l JOIN tree ON tree.id=l.node_id \
-         WHERE l.household_id=core.current_household() AND l.expires_at>clock_timestamp()")
-        .bind(id).fetch_all(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
-    for (node_id, owner, token) in rows {
-        check_owner(principal, node_id, owner, token, submitted)?;
+    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "WITH RECURSIVE tree(id) AS (
+             SELECT $1::uuid UNION ALL SELECT n.id FROM m_files.nodes n
+             JOIN tree ON n.parent_id = tree.id
+             WHERE n.household_id = core.current_household() AND n.trashed_at IS NULL)
+         SELECT l.token, l.account_id, l.expires_at > clock_timestamp()
+         FROM m_files.dav_locks l JOIN tree ON tree.id = l.node_id
+         WHERE l.household_id = core.current_household()",
+    )
+    .bind(id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut tokens = Vec::with_capacity(rows.len());
+    for (token, owner, active) in rows {
+        if active {
+            check_owner(principal, owner, token, submitted)?;
+        }
+        tokens.push(token);
     }
-    Ok(())
+    Ok(tokens)
 }
 
 /// The recurring job kind that removes expired `WebDAV` locks.

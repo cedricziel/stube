@@ -91,17 +91,24 @@ pub fn parse_destination(value: &str, request_origin: &Uri) -> Result<Destinatio
         .authority()
         .ok_or(HeaderError::Invalid("request origin"))?;
     let default_port = match request_origin.scheme_str() {
-        Some("http") => Some(80),
-        Some("https") => Some(443),
+        Some("http") => 80,
+        Some("https") => 443,
         _ => return Err(HeaderError::ForeignHost),
+    };
+    let effective_port = |authority: &http::uri::Authority| {
+        if authority.as_str() == authority.host() {
+            Ok(default_port)
+        } else {
+            authority.port_u16().ok_or(HeaderError::ForeignHost)
+        }
     };
     if destination.scheme() != request_origin.scheme()
         || destination_authority.as_str().contains('@')
+        || request_authority.as_str().contains('@')
         || !destination_authority
             .host()
             .eq_ignore_ascii_case(request_authority.host())
-        || destination_authority.port_u16().or(default_port)
-            != request_authority.port_u16().or(default_port)
+        || effective_port(destination_authority)? != effective_port(request_authority)?
     {
         return Err(HeaderError::ForeignHost);
     }

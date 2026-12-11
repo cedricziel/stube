@@ -15,7 +15,7 @@ pub(crate) struct DavIf {
     resources: BTreeMap<Vec<String>, Vec<IfList>>,
 }
 
-pub(crate) type Submitted = BTreeMap<Uuid, BTreeSet<Uuid>>;
+pub(crate) type Submitted = BTreeSet<Uuid>;
 
 impl DavIf {
     pub(super) fn parse(
@@ -56,6 +56,7 @@ impl DavIf {
         principal: &Principal,
     ) -> Result<Submitted, Problem> {
         let mut submitted = Submitted::new();
+        let mut matched = self.resources.is_empty();
         for (path, lists) in &self.resources {
             let resource = layout::resolve(ctx, tx, principal, path, false).await?;
             let node = resource.as_ref().and_then(|r| r.node.as_ref());
@@ -74,8 +75,11 @@ impl DavIf {
             } else {
                 (None, None)
             };
-            let mut matched = false;
             for list in lists {
+                submitted.extend(list.0.iter().filter_map(|condition| match &condition.term {
+                    IfTerm::StateToken(value) => locks::parse_token(value),
+                    IfTerm::EntityTag(_) => None,
+                }));
                 if list.0.iter().all(|c| {
                     let equal = match &c.term {
                         IfTerm::StateToken(value) => {
@@ -88,25 +92,11 @@ impl DavIf {
                     equal != c.negated
                 }) {
                     matched = true;
-                    if let Some(id) = id {
-                        submitted
-                            .entry(id)
-                            .or_default()
-                            .extend(list.0.iter().filter_map(|c| {
-                                if let IfTerm::StateToken(value) = &c.term
-                                    && !c.negated
-                                {
-                                    locks::parse_token(value)
-                                } else {
-                                    None
-                                }
-                            }));
-                    }
                 }
             }
-            if !matched {
-                return Err(Problem::core(CoreProblem::PreconditionFailed));
-            }
+        }
+        if !matched {
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
         }
         Ok(submitted)
     }

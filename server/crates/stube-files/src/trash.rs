@@ -88,23 +88,36 @@ pub async fn trash(
 ) -> Result<(), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    trash_in(ctx, &mut tx, principal, id, Some(if_match), None).await?;
+    let chain = lock_trash_target(&mut tx, id).await?;
+    trash_in(ctx, &mut tx, principal, &chain, Some(if_match), None).await?;
     tx.commit().await?;
     Ok(())
+}
+
+pub(crate) async fn lock_trash_target(tx: &mut HouseholdTx, id: Uuid) -> Result<Chain, Problem> {
+    let missing = || Problem::core(CoreProblem::NotFound);
+    let initial = Chain::load(tx, id).await?.ok_or_else(missing)?;
+    if let Some(parent) = initial.node().parent {
+        crate::dav::locks::lock_node(tx, parent).await?;
+    }
+    crate::dav::locks::lock_node(tx, id).await?;
+    let current = Chain::load(tx, id).await?.ok_or_else(missing)?;
+    if current.node().parent != initial.node().parent {
+        return Err(Problem::core(CoreProblem::PreconditionFailed));
+    }
+    Ok(current)
 }
 
 pub(crate) async fn trash_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
-    id: Uuid,
+    chain: &Chain,
     if_match: Option<&IfMatch>,
     submitted: Option<&crate::dav::conditions::Submitted>,
 ) -> Result<(), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    let Some(chain) = Chain::load(tx, id).await? else {
-        return Err(not_found());
-    };
+    let id = chain.node().id;
     let authz = ctx.authz()?;
     let view = AuthzView { authz, principal };
     if !chain.is_live() || chain.visible(tx, &view).await?.is_none() {
@@ -117,7 +130,7 @@ pub(crate) async fn trash_in(
     if let Some(parent) = chain.node().parent {
         crate::dav::locks::check_write_access(tx, principal, parent, submitted).await?;
     }
-    crate::dav::locks::check_subtree(tx, principal, id, submitted).await?;
+    let tokens = crate::dav::locks::check_subtree(tx, principal, id, submitted).await?;
     let (origin, trashed, version): (String, Option<OffsetDateTime>, i64) = sqlx::query_as(
         "SELECT origin, trashed_at, version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1",
@@ -139,6 +152,13 @@ pub(crate) async fn trash_in(
     }
     if let Some(if_match) = if_match {
         if_match.check(&ETag::strong(u64::try_from(version).unwrap_or_default()))?;
+    }
+    if !tokens.is_empty() {
+        sqlx::query("DELETE FROM m_files.dav_locks WHERE household_id = core.current_household() AND token = ANY($1)")
+            .bind(tokens)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
     }
     let account = principal.account_id().map(|account| account.uuid());
     sqlx::query(

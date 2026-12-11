@@ -139,6 +139,10 @@ pub(super) async fn delete(
         Ok(id) => id,
         Err(problem) => return raw_problem(&problem),
     };
+    let chain = match trash::lock_trash_target(&mut tx, id).await {
+        Ok(chain) => chain,
+        Err(problem) => return raw_problem(&problem),
+    };
     let submitted = match dav_if.evaluate(ctx, &mut tx, principal).await {
         Ok(tokens) => tokens,
         Err(p) => return raw_problem(&p),
@@ -147,7 +151,7 @@ pub(super) async fn delete(
         ctx,
         &mut tx,
         principal,
-        id,
+        &chain,
         Some(&conditions.if_match),
         Some(&submitted),
     )
@@ -393,7 +397,10 @@ async fn trash_replaced_target(
     };
     let id = nodes::node_id(&node.id).map_err(|problem| raw_problem(&problem))?;
     if id != source_id {
-        trash::trash_in(ctx, tx, principal, id, None, Some(tokens))
+        let chain = trash::lock_trash_target(tx, id)
+            .await
+            .map_err(|problem| raw_problem(&problem))?;
+        trash::trash_in(ctx, tx, principal, &chain, None, Some(tokens))
             .await
             .map_err(|problem| raw_problem(&problem))?;
     }

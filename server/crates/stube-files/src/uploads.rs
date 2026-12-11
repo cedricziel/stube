@@ -108,6 +108,7 @@ pub async fn create(
     let (status, id, verb) =
         match resolve_name(&mut tx, parent, name, None, request.on_conflict, true).await? {
             Resolved::Free(name) => {
+                crate::dav::locks::check_rest_lock(&mut tx, principal, parent).await?;
                 let id = insert_file(
                     ctx,
                     &mut tx,
@@ -431,6 +432,7 @@ async fn preflight_write(
     dav: Option<&crate::dav::conditions::DavIf>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {

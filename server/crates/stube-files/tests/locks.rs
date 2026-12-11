@@ -30,7 +30,7 @@ struct World {
     owner: Principal,
     editor: Principal,
     ctx: ModuleCtx,
-    _storage: Storage,
+    storage: Storage,
     root: Uuid,
 }
 
@@ -49,7 +49,7 @@ impl World {
             owner,
             editor,
             ctx,
-            _storage: storage,
+            storage,
             root,
         }
     }
@@ -70,8 +70,8 @@ impl World {
         id
     }
 
-    async fn shared_file(&self, name: &str, role: SpaceRole) -> (String, Uuid) {
-        let space = stube_files::spaces::create(
+    async fn shared_space(&self, role: SpaceRole) -> stube_files::spaces::Space {
+        stube_files::spaces::create(
             &self.ctx,
             &self.owner,
             NewSpace {
@@ -81,7 +81,11 @@ impl World {
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn shared_file(&self, name: &str, role: SpaceRole) -> (String, Uuid) {
+        let space = self.shared_space(role).await;
         let root = Uuid::parse_str(space.root.rsplit(':').next().unwrap()).unwrap();
         let mut tx = begin(self.db.db(), self.household).await;
         let id = linked_file(&mut tx, &self.owner, space.id, root, name).await;
@@ -454,6 +458,97 @@ impl JobControl for NeverCancelled {
 
     fn complete_in<'a>(&'a self, _: &'a mut HouseholdTx) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn rest_creation_in_a_locked_collection_requires_its_owner() {
+    let world = World::new().await;
+    let space = world.shared_space(SpaceRole::Editor).await;
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        "/dav/files/spaces/Shared/",
+        OWNER,
+        &[("depth", "0")],
+        Some(LOCK_BODY),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for (actor, principal, expected) in [
+        (EDITOR, &world.editor, StatusCode::CONFLICT),
+        (OWNER, &world.owner, StatusCode::CREATED),
+    ] {
+        let hash = world.storage.upload(principal, b"draft", None).await;
+        let body = serde_json::json!({"parent": space.root, "name": "draft.txt", "blob": hash.to_string()});
+        let (status, response) = common::call(
+            world.app(),
+            Method::POST,
+            "/api/files/v1/files",
+            actor,
+            None,
+            Some(&body.to_string()),
+        )
+        .await;
+        assert_eq!(status, expected, "{response}");
+        if status == StatusCode::CONFLICT {
+            assert_eq!(response["type"], "urn:stube:problem:files:locked");
+        }
+    }
+}
+
+#[tokio::test]
+async fn restored_collection_and_children_can_take_fresh_locks() {
+    let world = World::new().await;
+    let (space, _) = common::home(&world.ctx, &world.owner).await;
+    let mut tx = begin(world.db.db(), world.household).await;
+    let folder = common::linked_folder(&mut tx, &world.owner, space, world.root, "Docs").await;
+    linked_file(&mut tx, &world.owner, space, folder, "draft").await;
+    tx.commit().await.unwrap();
+    let paths = ["/dav/files/home/Docs/", "/dav/files/home/Docs/draft"];
+    for path in paths {
+        let (status, _, _) = send(
+            world.app(),
+            Method::from_bytes(b"LOCK").unwrap(),
+            path,
+            OWNER,
+            &[("depth", "0")],
+            Some(LOCK_BODY),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _) = common::call(
+        world.app(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        OWNER,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = common::call(
+        world.app(),
+        Method::POST,
+        &format!("/api/files/v1/trash/{folder}/restore"),
+        OWNER,
+        None,
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for path in paths {
+        let (status, _, _) = send(
+            world.app(),
+            Method::from_bytes(b"LOCK").unwrap(),
+            path,
+            OWNER,
+            &[("depth", "0")],
+            Some(LOCK_BODY),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
     }
 }
 
