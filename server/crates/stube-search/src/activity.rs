@@ -163,6 +163,7 @@ mod tests {
         Capability, GlobalId, ModulesConfig, Registry, SharedMetrics, TxScope, TxSource,
     };
     use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
     use uuid::Uuid;
 
     use crate::{SearchConfig, SearchService};
@@ -178,6 +179,14 @@ mod tests {
 
     impl Fixture {
         async fn new() -> Self {
+            Self::with_created_event(true).await
+        }
+
+        async fn without_created_event() -> Self {
+            Self::with_created_event(false).await
+        }
+
+        async fn with_created_event(register_created_event: bool) -> Self {
             let test_db = TestDb::with_max_connections(5).await.unwrap();
             migrate(
                 test_db.db(),
@@ -201,7 +210,9 @@ mod tests {
                 .unwrap()
                 .contributions;
             let mut event_types = EventTypes::default();
-            event_types.register(stube_sdk::CORE_ID, EventType::new(CREATED));
+            if register_created_event {
+                event_types.register(stube_sdk::CORE_ID, EventType::new(CREATED));
+            }
             let service = SearchService::new(
                 test_db.db().clone(),
                 Arc::new(KindRegistry::default()),
@@ -316,5 +327,59 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert!(clamped);
+    }
+
+    #[tokio::test]
+    async fn publish_failure_rolls_back_activity_and_leaves_transaction_usable() {
+        let fixture = Fixture::without_created_event().await;
+        let mut tx = fixture.begin().await;
+        let error = fixture
+            .service
+            .record(&mut tx, fixture.sample())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ActivityError::Storage(_)));
+
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.activities WHERE household_id = $1")
+                .bind(fixture.household)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+        sqlx::query("SELECT 1").execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.counts().await, (0, 0));
+    }
+
+    #[tokio::test]
+    async fn event_timestamp_matches_stored_activity_precision() {
+        let fixture = Fixture::new().await;
+        let published =
+            OffsetDateTime::from_unix_timestamp_nanos(1_700_000_000_123_456_789).unwrap();
+        let mut tx = fixture.begin().await;
+        let id = fixture
+            .service
+            .record(&mut tx, fixture.sample().published(published))
+            .await
+            .unwrap();
+
+        let (stored, event): (OffsetDateTime, String) = sqlx::query_as(
+            "SELECT a.published, \
+                    (SELECT e.envelope->'data'->>'published' FROM core.events e \
+                     WHERE e.household_id = a.household_id \
+                       AND e.envelope->'data'->>'id' = $2) \
+             FROM core.activities a WHERE a.household_id = $1 AND a.id = $3",
+        )
+        .bind(fixture.household)
+        .bind(format!("urn:uuid:{id}"))
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let event_published = OffsetDateTime::parse(&event, &Rfc3339).unwrap();
+        assert_eq!(event_published, stored);
     }
 }

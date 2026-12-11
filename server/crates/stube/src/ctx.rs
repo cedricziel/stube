@@ -438,13 +438,17 @@ mod tests {
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
         let staging = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
-        registry.provide(Capability::Db);
-        registry.provide(Capability::Authz);
-        registry.provide(Capability::Activity);
-        registry.provide(Capability::Events);
-        registry.provide(Capability::Jobs);
-        registry.provide(Capability::Mcp);
-        registry.provide(Capability::Search);
+        for capability in [
+            Capability::Db,
+            Capability::Authz,
+            Capability::Activity,
+            Capability::Events,
+            Capability::Jobs,
+            Capability::Mcp,
+            Capability::Search,
+        ] {
+            registry.provide(capability);
+        }
         registry
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
