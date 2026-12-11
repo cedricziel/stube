@@ -247,13 +247,12 @@ async fn handle_lifecycle(
         FILE_UPDATED | FILE_MOVED => update_file(ctx, tx, event).await,
         FILE_TRASHED | FILE_RESTORED => {
             let trashed = event.type_ == FILE_TRASHED;
-            let pending: Vec<(Uuid, i64)> = sqlx::query_as(
+            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
                  WHERE household_id = $1 AND file_id = $2 \
                    AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
-                   AND ($3 OR state = 'pending') \
-                 RETURNING id, content_version",
+                 RETURNING id, content_version, state = 'pending'",
             )
             .bind(tx.household())
             .bind(event.subject.uuid())
@@ -262,7 +261,10 @@ async fn handle_lifecycle(
             .await
             .map_err(|error| storage_error(&error))?;
             if !trashed {
-                for (asset, content_version) in pending {
+                for (asset, content_version, pending) in changed {
+                    if !pending {
+                        continue;
+                    }
                     crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
                 }
             }

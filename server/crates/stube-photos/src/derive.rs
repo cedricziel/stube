@@ -656,6 +656,8 @@ async fn video_poster_source(
                 "error".into(),
                 "-protocol_whitelist".into(),
                 "file".into(),
+                "-select_streams".into(),
+                "v:0".into(),
                 "-show_entries".into(),
                 "stream=codec_type,width,height:format=duration".into(),
                 "-of".into(),
