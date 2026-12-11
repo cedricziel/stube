@@ -95,6 +95,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     run_decoder(&request)
 }
 
+const SCRATCH_PRESSURE_EXIT: i32 = 123;
 const OUTPUT_LIMIT_EXIT: i32 = 124;
 
 fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
@@ -161,20 +162,37 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
         && let (Some(image_path), Some(hash_path)) =
             (&request.thumbhash_image, &request.thumbhash_output)
     {
-        write_thumbhash(
+        match write_thumbhash(
             &output_directory,
             image_path,
             hash_path,
             request.output_bytes,
-        )?;
+        ) {
+            Err(error) if scratch_exhausted(error.as_ref()) => return Ok(SCRATCH_PRESSURE_EXIT),
+            result => result?,
+        }
     }
     io::stdout().write_all(&stdout)?;
-    // Reserve the overflow status for the helper itself.
-    Ok(if exit_code == OUTPUT_LIMIT_EXIT {
-        1
-    } else {
-        exit_code
-    })
+    // Decoder exits must not impersonate a helper status.
+    Ok(
+        if matches!(exit_code, OUTPUT_LIMIT_EXIT | SCRATCH_PRESSURE_EXIT) {
+            1
+        } else {
+            exit_code
+        },
+    )
+}
+
+fn scratch_exhausted(error: &(dyn std::error::Error + 'static)) -> bool {
+    let errno = error
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::raw_os_error)
+        .or_else(|| {
+            error
+                .downcast_ref::<nix::errno::Errno>()
+                .map(|errno| *errno as i32)
+        });
+    matches!(errno, Some(nix::libc::ENOSPC | nix::libc::EDQUOT))
 }
 
 fn checkpoint(stage: &'static str) {
@@ -645,6 +663,15 @@ mod tests {
         blocked_syscalls, elf_interpreter, output_access, read_bounded, read_bounded_tail,
         toolchain_access,
     };
+
+    #[test]
+    fn thumbhash_storage_errors_are_retryable() {
+        for errno in [nix::errno::Errno::EDQUOT, nix::errno::Errno::ENOSPC] {
+            assert!(super::scratch_exhausted(&errno));
+            assert!(super::scratch_exhausted(&std::io::Error::from(errno)));
+        }
+        assert!(!super::scratch_exhausted(&nix::errno::Errno::EACCES));
+    }
 
     #[test]
     fn output_policy_handles_truncate_but_not_symlinks_or_cross_directory_reparenting() {

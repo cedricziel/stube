@@ -205,6 +205,9 @@ fn finish_output(stage: &'static str, output: CapturedOutput) -> Result<Vec<u8>,
         );
         return Err(DeriveFailure::Permanent("decoder-output-limit"));
     }
+    if output.status.code() == Some(123) {
+        return Err(DeriveFailure::Retry("scratch-pressure"));
+    }
     if output.status.success() {
         Ok(output.stdout)
     } else if output.status.code() == Some(125)
