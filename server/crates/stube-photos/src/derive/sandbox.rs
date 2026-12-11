@@ -1,8 +1,21 @@
 use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 
 use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::{Child, ChildStderr, ChildStdout};
 
 use super::{DeriveFailure, OUTPUT_LIMIT};
+
+const STDERR_CAPTURE_LIMIT: usize = 4 * 1024;
+
+struct CapturedOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stdout_truncated: bool,
+    stderr: Vec<u8>,
+    stderr_truncated: bool,
+}
 
 #[derive(Debug, Serialize)]
 struct Request<'a> {
@@ -66,15 +79,26 @@ pub(super) async fn run(
         .env("TMPDIR", &output_dir)
         .env("VIPS_BLOCK_UNTRUSTED", "1")
         .current_dir(&output_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
     let child = command
         .spawn()
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
+    let mut child = child;
     let process_group = child.id().and_then(|id| i32::try_from(id).ok());
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(DeriveFailure::Permanent("sandbox-unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(DeriveFailure::Permanent("sandbox-unavailable"))?;
     let output = tokio::select! {
-        result = child.wait_with_output() => {
+        result = wait_with_bounded_output(&mut child, stdout, stderr) => {
             result.map_err(|_| DeriveFailure::Retry("decoder-unavailable"))?
         }
         () = tokio::time::sleep(config.decode_timeout) => {
@@ -91,6 +115,14 @@ pub(super) async fn run(
             return Err(DeriveFailure::Permanent("timeout"));
         }
     };
+    if output.stdout_truncated {
+        tracing::warn!(
+            stage,
+            limit = OUTPUT_LIMIT,
+            "Photos sandbox decoder output exceeded limit"
+        );
+        return Err(DeriveFailure::Permanent("decoder-output-limit"));
+    }
     if output.status.success() {
         Ok(output.stdout)
     } else if output.status.code() == Some(125)
@@ -108,7 +140,7 @@ pub(super) async fn run(
         };
         #[cfg(not(unix))]
         let signal: Option<i32> = None;
-        let diagnostic = sanitize_helper_stderr(&output.stderr);
+        let diagnostic = sanitize_helper_stderr(&output.stderr, output.stderr_truncated);
         tracing::warn!(stage, ?exit_code, ?signal, diagnostic = %diagnostic, "Photos sandbox decoder failed");
         #[cfg(test)]
         eprintln!(
@@ -118,15 +150,58 @@ pub(super) async fn run(
     }
 }
 
-fn sanitize_helper_stderr(stderr: &[u8]) -> String {
-    String::from_utf8_lossy(stderr)
+async fn wait_with_bounded_output(
+    child: &mut Child,
+    stdout: ChildStdout,
+    stderr: ChildStderr,
+) -> std::io::Result<CapturedOutput> {
+    let (status, (stdout, stdout_truncated), (stderr, stderr_truncated)) = tokio::try_join!(
+        child.wait(),
+        read_bounded(stdout, usize::try_from(OUTPUT_LIMIT).unwrap_or(usize::MAX)),
+        read_bounded(stderr, STDERR_CAPTURE_LIMIT),
+    )?;
+    Ok(CapturedOutput {
+        status,
+        stdout,
+        stdout_truncated,
+        stderr,
+        stderr_truncated,
+    })
+}
+
+async fn read_bounded<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut output = Vec::with_capacity(limit.min(8192));
+    let mut buffer = [0; 8192];
+    let mut truncated = false;
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(output.len());
+        let retained = read.min(remaining);
+        output.extend_from_slice(&buffer[..retained]);
+        truncated |= retained < read;
+    }
+    Ok((output, truncated))
+}
+
+fn sanitize_helper_stderr(stderr: &[u8], truncated: bool) -> String {
+    let mut diagnostic = String::from_utf8_lossy(stderr)
         .split_whitespace()
         .map(|part| if part.contains('/') { "[path]" } else { part })
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
         .take(400)
-        .collect()
+        .collect::<String>();
+    if truncated {
+        diagnostic.push_str(" [truncated]");
+    }
+    diagnostic
 }
 
 fn runner_path(config: &crate::PhotosConfig) -> Option<PathBuf> {
@@ -163,4 +238,27 @@ fn tool_path(executable: &Path) -> String {
     std::env::join_paths(paths)
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "/usr/bin:/bin".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_bounded;
+    use tokio::io::AsyncWriteExt as _;
+
+    #[tokio::test]
+    async fn bounded_capture_caps_retained_bytes_and_drains_remaining_output()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut writer, reader) = tokio::io::duplex(16);
+        let writer = tokio::spawn(async move {
+            writer.write_all(b"0123456789").await?;
+            Ok::<_, std::io::Error>(())
+        });
+
+        let (bytes, truncated) = read_bounded(reader, 4).await?;
+        writer.await??;
+
+        assert_eq!(bytes, b"0123");
+        assert!(truncated);
+        Ok(())
+    }
 }
