@@ -25,12 +25,14 @@ pub fn migrations() -> MigrationSource {
 }
 
 mod activity;
+mod aggregate;
 mod authz;
 pub mod config;
 mod cursor;
 mod delete;
 mod document;
 mod facets;
+mod feed;
 pub mod index;
 pub mod language;
 mod purge;

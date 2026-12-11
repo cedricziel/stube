@@ -62,7 +62,8 @@ pub use semver;
 pub use time;
 
 pub use activity::{
-    Activity, ActivityError, ActivityRecord, ActivityType, FeedPage, FeedQuery, NewActivity,
+    Activity, ActivityAggregate, ActivityError, ActivityRecord, ActivityType, FeedPage, FeedQuery,
+    NewActivity,
 };
 pub use authz::{
     Access, Authz, AuthzError, AuthzTypeDef, IssuedToken, LinkTokenIssuer, ListedObjects,

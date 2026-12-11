@@ -193,6 +193,66 @@ pub struct ActivityRecord {
     pub origin: Option<GlobalId>,
     /// When it happened, clamped to its commit time.
     pub published: OffsetDateTime,
+    /// The current name for the actor, omitted when it is no longer a household member.
+    pub actor_name: Option<String>,
+    /// The current object summary, omitted for a deleted object or resolver omission.
+    pub object_summary: Option<crate::objects::ObjectSummary>,
+    /// The current target summary when the activity has a resolvable target.
+    pub target_summary: Option<crate::objects::ObjectSummary>,
+    /// The current origin summary when the activity has a resolvable origin.
+    pub origin_summary: Option<crate::objects::ObjectSummary>,
+    /// True when this entry represents deletion of an object that no longer exists.
+    pub object_tombstone: bool,
+    /// Present when this entry combines adjacent visible activities.
+    pub aggregate: Option<ActivityAggregate>,
+}
+
+/// The visible members represented by one aggregated feed entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ActivityAggregate {
+    /// Number of visible underlying activities.
+    pub total_items: u32,
+    /// Time of the oldest underlying activity.
+    pub start_time: OffsetDateTime,
+    /// Up to ten sample object IDs, newest first.
+    pub items: Vec<GlobalId>,
+    /// Resolved current summaries for the sample IDs.
+    pub item_summaries: Vec<crate::objects::ObjectSummary>,
+    /// UUID and time of the oldest underlying activity, used as the feed keyset.
+    pub last_activity_id: Uuid,
+    /// Publication time of the oldest underlying activity, used as the feed keyset.
+    pub last_published: OffsetDateTime,
+}
+
+impl ActivityAggregate {
+    /// A visible aggregate with its bounded `ActivityStreams` sample.
+    #[must_use]
+    pub fn new(total_items: u32, start_time: OffsetDateTime, items: Vec<GlobalId>) -> Self {
+        Self {
+            total_items,
+            start_time,
+            items,
+            item_summaries: Vec::new(),
+            last_activity_id: Uuid::nil(),
+            last_published: start_time,
+        }
+    }
+
+    /// Sets the keyset position of its oldest underlying activity.
+    #[must_use]
+    pub const fn keyset(mut self, id: Uuid, published: OffsetDateTime) -> Self {
+        self.last_activity_id = id;
+        self.last_published = published;
+        self
+    }
+
+    /// Sets the resolved summaries corresponding to `items`.
+    #[must_use]
+    pub fn item_summaries(mut self, summaries: Vec<crate::objects::ObjectSummary>) -> Self {
+        self.item_summaries = summaries;
+        self
+    }
 }
 
 impl ActivityRecord {
@@ -213,6 +273,12 @@ impl ActivityRecord {
             target: None,
             origin: None,
             published,
+            actor_name: None,
+            object_summary: None,
+            target_summary: None,
+            origin_summary: None,
+            object_tombstone: false,
+            aggregate: None,
         }
     }
 
@@ -227,6 +293,48 @@ impl ActivityRecord {
     #[must_use]
     pub fn origin(mut self, origin: GlobalId) -> Self {
         self.origin = Some(origin);
+        self
+    }
+
+    /// Sets the actor's current household-visible name.
+    #[must_use]
+    pub fn actor_name(mut self, name: impl Into<String>) -> Self {
+        self.actor_name = Some(name.into());
+        self
+    }
+
+    /// Sets the resolved object summary.
+    #[must_use]
+    pub fn object_summary(mut self, summary: crate::objects::ObjectSummary) -> Self {
+        self.object_summary = Some(summary);
+        self
+    }
+
+    /// Sets the resolved target summary.
+    #[must_use]
+    pub fn target_summary(mut self, summary: crate::objects::ObjectSummary) -> Self {
+        self.target_summary = Some(summary);
+        self
+    }
+
+    /// Sets the resolved origin summary.
+    #[must_use]
+    pub fn origin_summary(mut self, summary: crate::objects::ObjectSummary) -> Self {
+        self.origin_summary = Some(summary);
+        self
+    }
+
+    /// Marks a Delete whose object was destroyed.
+    #[must_use]
+    pub const fn tombstone(mut self) -> Self {
+        self.object_tombstone = true;
+        self
+    }
+
+    /// Sets the aggregation details.
+    #[must_use]
+    pub fn aggregate(mut self, aggregate: ActivityAggregate) -> Self {
+        self.aggregate = Some(aggregate);
         self
     }
 }
@@ -254,6 +362,20 @@ impl FeedQuery {
     #[must_use]
     pub fn object(mut self, object: GlobalId) -> Self {
         self.object = Some(object);
+        self
+    }
+
+    /// Limits this page to at most `limit` entries; the service clamps it to 1–100.
+    #[must_use]
+    pub const fn limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Continues after a previous page's sealed cursor.
+    #[must_use]
+    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
         self
     }
 }
