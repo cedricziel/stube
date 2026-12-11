@@ -165,7 +165,7 @@ pub(super) async fn delete(
 pub(super) async fn move_node(
     ctx: &ModuleCtx,
     principal: &Principal,
-    uri: &http::Uri,
+    origin: Option<&http::Uri>,
     headers: &HeaderMap,
     segments: &[String],
     conditions: &Conditions,
@@ -174,7 +174,7 @@ pub(super) async fn move_node(
     transfer(
         ctx,
         principal,
-        uri,
+        origin,
         headers,
         segments,
         Some(&conditions.if_match),
@@ -187,18 +187,18 @@ pub(super) async fn move_node(
 pub(super) async fn copy_node(
     ctx: &ModuleCtx,
     principal: &Principal,
-    uri: &http::Uri,
+    origin: Option<&http::Uri>,
     headers: &HeaderMap,
     segments: &[String],
     dav_if: &DavIf,
 ) -> Response {
-    transfer(ctx, principal, uri, headers, segments, None, dav_if).await
+    transfer(ctx, principal, origin, headers, segments, None, dav_if).await
 }
 
 async fn transfer(
     ctx: &ModuleCtx,
     principal: &Principal,
-    uri: &http::Uri,
+    origin: Option<&http::Uri>,
     headers: &HeaderMap,
     source_segments: &[String],
     if_match: Option<&stube_sdk::IfMatch>,
@@ -207,20 +207,10 @@ async fn transfer(
     let Some(destination_header) = headers.get("destination").and_then(|v| v.to_str().ok()) else {
         return raw(StatusCode::BAD_REQUEST);
     };
-    let authority = uri.authority().map(ToString::to_string).or_else(|| {
-        headers
-            .get(http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    });
-    let Some(authority) = authority else {
+    let Some(origin) = origin else {
         return raw(StatusCode::BAD_REQUEST);
     };
-    let origin_text = format!("{}://{}", uri.scheme_str().unwrap_or("http"), authority);
-    let Ok(origin) = origin_text.parse::<http::Uri>() else {
-        return raw(StatusCode::BAD_REQUEST);
-    };
-    let destination = match stube_dav::parse_destination(destination_header, &origin) {
+    let destination = match stube_dav::parse_destination(destination_header, origin) {
         Ok(destination) => destination.0,
         Err(stube_dav::HeaderError::ForeignHost) => return raw(StatusCode::BAD_GATEWAY),
         Err(_) => return raw(StatusCode::BAD_REQUEST),

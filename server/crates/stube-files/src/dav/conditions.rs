@@ -18,7 +18,11 @@ pub(crate) struct DavIf {
 pub(crate) type Submitted = BTreeMap<Uuid, BTreeSet<Uuid>>;
 
 impl DavIf {
-    pub(super) fn parse(uri: &Uri, headers: &HeaderMap, target: &[String]) -> Result<Self, ()> {
+    pub(super) fn parse(
+        origin: Option<&Uri>,
+        headers: &HeaderMap,
+        target: &[String],
+    ) -> Result<Self, ()> {
         let Some(value) = headers.get("if") else {
             return Ok(Self::default());
         };
@@ -34,16 +38,8 @@ impl DavIf {
                         return Err(());
                     }
                     if tagged.authority().is_some() {
-                        let authority = uri
-                            .authority()
-                            .map(http::uri::Authority::as_str)
-                            .or_else(|| headers.get("host")?.to_str().ok())
-                            .ok_or(())?;
-                        let origin: Uri =
-                            format!("{}://{authority}", uri.scheme_str().unwrap_or("http"))
-                                .parse()
-                                .map_err(|_| ())?;
-                        stube_dav::parse_destination(&tag.resource, &origin).map_err(|_| ())?;
+                        stube_dav::parse_destination(&tag.resource, origin.ok_or(())?)
+                            .map_err(|_| ())?;
                     }
                     let path = super::segments(tagged.path()).ok_or(())?;
                     resources.entry(path).or_default().extend(tag.lists);

@@ -19,7 +19,8 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
-use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use http::uri::{Authority, Scheme};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use percent_encoding::percent_decode_str;
 use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, PrincipalKind, ProtocolSpec};
 
@@ -79,7 +80,7 @@ async fn handle(
     State(ctx): State<ModuleCtx>,
     Extension(principal): Extension<Principal>,
     method: Method,
-    uri: http::Uri,
+    (uri, scheme): (Uri, Option<Extension<Scheme>>),
     headers: HeaderMap,
     conditions: Conditions,
     body: Body,
@@ -92,7 +93,8 @@ async fn handle(
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };
-    let Ok(dav_if) = conditions::DavIf::parse(&uri, &headers, &segments) else {
+    let origin = request_origin(&uri, &headers, scheme.as_ref().map(|value| &value.0));
+    let Ok(dav_if) = conditions::DavIf::parse(origin.as_ref(), &headers, &segments) else {
         return raw(StatusCode::BAD_REQUEST);
     };
     match method.as_str() {
@@ -138,7 +140,7 @@ async fn handle(
             write::move_node(
                 &ctx,
                 &principal,
-                &uri,
+                origin.as_ref(),
                 &headers,
                 &segments,
                 &conditions,
@@ -146,7 +148,17 @@ async fn handle(
             )
             .await
         }
-        "COPY" => write::copy_node(&ctx, &principal, &uri, &headers, &segments, &dav_if).await,
+        "COPY" => {
+            write::copy_node(
+                &ctx,
+                &principal,
+                origin.as_ref(),
+                &headers,
+                &segments,
+                &dav_if,
+            )
+            .await
+        }
         "PROPPATCH" => match to_bytes(body, stube_dav::MAX_XML_BYTES).await {
             Ok(body) => write::proppatch(&ctx, &principal, &segments, &dav_if, &body).await,
             Err(_) => raw(StatusCode::PAYLOAD_TOO_LARGE),
@@ -159,6 +171,27 @@ async fn handle(
             response
         }
     }
+}
+
+fn request_origin(uri: &Uri, headers: &HeaderMap, configured: Option<&Scheme>) -> Option<Uri> {
+    let authority = uri.authority().cloned().or_else(|| {
+        headers
+            .get(http::header::HOST)?
+            .to_str()
+            .ok()?
+            .parse::<Authority>()
+            .ok()
+    })?;
+    let scheme = configured
+        .or_else(|| uri.scheme())
+        .cloned()
+        .unwrap_or(Scheme::HTTP);
+    Uri::builder()
+        .scheme(scheme)
+        .authority(authority)
+        .path_and_query("/")
+        .build()
+        .ok()
 }
 
 /// The decoded segments below [`PREFIX`]: `/dav/files/home/a%20b.txt` →
