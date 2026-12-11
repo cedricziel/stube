@@ -161,6 +161,7 @@ fn apply_landlock(request: &Request) -> bool {
     let abi = ABI::V1;
     let result = (|| -> Result<RestrictionStatus, Box<dyn std::error::Error>> {
         let handled = AccessFs::from_all(abi);
+        let read_file = AccessFs::from_read(abi) & AccessFs::ReadFile;
         let read_execute = AccessFs::from_read(abi) | AccessFs::Execute;
         let mut ruleset = Ruleset::default()
             .set_compatibility(CompatLevel::HardRequirement)
@@ -180,19 +181,16 @@ fn apply_landlock(request: &Request) -> bool {
             ))?;
         }
         for (path, access) in [
-            ("/etc/ld.so.cache", AccessFs::ReadFile),
-            ("/dev/null", AccessFs::ReadFile | AccessFs::WriteFile),
-            ("/dev/urandom", AccessFs::ReadFile),
+            ("/etc/ld.so.cache", read_file),
+            ("/dev/null", read_file | AccessFs::WriteFile),
+            ("/dev/urandom", read_file),
         ] {
             if Path::new(path).exists() {
                 ruleset = ruleset.add_rule(PathBeneath::new(PathFd::new(path)?, access))?;
             }
         }
         ruleset = ruleset
-            .add_rule(PathBeneath::new(
-                PathFd::new(&request.input)?,
-                AccessFs::ReadFile,
-            ))?
+            .add_rule(PathBeneath::new(PathFd::new(&request.input)?, read_file))?
             .add_rule(PathBeneath::new(
                 PathFd::new(&request.output_dir)?,
                 AccessFs::from_all(abi),
