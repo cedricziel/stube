@@ -673,6 +673,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Activity);
     registry.provide(Capability::Scratch);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
