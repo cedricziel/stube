@@ -856,6 +856,8 @@ async fn render_format(
                 dimensions.1.to_string(),
                 "--size".into(),
                 "down".into(),
+                // Parallel HEIC tile decoding can exhaust the sandbox's address space.
+                "--vips-concurrency=1".into(),
             ],
             thumbhash_image: primary_thumb.then_some(file_name.as_str()),
             thumbhash_output: primary_thumb.then_some("thumbhash.bin"),
