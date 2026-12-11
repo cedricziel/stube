@@ -151,7 +151,7 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
             request.stage,
             termination,
             sanitize_arguments(&request.arguments),
-            sanitize_stderr(&stderr, stderr_truncated, &request),
+            sanitize_stderr(&stderr, stderr_truncated, request),
         );
         let _ = diagnostic.flush();
     }
