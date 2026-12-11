@@ -13,7 +13,8 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::{
-    Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema, Type,
+    Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema,
+    SchemaFormat, Type,
 };
 use stube_sdk::principal::{Principal, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
@@ -152,7 +153,13 @@ fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
 
 fn thumbnail_response() -> ApiResponse {
     let binary = || -> RefOr<Schema> {
-        Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into()
+        Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("binary".to_owned())))
+                .build(),
+        )
+        .into()
     };
     ApiResponse::builder()
         .description("The authorized image derivative")
