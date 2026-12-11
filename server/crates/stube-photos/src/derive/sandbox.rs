@@ -92,7 +92,15 @@ async fn run_inner(
     let encoded = serde_json::to_string(&request)
         .map_err(|_| DeriveFailure::Permanent("sandbox-unavailable"))?;
     let sanitized_path = tool_path(&executable);
-    let output = execute(config, runner, encoded, sanitized_path, &output_dir, stage).await?;
+    let output = Box::pin(execute(
+        config,
+        runner,
+        encoded,
+        sanitized_path,
+        &output_dir,
+        stage,
+    ))
+    .await?;
     finish_output(stage, output)
 }
 
@@ -110,9 +118,9 @@ async fn execute(
         .env_clear()
         .env("PATH", sanitized_path)
         .env("LANG", "C.UTF-8")
-        .env("TMPDIR", &output_dir)
+        .env("TMPDIR", output_dir)
         .env("VIPS_BLOCK_UNTRUSTED", "1")
-        .current_dir(&output_dir)
+        .current_dir(output_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
