@@ -509,7 +509,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(first.items.is_empty());
+        assert_eq!(first.items.as_slice(), &[]);
         assert!(
             first.next_cursor.is_some(),
             "a capped scan with no visible rows must still continue"
@@ -552,7 +552,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(page.items.is_empty());
+        assert_eq!(page.items.as_slice(), &[]);
     }
 
     #[tokio::test]
@@ -580,7 +580,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(page.items.is_empty());
+        assert_eq!(page.items.as_slice(), &[]);
     }
 
     #[tokio::test]
