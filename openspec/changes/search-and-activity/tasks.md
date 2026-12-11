@@ -58,8 +58,8 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 11. Reindex
 
-- [ ] 11.1 Implement reindex runs (generation bump, paging enabled sources with `refresh`, inline drain, locked sweep, `dev.stube.core.reindex.completed`); prove with `reindex::tests::unchanged_documents_survive`, `write_during_run_survives`, `vanished_document_removed`, `emits_completed_event`.
-- [ ] 11.2 Register `POST /api/v1/search/reindex` and `GET /api/v1/search/reindex/{id}`; prove with `http::tests::reindex_member_is_403_problem`, `reindex_replays_same_idempotency_key`, `concurrent_reindex_is_reindex_in_progress_problem`, `get_run_member_is_403_problem`, `run_of_other_household_is_404_problem`, then regenerate the Dart client and verify `make dart-check` passes.
+- [x] 11.1 Implement reindex runs (generation bump, paging enabled sources with `refresh`, inline drain, locked sweep, `dev.stube.core.reindex.completed`); prove with `reindex::tests::unchanged_documents_survive`, `write_during_run_survives`, `vanished_document_removed`, `emits_completed_event`.
+- [x] 11.2 Register `POST /api/v1/search/reindex` and `GET /api/v1/search/reindex/{id}`; prove with `http::tests::reindex_member_is_403_problem`, `reindex_replays_same_idempotency_key`, `concurrent_reindex_is_reindex_in_progress_problem`, `get_run_member_is_403_problem`, `run_of_other_household_is_404_problem`, then regenerate the Dart client and verify `make dart-check` passes.
 
 ## 12. Activity recording and lifecycle
 
