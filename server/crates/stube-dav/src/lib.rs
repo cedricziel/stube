@@ -249,6 +249,20 @@ mod tests {
     }
 
     #[test]
+    fn destination_accepts_only_valid_equivalent_ports() {
+        let origin = http::Uri::from_static("https://[::1]:443");
+        for (port, valid) in [
+            ("", true),
+            (":443", true),
+            (":444", false),
+            (":65536", false),
+        ] {
+            let uri = format!("https://[::1]{port}/dav/files/home/");
+            assert_eq!(parse_destination(&uri, &origin).is_ok(), valid, "{uri}");
+        }
+    }
+
+    #[test]
     fn if_header_parses_tagged_and_untagged_lists() {
         let untagged = parse_if("(<urn:uuid:lock-a> [\"v1\"]) (Not <urn:uuid:lock-b>)").unwrap();
         assert_eq!(

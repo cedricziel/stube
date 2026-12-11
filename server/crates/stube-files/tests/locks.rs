@@ -540,6 +540,63 @@ async fn tagged_refresh_matches_decoded_path_and_all_list_conditions() {
 }
 
 #[tokio::test]
+async fn refresh_accepts_alternative_tags_and_independent_token_submission() {
+    let world = World::new().await;
+    world.file("plan.txt").await;
+    let path = "/dav/files/home/plan.txt";
+    let (status, body) = world.lock(path, LOCK_BODY, "Second-60").await;
+    assert_eq!(status, StatusCode::OK);
+    let token = lock_token(&body);
+    let condition = format!(
+        r#"<{path}> (<urn:uuid:{token}> ["stale"]) </dav/files/home/absent> (Not ["stale"])"#
+    );
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        path,
+        OWNER,
+        &[("if", &condition)],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn lock_creation_and_release_respect_preconditions() {
+    let world = World::new().await;
+    let path = "/dav/files/home/new.txt";
+    let (status, _, _) = send(
+        world.app(),
+        Method::from_bytes(b"LOCK").unwrap(),
+        path,
+        OWNER,
+        &[("if-match", "*")],
+        Some(LOCK_BODY),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (status, body) = world.lock(path, LOCK_BODY, "Second-60").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let token = format!("<urn:uuid:{}>", lock_token(&body));
+    for (condition, expected) in [
+        (r#"(["stale"])"#, StatusCode::PRECONDITION_FAILED),
+        (r#"(Not ["stale"])"#, StatusCode::NO_CONTENT),
+    ] {
+        let (status, _, _) = send(
+            world.app(),
+            Method::from_bytes(b"UNLOCK").unwrap(),
+            path,
+            OWNER,
+            &[("if", condition), ("lock-token", &token)],
+            None,
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
+}
+
+#[tokio::test]
 async fn origin_form_refresh_accepts_the_configured_https_scheme() {
     let world = World::new().await;
     world.file("plan.txt").await;
