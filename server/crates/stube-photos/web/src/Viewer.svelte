@@ -418,9 +418,9 @@
   let note = $state<string | null>(null);
   /** What the viewer says about the asset on screen: one message at a time, the newest news first. */
   const statusText = $derived.by(() => {
-    if (!asset) return "";
     if (writeFailed && writeError) return writeFailed.message;
     if (note) return note;
+    if (!asset) return "";
     if (downloadError) return "The original couldn't be downloaded";
     if (unplayable === asset.id) return "This video can't be played here";
     if (originalStatus === "failed") return "The original can't be shown here; showing the preview";
@@ -612,6 +612,7 @@
   description={asset ? `${String(index + 1)} of ${String(items.length)} loaded` : undefined}
   {onclose}
 >
+  <div class="frame">
   {#if asset}
     {@const src = previewUrl(api, asset)}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
@@ -707,8 +708,6 @@
             </span>
           {/if}
         {/if}
-        <!-- Always rendered, so a screen reader that watches it announces each change of text. -->
-        <p class="notice state-notice" role="status">{statusText}</p>
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
@@ -733,6 +732,10 @@
       </aside>
     </div>
   {/if}
+  <!-- Outside the asset's block, so the node lives as long as the dialog and only its text changes; a
+       live region that is replaced together with its message may not be announced. -->
+  <p class="notice state-notice" role="status">{statusText}</p>
+  </div>
   {#snippet actions()}
     <IconButton
       label="Info"
@@ -793,6 +796,9 @@
 </Dialog>
 
 <style>
+  .frame {
+    position: relative;
+  }
   .viewer {
     display: grid;
     gap: var(--space-3);

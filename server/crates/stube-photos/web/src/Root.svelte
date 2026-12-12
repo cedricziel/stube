@@ -43,6 +43,12 @@
   $effect(() => {
     if (viewerOpen) announcement = "";
   });
+  /** The same message twice in a row still changes the text, so it is said again. */
+  async function announce(message: string): Promise<void> {
+    announcement = "";
+    await tick();
+    announcement = message;
+  }
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewportWidth = $state(0);
@@ -660,15 +666,15 @@
       canChangeState={ctx.session.kind !== "link"}
       onstate={revalidate}
       onannounce={(message: string) => {
-        announcement = message;
+        void announce(message);
       }}
       signal={ctx.signal}
       onclose={revealActive}
     />
   {/if}
-  {#if announcement}
-    <p class="announcement" role="status">{announcement}</p>
-  {/if}
+  <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
+       inserted together with its message may not be announced. -->
+  <p class="announcement" role="status">{announcement}</p>
 </main>
 
 <style>
