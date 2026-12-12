@@ -206,6 +206,7 @@ impl IdempotencyCompletion {
     /// `internal` when the response record cannot be stored or the ticket was already
     /// consumed.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
     pub async fn complete_after_response(&self, response: &StoredResponse) -> Result<(), Problem> {
         if self.is_completed() {
             return Ok(());
@@ -223,6 +224,7 @@ impl IdempotencyCompletion {
 
     /// Releases the active ticket after a failed request.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
     pub async fn abandon(&self) {
         if let Some(ticket) = self.ticket.lock().await.take() {
             self.service.abandon(ticket).await;
@@ -232,7 +234,7 @@ impl IdempotencyCompletion {
     /// Whether the route stored its response transactionally.
     #[doc(hidden)]
     #[must_use]
-    pub fn is_completed(&self) -> bool {
+    fn is_completed(&self) -> bool {
         self.completed.load(Ordering::Acquire)
     }
 }

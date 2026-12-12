@@ -155,10 +155,10 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
-            let f = Fixture::with_modules(vec![
-                Box::new(stube_files::Files),
-                Box::new(stube_music::Music),
-            ])
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
             .await;
             let token = f.token("user", "core:read music:write", "/api", f.home);
             let before = music_rescan_count(&f).await;
@@ -180,10 +180,10 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_retry_replays_same_job() {
-            let f = Fixture::with_modules(vec![
-                Box::new(stube_files::Files),
-                Box::new(stube_music::Music),
-            ])
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
             .await;
             promote_admin(&f, f.home).await;
             let token = f.token("user", "core:read music:write", "/api", f.home);
@@ -199,24 +199,7 @@ mod http {
 
             assert_eq!(first.status, 202, "{}", first.text);
             let first_job = first.body["job"].as_str().unwrap().to_owned();
-            let job_id = first_job.parse::<stube_sdk::GlobalId>().unwrap().uuid();
-            let mut tx = stube_sdk::scope::TxSource::begin(
-                &stube_db::ModuleTxSource::core(f.db().clone()),
-                &stube_sdk::TxScope::for_job(f.home, "music.test"),
-            )
-            .await
-            .unwrap();
-            let moved = sqlx::query(
-                "UPDATE core.jobs SET state = 'succeeded', finished_at = now() \
-                 WHERE household_id = $1 AND id = $2 AND kind = 'music.rescan'",
-            )
-            .bind(f.home)
-            .bind(job_id)
-            .execute(tx.conn())
-            .await
-            .unwrap();
-            assert_eq!(moved.rows_affected(), 1, "the first job must leave pending");
-            tx.commit().await.unwrap();
+            mark_music_rescan_succeeded(&f, &first_job).await;
 
             let second = f.rest_with_idempotency(
                 &token,
@@ -236,10 +219,10 @@ mod http {
         async fn rescan_rolls_back_enqueue_when_replay_storage_fails() {
             use sha2::{Digest, Sha256};
 
-            let f = Fixture::with_modules(vec![
-                Box::new(stube_files::Files),
-                Box::new(stube_music::Music),
-            ])
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
             .await;
             promote_admin(&f, f.home).await;
             let token = f.token("user", "core:read music:write", "/api", f.home);
@@ -301,6 +284,8 @@ mod http {
             );
             assert_eq!(retry.status, 202, "{}", retry.text);
             assert_eq!(music_rescan_count(&f).await, 1);
+            let retry_job = retry.body["job"].as_str().unwrap().to_owned();
+            mark_music_rescan_succeeded(&f, &retry_job).await;
 
             let replay = f.rest_with_idempotency(
                 &token,
@@ -321,7 +306,29 @@ mod http {
             );
             assert_eq!(unkeyed.status, 202, "{}", unkeyed.text);
             assert_eq!(music_rescan_count(&f).await, 2);
+            assert_ne!(unkeyed.body["job"], retry.body["job"]);
             f.stop().await;
+        }
+
+        async fn mark_music_rescan_succeeded(f: &Fixture, job: &str) {
+            let job_id = job.parse::<stube_sdk::GlobalId>().unwrap().uuid();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let moved = sqlx::query(
+                "UPDATE core.jobs SET state = 'succeeded', finished_at = now() \
+                 WHERE household_id = $1 AND id = $2 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .bind(job_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(moved.rows_affected(), 1, "the job must leave pending");
+            tx.commit().await.unwrap();
         }
 
         async fn music_rescan_count(f: &Fixture) -> i64 {
