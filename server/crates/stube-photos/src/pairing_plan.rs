@@ -324,8 +324,11 @@ async fn expand(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use stube_sdk::Principal;
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+
     use super::*;
-    use crate::test_support::{begin, engine, household, migrated};
+    use crate::test_support::{begin, engine, household, member, migrated};
 
     pub(crate) struct Spec {
         pub(crate) kind: &'static str,
@@ -402,7 +405,11 @@ pub(crate) mod tests {
     }
 
     async fn plan_for(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Plan {
-        let (plan, guards) = plan_guarded(tx, &engine(), seeds).await.unwrap();
+        plan_with(tx, &engine(), seeds).await
+    }
+
+    async fn plan_with(tx: &mut HouseholdTx, authz: &dyn Authz, seeds: &[Uuid]) -> Plan {
+        let (plan, guards) = plan_guarded(tx, authz, seeds).await.unwrap();
         crate::pairing_apply::apply(tx, &plan, &guards)
             .await
             .unwrap();
@@ -1014,5 +1021,281 @@ pub(crate) mod tests {
         let mut tx = begin(db, home).await;
 
         assert_eq!(plan_for(&mut tx, &[still]).await, Plan::default());
+    }
+    async fn file_of(tx: &mut HouseholdTx, asset: Uuid) -> Uuid {
+        sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    fn account_of(principal: &Principal) -> SubjectRef {
+        SubjectRef::new("core/account", principal.account_id().unwrap().uuid())
+    }
+
+    /// Makes `editor` an editor of the Files file behind `asset`, as `owner` would.
+    async fn grant_file_editor(
+        tx: &mut HouseholdTx,
+        owner: &Principal,
+        asset: Uuid,
+        editor: &Principal,
+    ) {
+        let file = file_of(tx, asset).await;
+        let add = [TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "editor",
+            account_of(editor),
+        ))];
+        engine().write(tx, owner, &add, &[]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_refuses_a_pair_when_a_file_only_editor_of_the_still_could_not_edit_the_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..photo("STILL.HEIC", space)
+            },
+        )
+        .await;
+        let video = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..clip("OTHER.MOV", space)
+            },
+        )
+        .await;
+        grant_file_editor(&mut tx, &owner, still, &editor).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(plan, Plan::default());
+        assert_eq!(motion_of(&mut tx, video).await, None);
+    }
+
+    #[tokio::test]
+    async fn plan_refuses_a_stem_pair_made_by_renaming_a_still_its_editor_alone_controls() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("UNRELATED.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        grant_file_editor(&mut tx, &owner, still, &editor).await;
+        sqlx::query("UPDATE m_photos.assets SET file_name = 'IMG_1.HEIC' WHERE id = $1")
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(plan, Plan::default());
+        assert_eq!(motion_of(&mut tx, video).await, None);
+    }
+
+    #[tokio::test]
+    async fn plan_does_not_let_a_file_only_editor_steal_an_existing_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let first = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..clip("IMG_1.MOV", space)
+            },
+        )
+        .await;
+        let thief = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..photo("THIEF.HEIC", space)
+            },
+        )
+        .await;
+        pair(&mut tx, first, video).await;
+        grant_file_editor(&mut tx, &owner, thief, &editor).await;
+
+        let plan = plan_for(&mut tx, &[thief]).await;
+
+        assert_eq!(plan, Plan::default());
+        assert_eq!(motion_of(&mut tx, video).await, Some(first));
+    }
+
+    #[tokio::test]
+    async fn plan_clears_a_stored_pair_whose_editor_sets_diverged_when_reseeded() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        pair(&mut tx, still, video).await;
+        grant_file_editor(&mut tx, &owner, still, &editor).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![],
+                clear: vec![video],
+                overflow: false
+            }
+        );
+        assert_eq!(motion_of(&mut tx, video).await, None);
+    }
+
+    #[tokio::test]
+    async fn plan_refuses_when_the_clip_has_an_extra_file_only_editor() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        grant_file_editor(&mut tx, &owner, video, &editor).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(plan, Plan::default());
+        assert_eq!(motion_of(&mut tx, video).await, None);
+    }
+
+    #[tokio::test]
+    async fn plan_pairs_files_that_have_the_same_editors() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        grant_file_editor(&mut tx, &owner, still, &editor).await;
+        grant_file_editor(&mut tx, &owner, video, &editor).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(plan.set, vec![(still, video)]);
+    }
+
+    /// The Files schema as `stube_files::authz::types` declares it, reduced to what the
+    /// editor lookup walks: a file inherits `edit` from its parent folder.
+    fn engine_with_folders() -> stube_authz::engine::Engine {
+        use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
+        let folder = AuthzTypeDef::new("folder")
+            .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
+            .relation("editor", S::SHAREES)
+            .permission("edit", ["editor", "parent->edit"])
+            .permission("view", ["edit"])
+            .visibility("view");
+        let file = AuthzTypeDef::new("file")
+            .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
+            .relation("editor", S::SHAREES)
+            .permission("edit", ["editor", "parent->edit"])
+            .permission("view", ["edit"])
+            .visibility("view");
+        let core = stube_authz::builtins::builtins();
+        let schema = stube_authz::schema::compile(
+            core.iter()
+                .map(|def| (stube_sdk::CORE_ID, def))
+                .chain([("files", &folder), ("files", &file)]),
+        )
+        .unwrap();
+        stube_authz::engine::Engine::new(std::sync::Arc::new(schema))
+    }
+
+    #[tokio::test]
+    async fn plan_pairs_files_that_inherit_identical_folder_grants() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let engine = engine_with_folders();
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        let folder = Uuid::now_v7();
+        let mut add = vec![TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/folder", folder),
+            "editor",
+            account_of(&editor),
+        ))];
+        for asset in [still, video] {
+            add.push(TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", file_of(&mut tx, asset).await),
+                "parent",
+                SubjectRef::new("files/folder", folder),
+            )));
+        }
+        engine.write(&mut tx, &owner, &add, &[]).await.unwrap();
+
+        let plan = plan_with(&mut tx, &engine, &[still]).await;
+
+        assert_eq!(plan.set, vec![(still, video)]);
+    }
+
+    #[tokio::test]
+    async fn plan_refuses_when_only_one_file_has_a_folder_editor() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let engine = engine_with_folders();
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        let folder = Uuid::now_v7();
+        let add = [
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/folder", folder),
+                "editor",
+                account_of(&editor),
+            )),
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", file_of(&mut tx, still).await),
+                "parent",
+                SubjectRef::new("files/folder", folder),
+            )),
+        ];
+        engine.write(&mut tx, &owner, &add, &[]).await.unwrap();
+
+        let plan = plan_with(&mut tx, &engine, &[still]).await;
+
+        assert_eq!(plan, Plan::default());
     }
 }
