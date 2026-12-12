@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sha2::Digest as _;
 use stube::config::Sources;
 use stube::server;
 use stube_authz::engine::Engine;
@@ -25,6 +26,7 @@ use stube_sdk::db::sqlx::{self, Connection as _};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{AccountId, CORE_ID, HouseholdId, Module, Principal};
+use stube_testkit::media::{Movie, TiffValue, jpeg_with_exif, movie, tag, tiff};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -378,13 +380,26 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
     .execute(&mut admin)
     .await
     .unwrap();
-    for (file, name, media_type, kind, asset) in [
+    let photo_bytes = jpeg_with_exif(&tiff(
+        vec![(tag::MAKE, TiffValue::Ascii("Upgrade camera".into()))],
+        vec![(
+            tag::DATE_TIME_ORIGINAL,
+            TiffValue::Ascii("2024:03:04 05:06:07".into()),
+        )],
+        Vec::new(),
+    ));
+    let video_bytes = movie(&Movie {
+        duration: 12_000,
+        ..Movie::default()
+    });
+    for (file, name, media_type, kind, asset, content) in [
         (
             photo_file,
             "existing.jpg",
             "image/jpeg",
             "photo",
             photo_asset,
+            photo_bytes.as_slice(),
         ),
         (
             video_file,
@@ -392,13 +407,30 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
             "video/mp4",
             "video",
             video_asset,
+            video_bytes.as_slice(),
         ),
     ] {
+        let hash = blake3::hash(content).to_hex().to_string();
+        let sha256 = sha2::Sha256::digest(content);
+        sqlx::query(
+            "INSERT INTO core.blobs \
+             (household_id, hash, size, sha256, media_type, state, unreferenced_since) \
+             VALUES ($1, decode($2, 'hex'), $3, $4, $5, 'present', NULL)",
+        )
+        .bind(household)
+        .bind(&hash)
+        .bind(i64::try_from(content.len()).unwrap())
+        .bind(sha256.as_slice())
+        .bind(media_type)
+        .execute(&mut admin)
+        .await
+        .unwrap();
+        let blob_hash = blake3::hash(content).as_bytes().to_vec();
         sqlx::query(
             "INSERT INTO m_files.nodes \
              (household_id, id, kind, space_id, parent_id, name, name_key, origin, blob_hash, \
               size, media_type, version, content_version, created_by, modified_at) \
-             VALUES ($1, $2, 'file', $3, $4, $5, $5, 'managed', $6, 128, $7, 7, 7, $8, \
+             VALUES ($1, $2, 'file', $3, $4, $5, $5, 'managed', $6, $9, $7, 7, 7, $8, \
                      '2026-01-15T12:00:00Z')",
         )
         .bind(household)
@@ -406,17 +438,38 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         .bind(space)
         .bind(root)
         .bind(name)
-        .bind([7_u8; 32].as_slice())
+        .bind(&blob_hash)
         .bind(media_type)
         .bind(account.uuid())
         .execute(&mut admin)
         .await
         .unwrap();
         sqlx::query(
+            "INSERT INTO core.blob_refs \
+             (household_id, hash, owner_module, owner_type, owner_id, account_id) \
+             VALUES ($1, decode($2, 'hex'), 'files', 'file', $3, $4)",
+        )
+        .bind(household)
+        .bind(&hash)
+        .bind(file)
+        .bind(account.uuid())
+        .execute(&mut admin)
+        .await
+        .unwrap();
+        let object_path = dir
+            .path()
+            .join("data/blobs/v1")
+            .join(household.uuid().to_string())
+            .join(&hash[0..2])
+            .join(&hash[2..4])
+            .join(&hash);
+        std::fs::create_dir_all(object_path.parent().unwrap()).unwrap();
+        std::fs::write(object_path, content).unwrap();
+        sqlx::query(
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, taken_source) \
-             VALUES ($1, $2, $3, 7, 'managed', $4, $5, 128, $6, 'Home', 'pending', \
+             VALUES ($1, $2, $3, 7, 'managed', $4, $5, $7, $6, 'Home', 'pending', \
                      '2026-01-15T12:00:00', '2026-01-15T12:00:00Z', 'mtime')",
         )
         .bind(household)
@@ -425,6 +478,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         .bind(kind)
         .bind(media_type)
         .bind(name)
+        .bind(i64::try_from(content.len()).unwrap())
         .execute(&mut admin)
         .await
         .unwrap();
@@ -469,26 +523,26 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
             let mut admin = sqlx::PgConnection::connect(test_db.admin_url())
                 .await
                 .unwrap();
-            let queued: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
-                 AND kind = 'photos.extract' \
-                 AND payload->>'asset' IN ($2, $3)",
+            let extracted: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 \
+                 AND ((id = $2 AND file_etag IS NOT NULL AND camera_make = 'Upgrade camera') \
+                   OR (id = $3 AND file_etag IS NOT NULL AND duration_ms = 12000))",
             )
             .bind(household)
-            .bind(photo_asset.to_string())
-            .bind(video_asset.to_string())
+            .bind(photo_asset)
+            .bind(video_asset)
             .fetch_one(&mut admin)
             .await
             .unwrap();
             admin.close().await.unwrap();
-            if queued == 2 {
+            if extracted == 2 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("upgrade backfill did not schedule both existing pending assets");
+    .expect("upgrade recovery did not extract both existing media files");
 
     let mut admin = sqlx::PgConnection::connect(test_db.admin_url())
         .await
@@ -505,17 +559,31 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
     .await
     .unwrap();
     assert_eq!(extraction_jobs, 2, "one extraction job per existing file");
-    let assets: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 \
-         AND id IN ($2, $3) AND state = 'pending'",
+    let extracted: Vec<(Uuid, Option<String>, Option<i32>)> = sqlx::query_as(
+        "SELECT id, camera_make, duration_ms FROM m_photos.assets \
+         WHERE household_id = $1 AND id IN ($2, $3) ORDER BY id",
     )
     .bind(household)
     .bind(photo_asset)
     .bind(video_asset)
-    .fetch_one(&mut admin)
+    .fetch_all(&mut admin)
     .await
     .unwrap();
-    assert_eq!(assets, 2, "recovery keeps the pre-upgrade asset rows");
+    assert_eq!(
+        extracted.len(),
+        2,
+        "recovery keeps the pre-upgrade asset rows"
+    );
+    assert!(
+        extracted
+            .iter()
+            .any(|(_, make, _)| make.as_deref() == Some("Upgrade camera"))
+    );
+    assert!(
+        extracted
+            .iter()
+            .any(|(_, _, duration)| *duration == Some(12_000))
+    );
     admin.close().await.unwrap();
     running.shutdown().await.unwrap();
 }
