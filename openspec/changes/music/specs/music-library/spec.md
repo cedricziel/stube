@@ -293,12 +293,16 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 
 ### Requirement: Library status and rescan
 
-`GET /api/music/v1/library` and `music_library_status` SHALL report counts of the caller's visible tracks, albums and artists and the household's pending and failed index counts with error codes. `last_indexed_at` SHALL be the latest successful indexing time among the caller's visible tracks, serialized as an RFC 3339 date-time; metadata and path updates SHALL NOT advance it. `POST /api/music/v1/library/rescan` and `music_rescan_library` SHALL require household `manage`, re-read the tags of every track in the background and answer `202` with the job reference; a retry with the same `Idempotency-Key` SHALL return the same job only while the caller still has household `manage`. The REST replay SHALL recheck live authorization before disclosing its stored response; a caller who has lost `manage` SHALL receive the RFC 9457 `forbidden` problem without the stored job reference or replay marker.
+`GET /api/music/v1/library` and `music_library_status` SHALL report counts of the caller's visible tracks, albums and artists and the household's pending and failed index counts with error codes. `last_indexed_at` SHALL be the latest successful indexing time among the caller's visible tracks, serialized as an RFC 3339 date-time; metadata and path updates SHALL NOT advance it.
 
 #### Scenario: Status during backfill
 
 - **WHEN** 200 of 300 files are indexed and a member calls `GET /api/music/v1/library`
 - **THEN** the response reports 100 pending
+
+### Requirement: Library rescan
+
+`POST /api/music/v1/library/rescan` and `music_rescan_library` SHALL require household `manage`, re-read the tags of every track in the background and answer `202` with the job reference; a retry with the same `Idempotency-Key` SHALL return the same job only while the caller still has household `manage`.
 
 #### Scenario: Rescan by a household admin
 
@@ -315,15 +319,19 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 - **WHEN** `POST /api/music/v1/library/rescan` is retried with the same `Idempotency-Key`
 - **THEN** the stored response is replayed and only one rescan job exists
 
-#### Scenario: Rescan retry after manage access is revoked
-
-- **WHEN** the same authenticated principal retries after losing household `manage`
-- **THEN** the route returns RFC 9457 `forbidden` (403), does not disclose the stored job reference or `Idempotency-Replayed` marker, and only one rescan job exists
-
 #### Scenario: Rescan over REST and MCP
 
 - **WHEN** a household admin's agent calls `music_rescan_library`
 - **THEN** the result carries the same job reference shape as the REST response and the same job deduplication applies
+
+### Requirement: Rescan replay reauthorization
+
+The REST replay SHALL recheck live authorization before disclosing its stored response; a caller who has lost `manage` SHALL receive the RFC 9457 `forbidden` problem without the stored job reference or replay marker.
+
+#### Scenario: Rescan retry after manage access is revoked
+
+- **WHEN** the same authenticated principal retries after losing household `manage`
+- **THEN** the route returns RFC 9457 `forbidden` (403), does not disclose the stored job reference or `Idempotency-Replayed` marker, and only one rescan job exists
 
 ### Requirement: Library objects are searchable and resolvable
 
