@@ -216,6 +216,30 @@ While select mode holds a selection, a "Selection" toolbar SHALL offer Favourite
 - **WHEN** the view changes while a write runs
 - **THEN** its answer says nothing and causes no read
 
+### Requirement: Bulk Archive and focus after removal
+
+The "Selection" toolbar SHALL also offer Archive, or Unarchive when every selected photo is archived, only when the list says the archived state of each. When an archive, unarchive or unfavourite takes tiles out of the view, the active tile SHALL become the nearest photo the change did not take, after the selection first and else before it, and the focus SHALL go to the grid, or to the view's radio when nothing is left.
+
+#### Scenario: Archive from the timeline
+
+- **WHEN** a member archives selected photos in All photos
+- **THEN** one write carries `archived: true`, the status says "Archived 2 photos", the tiles leave, the active tile is the nearest unselected photo after the old one (else before it) and the grid has the focus
+
+#### Scenario: Removal that leaves nothing
+
+- **WHEN** an archive, unarchive or unfavourite takes the last tiles out of All photos, Archive or Favourites
+- **THEN** the view shows its empty state and the focus is on that view's checked radio
+
+#### Scenario: A change that keeps the tiles
+
+- **WHEN** a member archives photos in Favourites, which still lists them
+- **THEN** the tiles and the active tile stay where they are and the focus is left alone
+
+#### Scenario: Archive is not allowed
+
+- **WHEN** the write answers 403 `urn:stube:problem:forbidden`
+- **THEN** the status says the problem's title and the selection, the tiles, the active tile and the focus stay as they were
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.

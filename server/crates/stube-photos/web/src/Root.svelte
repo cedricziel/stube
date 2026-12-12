@@ -13,7 +13,7 @@
     parseResults,
     problemTitle,
   } from "./bulk.ts";
-  import type { StateFlag } from "./state.ts";
+  import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
     empty as emptySelection,
@@ -136,6 +136,39 @@
   const loadedItems = $derived(buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []));
 
   /**
+   * The nearest assets after and before the active tile that a write of the ids leaves in place, so
+   * that the tile the member is on can be replaced by one still listed when the write takes it out.
+   */
+  function neighboursOutside(sent: ReadonlySet<string>): { next?: string; prev?: string } | undefined {
+    if (gridActiveIndex < 0) return undefined;
+    const free = (entry: (typeof gridEntries)[number]) => !sent.has(entry.asset.id);
+    return {
+      next: gridEntries.slice(gridActiveIndex + 1).find(free)?.asset.id,
+      prev: gridEntries.slice(0, gridActiveIndex).findLast(free)?.asset.id,
+    };
+  }
+  /**
+   * After tiles left the view: the active tile is the next neighbour still listed, else the
+   * previous, and the focus is in the grid, or on the view's radio when nothing is left.
+   */
+  async function settleAfterRemoval(neighbours: { next?: string; prev?: string } | undefined): Promise<void> {
+    await tick();
+    const listed = (id: string | undefined) =>
+      id !== undefined && gridEntries.some((entry) => entry.asset.id === id);
+    if (activeAssetId !== null && !listed(activeAssetId)) {
+      const pick = listed(neighbours?.next) ? neighbours?.next : listed(neighbours?.prev) ? neighbours?.prev : undefined;
+      activeAssetId = pick ?? null;
+      const entry = gridEntries.find((candidate) => candidate.asset.id === pick);
+      if (entry) activeIndex = entry.monthIndex;
+    }
+    if (gridEntries.length > 0) {
+      viewport?.focus();
+      await tick();
+      revealActive();
+    } else views?.querySelector<HTMLElement>("input:checked")?.focus();
+  }
+
+  /**
    * Writes one flag of the selected assets in one request. Only what was sent leaves the selection
    * when it is done, so a choice made meanwhile stays; a failure changes nothing but the status.
    */
@@ -145,6 +178,9 @@
     const started = generation;
     const run = bulkRun;
     const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
+    // Tiles that leave the view are replaced under the member by the nearest one that stays.
+    const leaving = leavesView(view, { flag, value });
+    const neighbours = leaving ? neighboursOutside(new Set(ids)) : undefined;
     bulkBusy = true;
     const fail = (title = ""): void => {
       if (!current()) return;
@@ -187,6 +223,7 @@
     }
     void announce(bulkSummary(flag, value, counts.updated, counts.missing));
     await revalidate();
+    if (leaving && current()) await settleAfterRemoval(neighbours);
   }
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
@@ -824,6 +861,14 @@
             void bulk("favourite", labels.favourite === "Favourite");
           }}
         >{labels.favourite}</Button>
+        {#if labels.archived}
+          <Button
+            loading={bulkBusy}
+            onclick={() => {
+              void bulk("archived", labels.archived === "Archive");
+            }}
+          >{labels.archived}</Button>
+        {/if}
       </Toolbar>
     </div>
   {/if}

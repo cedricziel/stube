@@ -42,14 +42,18 @@ const json = (body: unknown, etag: string) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
 
 /** A library whose state writes take effect, and whose archived assets leave the timeline. */
-function start(items: Tile[]) {
+function start(items: Tile[], route = "/") {
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
   let version = 0;
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
-    const shown = () => items.filter((item) => !item.archived);
+    const view = url.searchParams.get("view");
+    const shown = () =>
+      items.filter((item) =>
+        view === "favourites" ? item.favourite : view === "archive" ? item.archived : !item.archived,
+      );
     if (url.pathname === "/api/photos/v1/assets/state") {
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
         assets: string[];
@@ -128,5 +132,79 @@ describe("Photos bulk state in a real browser", () => {
       expect(options()).toHaveLength(3);
     });
     expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+  });
+
+  it("bulk_archive_by_keyboard_focus_and_status", async () => {
+    const first = tile(1);
+    start([first, tile(2), tile(3)]);
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Select" }));
+    const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
+    listbox.focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight} {ArrowRight} ");
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("2 selected");
+    });
+    // Back from the grid to the toolbar, then along it to Archive.
+    await userEvent.tab({ shift: true });
+    const favourite = screen.getByRole("button", { name: "Favourite" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(favourite);
+    });
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+    });
+
+    await userEvent.keyboard(" ");
+
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("Archived 2 photos");
+    });
+    await waitFor(() => {
+      expect(options()).toHaveLength(1);
+    });
+    // The photo before the removed ones takes the active place, and the grid has focus.
+    await waitFor(() => {
+      expect(listbox.getAttribute("aria-activedescendant")).toBe(
+        `asset-${first.id.split(":").at(-1) ?? ""}`,
+      );
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(listbox);
+    });
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("bulk_unfavourite_all_focuses_view_radio", async () => {
+    start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Select" }));
+    const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
+    listbox.focus();
+    await userEvent.keyboard("{ArrowRight} {ArrowRight} {ArrowRight} ");
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("3 selected");
+    });
+    await userEvent.tab({ shift: true });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Unfavourite" }));
+    });
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("Unfavourited 3 photos");
+    });
+    // Nothing is left in the view, so the focus goes to the view's own radio.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Favourites" }));
+    });
+    expect(options()).toHaveLength(0);
   });
 });

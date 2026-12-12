@@ -3909,6 +3909,227 @@ describe("Photos preview viewer", () => {
       expect(status()).toBe("Favourited 2 photos");
     });
 
+    it("bulk_archive_label_and_value", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      expect(action("Archive")).not.toBeNull();
+      expect(action("Unarchive")).toBeNull();
+
+      await fireEvent.click(present(action("Archive")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Archived 2 photos");
+      });
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: true });
+    });
+
+    it("bulk_unarchive_in_archive_view", async () => {
+      const app = await selectTiles(
+        [asset(1, { archived: true }), asset(2, { archived: true })],
+        [1, 2],
+        "/?view=archive",
+      );
+      expect(action("Archive")).toBeNull();
+
+      await fireEvent.click(present(action("Unarchive")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Unarchived 2 photos");
+      });
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: false });
+    });
+
+    it("bulk_archive_hidden_when_archived_unknown", async () => {
+      // Favourites mixes archived and not, so without the flag in the list nothing says which.
+      const app = open(
+        [asset(1, { favourite: true }), asset(2, { favourite: true })],
+        gone,
+        { kind: "user" },
+        "/?view=favourites",
+      );
+      app.listArchived(false);
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(1)));
+
+      expect(toolbar()).not.toBeNull();
+      expect(action("Archive")).toBeNull();
+      expect(action("Unarchive")).toBeNull();
+      expect(action("Unfavourite")).not.toBeNull();
+    });
+
+    it("archive_in_timeline_moves_active_to_nearest_unselected_neighbour", async () => {
+      await selectTiles(plain(1, 2, 3, 4, 5), [2, 3]);
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+
+      await fireEvent.click(present(action("Archive")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Archived 2 photos");
+      });
+      await waitFor(() => {
+        expect(tile(2)).toBeNull();
+      });
+      // The tile after the active one that is not selected, and the grid has the focus.
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(4)}`);
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(grid());
+      });
+    });
+
+    it("neighbour_falls_back_to_previous", async () => {
+      await selectTiles(plain(1, 2, 3, 4, 5), [4, 5]);
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(5)}`);
+
+      await fireEvent.click(present(action("Archive")));
+
+      await waitFor(() => {
+        expect(tile(5)).toBeNull();
+      });
+      // Nothing unselected follows, so the nearest one before.
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(grid());
+      });
+    });
+
+    it("bulk_unfavourite_in_favourites_moves_active_to_nearest_unselected_neighbour", async () => {
+      await selectTiles(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3, { favourite: true })],
+        [1, 2],
+        "/?view=favourites",
+      );
+
+      await fireEvent.click(present(action("Unfavourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Unfavourited 2 photos");
+      });
+      await waitFor(() => {
+        expect(tile(1)).toBeNull();
+      });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+      });
+      expect(document.activeElement).toBe(grid());
+    });
+
+    it("bulk_unfavourite_in_favourites_falls_back_to_previous", async () => {
+      await selectTiles(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3, { favourite: true })],
+        [2, 3],
+        "/?view=favourites",
+      );
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+
+      await fireEvent.click(present(action("Unfavourite")));
+
+      await waitFor(() => {
+        expect(tile(3)).toBeNull();
+      });
+      // Nothing unselected follows, so the one before the selection.
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(1)}`);
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(grid());
+      });
+    });
+
+    it("bulk_unfavourite_last_items_focuses_view_radio", async () => {
+      await selectTiles(
+        [asset(1, { favourite: true }), asset(2, { favourite: true })],
+        [1, 2],
+        "/?view=favourites",
+      );
+
+      await fireEvent.click(present(action("Unfavourite")));
+
+      await waitFor(() => {
+        expect(screen.getByText("No favourites yet")).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(radio("Favourites"));
+      });
+      expect(status()).toBe("Unfavourited 2 photos");
+    });
+
+    it("bulk_unarchive_last_items_focuses_view_radio", async () => {
+      await selectTiles(
+        [asset(1, { archived: true }), asset(2, { archived: true })],
+        [1, 2],
+        "/?view=archive",
+      );
+
+      await fireEvent.click(present(action("Unarchive")));
+
+      await waitFor(() => {
+        expect(screen.getByText("Nothing archived")).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(radio("Archive"));
+      });
+      expect(status()).toBe("Unarchived 2 photos");
+    });
+
+    it("bulk_removing_all_focuses_view_radio", async () => {
+      await selectTiles(plain(1, 2), [1, 2]);
+
+      await fireEvent.click(present(action("Archive")));
+
+      await waitFor(() => {
+        expect(screen.getByText("No photos yet")).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(radio("All photos"));
+      });
+      expect(status()).toBe("Archived 2 photos");
+    });
+
+    it("archive_in_favourites_keeps_tiles_and_focus", async () => {
+      const app = await selectTiles(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3, { favourite: true })],
+        [1, 2],
+        "/?view=favourites",
+      );
+
+      await fireEvent.click(present(action("Archive")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Archived 2 photos");
+      });
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: true });
+      await waitFor(() => {
+        expect(listReads(app)).toBeGreaterThan(1);
+      });
+      // They are still favourites, so they stay where they are, and so does the active tile.
+      await waitFor(() => {
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+      });
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(2)}`);
+      expect(document.activeElement).toBe(grid());
+    });
+
+    it("bulk_archive_403_keeps_selection_and_tiles", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      app.answerState(() => problem(403, "You can't change these photos", "urn:stube:problem:forbidden"));
+      const button = present(action("Archive"));
+      button.focus();
+
+      await fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(status()).toBe("You can't change these photos");
+      });
+      expect([1, 2, 3].map(picked)).toEqual(["true", "true", "false"]);
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(2)}`);
+      expect(document.activeElement).toBe(button);
+    });
+
     it("no_bulk_for_link_sessions", async () => {
       open(plain(1, 2), gone, { kind: "link" });
       await tiles();
