@@ -1,8 +1,9 @@
 //! The module context the module's job handlers work in.
 //!
 //! The host's job loops hand a handler only a `JobCtx`, never a `ModuleCtx`, so the
-//! module remembers the context from normal startup or the worker-ready hook. A process
-//! runs one host, so the first context is the one every handler uses.
+//! module remembers the context from normal startup or the worker-ready hook. Handlers
+//! that need their own host's context hold a [`Slot`]; the process-wide context below is
+//! the first host's, which is right only for a process that runs one host.
 
 use std::sync::{Arc, OnceLock};
 

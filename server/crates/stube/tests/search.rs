@@ -116,7 +116,7 @@ mod http {
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
             let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
-            wait_for_index(&f, id).await;
+            wait_for_document(&f, "files/file", id, true).await;
 
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
@@ -165,7 +165,7 @@ mod http {
             let folder_id = folder.body["id"].as_str().unwrap();
             let folder_uuid = folder_id.rsplit(':').next().unwrap();
             let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
-            wait_for_index(&f, id).await;
+            wait_for_document(&f, "files/file", id, true).await;
 
             let trashed = f.rest(
                 &token,
@@ -174,25 +174,7 @@ mod http {
                 None,
             );
             assert_eq!(trashed.status, 204, "{}", trashed.text);
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-            let gone = loop {
-                let mut tx = f.db().instance_tx().await.unwrap();
-                let exists: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM core.search_documents WHERE household_id = $1 \
-                     AND kind = 'files/file' AND object_id = $2)",
-                )
-                .bind(f.home)
-                .bind(id)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap();
-                tx.commit().await.unwrap();
-                if !exists || tokio::time::Instant::now() >= deadline {
-                    break !exists;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            };
-            assert!(gone, "trashed file remained indexed");
+            wait_for_document(&f, "files/file", id, false).await;
             f.stop().await;
         }
 
@@ -470,31 +452,6 @@ mod http {
                     .unwrap(),
             )
             .unwrap()
-        }
-
-        async fn wait_for_index(f: &Fixture, id: uuid::Uuid) {
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let mut tx = f.db().instance_tx().await.unwrap();
-                let exists: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM core.search_documents WHERE household_id = $1 \
-                     AND kind = 'files/file' AND object_id = $2)",
-                )
-                .bind(f.home)
-                .bind(id)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap();
-                tx.commit().await.unwrap();
-                if exists {
-                    return;
-                }
-                assert!(
-                    tokio::time::Instant::now() < deadline,
-                    "file was never indexed"
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
         }
 
         #[tokio::test(flavor = "multi_thread")]
