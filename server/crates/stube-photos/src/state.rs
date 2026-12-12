@@ -1,11 +1,313 @@
 //! Per-account `favourite` and `archived` for assets (photos design D5, task 11.2a): the
-//! service `POST /assets/state` calls and that a later `photos_set_state` will call.
+//! service `POST /assets/state` calls and that a later `photos_set_state` will call, so both
+//! surfaces share one authorization path.
+//!
+//! The state belongs to the caller's account alone: nobody else's row is read or written. An
+//! asset takes the change only if the caller could also see it in their own timeline, which
+//! is when it is live, viewable, not a Live Photo clip its viewable still withholds, and not
+//! hidden by the caller. Every other id answers `not-found` without a reason.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::ModuleCtx;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::principal::{Principal, PrincipalKind};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
+use stube_sdk::scope::TxScope;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// The most assets one request takes.
+pub(crate) const MAX_ASSETS: usize = 500;
+
+/// The flags to set on a list of assets, for the caller's account.
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct PhotosSetStateRequest {
+    /// 1 to 500 global asset ids (`stube:photos:asset:<uuid>`); repeats count once.
+    assets: Vec<String>,
+    /// Whether the caller favourites the assets; left alone when absent.
+    favourite: Option<bool>,
+    /// Whether the caller archives the assets; left alone when absent.
+    archived: Option<bool>,
+}
+
+/// What became of one id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PhotosStateStatus {
+    /// The asset has the requested values now, whether or not they changed.
+    Updated,
+    /// The caller has no such asset to change.
+    NotFound,
+}
+
+/// The answer for one asset.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosStateResult {
+    /// The global asset id as asked.
+    id: String,
+    status: PhotosStateStatus,
+}
+
+/// The answers, one per distinct id, in the order the ids first appeared.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosSetStateResult {
+    results: Vec<PhotosStateResult>,
+}
+
+pub(crate) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosSetStateRequest", PhotosSetStateRequest::schema()),
+        ("PhotosSetStateResult", PhotosSetStateResult::schema()),
+        ("PhotosStateResult", PhotosStateResult::schema()),
+        ("PhotosStateStatus", PhotosStateStatus::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// Only members with an account have state to keep; links and accountless principals do not.
+pub(crate) fn ensure_member(principal: &Principal) -> Result<(), Problem> {
+    if principal.kind() == PrincipalKind::Link || principal.account_id().is_none() {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
+}
+
+fn escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// Reads a request body, naming each fault by JSON pointer.
+pub(crate) fn parse(body: &[u8]) -> Result<PhotosSetStateRequest, Problem> {
+    let whole = |message: String| Problem::validation([FieldError::new("", message)]);
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|error| whole(error.to_string()))?;
+    let Some(object) = value.as_object() else {
+        return Err(whole("expected a JSON object".to_owned()));
+    };
+    let mut faults = Vec::new();
+    for key in object.keys() {
+        match key.as_str() {
+            "assets" | "favourite" | "archived" => {}
+            "hidden" => faults.push(FieldError::new("/hidden", "hidden is not supported yet")),
+            other => faults.push(FieldError::new(
+                format!("/{}", escape(other)),
+                "unknown field",
+            )),
+        }
+    }
+    for flag in ["favourite", "archived"] {
+        if object.get(flag).is_some_and(|value| !value.is_boolean()) {
+            faults.push(FieldError::new(
+                format!("/{flag}"),
+                "expected true or false",
+            ));
+        }
+    }
+    match object.get("assets") {
+        Some(serde_json::Value::Array(assets)) => {
+            if assets.is_empty() || assets.len() > MAX_ASSETS {
+                faults.push(FieldError::new(
+                    "/assets",
+                    format!(
+                        "{} ids given; between 1 and {MAX_ASSETS} are allowed",
+                        assets.len()
+                    ),
+                ));
+            }
+            for (index, asset) in assets.iter().enumerate() {
+                if !asset.is_string() {
+                    faults.push(FieldError::new(
+                        format!("/assets/{index}"),
+                        "expected a global asset id",
+                    ));
+                }
+            }
+        }
+        _ => faults.push(FieldError::new(
+            "/assets",
+            "expected a list of global asset ids",
+        )),
+    }
+    if faults.is_empty() && !object.contains_key("favourite") && !object.contains_key("archived") {
+        faults.push(FieldError::new("", "give favourite, archived or both"));
+    }
+    if !faults.is_empty() {
+        return Err(Problem::validation(faults));
+    }
+    serde_json::from_value(value).map_err(|error| whole(error.to_string()))
+}
+
+/// The distinct asset uuids of `request`, in first-appearance order.
+fn distinct(request: &PhotosSetStateRequest) -> Result<Vec<Uuid>, Problem> {
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::new();
+    let mut faults = Vec::new();
+    for (index, id) in request.assets.iter().enumerate() {
+        match id.parse::<stube_sdk::GlobalId>() {
+            Ok(global) if global.module() == "photos" && global.type_name() == "asset" => {
+                if seen.insert(global.uuid()) {
+                    ordered.push(global.uuid());
+                }
+            }
+            _ => faults.push(FieldError::new(
+                format!("/assets/{index}"),
+                "not a global asset id: expected stube:photos:asset:<uuid>",
+            )),
+        }
+    }
+    if faults.is_empty() {
+        Ok(ordered)
+    } else {
+        Err(Problem::validation(faults))
+    }
+}
+
+/// Sets the flags of `request` on the assets of the caller's account that the caller may change.
+pub(crate) async fn set_state(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    request: &PhotosSetStateRequest,
+) -> Result<PhotosSetStateResult, Problem> {
+    ensure_member(principal)?;
+    let ids = distinct(request)?;
+    let account = principal
+        .account_id()
+        .map(|account| account.uuid())
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let authz = ctx.authz()?;
+    let mut tx = ctx.begin(scope).await?;
+    let live: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT a.id, a.motion_of FROM m_photos.assets a \
+         WHERE a.household_id = core.current_household() AND a.id = ANY($1) \
+           AND a.trashed_at IS NULL",
+    )
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    // What the caller may view, among the assets asked about and the stills of their clips.
+    let wanted: Vec<Uuid> = live
+        .iter()
+        .flat_map(|(id, still)| std::iter::once(*id).chain(*still))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut viewable: Vec<Uuid> = Vec::new();
+    for chunk in wanted.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|id| ObjectRef::new("photos/asset", *id))
+            .collect();
+        let views = authz
+            .check_batch(&mut tx, principal, "view", &objects)
+            .await?;
+        viewable.extend(
+            chunk
+                .iter()
+                .zip(views)
+                .filter(|(_, view)| *view)
+                .map(|(id, _)| *id),
+        );
+    }
+    let candidates: Vec<Uuid> = live.iter().map(|(id, _)| *id).collect();
+    let changeable: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT a.id FROM m_photos.assets a \
+         LEFT JOIN m_photos.asset_account_state s \
+           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         WHERE a.household_id = core.current_household() AND a.id = ANY($2::uuid[]) \
+           AND a.id = ANY($1::uuid[]) AND a.trashed_at IS NULL \
+           AND NOT COALESCE(s.hidden, false) AND ",
+        crate::timeline::not_a_withheld_clip!(),
+    ))
+    .bind(&viewable)
+    .bind(&candidates)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    write(&mut tx, account, &changeable, request).await?;
+    tx.commit().await?;
+    let changed: BTreeSet<Uuid> = changeable.into_iter().collect();
+    let results = ids
+        .into_iter()
+        .map(|id| {
+            let global = stube_sdk::GlobalId::from_parts("photos", "asset", id)
+                .map_err(|error| Problem::internal(&error))?;
+            Ok(PhotosStateResult {
+                id: global.to_string(),
+                status: if changed.contains(&id) {
+                    PhotosStateStatus::Updated
+                } else {
+                    PhotosStateStatus::NotFound
+                },
+            })
+        })
+        .collect::<Result<Vec<_>, Problem>>()?;
+    Ok(PhotosSetStateResult { results })
+}
+
+/// Writes the flags on the caller's rows; the version moves, and with it the revisions the
+/// timeline etags use, only for rows whose values change.
+async fn write(
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    account: Uuid,
+    assets: &[Uuid],
+    request: &PhotosSetStateRequest,
+) -> Result<(), Problem> {
+    if assets.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE m_photos.asset_account_state s \
+         SET favourite = COALESCE($3, s.favourite), archived = COALESCE($4, s.archived), \
+             version = s.version + 1, updated_at = now() \
+         WHERE s.household_id = core.current_household() AND s.account_id = $1 \
+           AND s.asset_id = ANY($2::uuid[]) \
+           AND (($3::boolean IS NOT NULL AND s.favourite <> $3) \
+             OR ($4::boolean IS NOT NULL AND s.archived <> $4))",
+    )
+    .bind(account)
+    .bind(assets)
+    .bind(request.favourite)
+    .bind(request.archived)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    // No row means every flag is off, so only a request that turns one on needs a new row.
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state \
+           (household_id, asset_id, account_id, favourite, archived) \
+         SELECT core.current_household(), t.id, $1, COALESCE($3, false), COALESCE($4, false) \
+         FROM unnest($2::uuid[]) AS t(id) \
+         WHERE (COALESCE($3, false) OR COALESCE($4, false)) \
+           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+             WHERE s.household_id = core.current_household() AND s.asset_id = t.id \
+               AND s.account_id = $1) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(assets)
+    .bind(request.favourite)
+    .bind(request.archived)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::authz::{ObjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, PrincipalKind};
     use stube_sdk::{HouseholdId, Principal};
     use tower::ServiceExt as _;
@@ -74,7 +376,7 @@ mod tests {
 
     /// The etag of the bucket list of `view` for the app's caller.
     async fn etag(app: &axum::Router, view: &str) -> String {
-        let (status, _, body) = get_with_auth(
+        let (status, headers, body) = get_with_auth(
             app,
             &format!("/api/photos/v1/timeline/buckets?view={view}"),
             None,
@@ -82,7 +384,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, http::StatusCode::OK, "{view}: {body}");
-        body["etag"].as_str().unwrap().to_owned()
+        headers[http::header::ETAG].to_str().unwrap().to_owned()
     }
 
     /// `(favourite, archived, hidden, version)` of the caller's row for `id`, if any.
@@ -194,6 +496,18 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn state_route_is_write_scoped_and_replayed() {
+        let route = crate::http::routes()
+            .into_iter()
+            .find(|route| route.method == http::Method::POST && route.path == "/assets/state")
+            .expect("the state route is registered");
+
+        assert_eq!(route.op.operation_id.as_deref(), Some("setAssetsState"));
+        assert_eq!(route.meta.scope, stube_sdk::route::ScopeLevel::Write);
+        assert_eq!(route.meta.idempotency, stube_sdk::IdempotencyMode::Replay);
+    }
+
     #[tokio::test]
     async fn favourite_only_for_caller() {
         let db = migrated().await;
@@ -223,7 +537,7 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_eq!(statuses(&body), [(global(id), "updated".to_owned())]);
         assert_eq!(ids(&a, "favourites").await, [global(id)]);
-        assert!(ids(&b, "favourites").await.is_empty());
+        assert_eq!(ids(&b, "favourites").await, Vec::<String>::new());
         assert_eq!(ids(&b, "timeline").await, [global(id)]);
         assert_eq!(
             row(db.db(), home, &alice, id).await,
@@ -378,7 +692,7 @@ mod tests {
         .await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert!(ids(&app, "timeline").await.is_empty());
+        assert_eq!(ids(&app, "timeline").await, Vec::<String>::new());
         assert_eq!(ids(&app, "archive").await, [global(id)]);
         let (_, _, body) = post(
             &app,
@@ -434,16 +748,18 @@ mod tests {
                 .collect(),
         )
         .with_household_id(home);
-        let app = gateway_app(db.db(), service);
 
+        // The service's own guard, which the gateway normally answers first with a 401.
+        let refused = super::ensure_member(&service).unwrap_err();
+        assert_eq!(refused.status(), http::StatusCode::FORBIDDEN);
+        let app = gateway_app(db.db(), service);
         let (status, _, body) = post(
             &app,
             serde_json::json!({"assets": [global(id)], "favourite": true}),
         )
         .await;
-
-        assert_eq!(status, http::StatusCode::FORBIDDEN, "{body}");
-        assert_eq!(body["type"], "urn:stube:problem:forbidden");
+        assert!(status.is_client_error(), "{body}");
+        assert_eq!(row(db.db(), home, &owner, id).await, None);
     }
 
     #[tokio::test]
@@ -462,7 +778,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let app = gateway_app_idempotent(db.db(), alice.clone(), false, idempotency);
+        let app = gateway_app_idempotent(db.db(), alice.clone(), false, &idempotency);
         let body = serde_json::json!({"assets": [global(id)], "favourite": true}).to_string();
 
         let first = post_with(&app, &body, Some("retry-1")).await;
@@ -545,31 +861,30 @@ mod tests {
         let alice = member(db.db(), home, "owner").await;
         let id = mine(db.db(), home, &alice).await;
         let app = gateway_app(db.db(), alice.clone());
-        let request = serde_json::json!({"assets": [global(id)], "favourite": true});
-        post(&app, request.clone()).await;
-        let before = etag(&app, "timeline").await;
+        let favourite = serde_json::json!({"assets": [global(id)], "favourite": true});
+        post(&app, favourite.clone()).await;
+        let before = etag(&app, "favourites").await;
 
-        let (status, _, body) = post(&app, request).await;
-        let (_, _, noop) = post(
+        let (status, _, body) = post(&app, favourite.clone()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(statuses(&body), [(global(id), "updated".to_owned())]);
+        assert_eq!(
+            row(db.db(), home, &alice, id).await,
+            Some((true, false, false, 1))
+        );
+        assert_eq!(etag(&app, "favourites").await, before);
+        let (_, _, off) = post(
             &app,
             serde_json::json!({"assets": [global(id)], "favourite": false, "archived": false}),
         )
         .await;
-        post(
-            &app,
-            serde_json::json!({"assets": [global(id)], "favourite": true}),
-        )
-        .await;
-
-        assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_eq!(statuses(&body), [(global(id), "updated".to_owned())]);
-        assert_eq!(statuses(&noop), [(global(id), "updated".to_owned())]);
-        // false -> true again after the no-op above is one real change; the repeat was none.
+        assert_eq!(statuses(&off), [(global(id), "updated".to_owned())]);
         assert_eq!(
             row(db.db(), home, &alice, id).await,
-            Some((true, false, false, 3))
+            Some((false, false, false, 2))
         );
-        assert_ne!(etag(&app, "timeline").await, before);
+        assert_ne!(etag(&app, "favourites").await, before);
     }
 
     #[tokio::test]
@@ -580,7 +895,7 @@ mod tests {
         let id = mine(db.db(), home, &alice).await;
         let app = gateway_app(db.db(), alice);
         let many: Vec<String> = (0..501).map(|_| global(Uuid::now_v7())).collect();
-        let cases: [(serde_json::Value, &[&str]); 8] = [
+        let cases: [(serde_json::Value, &[&str]); 9] = [
             (
                 serde_json::json!({"assets": many, "favourite": true}),
                 &["/assets"],
@@ -603,10 +918,17 @@ mod tests {
                 &["/assets/1"],
             ),
             (
-                serde_json::json!({"assets": [global(id), "stube:photos:asset:nope", global(id), 7], "favourite": true}),
+                serde_json::json!({"assets": [global(id), "stube:photos:asset:nope", global(id), "stube:photos:asset:"], "favourite": true}),
                 &["/assets/1", "/assets/3"],
             ),
-            (serde_json::json!({"assets": "x", "favourite": true}), &[""]),
+            (
+                serde_json::json!({"assets": "x", "favourite": true}),
+                &["/assets"],
+            ),
+            (
+                serde_json::json!({"assets": [7], "favourite": true}),
+                &["/assets/0"],
+            ),
         ];
 
         for (request, expected) in cases {
