@@ -50,7 +50,8 @@ pub struct Lane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Delivered {
-    /// The lane reached its target.
+    /// The lane reached its target and its claim was released, or no deliverable event was
+    /// left before the target and the claim is kept until the lease expires.
     Advanced,
     /// The claim was lost (or another runner advanced the lane); nothing was committed.
     LeaseLost,
@@ -228,8 +229,8 @@ async fn deliver_household_lane(
         tx.commit().await?;
         position = event.position;
     }
-    // At the target the lane is idle: release the claim, so the next matching event is
-    // claimable at once instead of after the lease.
+    // Release the claim, so the next matching event, or one routed past this claim's
+    // target meanwhile, is claimable at once instead of after the lease.
     release(db, lane).await?;
     Ok(Delivered::Advanced)
 }
@@ -297,12 +298,14 @@ async fn deliver_instance_lane(
     Ok(Delivered::Advanced)
 }
 
-/// Releases the claim of `lane` when it is at its target.
+/// Releases the claim of `lane`, at its target or short of one the router moved after the
+/// claim, so the next round can claim it. Fenced on the claim token: a lane another runner
+/// took over stays theirs.
 async fn release(db: &Db, lane: &Lane) -> Result<(), stube_db::DbError> {
     let mut tx = db.instance_tx().await?;
     sqlx::query(
         "UPDATE core.event_lanes SET claim_token = NULL, lease_expires_at = NULL \
-         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3 AND position >= target",
+         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3",
     )
     .bind(&lane.subscriber)
     .bind(lane.household)
