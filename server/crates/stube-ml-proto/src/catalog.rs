@@ -200,6 +200,9 @@ pub struct CatalogEntry {
     /// The HNSW index that holds its face embeddings.
     #[serde(default)]
     pub index_name: Option<String>,
+    /// Maximum cosine distance accepted by an image-text search space.
+    #[serde(default)]
+    pub max_distance: Option<f32>,
     /// The upstream project.
     #[serde(default)]
     pub source: Option<String>,
@@ -286,6 +289,7 @@ impl Catalog {
             if model.dimension == 0 || model.input == 0 {
                 errors.push(format!("{key}: needs a dimension and an input size"));
             }
+            validate_max_distance(model, &key, &mut errors);
             match model.task {
                 Task::Face => {
                     if model.context_length.is_some()
@@ -348,6 +352,19 @@ impl Catalog {
         } else {
             Err(CatalogError::Invalid(errors))
         }
+    }
+}
+
+fn validate_max_distance(model: &CatalogEntry, key: &str, errors: &mut Vec<String>) {
+    match (model.task, model.max_distance) {
+        (Task::Face, Some(_)) => {
+            errors.push(format!("{key}: only an image-text model has max_distance"));
+        }
+        (Task::ImageText, Some(value)) if value.is_finite() && (0.0..=2.0).contains(&value) => {}
+        (Task::ImageText, _) => errors.push(format!(
+            "{key}: image-text models need max_distance in the cosine range 0..=2"
+        )),
+        (Task::Face, None) => {}
     }
 }
 
@@ -434,6 +451,7 @@ mod tests {
                 min_faces: 3,
             }),
             index_name: (task == Task::Face).then(|| "ml_faces_hnsw_test".to_owned()),
+            max_distance: (task == Task::ImageText).then_some(0.9),
             source: None,
         }
     }
@@ -456,6 +474,7 @@ mod tests {
             .expect("the default image-text model is in the lock");
         assert_eq!(clip.task, Task::ImageText);
         assert_eq!(clip.dimension, 512);
+        assert_eq!(clip.max_distance, Some(0.9));
         assert!(
             catalog
                 .profile("default")
@@ -553,6 +572,44 @@ mod tests {
 
         assert!(
             found.iter().any(|error| error.contains("HNSW index")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn image_text_max_distance_must_be_finite_and_in_cosine_range() {
+        for max_distance in [
+            None,
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+            Some(-0.1),
+            Some(2.1),
+        ] {
+            let mut model = entry(
+                Task::ImageText,
+                "MIT",
+                "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
+            );
+            model.max_distance = max_distance;
+
+            let found = errors(vec![model]);
+
+            assert!(
+                found.iter().any(|error| error.contains("max_distance")),
+                "{found:?}"
+            );
+        }
+
+        let mut face = entry(
+            Task::Face,
+            "MIT",
+            "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
+        );
+        face.max_distance = Some(0.9);
+        let found = errors(vec![face]);
+
+        assert!(
+            found.iter().any(|error| error.contains("max_distance")),
             "{found:?}"
         );
     }

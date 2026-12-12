@@ -4,6 +4,7 @@ task = "image-text"
 dimension = 16
 input = 32
 context_length = 16
+max_distance = 0.9
 resize = "exact"
 crop = "none"
 mean = [0.5, 0.5, 0.5]

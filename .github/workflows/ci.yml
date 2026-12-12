@@ -249,10 +249,50 @@ jobs:
       packages: read
     uses: ./.github/workflows/images.yml
 
+  # GitHub only starts a pull_request workflow when that workflow is on the default branch.
+  # Call the reusable model checks from this established workflow so the introducing PR is tested.
+  ml-change-filter:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base_sha="$PR_BASE_SHA"
+          else
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [ -z "$base_sha" ] || [ "$base_sha" = 0000000000000000000000000000000000000000 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$base_sha" "$GITHUB_SHA" |
+            grep -Eq '^(server/crates/stube-ml[^/]*/|tools/ml-reference/|\.github/workflows/ml-models\.yml$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ml-models:
+    needs: [ml-change-filter]
+    if: ${{ needs.ml-change-filter.outputs.changed == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ml-models.yml
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image, ml-change-filter, ml-models]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

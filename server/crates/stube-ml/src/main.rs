@@ -35,11 +35,7 @@ async fn main() -> ExitCode {
             let allow_test_models = args.any(|arg| arg == "--allow-test-models");
             fetch_models(allow_test_models).await
         }
-        Some("bench") => {
-            // Its task (9.x) implements it; the command exists now.
-            eprintln!("stube-ml: this command lands with its model task");
-            ExitCode::from(2)
-        }
+        Some("bench") => benchmark().await,
         Some("--help" | "-h") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -51,6 +47,34 @@ async fn main() -> ExitCode {
         None => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `stube-ml bench`.
+async fn benchmark() -> ExitCode {
+    let config = match config() {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let catalog = match catalog() {
+        Ok(catalog) => catalog,
+        Err(code) => return code,
+    };
+    match stube_ml::bench::run(&config, &catalog).await {
+        Ok(report) => match serde_json::to_string(&report) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("stube-ml: could not serialize benchmark report: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("stube-ml: benchmark failed: {error}");
+            ExitCode::FAILURE
         }
     }
 }
