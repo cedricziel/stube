@@ -107,11 +107,23 @@ fn normalise(request: &PhotosLookupRequest) -> Result<Vec<Vec<u8>>, Problem> {
     }
 }
 
+/// A live asset with the wanted content, and the live still it is the clip of, if any.
+struct Candidate {
+    id: Uuid,
+    hash: String,
+    still: Option<Uuid>,
+}
+
 /// The oldest live asset of the caller's library for each hash in `request`.
 ///
-/// Candidates are the live, non-clip assets with the content that the caller has not hidden
-/// for themselves; each is kept only if the caller holds `library` on it, so album and share
+/// Candidates are the live assets with the content that the caller has not hidden for
+/// themselves; each is kept only if the caller holds `library` on it, so album and share
 /// access never count and other households are out of sight through the row security.
+///
+/// A Live Photo clip follows the asset read's rule: it is withheld only while its still is
+/// live and the caller may `view` that still, since the clip then belongs to the still. A
+/// caller who cannot see the still finds the clip as the ordinary video it is for them, and
+/// never learns of the pair.
 pub(crate) async fn lookup(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -126,14 +138,16 @@ pub(crate) async fn lookup(
     }
     let authz = ctx.authz()?;
     let mut tx = ctx.begin(scope).await?;
-    let candidates: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT a.id, encode(a.content_blake3, 'hex') \
+    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT a.id, encode(a.content_blake3, 'hex'), still.id \
          FROM m_photos.assets a \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         LEFT JOIN m_photos.assets still \
+           ON still.household_id = a.household_id AND still.id = a.motion_of \
+          AND still.trashed_at IS NULL \
          WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
-           AND a.trashed_at IS NULL AND a.motion_of IS NULL \
-           AND NOT COALESCE(s.hidden, false) \
+           AND a.trashed_at IS NULL AND NOT COALESCE(s.hidden, false) \
          ORDER BY a.content_blake3, a.id",
     )
     .bind(tx.household())
@@ -142,28 +156,29 @@ pub(crate) async fn lookup(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    // Candidates come in (hash, id) order, so the first visible one of a hash is the oldest.
-    let mut pending: Vec<(Uuid, String)> = Vec::new();
-    for candidate in candidates {
-        if found.contains_key(&candidate.1) {
+    // Candidates come in (hash, id) order, so the first eligible one of a hash is the oldest.
+    let mut pending: Vec<Candidate> = Vec::new();
+    for (id, hash, still) in rows {
+        if found.contains_key(&hash) {
             continue;
         }
-        pending.push(candidate);
+        pending.push(Candidate { id, hash, still });
         if pending.len() == MAX_BATCH {
-            keep_library(authz, &mut tx, principal, &mut pending, &mut found).await?;
+            keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
         }
     }
-    keep_library(authz, &mut tx, principal, &mut pending, &mut found).await?;
+    keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
     tx.rollback().await?;
     Ok(PhotosLookupResult { found })
 }
 
-/// Moves the candidates the caller holds `library` on into `found`, oldest first.
-async fn keep_library(
+/// Moves the candidates the caller holds `library` on, and that no viewable still withholds,
+/// into `found`, oldest first.
+async fn keep_eligible(
     authz: &dyn stube_sdk::authz::Authz,
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
-    pending: &mut Vec<(Uuid, String)>,
+    pending: &mut Vec<Candidate>,
     found: &mut BTreeMap<String, String>,
 ) -> Result<(), Problem> {
     if pending.is_empty() {
@@ -171,16 +186,43 @@ async fn keep_library(
     }
     let objects: Vec<ObjectRef> = pending
         .iter()
-        .map(|(id, _)| ObjectRef::new("photos/asset", *id))
+        .map(|candidate| ObjectRef::new("photos/asset", candidate.id))
         .collect();
-    let visible = authz
+    let library = authz
         .check_batch(tx, principal, "library", &objects)
         .await?;
-    for ((id, hash), library) in pending.drain(..).zip(visible) {
-        if library && !found.contains_key(&hash) {
-            let global = stube_sdk::GlobalId::from_parts("photos", "asset", id)
+    // One more batch for the stills of the clips that passed: a viewable still withholds its clip.
+    let stills: Vec<Uuid> = pending
+        .iter()
+        .zip(&library)
+        .filter(|(_, library)| **library)
+        .filter_map(|(candidate, _)| candidate.still)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut viewable = BTreeSet::new();
+    for chunk in stills.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|still| ObjectRef::new("photos/asset", *still))
+            .collect();
+        let views = authz.check_batch(tx, principal, "view", &objects).await?;
+        viewable.extend(
+            chunk
+                .iter()
+                .zip(views)
+                .filter(|(_, view)| *view)
+                .map(|(still, _)| *still),
+        );
+    }
+    for (candidate, library) in pending.drain(..).zip(library) {
+        let withheld = candidate
+            .still
+            .is_some_and(|still| viewable.contains(&still));
+        if library && !withheld && !found.contains_key(&candidate.hash) {
+            let global = stube_sdk::GlobalId::from_parts("photos", "asset", candidate.id)
                 .map_err(|error| Problem::internal(&error))?;
-            found.insert(hash, global.to_string());
+            found.insert(candidate.hash, global.to_string());
         }
     }
     Ok(())

@@ -494,7 +494,7 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Content-hash lookup for device backup
 
-`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 BLAKE3 hashes, each 64 hexadecimal digits in any case, and return for each hash, lowercased, the global id of the oldest asset with that content in the caller's library (`library` permission). Hashes with no match SHALL be omitted. Trashed assets, paired motion clips and assets hidden for the caller SHALL NOT match, and share links SHALL be refused with 403.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 BLAKE3 hashes, 64 hex digits each in any case, and return each match lowercased with the global id of the oldest asset with that content that the caller holds `library` on, omitting the rest. Trashed and caller-hidden assets SHALL NOT match, a Live Photo clip SHALL match only when the caller cannot view its live still, and share links SHALL get 403.
 
 #### Scenario: Already backed up from another phone
 
@@ -511,10 +511,15 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** the hash belongs to an asset the member sees only through an album or a direct share
 - **THEN** the hash is absent from the response, because the member does not hold `library` on it
 
-#### Scenario: Hidden, trashed and motion clips
+#### Scenario: Hidden and trashed
 
-- **WHEN** the hash belongs to an asset the member has hidden, a trashed asset, or the video clip of a Live Photo
+- **WHEN** the hash belongs to an asset the member has hidden, or to a trashed asset
 - **THEN** the hash is absent from the response, and a photo hidden by another account but in the member's library is still found, so a hidden photo may be backed up again
+
+#### Scenario: Live Photo clip
+
+- **WHEN** the hash is a Live Photo's clip, and the member holds `library` on the clip
+- **THEN** it maps to the clip's id if the member cannot view the still or the still is trashed, and is absent if the member can view the live still, whose own hash is then found instead, as with the asset read; the response never names the still
 
 #### Scenario: Duplicate content
 
