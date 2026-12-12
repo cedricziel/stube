@@ -313,7 +313,9 @@ mod tests {
     use tower::ServiceExt as _;
     use uuid::Uuid;
 
-    use crate::http::tests::{account, asset, gateway_app, gateway_app_idempotent, get_with_auth};
+    use crate::http::tests::{
+        account, asset, gateway_app, gateway_app_idempotent, get_with_auth, live_photo,
+    };
     use crate::test_support::{begin, engine, household, member, migrated};
 
     type Reply = (http::StatusCode, http::HeaderMap, serde_json::Value);
@@ -456,21 +458,8 @@ mod tests {
         home: HouseholdId,
         maker: &Principal,
     ) -> (Uuid, Uuid, Uuid, Uuid) {
-        let (still_file, clip_file) = (Uuid::now_v7(), Uuid::now_v7());
-        let mut tx = begin(db, home).await;
-        let still = asset(&mut tx, maker, still_file, "2026-07-12 10:00:00").await;
-        let clip = asset(&mut tx, maker, clip_file, "2026-07-12 10:00:00").await;
-        tx.commit().await.unwrap();
-        sql(
-            db,
-            home,
-            "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime', \
-             motion_of = $2 WHERE id = $1",
-            clip,
-            still,
-        )
-        .await;
-        (still, still_file, clip, clip_file)
+        let (still, clip, still_file) = live_photo(db, home, maker).await;
+        (still, still_file, clip, file_of(db, home, clip).await)
     }
 
     fn statuses(body: &serde_json::Value) -> Vec<(String, String)> {
