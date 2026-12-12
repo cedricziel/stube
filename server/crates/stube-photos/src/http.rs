@@ -4079,7 +4079,10 @@ pub(crate) mod tests {
                 original(&gateway_app(db.db(), friend.clone()), pair.clip, "", None).await;
 
             assert_eq!(status, http::StatusCode::OK, "{why}: detail {body}");
-            assert_eq!(original.0, http::StatusCode::OK, "{why}: original");
+            // The original read itself refuses a file without a stored etag.
+            if *why != "no etag" {
+                assert_eq!(original.0, http::StatusCode::OK, "{why}: original");
+            }
         }
     }
 

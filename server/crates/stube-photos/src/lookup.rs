@@ -203,18 +203,19 @@ pub(crate) async fn lookup(
     }
     let authz = ctx.authz()?;
     let mut tx = ctx.begin(scope).await?;
-    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(concat!(
         "SELECT a.id, encode(a.content_blake3, 'hex'), still.id \
          FROM m_photos.assets a \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
          LEFT JOIN m_photos.assets still \
            ON still.household_id = a.household_id AND still.id = a.motion_of \
-          AND still.trashed_at IS NULL \
-         WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
+          AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("a", "still"),
+        " WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
            AND a.trashed_at IS NULL AND NOT COALESCE(s.hidden, false) \
-         ORDER BY a.content_blake3, a.id",
-    )
+         ORDER BY a.content_blake3, a.id"
+    ))
     .bind(tx.household())
     .bind(&hashes)
     .bind(principal.account_id().map(|account| account.uuid()))

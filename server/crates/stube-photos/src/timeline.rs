@@ -174,15 +174,52 @@ async fn bucket_list_for_ids(
     Ok(result)
 }
 
+/// The SQL condition, over a clip alias and a still alias, that the pair still holds the
+/// clip's place: both rows are `ready`, the clip is a video with a stored etag, and both sit
+/// in one known space and folder. These are the structural conditions `/motion` and
+/// `pairing::eligible` need, so a pair that passes them withholds its clip; the identifier
+/// and stem rules are left to the planner. A stale pair, left by a clip that moved while
+/// no trigger ran, does not hide the clip.
+macro_rules! pair_holds {
+    ($clip:literal, $still:literal) => {
+        concat!(
+            $still,
+            ".state = 'ready' AND ",
+            $clip,
+            ".state = 'ready' AND ",
+            $clip,
+            ".kind = 'video' AND ",
+            $clip,
+            ".file_etag IS NOT NULL AND ",
+            $still,
+            ".space_id IS NOT NULL AND ",
+            $clip,
+            ".space_id = ",
+            $still,
+            ".space_id AND ",
+            $clip,
+            ".folder_path = ",
+            $still,
+            ".folder_path"
+        )
+    };
+}
+pub(crate) use pair_holds;
+
 /// The SQL condition, over bucket query alias `a` and the visible ids in `$1`, that withholds
-/// a paired clip from a viewer who can see its untrashed still; any other clip lists as an
-/// ordinary video. The items and the counts share it, so they always agree.
+/// a paired clip from a viewer who can see its untrashed still while the pair holds; any
+/// other clip lists as an ordinary video. The items and the counts share it, so they always
+/// agree.
 macro_rules! not_a_withheld_clip {
     () => {
-        "NOT (a.motion_of IS NOT NULL AND EXISTS ( \
+        concat!(
+            "NOT (a.motion_of IS NOT NULL AND EXISTS ( \
              SELECT 1 FROM m_photos.assets still \
              WHERE still.household_id = a.household_id AND still.id = a.motion_of \
-               AND still.trashed_at IS NULL AND still.id = ANY($1::uuid[])))"
+               AND still.trashed_at IS NULL AND still.id = ANY($1::uuid[]) AND ",
+            crate::timeline::pair_holds!("a", "still"),
+            "))"
+        )
     };
 }
 pub(crate) use not_a_withheld_clip;
