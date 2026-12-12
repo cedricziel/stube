@@ -102,6 +102,39 @@ A member session SHALL offer "Archive" as a third choice of the "Show" control t
 - **WHEN** a member favourites or unfavourites the asset shown in the viewer while the Archive view is open
 - **THEN** the viewer keeps the asset
 
+### Requirement: Select mode in the timeline
+
+A member session SHALL offer a "Select" toggle next to the view choice, and a link session SHALL offer none. In select mode the grid is a multi-select listbox where a click or `Space` on a tile toggles it and `Enter` opens the viewer; outside select mode a click, `Enter` and `Space` open it. `Esc` ends select mode when the viewer is not open.
+
+#### Scenario: Select with the keyboard
+
+- **WHEN** a member turns on "Select", moves the active tile with the arrow keys and presses `Space`
+- **THEN** the tile is selected (`aria-selected="true"`, the listbox is `aria-multiselectable`), the page's status says "1 selected", the viewer does not open, and `Enter` on the active tile opens it; with "Select" off, `Space` opens the viewer
+
+### Requirement: The selection is bounded and follows the grid
+
+The selection SHALL hold at most 500 assets, refuse a change that would pass that whole, say its count in the page's status region whenever it changes, end with a change of view, and lose ids that a read no longer lists, except those of a month whose read failed in a way that may pass.
+
+#### Scenario: Selection cap
+
+- **WHEN** 500 assets are selected and a member selects another
+- **THEN** nothing is added, the selection is unchanged and the status says "You can select up to 500 photos"
+
+#### Scenario: Selection ends with its view
+
+- **WHEN** a member switches between All photos, Favourites and Archive, or presses `Esc` in select mode
+- **THEN** the selection is cleared and select mode is left, and the status says "0 selected"
+
+#### Scenario: Leaving select mode says so once
+
+- **WHEN** a member leaves select mode by `Esc`, the Select toggle or a view change, even with nothing selected
+- **THEN** the status says "0 selected" once, and no count is said while select mode is off
+
+#### Scenario: Reads prune the selection
+
+- **WHEN** a read shows that a selected asset is no longer listed, or a month answers 403 or 404
+- **THEN** its ids leave the selection; a month whose read failed with a network error, 5xx, 408 or 429 keeps its selected ids
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.

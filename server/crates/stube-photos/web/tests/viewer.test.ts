@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { pageStatus, viewerStatus, viewerStatusText } from "./status.ts";
+import { pageStatus, recordStatus, viewerStatus, viewerStatusText } from "./status.ts";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -2484,6 +2485,380 @@ describe("Photos preview viewer", () => {
 
       expect(screen.queryByRole("radio", { name: "Archive" })).toBeNull();
       expect(screen.queryByRole("radiogroup")).toBeNull();
+    });
+  });
+
+  describe("Selection", () => {
+    const selectButton = () => screen.getByRole("button", { name: "Select" });
+    const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
+    const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
+    const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
+    const count = () => pageStatus().textContent;
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    /** Walks the active tile to the n-th one (from the first) with the arrow keys. */
+    async function activate(n: number) {
+      grid().focus();
+      for (let step = 0; step < n; step++) await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+    }
+    async function start(items: readonly Record<string, unknown>[] = three()) {
+      const app = open(items);
+      await tiles();
+      await fireEvent.click(selectButton());
+      return app;
+    }
+
+    it("select_mode_click_toggles_instead_of_opening", async () => {
+      await start();
+
+      await fireEvent.click(present(tile(1)));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(picked(1)).toBe("true");
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      await fireEvent.click(present(tile(1)));
+      expect(picked(1)).toBe("false");
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("space_toggles_enter_opens_in_select_mode", async () => {
+      await start();
+      await activate(1);
+
+      await fireEvent.keyDown(grid(), { key: " " });
+
+      expect(picked(1)).toBe("true");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await fireEvent.keyDown(grid(), { key: "Enter" });
+      await screen.findByRole("dialog");
+      expect(picked(1)).toBe("true");
+    });
+
+    it("space_still_opens_outside_select_mode", async () => {
+      open(three());
+      await tiles();
+      await activate(1);
+
+      await fireEvent.keyDown(grid(), { key: " " });
+
+      await screen.findByRole("dialog");
+      expect(picked(1)).toBe("false");
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      await fireEvent.click(present(tile(2)));
+      await screen.findByRole("dialog");
+    });
+
+    it("aria_selected_and_multiselectable_follow_selection", async () => {
+      open(three());
+      await tiles();
+      expect(grid().getAttribute("aria-multiselectable")).toBeNull();
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      expect([...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false", "false"]);
+
+      await fireEvent.click(selectButton());
+      expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+      expect(grid().getAttribute("aria-multiselectable")).toBe("true");
+      await fireEvent.click(present(tile(2)));
+
+      expect([...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+      // The grid keeps focus, not the toolbar.
+      expect(document.activeElement).toBe(grid());
+    });
+
+    it("selection_survives_virtual_scroll", async () => {
+      const many = Array.from({ length: 80 }, (_, n) => asset(n + 1));
+      open(many);
+      await tiles();
+      await fireEvent.click(selectButton());
+      await fireEvent.click(present(tile(1)));
+      let top = 0;
+      Object.defineProperty(grid(), "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+
+      top = 100000;
+      await fireEvent.scroll(grid());
+      await waitFor(() => {
+        expect(tile(1)).toBeNull();
+      });
+      top = 0;
+      await fireEvent.scroll(grid());
+
+      await waitFor(() => {
+        expect(picked(1)).toBe("true");
+      });
+      expect(count()).toBe("1 selected");
+    });
+
+    it("escape_clears_selection_and_exits", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      grid().focus();
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      expect(picked(1)).toBe("false");
+      expect(picked(2)).toBe("false");
+      expect(grid().getAttribute("aria-multiselectable")).toBeNull();
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+    });
+
+    it("escape_in_viewer_does_not_clear_selection", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await activate(1);
+      await fireEvent.keyDown(grid(), { key: "Enter" });
+      const dialog = await screen.findByRole("dialog");
+
+      await fireEvent.keyDown(dialog, { key: "Escape" });
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+      expect(picked(1)).toBe("true");
+    });
+
+    /** The "0 selected" a member hears on leaving select mode, however many were selected. */
+    const zeros = (texts: string[]) => texts.filter((text) => text === "0 selected");
+
+    it("escape_from_empty_select_announces_zero_once", async () => {
+      await start();
+      grid().focus();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("escape_after_selection_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      grid().focus();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(record.stop()).toEqual(["", "0 selected"]);
+    });
+
+    it("toggle_off_select_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(selectButton());
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("toggle_off_empty_select_announces_zero_once", async () => {
+      await start();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(selectButton());
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
+    it("view_change_from_select_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Favourites"));
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
+    it("no_count_announcement_outside_select_mode", async () => {
+      const app = open(three());
+      await tiles();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+      });
+      await fireEvent.click(radio("All photos"));
+      await tiles();
+      app.emit();
+      await tiles();
+      await tick();
+
+      expect(record.stop().filter((text) => text.endsWith("selected"))).toEqual([]);
+      expect(count()).toBe("");
+    });
+
+    it("view_change_clears_selection", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+
+      await fireEvent.click(radio("Favourites"));
+
+      await waitFor(() => {
+        expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      });
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await fireEvent.click(radio("All photos"));
+      await tiles();
+      expect(picked(1)).toBe("false");
+    });
+
+    it("refresh_prunes_removed_ids", async () => {
+      const app = await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+
+      app.replaceItems([asset(1), asset(3)]);
+
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      expect(picked(1)).toBe("true");
+    });
+
+    it("transient_month_failure_keeps_selection", async () => {
+      const app = await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+
+      app.failNext(503);
+      app.replaceItems(three());
+      await waitFor(() => {
+        expect(screen.queryByRole("option")).toBeNull();
+      });
+
+      expect(count()).toBe("2 selected");
+      // The month comes back and so does the selection.
+      app.emit();
+      await waitFor(() => {
+        expect(picked(2)).toBe("true");
+      });
+      expect(count()).toBe("2 selected");
+    });
+
+    it("forbidden_month_drops_selection", async () => {
+      const app = await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+
+      app.failNext(403);
+      app.replaceItems(three());
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+    });
+
+    it("count_status_announces_total", async () => {
+      await start();
+      const region = pageStatus();
+      expect(region.textContent).toBe("");
+
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("1 selected");
+      });
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("2 selected");
+      });
+
+      expect(pageStatus()).toBe(region);
+    });
+
+    it("cap_feedback_at_500", async () => {
+      const many = Array.from({ length: 501 }, (_, n) => asset(n + 1));
+      await start(many);
+      grid().focus();
+      for (let n = 0; n < 500; n++) {
+        await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+        await fireEvent.keyDown(grid(), { key: " " });
+      }
+      await waitFor(() => {
+        expect(count()).toBe("500 selected");
+      });
+
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      await fireEvent.keyDown(grid(), { key: " " });
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      // Nothing was added: taking the tile that is active away leaves 499, not 500 or 501.
+      await fireEvent.keyDown(grid(), { key: "ArrowLeft" });
+      await fireEvent.keyDown(grid(), { key: " " });
+      await waitFor(() => {
+        expect(count()).toBe("499 selected");
+      });
+    }, 30000);
+
+    it("no_select_for_link_sessions", async () => {
+      open(three(), gone, { kind: "link" });
+      await tiles();
+
+      expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+      expect(grid().getAttribute("aria-multiselectable")).toBeNull();
+      await fireEvent.click(present(tile(1)));
+      await screen.findByRole("dialog");
     });
   });
 
