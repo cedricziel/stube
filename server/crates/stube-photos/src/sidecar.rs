@@ -19,6 +19,9 @@ use uuid::Uuid;
 /// A sidecar's previous and new owner, for each sidecar whose owner changed.
 pub(super) type Moves = Vec<(Option<Uuid>, Option<Uuid>)>;
 
+/// At most this many look-alike assets are re-extracted for one recovered sidecar.
+const RECOVERY_LOOKALIKES: i64 = 64;
+
 /// Recomputes the owner of these sidecars and stores every change.
 const ASSIGN_OWNERS: &str = "\
 WITH wanted AS ( \
@@ -42,6 +45,14 @@ FROM wanted \
 WHERE s.household_id = $1 AND s.file_id = wanted.file_id \
   AND s.asset_id IS DISTINCT FROM wanted.owner \
 RETURNING wanted.previous, wanted.owner";
+
+/// Assets a sidecar could belong to under either name rule, whatever their kind.
+const LOOKALIKES: &str = "\
+SELECT id FROM m_photos.assets \
+WHERE household_id = $1 AND folder_path = $2 AND trashed_at IS NULL \
+  AND (lower(file_name || '.xmp') = lower($3::text) \
+       OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4::text)) \
+ORDER BY id LIMIT $5";
 
 /// The sidecars whose owner is recomputed.
 #[derive(Debug, Clone, Copy)]
@@ -92,4 +103,41 @@ pub(super) fn touched(moves: &[(Option<Uuid>, Option<Uuid>)]) -> BTreeSet<Uuid> 
         .flat_map(|(previous, owner)| [*previous, *owner])
         .flatten()
         .collect()
+}
+
+/// Settles one sidecar row that an older pairing rule wrote and returns the assets to
+/// re-extract: the previous and new owner when the owner changed, and every look-alike
+/// that is not the owner, because it may have imported this sidecar before it lost it.
+///
+/// A row is settled once: the revision mark makes a second call return nothing. The
+/// work is bounded by `RECOVERY_LOOKALIKES` and stays inside the caller's household.
+pub(super) async fn recover(
+    tx: &mut HouseholdTx,
+    file: Uuid,
+) -> Result<BTreeSet<Uuid>, sqlx::Error> {
+    let marked: Option<(String, String, String, Option<Uuid>)> = sqlx::query_as(
+        "UPDATE m_photos.sidecar_files SET pairing_revision = 1 \
+         WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1 \
+         RETURNING folder_path, full_name, stem, asset_id",
+    )
+    .bind(tx.household())
+    .bind(file)
+    .fetch_optional(tx.conn())
+    .await?;
+    let Some((folder, full_name, stem, previous)) = marked else {
+        return Ok(BTreeSet::new());
+    };
+    let moves = assign_owners(tx, Scope::Sidecar(file)).await?;
+    let owner = moves.first().map_or(previous, |(_, owner)| *owner);
+    let mut stale = touched(&moves);
+    let lookalikes: Vec<Uuid> = sqlx::query_scalar(LOOKALIKES)
+        .bind(tx.household())
+        .bind(&folder)
+        .bind(&full_name)
+        .bind(&stem)
+        .bind(RECOVERY_LOOKALIKES)
+        .fetch_all(tx.conn())
+        .await?;
+    stale.extend(lookalikes.into_iter().filter(|asset| Some(*asset) != owner));
+    Ok(stale)
 }
