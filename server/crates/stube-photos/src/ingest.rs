@@ -23,6 +23,7 @@ const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
+const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
@@ -49,6 +50,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
@@ -108,6 +110,64 @@ fn identify_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubsc
         Arc::new(IdentifyRecovery(context)),
     )
     .backfill()
+}
+
+fn etag_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        ETAG_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(EtagRecovery(context)),
+    )
+    .backfill()
+}
+
+/// Queues one `photos.identify` job for each ready video without a stored etag that the
+/// identify lane (`photos.identify.recovery.v1`) skips because it cannot carry a Live Photo
+/// identifier, such as an MP4. The job reads one byte for the etag and writes nothing else.
+#[derive(Debug)]
+struct EtagRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for EtagRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let asset: Option<(Uuid, i64, String, String, String)> = sqlx::query_as(
+                "SELECT id, content_version, kind, media_type, file_name \
+                 FROM m_photos.assets \
+                 WHERE household_id = $1 AND file_id = $2 \
+                   AND kind = 'video' AND file_etag IS NULL \
+                   AND state = 'ready' AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version, kind, media_type, file_name)) = asset
+                && !crate::identify::eligible(&kind, &media_type, &file_name)
+            {
+                crate::identify::enqueue_identify(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
@@ -1240,8 +1300,8 @@ pub(crate) mod tests {
 
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
-        FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
-        identify_recovery_subscriber, pairing_recovery_subscriber,
+        FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, etag_recovery_subscriber,
+        file_subscriber, identify_recovery_subscriber, pairing_recovery_subscriber,
         space_hydration_restore_subscriber, space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
@@ -5114,5 +5174,109 @@ pub(crate) mod tests {
             asset_state(db, home, legacy).await,
             Some((false, "Trips/2024".to_owned()))
         );
+    }
+
+    fn etag_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        etag_recovery_subscriber(context).handler
+    }
+
+    const AS_MP4: &str = "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/mp4', \
+         file_etag = NULL WHERE household_id = $1 AND id = $2";
+
+    #[test]
+    fn etag_recovery_lane_is_a_backfilling_snapshot_subscriber() {
+        let subscriber = etag_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.etag.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[tokio::test]
+    async fn etag_recovery_enqueues_identify_for_a_ready_mp4_without_an_etag() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = etag_recovery(true, Arc::clone(&jobs));
+        let file = new_file();
+        let asset = seed_ready(db, home, &file, "IMG_1.MP4", Some(AS_MP4)).await;
+        let before = untouched_columns(db, home, asset).await;
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &identify_snapshot(home, &file, "IMG_1.MP4"),
+        )
+        .await;
+
+        let (identify, others) = identify_jobs(&jobs);
+        assert_eq!(
+            identify.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![asset]
+        );
+        assert_eq!(others, 0);
+        assert_eq!(untouched_columns(db, home, asset).await, before);
+    }
+
+    #[tokio::test]
+    async fn etag_recovery_skips_videos_with_an_etag_pending_trashed_photos_and_quicktime() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = etag_recovery(true, Arc::clone(&jobs));
+        let cases: [(&str, &str, &'static str); 6] = [
+            (
+                "mp4 with an etag",
+                "IMG_1.MP4",
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/mp4', \
+                 file_etag = '\"e\"' WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "pending mp4",
+                "IMG_2.MP4",
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/mp4', \
+                 file_etag = NULL, state = 'pending' WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "trashed mp4",
+                "IMG_3.MP4",
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/mp4', \
+                 file_etag = NULL, trashed_at = now() WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "png photo",
+                "IMG_4.PNG",
+                "UPDATE m_photos.assets SET file_etag = NULL WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "quicktime stays with the identify lane",
+                "IMG_5.MOV",
+                "UPDATE m_photos.assets SET file_etag = NULL WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "heic photo",
+                "IMG_6.HEIC",
+                "UPDATE m_photos.assets SET file_etag = NULL WHERE household_id = $1 AND id = $2",
+            ),
+        ];
+
+        for (why, name, adjust) in cases {
+            let file = new_file();
+            seed_ready(db, home, &file, name, Some(adjust)).await;
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            assert_eq!(identify_jobs(&jobs), (Vec::new(), 0), "{why}");
+        }
     }
 }

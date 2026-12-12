@@ -130,6 +130,7 @@ struct AssetRow {
     media_type: String,
     state: String,
     content_version: i64,
+    size: i64,
     file_etag: Option<String>,
     identifier_version: Option<i64>,
     trashed_at: Option<OffsetDateTime>,
@@ -176,7 +177,8 @@ async fn identify(
     let Some(row) = row else {
         return finish(job, tx).await;
     };
-    if !eligible(&row.kind, &row.media_type, &row.file_name) {
+    let eligible = eligible(&row.kind, &row.media_type, &row.file_name);
+    if !eligible && !row.lacks_etag() {
         record(&mut tx, payload, None, None).await?;
         return finish(job, tx).await;
     }
@@ -185,29 +187,47 @@ async fn identify(
     let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
         .map_err(|_| permanent("invalid-file-id"))?;
     let content = ctx.content().map_err(|_| retry("content-unavailable"))?;
-    let read = content
-        .read(
+    if !eligible {
+        // The Content API has no metadata-only call and no content version in its
+        // metadata, so one byte yields the etag; the guard in `record` on the asset's
+        // content version is the only version check, as for a QuickTime video.
+        let read = read_range(
+            content,
             &scope,
             &file,
-            ByteRange::Bounded {
-                first: 0,
-                last: HEADER_BYTES.saturating_sub(1),
-            },
+            ByteRange::Bounded { first: 0, last: 0 },
         )
-        .await
-        .map_err(|problem| {
-            if problem.status().is_server_error() {
-                retry("source-unavailable")
-            } else {
-                permanent("source-missing")
-            }
-        })?;
+        .await?;
+        let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+        if size_matches(&row, &read)
+            && record(&mut tx, payload, None, Some(&read.meta.etag)).await?
+        {
+            crate::pairing_job::enqueue_pair(ctx, &mut tx, &[payload.asset])
+                .await
+                .map_err(|_| retry("pair-enqueue"))?;
+        }
+        return finish(job, tx).await;
+    }
+    let read = read_range(
+        content,
+        &scope,
+        &file,
+        ByteRange::Bounded {
+            first: 0,
+            last: HEADER_BYTES.saturating_sub(1),
+        },
+    )
+    .await?;
     if row
         .file_etag
         .as_deref()
         .is_some_and(|etag| etag != read.meta.etag)
     {
         return Err(retry("source-changed"));
+    }
+    if !size_matches(&row, &read) {
+        let tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+        return finish(job, tx).await;
     }
     let etag = read.meta.etag.clone();
     let size = read.meta.size;
@@ -232,6 +252,29 @@ async fn identify(
     finish(job, tx).await
 }
 
+/// Whether the bytes the read describes have the size Files last reported for the asset.
+/// A different size means the file was replaced and its `file.updated` event is still on
+/// its way, which re-derives the row; recording the new etag now would tie the old row to
+/// the new bytes. A replacement of the same size is not caught.
+fn size_matches(row: &AssetRow, read: &stube_sdk::ContentRead) -> bool {
+    u64::try_from(row.size).is_ok_and(|size| size == read.meta.size)
+}
+
+async fn read_range(
+    content: &dyn stube_sdk::Content,
+    scope: &TxScope,
+    file: &stube_sdk::GlobalId,
+    range: ByteRange,
+) -> Result<stube_sdk::ContentRead, JobOutcome> {
+    content.read(scope, file, range).await.map_err(|problem| {
+        if problem.status().is_server_error() {
+            retry("source-unavailable")
+        } else {
+            permanent("source-missing")
+        }
+    })
+}
+
 async fn load(
     tx: &mut stube_sdk::HouseholdTx,
     asset: Uuid,
@@ -245,12 +288,13 @@ async fn load(
             String,
             String,
             i64,
+            i64,
             Option<String>,
             Option<i64>,
             Option<OffsetDateTime>,
         ),
     >(
-        "SELECT file_id, file_name, kind, media_type, state, content_version, file_etag, \
+        "SELECT file_id, file_name, kind, media_type, state, content_version, size, file_etag, \
                 identifier_version, trashed_at \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2",
     )
@@ -267,6 +311,7 @@ async fn load(
             media_type,
             state,
             content_version,
+            size,
             file_etag,
             identifier_version,
             trashed_at,
@@ -278,6 +323,7 @@ async fn load(
                 media_type,
                 state,
                 content_version,
+                size,
                 file_etag,
                 identifier_version,
                 trashed_at,
