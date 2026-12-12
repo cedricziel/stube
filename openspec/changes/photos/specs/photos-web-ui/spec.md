@@ -230,10 +230,20 @@ The "Selection" toolbar SHALL also offer Archive, or Unarchive when every select
 - **WHEN** an archive, unarchive or unfavourite takes the last tiles out of All photos, Archive or Favourites
 - **THEN** the view shows its empty state and the focus is on that view's checked radio; months that are still loading or failed to load do not make a view empty, and the focus goes to the grid
 
+#### Scenario: Neighbour in a month not read yet
+
+- **WHEN** every loaded tile before a month that is not read yet is selected and archived, and the active tile is among them
+- **THEN** the active tile becomes the first tile of that month once it is read, and going back the last tile of an unread month before it, not a tile beyond it
+
 #### Scenario: Nothing newer has happened
 
-- **WHEN** a write takes tiles out of the view and, before the list is read again, the member starts another write, changes the selection, opens the viewer or moves the focus to another control
+- **WHEN** a write takes tiles out of the view and, before the list is read again, the member starts another write, changes the selection from the moment of the write on, opens the viewer or moves the focus to another control
 - **THEN** the active tile and the focus are left as they are, and the summary is still said; removal focus moves only if nothing newer happened and the member's focus is still where the write left it
+
+#### Scenario: The member moves on meanwhile
+
+- **WHEN** the member arrows to another tile they submitted while the list is read again, or a month is read a second time as the write settles
+- **THEN** a tile the write took is replaced by its nearest unselected neighbour, the next first and then the previous, never by one near the old position, and an active tile the write did not send stays
 
 #### Scenario: A change that keeps the tiles
 

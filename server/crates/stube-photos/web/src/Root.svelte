@@ -135,41 +135,78 @@
   let bulkRun = 0;
   const loadedItems = $derived(buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []));
 
-  interface Neighbours {
-    readonly next: string | undefined;
-    readonly prev: string | undefined;
+  /** One stop of the timeline's walk: an asset, or a month that had not been read. */
+  type Stop = { readonly id: string } | { readonly month: string };
+  /** The timeline in order as it stands, taken before a write that may take tiles out of the view. */
+  function walkOfTimeline(): Stop[] {
+    return buckets.flatMap((bucket): Stop[] => {
+      const month = contents[bucket.key];
+      return month?.status === "ready"
+        ? month.items.map((asset) => ({ id: asset.id }))
+        : [{ month: bucket.key }];
+    });
   }
+  /** Whether a month the grid holds, even one being read again, still lists the asset. */
+  const holds = (id: string): boolean => loadedItems.some((item) => item.id === id);
   /**
-   * The nearest assets after and before the active tile that a write of the ids leaves in place, so
-   * that the tile the member is on can be replaced by one still listed when the write takes it out.
+   * The nearest asset to `from` that the write left in place: the next one in the walk, else the
+   * previous one. A month that had not been read is read on the way, and its first asset counts going
+   * forward and its last going back.
    */
-  function neighboursOutside(sent: ReadonlySet<string>): Neighbours | undefined {
-    if (gridActiveIndex < 0) return undefined;
-    const free = (entry: { readonly asset: TimelineAsset }) => !sent.has(entry.asset.id);
-    return {
-      next: gridEntries.slice(gridActiveIndex + 1).find(free)?.asset.id,
-      prev: gridEntries.slice(0, gridActiveIndex).reverse().find(free)?.asset.id,
-    };
+  async function nearestRemaining(
+    walk: readonly Stop[],
+    from: string,
+    sent: ReadonlySet<string>,
+    still: () => boolean,
+  ): Promise<string | undefined> {
+    const at = walk.findIndex((stop) => "id" in stop && stop.id === from);
+    if (at < 0) return undefined;
+    const forward = walk.slice(at + 1);
+    const back = walk.slice(0, at).reverse();
+    for (const [stops, last] of [[forward, false], [back, true]] as const) {
+      for (const stop of stops) {
+        if ("id" in stop) {
+          if (!sent.has(stop.id) && holds(stop.id)) return stop.id;
+          continue;
+        }
+        const bucket = buckets.find((candidate) => candidate.key === stop.month);
+        if (!bucket) continue;
+        await loadMonth(bucket);
+        if (!still()) return undefined;
+        const kept = (contents[bucket.key]?.items ?? []).filter((item) => !sent.has(item.id));
+        const pick = last ? kept[kept.length - 1] : kept[0];
+        if (pick) return pick.id;
+      }
+    }
+    return undefined;
   }
   /**
-   * After tiles left the view: the active tile is the nearest neighbour of the old active tile that
-   * the write did not take (the next one, else the previous) and the focus is in the grid, or on the
-   * view's radio when the view has no months. It runs only while nothing newer happened and the
-   * member's focus is still where the write left it: on the action, the grid or nowhere.
+   * After tiles left the view: when the write took the tile the member is on, that tile becomes the
+   * nearest one it left in place (see `nearestRemaining`) and the focus is in the grid, or on the
+   * view's radio when the view has no months. The tile counts as taken only when the write sent it and
+   * no month lists it any more; a month that is being read again still holds its items. It starts
+   * from where the member is now, so a move they made meanwhile is not undone. It runs only while
+   * nothing newer happened and the member's focus is still where the write left it: on the action,
+   * the grid or nowhere.
    */
   async function settleAfterRemoval(
-    neighbours: Neighbours | undefined,
+    walk: readonly Stop[],
+    sent: ReadonlySet<string>,
     still: () => boolean,
   ): Promise<void> {
     await tick();
     if (!still()) return;
-    const listed = (id: string | undefined) =>
-      id !== undefined && gridEntries.some((entry) => entry.asset.id === id);
-    if (activeAssetId !== null && !listed(activeAssetId)) {
-      const pick = listed(neighbours?.next) ? neighbours?.next : listed(neighbours?.prev) ? neighbours?.prev : undefined;
+    // A move the member makes while a month is read starts the search again from there.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const subject = activeAssetId;
+      if (subject === null || !sent.has(subject) || holds(subject)) break;
+      const pick = await nearestRemaining(walk, subject, sent, still);
+      if (!still()) return;
+      if (activeAssetId !== subject) continue;
       activeAssetId = pick ?? null;
-      const entry = gridEntries.find((candidate) => candidate.asset.id === pick);
-      if (entry) activeIndex = entry.monthIndex;
+      const index = pick === undefined ? -1 : monthIndexOf(pick);
+      if (index >= 0) activeIndex = index;
+      break;
     }
     // Only a view without months is empty: months that are loading or failed are not.
     if (buckets.length > 0) {
@@ -193,7 +230,11 @@
     const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
     // Tiles that leave the view are replaced under the member by the nearest one that stays.
     const leaving = leavesView(view, { flag, value });
-    const neighbours = leaving ? neighboursOutside(new Set(ids)) : undefined;
+    const sent = new Set(ids);
+    const walk = leaving ? walkOfTimeline() : [];
+    // What the member chooses from here on is newer than this write; its own cleanup is not.
+    const baseline = intent;
+    let own = 0;
     bulkBusy = true;
     const fail = (title = ""): void => {
       if (!current()) return;
@@ -224,7 +265,7 @@
     if (!current()) return;
     bulkBusy = false;
     if (selecting) {
-      const sent = new Set(ids);
+      const before = intent;
       const left = pruneSelection(selection, new Set([...selection.ids].filter((id) => !sent.has(id))));
       overtake();
       if (left.ids.size === 0) leaveSelecting(false);
@@ -233,9 +274,8 @@
         announcedCount = left.ids.size;
         selection = left;
       }
+      own = intent - before;
     }
-    // What this write itself changed in the selection is not "newer" than it.
-    const settled = intent;
     void announce(bulkSummary(flag, value, counts.updated, counts.missing));
     await revalidate();
     if (!leaving) return;
@@ -243,12 +283,12 @@
       const focus = document.activeElement;
       return (
         current() &&
-        intent === settled &&
+        intent - own === baseline &&
         !viewerOpen &&
         (focus === null || focus === document.body || focus === origin || focus === viewport)
       );
     };
-    await settleAfterRemoval(neighbours, still);
+    await settleAfterRemoval(walk, sent, still);
   }
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
