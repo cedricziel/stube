@@ -294,7 +294,7 @@ All routes are `RouteSpec`s at major 1 under `/api/photos/v1`; reads `ScopeLevel
 | `POST /assets/{id}/reprocess`           | asset `edit`                                                            | 202 `{job}`                                                             |
 | `GET /assets/{id}/thumbnail/{variant}`  | asset `view`                                                            | `thumb`, `preview`; D6 caching; 404 `derivative-unavailable`            |
 | `GET /assets/{id}/original`             | asset `view`; album links need `link_allow_download`                    | `Content::read_for(via = asset)`; Range; 503 `source-unavailable`       |
-| `GET /assets/{id}/motion`               | asset `view` (same link rule)                                           | Live Photo video via `read_for(via = photo asset)`; Range               |
+| `GET /assets/{id}/motion`               | photo `view`, then motion video asset `view` via `read_for`; refusals 404; 401 step-up for hidden | `read_for(via = motion video asset)`; Range; 503 `source-unavailable` |
 | `GET /timeline/buckets`, `/{key}`       | `library` set                                                           | ETag/304                                                                |
 | `GET /map/clusters`                     | `library` set                                                           | links: refused (403 `forbidden`)                                        |
 | `GET /map/config`, `GET /map/basemap`   | any household principal with `photos:read`                              | static                                                                  |
@@ -313,7 +313,7 @@ Denied reads of an object answer 404 `not-found` when the visibility permission 
 
 - Read-only tools set `read_only: true`. Outputs are `UserControlled` (titles, descriptions, names, place names, paths).
 - `ResourceSpec { type_name: "photos/asset", mime_type: "image/jpeg", listable: false }` returns the `preview` bytes (so a multimodal agent can look at a photo); `photos/album` returns the album JSON. Both check `view`.
-- `ParityExemption`s: thumbnail, original, motion and basemap are binary streams (the asset resource covers looking at a photo); `map/config` and `by-file` are UI helpers.
+- `ParityExemption`s: thumbnail, original, motion and basemap are binary streams (the asset resource covers looking at a photo); `map/config` and `by-file` are UI helpers. An exemption names an MCP tool, so the thumbnail, original, motion and basemap entries apply once Photos contributes tools (task 18.2); until then a binary REST route needs none.
 
 ### D17. Events and activity
 

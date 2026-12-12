@@ -410,7 +410,17 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Motion videos need access to the clip
 
-`GET /api/photos/v1/assets/{id}/motion` SHALL stream the photo's motion video with HTTP Range support only to principals with `view` on the photo, read through `Content::read_for` with the motion video's own asset as `via`, so the caller also needs `view` on the video; every refusal SHALL be 404 `urn:stube:problem:not-found`.
+`GET /api/photos/v1/assets/{id}/motion` SHALL stream the photo's motion video with HTTP Range support only to principals with `view` on the photo, read through `Content::read_for` with the motion video's own asset as `via` (an exception to the originals requirement's `via`), so the caller also needs `view` on the video; every refusal, including a missing album download permission, SHALL be 404 `urn:stube:problem:not-found`, apart from the two scenarios below.
+
+#### Scenario: Clip source offline
+
+- **WHEN** a caller who may view the photo and its video requests the motion video while the file source is unavailable
+- **THEN** the response is 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After`; a caller without access still gets 404
+
+#### Scenario: Hidden still needs step-up
+
+- **WHEN** an authorized caller requests the motion video of a photo or video they hid, without recent authentication
+- **THEN** the response is 401 with the step-up challenge; without `include_hidden` it is 404
 
 #### Scenario: Private clip of a shared still
 
