@@ -313,7 +313,7 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Per-account favourite, archive and hide
 
-`POST /api/photos/v1/assets/state` SHALL set `favourite` and `archived` for up to 500 global asset ids for the calling account only, answering 200 with a per-id `updated` or `not-found`. An id SHALL be `updated` only if the asset is live, viewable, not a withheld clip and not hidden by the caller; any other id SHALL be `not-found` without a reason. Link and accountless principals SHALL get 403, and MCP tool `photos_set_state` SHALL call the same service.
+`POST /api/photos/v1/assets/state` SHALL set `favourite` and `archived` for up to 500 global asset ids for the calling account only, answering 200 with a per-id `updated` or `not-found`. An id SHALL be `updated` only if the asset is live, viewable, not a withheld clip and not hidden by the caller; any other id SHALL be `not-found` without a reason. Link and accountless principals SHALL get 403. MCP tool `photos_set_state` SHALL take the same body, need `photos:write`, and call the same service.
 
 #### Scenario: Favourite three photos
 
@@ -369,6 +369,11 @@ After a change to an asset's description, capture time, location or (as reported
 
 - **WHEN** the same member archives an asset through `photos_set_state` and through REST for another asset
 - **THEN** both results have the same shape and both assets appear in `GET /api/photos/v1/assets?view=archive`
+
+#### Scenario: Tool and route share rules
+
+- **WHEN** a member sends `photos_set_state` and the REST route equivalent ids, including ones they cannot see, a clip kept with its photo, a clip whose pair no longer holds, or too many ids
+- **THEN** both give the same per-id `updated` or `not-found` and the same validation problem type and pointers, except that a stray field such as `hidden` is named at the root by the tool's schema; a token without `photos:write` cannot call the tool, a share-link token is refused by `/mcp`, and nothing is written in either case
 
 #### Scenario: Hidden asset bytes and search need the same gate
 

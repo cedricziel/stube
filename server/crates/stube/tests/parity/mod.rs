@@ -413,11 +413,16 @@ impl Fixture {
             "demo:write".to_owned(),
             "notes:read".to_owned(),
             "photos:read".to_owned(),
+            "photos:write".to_owned(),
         ])
         .bind(
             tool_names()
                 .into_iter()
-                .chain(["photos_get_asset".to_owned(), "photos_lookup".to_owned()])
+                .chain([
+                    "photos_get_asset".to_owned(),
+                    "photos_lookup".to_owned(),
+                    "photos_set_state".to_owned(),
+                ])
                 .collect::<Vec<_>>(),
         )
         .execute(tx.conn())
