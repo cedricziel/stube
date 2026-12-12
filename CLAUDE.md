@@ -1,6 +1,8 @@
-# Stube
+# CLAUDE.md
 
-Modular, self-hosted home server: a thin Rust core, feature modules, Flutter apps, MCP built in. The architecture principles live in `openspec/config.yaml`; read them before proposing a change.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Stube is a modular, self-hosted home server: a thin Rust core, feature modules, Flutter apps, MCP built in. The architecture principles live in `openspec/config.yaml`; read them before proposing a change.
 
 ## How we build
 
@@ -19,26 +21,26 @@ These rules exist so a third-party module can do anything a first-party one can,
 
 ## Commands
 
-- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`).
+- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`, plus `make spec-check` (`openspec validate --all --strict` and the `scripts/tests` suite), token, deploy, semver and API staleness checks).
+- One Rust test: `cargo test -p stube-files <name>`. Database tests use a throwaway database per test (`stube-db`'s `testing` module): on the server named by `STUBE_TEST_DATABASE_URL` (an admin URL) when set, otherwise in a `pgvector/pgvector` container started through `docker`.
+- One Dart test: `cd clients/packages/stube_core && dart test test/<file>.dart`; Flutter packages and apps use `flutter test` instead. One web test: `pnpm exec vitest run <path>` from the root, whose `vitest.config.ts` defines one project per package and module UI.
 - `make fmt`: format Rust, Dart and the web workspace.
 - `make api-client`: regenerate `server/openapi.json`, the utoipa shape fixture and `stube_api`'s generated sources. `make api-check` fails when any of them is stale.
 - `make web-check`: the web workspace alone (frozen `pnpm install`, Prettier, ESLint, `svelte-check`, `tsc`, Vitest in jsdom and, for `web/packages/ui/test/browser`, headless Chromium that it installs through Playwright). Node comes from `.nvmrc`, pnpm from `packageManager` in `package.json`.
 - `cargo run -p stube`: run the server. It needs PostgreSQL: set `STUBE_DATABASE__URL` (a non-superuser role without `TEMP`; the server checks) and optionally `STUBE_SERVER__LISTEN` (default `127.0.0.1:8080`) and `STUBE_SERVER__DATA_DIR` (default `./data`). It answers `not-ready` until migrations ran; `/readyz` says when it is ready.
-- Run the project `verify` skill before opening a PR.
 
 ## Layout
 
 - `server/crates/stube-sdk`: public module SDK: module contract (`Module`, `Manifest`) and `Registry`.
 - `server/crates/stube`: server binary and HTTP routes (`/healthz`, `/.well-known/stube`).
 - `server/crates/stube-gateway`: the API gateway: route table, authentication, scopes, rate limits, idempotency, changes and the OpenAPI document.
-- `server/crates/stube-<module>`: one crate per module (Files today).
+- Core crates: `stube-identity`, `stube-authz`, `stube-db`, `stube-blobs`, `stube-jobs`, `stube-search`, `stube-mcp`, `stube-web` (embeds the built web shell); `stube-testkit` holds test fakes. `stube-ml` is a separate binary, the worker that runs photo and face models beside the server.
+- `server/crates/stube-<module>`: one crate per module (Files, Photos, Music). A module's web UI lives in its crate's `web/` folder, joins the pnpm workspace, and is embedded by the crate.
 - `clients/`: Dart pub workspace. `packages/stube_*` are shared, including the generated `stube_api` client; `tools/stube_api_gen` generates it from `server/openapi.json`; `apps/` holds the Flutter apps (Photos and General today).
 - `web/`: pnpm workspace for the web client. `packages/` holds `@stube/*` packages, `tools/` the build and lint tools (`tools/lint` is the `@stube/eslint-plugin`).
-- `openspec/`: specs and changes.
 
 ## Rules
 
-- Non-trivial work starts as an OpenSpec change (`/openspec-propose`).
 - Modules, first-party ones included, depend only on `stube-sdk` plus pure helper crates without service access (R58); never on another module, a core crate or the host-only `core-mint` feature. If the SDK lacks something, extend it (`stube-core-extension` skill).
 - Every workspace crate declares `[package.metadata.stube] kind = "core|sdk|helper|module|bin"`; `scripts/check-architecture.py` enforces which kinds may depend on which (modules may use only `sdk` and `helper` crates, never core internals).
 - Lint suppressions must be `#[expect(..., reason = "...")]` (Rust) or a fix; `#[allow]` is denied. Fix violations rather than silencing them.
