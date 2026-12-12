@@ -108,6 +108,11 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 - **WHEN** more than 16 photos share one content identifier, or one folder and stem, with a video
 - **THEN** that group yields no pair, and a photo in it may still pair with the video through its other group (the identifier or the folder and stem)
 
+#### Scenario: Private clip of a shared still
+
+- **WHEN** a member who can view a photo requests its motion video but cannot view the video
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, the same as for a photo without a clip
+
 #### Scenario: Motion denied
 
 - **WHEN** a member without `view` on the photo requests its motion video
@@ -386,7 +391,7 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Originals are streamed through Photos' authorization
 
-`GET /api/photos/v1/assets/{id}/original` and `/motion` SHALL stream original bytes with HTTP Range support to principals with `view` on the asset, read through `Content::read_for` with the asset as `via`; album link principals SHALL get them only when the album has `link_allow_download`. An unreachable source SHALL answer 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After`.
+`GET /api/photos/v1/assets/{id}/original` and `/motion` SHALL stream bytes with Range support to principals with `view` on the asset, read through `Content::read_for` with the asset as `via`; album link principals need `link_allow_download`. `/motion` SHALL, after `view` on the photo, use the motion video's own asset as `via`, so the caller also needs `view` on the clip. An unreachable source SHALL answer 503, `urn:stube:problem:photos:source-unavailable`, with `Retry-After`.
 
 #### Scenario: Ranged video read
 
