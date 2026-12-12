@@ -44,6 +44,11 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 - **WHEN** a folder is unshared from the member while the timeline is open
 - **THEN** the affected months reload and the assets disappear
 
+#### Scenario: Thumbnail cannot be shown
+
+- **WHEN** a tile's thumbnail fails to load, with or without a ThumbHash
+- **THEN** the tile keeps its size and shows a neutral "Preview unavailable" tile with no retry control, and a later refresh that delivers a new thumbnail version shows the thumbnail
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
