@@ -62,9 +62,12 @@ function open(
   /** What the server lists for `view`: the timeline leaves archived assets out, as the server does. */
   const listed = (url: URL) => {
     const view = url.searchParams.get("view");
-    if (view === "favourites") return items.filter((item) => item["favourite"] === true);
-    if (view === "archive") return items.filter((item) => item["archived"] === true);
-    return items.filter((item) => item["archived"] !== true);
+    const wanted = url.searchParams.get("kind");
+    const ofKind = (own: readonly Record<string, unknown>[]) =>
+      wanted ? own.filter((item) => item["kind"] === wanted) : own;
+    if (view === "favourites") return ofKind(items.filter((item) => item["favourite"] === true));
+    if (view === "archive") return ofKind(items.filter((item) => item["archived"] === true));
+    return ofKind(items.filter((item) => item["archived"] !== true));
   };
   /** The items as the month answer shows them. */
   const shownItems = (own: readonly Record<string, unknown>[]) =>
@@ -1319,7 +1322,7 @@ describe("Photos preview viewer", () => {
     it("favourites_view_switch_sets_route", async () => {
       const app = open(mine());
       await tiles();
-      expect(screen.getByRole("radiogroup")).not.toBeNull();
+      expect(screen.getByRole("radiogroup", { name: "Show" })).not.toBeNull();
       expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
 
       await fireEvent.click(radio("Favourites"));
@@ -2329,7 +2332,7 @@ describe("Photos preview viewer", () => {
 
     it("archive_view_switch_keeps_other_query_values", async () => {
       const app = open(mixed(), gone, { kind: "user" }, "/?kind=video&view=favourites");
-      await screen.findByRole("radiogroup");
+      await screen.findByRole("radiogroup", { name: "Show" });
 
       await fireEvent.click(radio("Archive"));
 
@@ -5359,6 +5362,205 @@ describe("Photos preview viewer", () => {
         expect(dialog.textContent).toContain("2 of 3 loaded");
       });
     }
+  });
+
+  describe("Media type filter", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const checked = (name: string) => (radio(name) as HTMLInputElement).checked;
+    const lastNavigation = (app: ReturnType<typeof open>) => app.ctx.calls.navigate.at(-1);
+    const library = () => [
+      asset(1),
+      asset(2, { kind: "video" }),
+      asset(3),
+      asset(4, { kind: "video", favourite: true }),
+      asset(5, { favourite: true }),
+    ];
+    const shown = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.id);
+    const ids = (...ns: number[]) => ns.map((n) => `asset-${assetId(n)}`);
+    const reads = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"));
+
+    it("kind_filter_sets_route", async () => {
+      const app = open(library());
+      await tiles();
+      expect(screen.getByRole("radiogroup", { name: "Media type" })).not.toBeNull();
+      expect(checked("All")).toBe(true);
+
+      await fireEvent.click(radio("Videos"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?kind=video", replace: false });
+      await waitFor(() => {
+        expect(checked("Videos")).toBe(true);
+      });
+      await fireEvent.click(radio("Photos"));
+      expect(lastNavigation(app)).toEqual({ path: "/?kind=photo", replace: false });
+    });
+
+    it("kind_all_removes_param", async () => {
+      const app = open(library(), gone, { kind: "user" }, "/?view=favourites&kind=video");
+      await tiles();
+      expect(checked("Videos")).toBe(true);
+
+      await fireEvent.click(radio("All"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?view=favourites", replace: false });
+      await waitFor(() => {
+        expect(checked("All")).toBe(true);
+      });
+    });
+
+    it("kind_filter_requests_with_kind", async () => {
+      const app = open(library());
+      await tiles();
+
+      await fireEvent.click(radio("Videos"));
+
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(2, 4));
+      });
+      expect(reads(app)).toContain("GET /api/photos/v1/timeline/buckets?view=timeline&kind=video");
+      expect(reads(app)).toContain("GET /api/photos/v1/timeline/buckets/2026-07?view=timeline&kind=video");
+    });
+
+    it("kind_and_view_combine", async () => {
+      const app = open(library(), gone, { kind: "user" }, "/?kind=video");
+      await tiles();
+      expect(shown()).toEqual(ids(2, 4));
+
+      await fireEvent.click(radio("Favourites"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?kind=video&view=favourites", replace: false });
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(4));
+      });
+      expect(checked("Videos")).toBe(true);
+      await fireEvent.click(radio("Photos"));
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(5));
+      });
+      expect(checked("Favourites")).toBe(true);
+    });
+
+    it("kind_change_clears_selection_and_scroll", async () => {
+      const months = Array.from(
+        { length: 24 },
+        (_, n) => `${String(2026 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+      );
+      open(
+        months.map((key, n) =>
+          asset(n + 1, { taken_local: `${key}-12T10:00:01`, kind: n === 0 ? "video" : "photo" }),
+        ),
+      );
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(document.getElementById(`asset-${assetId(1)}`)));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("1 selected");
+      });
+      const timeline = screen.getByRole("listbox", { name: "Photo timeline" });
+      let top = 0;
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      top = 5000;
+      await fireEvent.scroll(timeline);
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Videos"));
+
+      await waitFor(() => {
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+      });
+      // Select mode is left, "0 selected" is said once, and the new list starts from the top.
+      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("0 selected");
+      });
+      await tick();
+      expect(record.stop().filter((text) => text === "0 selected")).toHaveLength(1);
+      const fresh = screen.getByRole("listbox", { name: "Photo timeline" });
+      expect(fresh).not.toBe(timeline);
+      expect(document.getElementById(fresh.getAttribute("aria-activedescendant") ?? "")).not.toBeNull();
+      expect(document.querySelector(`[data-month-key="${months[0] ?? ""}"] [role="option"]`)).not.toBeNull();
+    });
+
+    it("kind_change_outside_select_mode_says_nothing", async () => {
+      open(library());
+      await tiles();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Videos"));
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(2, 4));
+      });
+
+      expect(record.stop().filter((text) => text.endsWith("selected"))).toEqual([]);
+    });
+
+    it("kind_change_closes_the_viewer", async () => {
+      open(library());
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      await screen.findByRole("dialog");
+
+      await fireEvent.click(radio("Videos"));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("kind_change_ignores_stale_responses", async () => {
+      const app = open(library());
+      await tiles();
+      // A list read of every kind is running when the member filters.
+      const release = app.holdList();
+      app.emit();
+      await waitFor(() => {
+        expect(reads(app).filter((call) => call.includes("buckets?")).length).toBeGreaterThan(1);
+      });
+
+      await fireEvent.click(radio("Videos"));
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(2, 4));
+      });
+      release(json({ buckets: [{ key: "2026-07", count: 5, etag: '"late"' }] }, '"late-list"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(shown()).toEqual(ids(2, 4));
+    });
+
+    it("kind_empty_states", async () => {
+      const cases: [string, string, string][] = [
+        ["/?kind=video", "No videos yet", "Videos will appear here when they are ready."],
+        ["/?kind=photo&view=archive", "No photos in the Archive", "Archived photos appear here."],
+        ["/?kind=video&view=archive", "No videos in the Archive", "Archived videos appear here."],
+        ["/?kind=photo&view=favourites", "No photos in Favourites", "Favourite a photo and it will appear here."],
+        ["/?kind=video&view=favourites", "No videos in Favourites", "Favourite a video and it will appear here."],
+        ["/?view=favourites", "No favourites yet", "Favourite a photo and it will appear here."],
+        ["/?view=archive", "Nothing archived", "Archived photos appear here."],
+      ];
+      for (const [route, title, description] of cases) {
+        // One plain photo exists, so each of these views and kinds is empty.
+        open([asset(1)], gone, { kind: "user" }, route);
+        await screen.findByText(title);
+        expect(screen.getByText(description)).not.toBeNull();
+        for (const cleanup of mounted.splice(0)) cleanup();
+        document.body.replaceChildren();
+      }
+    });
+
+    it("no_kind_filter_for_link_sessions", async () => {
+      open(library(), gone, { kind: "link" });
+      await tiles();
+
+      expect(screen.queryByRole("radiogroup", { name: "Media type" })).toBeNull();
+      expect(screen.queryByRole("radio", { name: "Videos" })).toBeNull();
+    });
   });
 
   describe("a refresh keeps a loaded month's tiles visible", () => {
