@@ -1,25 +1,31 @@
 //! Subtree events (files design D10): trashing or restoring a folder publishes the same
 //! verb for every file below it, in batches, according to each file's current state. A
-//! trash that is reverted before the job runs therefore converges on `restored`.
+//! trash that is reverted before the job runs therefore converges on `restored`. Folders
+//! below it get no event; their version moves and their search document is re-queued, so
+//! they leave and rejoin search with their files (D16).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
-use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
+};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{CoreProblem, ModuleCtx, Problem};
+use stube_sdk::{GlobalId, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::events::{self, NodeData, Verb};
 use crate::items::hex;
+use crate::jobs::Slot;
 use crate::tree::{Chain, Kind};
 
 /// The job kind that publishes a folder's trashed/restored events file by file.
 pub const KIND: &str = "files.subtree-sync";
 
-/// The most files one batch publishes and commits.
+/// The most nodes one batch publishes and commits.
 pub const BATCH: usize = 500;
 
 /// What a `files.subtree-sync` run walks: the folder whose subtree changed, from the file
@@ -49,10 +55,15 @@ impl JobPayload for SyncRequest {
     const KIND: &'static str = KIND;
 }
 
-/// The job kind, contributed by the module.
+/// The job kind, contributed by the module and bound to its host's context `slot`.
 #[must_use]
-pub fn kind() -> JobKind {
-    JobKind::typed(job).lease(Duration::from_secs(300))
+pub(crate) fn kind(slot: &Slot) -> JobKind {
+    let slot = Arc::clone(slot);
+    JobKind::new(
+        SyncRequest::KIND,
+        typed_handler(move |ctx, request| job(Arc::clone(&slot), ctx, request)),
+    )
+    .lease(Duration::from_secs(300))
 }
 
 /// Enqueues the run for `folder`, deduplicated so a trash and its quick restore share one
@@ -75,8 +86,8 @@ pub async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx, folder: Uuid) -> Res
     Ok(())
 }
 
-/// Publishes one batch of `request`, up to `limit` files, and answers the last file id when
-/// more remain.
+/// Syncs one batch of `request`, up to `limit` nodes, and answers the last node id when more
+/// remain.
 ///
 /// # Errors
 ///
@@ -115,8 +126,12 @@ pub async fn step(
     .map_err(|error| Problem::internal(&error))?;
     let versions: HashMap<Uuid, i64> = bumped.into_iter().collect();
     for row in &rows {
-        let live = folder_live && !row.trashed;
         let version = versions.get(&row.id).copied().unwrap_or(row.version);
+        if row.kind == Kind::Folder {
+            enqueue_index(ctx, &mut tx, row.id, version).await?;
+            continue;
+        }
+        let live = folder_live && !row.trashed;
         let data = row.data(root, &folder_path, live, version);
         let verb = if live { Verb::Restored } else { Verb::Trashed };
         events::publish(
@@ -133,6 +148,25 @@ pub async fn step(
     Ok((rows.len() == limit).then(|| ids[ids.len() - 1]))
 }
 
+/// Queues the search update of the folder `id` at the version the sync just gave it.
+async fn enqueue_index(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    version: i64,
+) -> Result<(), Problem> {
+    let id = GlobalId::from_parts(crate::MODULE_ID, Kind::Folder.segment(), id)
+        .map_err(|error| Problem::internal(&error))?;
+    let request =
+        crate::search::index_request(&id, version).map_err(|error| Problem::internal(&error))?;
+    ctx.jobs()
+        .map_err(|error| Problem::internal(&error))?
+        .enqueue(tx, request)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(())
+}
+
 /// The space root and the space-relative path of the folder a run starts at.
 fn folder_scope(chain: &Chain) -> (Uuid, String) {
     let nodes = chain.nodes();
@@ -147,9 +181,10 @@ fn folder_scope(chain: &Chain) -> (Uuid, String) {
     (root, names.join("/"))
 }
 
-/// One file below the folder as the batch needs it.
+/// One node below the folder as the batch needs it.
 struct SubtreeRow {
     id: Uuid,
+    kind: Kind,
     space: Uuid,
     parent: Option<Uuid>,
     name: String,
@@ -194,7 +229,7 @@ impl SubtreeRow {
     }
 }
 
-/// The columns one batched file row keeps, in query order.
+/// The columns one batched node row keeps, in query order.
 type Row = (
     Uuid,
     String,
@@ -213,7 +248,7 @@ type Row = (
     String,
 );
 
-/// The files below `folder` after `after`, `limit` of them in id order, each with its path
+/// The nodes below `folder` after `after`, `limit` of them in id order, each with its path
 /// inside the folder and whether the folder's trash reaches it.
 async fn batch(
     tx: &mut HouseholdTx,
@@ -237,7 +272,7 @@ async fn batch(
                 n.modified_at, n.origin, n.blob_hash, n.mount_id, n.content_version, \
                 n.version, s.trashed, s.rel \
            FROM sub s JOIN m_files.nodes n ON n.id = s.id \
-          WHERE n.kind = 'file' AND n.id > $3 \
+          WHERE n.id > $3 \
           ORDER BY n.id LIMIT $4",
     )
     .bind(folder)
@@ -266,11 +301,9 @@ async fn batch(
                 trashed,
                 rel,
             )| {
-                if Kind::parse(&kind)? != Kind::File {
-                    return Err(Problem::core(CoreProblem::Internal));
-                }
                 Ok(SubtreeRow {
                     id,
+                    kind: Kind::parse(&kind)?,
                     space,
                     parent,
                     name,
@@ -291,8 +324,8 @@ async fn batch(
 }
 
 /// The `files.subtree-sync` handler: batch after batch until the subtree is done.
-async fn job(ctx: JobCtx, mut request: SyncRequest) -> JobOutcome {
-    let Some(module) = crate::jobs::module_context() else {
+async fn job(slot: Slot, ctx: JobCtx, mut request: SyncRequest) -> JobOutcome {
+    let Some(module) = slot.get() else {
         return retry("not-ready");
     };
     let Some(scope) = ctx.scope() else {

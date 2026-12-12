@@ -16,6 +16,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_files::Files;
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_sdk::contributions::collect;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
@@ -1740,12 +1741,11 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Blobs);
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
-    registry.provide(stube_sdk::Capability::Jobs);
-    registry.provide(stube_sdk::Capability::Events);
+    registry.provide(stube_sdk::Capability::Search);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry.register(Box::new(Files::default())).unwrap();
     let manifests = registry.manifests();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();

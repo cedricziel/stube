@@ -56,6 +56,422 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn text_file_is_found_by_content() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe");
+
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let indexed = loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let indexed = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM core.search_documents d \
+                     WHERE d.household_id = $1 AND d.kind = 'files/file' \
+                       AND d.title = 'recipes.md')",
+                )
+                .bind(f.home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                if indexed || tokio::time::Instant::now() >= deadline {
+                    break indexed;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            };
+            assert!(
+                indexed,
+                "the uploaded text file was never submitted to core search"
+            );
+            let response = f.rest(&token, "GET", "/api/v1/search?query=lasagne", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert!(
+                response.body["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["title"] == "recipes.md")),
+                "content search did not return the uploaded file: {}",
+                response.text
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn invisible_file_never_appears_in_search() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
+            wait_for_document(&f, "files/file", id, true).await;
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_id = $2 \
+                 AND object_type = 'files/file' AND relation = 'parent'",
+            )
+            .bind(f.home)
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(&token, "GET", "/api/v1/search?query=secret", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert!(
+                !response.body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == format!("stube:files:file:{id}")),
+                "an invisible file appeared in search: {}",
+                response.text
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn trashed_subtree_leaves_search() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let folder = f.rest(
+                &token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": root, "name": "secret folder"})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            let folder_id = folder.body["id"].as_str().unwrap();
+            let folder_uuid = folder_id.rsplit(':').next().unwrap();
+            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
+            wait_for_document(&f, "files/file", id, true).await;
+
+            let trashed = f.rest(
+                &token,
+                "DELETE",
+                &format!("/api/files/v1/nodes/{folder_uuid}"),
+                None,
+            );
+            assert_eq!(trashed.status, 204, "{}", trashed.text);
+            wait_for_document(&f, "files/file", id, false).await;
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn hosts_in_one_process_index_their_own_files() {
+            let first = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let second = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (first_token, first_root) = files_session(&first);
+            let (second_token, second_root) = files_session(&second);
+
+            let alpha = create_markdown(
+                &first,
+                &first_token,
+                &first_root,
+                "alpha.md",
+                "alpine zebra",
+            );
+            let beta = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "beta.md",
+                "boreal walrus",
+            );
+            wait_for_document(&first, "files/file", alpha, true).await;
+            wait_for_document(&second, "files/file", beta, true).await;
+            wait_for_hit(&first, &first_token, "zebra", "alpha.md").await;
+            wait_for_hit(&second, &second_token, "walrus", "beta.md").await;
+
+            // The host that started first goes away; the other keeps indexing.
+            first.stop().await;
+            let gamma = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "gamma.md",
+                "gentle ibex",
+            );
+            wait_for_document(&second, "files/file", gamma, true).await;
+            wait_for_hit(&second, &second_token, "ibex", "gamma.md").await;
+            second.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn empty_text_file_is_searchable_by_title() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+
+            let id = create_markdown(&f, &token, &root, "quokka notes.md", "");
+
+            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_hit(&f, &token, "quokka", "quokka notes.md").await;
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn nested_folders_leave_and_return_with_their_ancestor() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+
+            restore(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn individually_trashed_descendant_stays_out_after_ancestor_restore() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            trash(&f, &token, tree.c);
+            wait_for_document(&f, "files/folder", tree.c, false).await;
+            wait_for_document(&f, "files/file", tree.c_file, false).await;
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+            restore(&f, &token, tree.a);
+
+            for (kind, id) in [
+                ("files/folder", tree.a),
+                ("files/folder", tree.b),
+                ("files/file", tree.a_file),
+                ("files/file", tree.b_file),
+            ] {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            assert!(!document_exists(&f, "files/folder", tree.c).await);
+            assert!(!document_exists(&f, "files/file", tree.c_file).await);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// Folders `a` > `b` > `c`, each holding one markdown file.
+        struct Tree {
+            a: uuid::Uuid,
+            b: uuid::Uuid,
+            c: uuid::Uuid,
+            a_file: uuid::Uuid,
+            b_file: uuid::Uuid,
+            c_file: uuid::Uuid,
+        }
+
+        #[cfg(feature = "files")]
+        impl Tree {
+            fn all(&self) -> [(&'static str, uuid::Uuid); 6] {
+                [
+                    ("files/folder", self.a),
+                    ("files/folder", self.b),
+                    ("files/folder", self.c),
+                    ("files/file", self.a_file),
+                    ("files/file", self.b_file),
+                    ("files/file", self.c_file),
+                ]
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
+            let (a, a_global) = create_folder(f, token, root, "a");
+            let (b, b_global) = create_folder(f, token, &a_global, "b");
+            let (c, c_global) = create_folder(f, token, &b_global, "c");
+            Tree {
+                a,
+                b,
+                c,
+                a_file: create_markdown(f, token, &a_global, "one.md", "first"),
+                b_file: create_markdown(f, token, &b_global, "two.md", "second"),
+                c_file: create_markdown(f, token, &c_global, "three.md", "third"),
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_folder(
+            f: &Fixture,
+            token: &str,
+            parent: &str,
+            name: &str,
+        ) -> (uuid::Uuid, String) {
+            let folder = f.rest(
+                token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": parent, "name": name})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            let global = folder.body["id"].as_str().unwrap().to_owned();
+            let id = uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap();
+            (id, global)
+        }
+
+        #[cfg(feature = "files")]
+        fn trash(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest(token, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+            assert_eq!(response.status, 204, "{}", response.text);
+        }
+
+        #[cfg(feature = "files")]
+        fn restore(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest_with_idempotency(
+                token,
+                "POST",
+                &format!("/api/files/v1/trash/{id}/restore"),
+                Some(json!({})),
+                &format!("restore-{id}"),
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+
+        #[cfg(feature = "files")]
+        /// A token that reads and writes Files, and the root of the first space.
+        fn files_session(f: &Fixture) -> (String, String) {
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
+            (token, root)
+        }
+
+        #[cfg(feature = "files")]
+        async fn document_exists(f: &Fixture, kind: &str, id: uuid::Uuid) -> bool {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let exists = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM core.search_documents WHERE household_id = $1 \
+                 AND kind = $2 AND object_id = $3)",
+            )
+            .bind(f.home)
+            .bind(kind)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            exists
+        }
+
+        #[cfg(feature = "files")]
+        async fn wait_for_document(f: &Fixture, kind: &str, id: uuid::Uuid, present: bool) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while document_exists(f, kind, id).await != present {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{kind} {id} never became {}",
+                    if present { "indexed" } else { "unindexed" }
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        async fn wait_for_hit(f: &Fixture, token: &str, query: &str, title: &str) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let response = f.rest(token, "GET", &format!("/api/v1/search?query={query}"), None);
+                assert_eq!(response.status, 200, "{}", response.text);
+                if response.body["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["title"] == title))
+                {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "search for {query:?} never returned {title:?}: {}",
+                    response.text
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_markdown(
+            f: &Fixture,
+            token: &str,
+            parent: &str,
+            name: &str,
+            content: &str,
+        ) -> uuid::Uuid {
+            let upload = f.rest_with_headers(
+                token,
+                "POST",
+                "/api/v1/uploads",
+                &[
+                    ("Upload-Complete", "?1".to_owned()),
+                    ("Upload-Length", content.len().to_string()),
+                    ("Content-Type", "text/markdown".to_owned()),
+                ],
+                Some(content),
+            );
+            assert_eq!(upload.status, 201, "{}", upload.text);
+            let file = f.rest_with_idempotency(
+                token,
+                "POST",
+                "/api/files/v1/files",
+                Some(json!({"parent": parent, "name": name, "blob": upload.body["blake3"]})),
+                &format!("search-{name}"),
+            );
+            assert_eq!(file.status, 201, "{}", file.text);
+            uuid::Uuid::parse_str(
+                file.body["id"]
+                    .as_str()
+                    .unwrap()
+                    .rsplit(':')
+                    .next()
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn search_unauthenticated_is_401_problem() {
             let f = Fixture::new().await;
@@ -419,7 +835,7 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn invalid_music_sort_is_a_validation_problem() {
             let f = Fixture::with_modules(vec![
-                Box::new(stube_files::Files),
+                Box::new(stube_files::Files::default()),
                 Box::new(stube_music::Music),
             ])
             .await;
@@ -443,7 +859,10 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;
@@ -469,7 +888,10 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_retry_reauthorizes_after_manage_revocation() {
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;
@@ -562,7 +984,10 @@ mod http {
             use sha2::{Digest, Sha256};
 
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;

@@ -112,6 +112,44 @@ impl stube_sdk::jobs::Jobs for NoJobs {
     }
 }
 
+/// A Search service that indexes and finds nothing.
+#[derive(Debug)]
+struct NoSearch;
+
+impl stube_sdk::search::Search for NoSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::scope::HouseholdTx,
+        _: stube_sdk::search::IndexDocument,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::scope::HouseholdTx,
+        _: &'a GlobalId,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::search::SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: stube_sdk::search::SearchQuery,
+    ) -> BoxFuture<'a, Result<stube_sdk::search::SearchPage, Problem>> {
+        Box::pin(async {
+            Ok(stube_sdk::search::SearchPage::new(
+                Vec::new(),
+                None,
+                Vec::new(),
+                true,
+            ))
+        })
+    }
+}
+
 /// See [`NoJobs`].
 struct NoEvents;
 
@@ -239,8 +277,11 @@ fn registry() -> Registry {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     for (module, object_type) in [
         ("notes", "notes/note"),
         ("contacts", "contacts/contact"),
@@ -384,7 +425,8 @@ fn register_contexts(
             )),
         )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
-        .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents));
+        .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents))
+        .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch));
         let builder = if manifest
             .capabilities
             .iter()
