@@ -9,7 +9,7 @@
   import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { Dialog, Icon, IconButton, Spinner } from "@stube/ui";
+  import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
@@ -26,6 +26,7 @@
     items,
     api,
     refresh = 0,
+    openFile,
     onclose,
   }: {
     open?: boolean;
@@ -36,6 +37,8 @@
     api: ApiAccess;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
     refresh?: number;
+    /** Opens a Files file by its global id in the app that shows it. */
+    openFile: (fileId: string) => Promise<void>;
     onclose?: () => void;
   } = $props();
 
@@ -209,6 +212,31 @@
   const shownDetails = $derived(details?.id === asset?.id ? details?.value : undefined);
   const shownProblem = $derived(problem?.id === asset?.id ? problem?.error : undefined);
   const loading = $derived(infoOpen && !shownDetails && !shownProblem);
+  /** Offered only from the authorized details of the asset on screen, never from an earlier read. */
+  const sourceFile = $derived(shownDetails?.source?.file);
+  /** The asset whose "Show in Files" is running or failed; it belongs to that asset alone. */
+  let filesFor = $state.raw<{ id: string; failed: boolean } | null>(null);
+  const filesHere = $derived(filesFor && filesFor.id === asset?.id ? filesFor : null);
+  const filesBusy = $derived(filesHere !== null && !filesHere.failed);
+  const filesFailed = $derived(filesHere?.failed === true);
+
+  $effect(() => {
+    if (filesFor && filesFor.id !== asset?.id) filesFor = null;
+  });
+
+  function showInFiles(): void {
+    if (!asset || !sourceFile || filesBusy) return;
+    const entry = { id: asset.id, failed: false };
+    filesFor = entry;
+    openFile(sourceFile).then(
+      () => {
+        if (filesFor === entry) filesFor = null;
+      },
+      () => {
+        if (filesFor === entry) filesFor = { id: entry.id, failed: true };
+      },
+    );
+  }
   const unavailable = $derived(
     shownProblem instanceof ProblemError && shownProblem.status === 404
       ? "Details are no longer available"
@@ -358,6 +386,12 @@
               <dd>{value}</dd>
             {/each}
           </dl>
+          {#if sourceFile}
+            <Button size="sm" loading={filesBusy} onclick={showInFiles}>Show in Files</Button>
+            {#if filesFailed}
+              <p class="problem" role="status">Files couldn't open this file</p>
+            {/if}
+          {/if}
         {/if}
       </aside>
     </div>
