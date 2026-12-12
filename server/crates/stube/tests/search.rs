@@ -291,35 +291,17 @@ mod http {
         }
 
         fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
-            let (a, a_global) = create_folder(f, token, root, "a");
-            let (b, b_global) = create_folder(f, token, &a_global, "b");
-            let (c, c_global) = create_folder(f, token, &b_global, "c");
+            let a_global = create_folder(f, token, root, "a");
+            let b_global = create_folder(f, token, &a_global, "b");
+            let c_global = create_folder(f, token, &b_global, "c");
             Tree {
-                a,
-                b,
-                c,
+                a: local_id(&a_global),
+                b: local_id(&b_global),
+                c: local_id(&c_global),
                 a_file: create_markdown(f, token, &a_global, "one.md", "first"),
                 b_file: create_markdown(f, token, &b_global, "two.md", "second"),
                 c_file: create_markdown(f, token, &c_global, "three.md", "third"),
             }
-        }
-
-        fn create_folder(
-            f: &Fixture,
-            token: &str,
-            parent: &str,
-            name: &str,
-        ) -> (uuid::Uuid, String) {
-            let folder = f.rest(
-                token,
-                "POST",
-                "/api/files/v1/folders",
-                Some(json!({"parent": parent, "name": name})),
-            );
-            assert_eq!(folder.status, 201, "{}", folder.text);
-            let global = folder.body["id"].as_str().unwrap().to_owned();
-            let id = uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap();
-            (id, global)
         }
 
         fn trash(f: &Fixture, token: &str, id: uuid::Uuid) {
@@ -677,6 +659,11 @@ mod http {
         async fn scan_at_the_budget_is_truncated() {
             assert!(scoped_scan_truncated(200).await);
             assert!(scoped_scan_truncated(201).await);
+        }
+
+        /// The uuid part of a `module:kind:uuid` global id.
+        fn local_id(global: &str) -> uuid::Uuid {
+            uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap()
         }
 
         fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
