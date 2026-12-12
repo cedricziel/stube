@@ -582,7 +582,7 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Live Photo clips join new shares only when both files may be shared
 
-A new album addition or single-asset link of a still with a paired clip SHALL include the clip only when the sharer holds `share` on both assets; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change when a pair forms or dissolves, and a carried clip SHALL be revoked with its share.
+A new album addition or single-asset link of a still with a paired clip SHALL carry the clip, as a motion-only companion of that share entry, only when the sharer holds `share` on both assets; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change, and pairing SHALL NOT add a clip to a share.
 
 #### Scenario: Both files shareable
 
@@ -598,3 +598,33 @@ A new album addition or single-asset link of a still with a paired clip SHALL in
 
 - **WHEN** a still is shared by link or album before its clip is paired
 - **THEN** the share is unchanged after pairing and its motion request is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Companion stays out of lists and originals
+
+- **WHEN** an album viewer or link principal has a still with a companion clip
+- **THEN** the clip is not listed or counted in the album, not in timeline, map or search, and `GET /assets/{clip}`, its original and its thumbnails are 404; only the still's `/motion` returns it
+
+#### Scenario: Removing the still removes its companion
+
+- **WHEN** the still's album item is removed, the album is deleted, or the link is revoked or expires
+- **THEN** the still's motion request through that share is 404
+
+#### Scenario: Unpairing ends companion access
+
+- **WHEN** the still and its clip stop being a valid pair, or the still is re-paired with another clip
+- **THEN** existing shares do not serve the old or the new clip
+
+#### Scenario: Lost share right removes the companion
+
+- **WHEN** the curation recheck finds the adder no longer holds `share` on the clip, `share` on the still, or `curate` on the still
+- **THEN** the companion access ends, and the still is handled by the existing curation rule
+
+#### Scenario: Independent clip share survives
+
+- **WHEN** a companion is removed and the clip has its own album item, link or Files share
+- **THEN** those grants remain
+
+#### Scenario: Retried add carries one companion
+
+- **WHEN** an add or a link creation is retried, or the still is added again
+- **THEN** exactly one companion exists, and adding the clip independently keeps both provenances
