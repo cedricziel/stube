@@ -582,7 +582,7 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Live Photo clips join new shares only when both files may be shared
 
-A new album addition or single-asset link of a still with a paired clip SHALL carry the clip, as a motion-only companion of that share entry, only when the sharer holds `share` on both assets; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change, and pairing SHALL NOT add a clip to a share.
+A new album addition or single-asset link of a still with a paired clip SHALL carry the clip, as a motion-only companion of that share entry, only when the sharer holds `share` on both assets; unpairing SHALL revoke it for good; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change, and pairing SHALL NOT add a clip to a share.
 
 #### Scenario: Both files shareable
 
@@ -613,6 +613,16 @@ A new album addition or single-asset link of a still with a paired clip SHALL ca
 
 - **WHEN** the still and its clip stop being a valid pair, or the still is re-paired with another clip
 - **THEN** existing shares do not serve the old or the new clip
+
+#### Scenario: Re-pairing does not restore a revoked companion
+
+- **WHEN** a companion was revoked by unpairing and the same or another clip is paired with the still later
+- **THEN** existing shares still return 404 for the still's motion; only a new share action creates a companion
+
+#### Scenario: Album still shared alone
+
+- **WHEN** a member who cannot share the clip adds the still to an album
+- **THEN** the album item has no companion and an album viewer's motion request is 404 `urn:stube:problem:not-found`
 
 #### Scenario: Lost share right removes the companion
 
