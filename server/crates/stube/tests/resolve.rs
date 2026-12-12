@@ -279,7 +279,9 @@ fn registry() -> Registry {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     for (module, object_type) in [
         ("notes", "notes/note"),
         ("contacts", "contacts/contact"),

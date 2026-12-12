@@ -548,7 +548,7 @@ async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
 async fn watcher_rearms_on_the_lifecycle_delivery() {
     let world = World::new().await;
     // The subscriber handler reads the process context `Files::start` installs.
-    stube_sdk::Module::start(&stube_files::Files, world.ctx.clone())
+    stube_sdk::Module::start(&stube_files::Files::default(), world.ctx.clone())
         .await
         .unwrap();
     stube_files::watch::disarm(world.household);

@@ -42,7 +42,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn text_file_is_found_by_content() {
-            let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let token = f.token(
                 "user",
                 "core:read core:write files:read files:write",
@@ -52,7 +52,7 @@ mod http {
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             assert_eq!(spaces.status, 200, "{}", spaces.text);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe").await;
+            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe");
 
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
             let indexed = loop {
@@ -90,7 +90,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn invisible_file_never_appears_in_search() {
-            let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let token = f.token(
                 "user",
                 "core:read core:write files:read files:write",
@@ -99,7 +99,7 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let id = create_markdown(&f, &token, root, "private.md", "secret phrase").await;
+            let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
             wait_for_index(&f, id).await;
 
             let mut tx = f.db().instance_tx().await.unwrap();
@@ -130,7 +130,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn trashed_subtree_leaves_search() {
-            let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let token = f.token(
                 "user",
                 "core:read core:write files:read files:write",
@@ -148,7 +148,7 @@ mod http {
             assert_eq!(folder.status, 201, "{}", folder.text);
             let folder_id = folder.body["id"].as_str().unwrap();
             let folder_uuid = folder_id.rsplit(':').next().unwrap();
-            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase").await;
+            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
             wait_for_index(&f, id).await;
 
             let trashed = f.rest(
@@ -180,7 +180,109 @@ mod http {
             f.stop().await;
         }
 
-        async fn create_markdown(
+        #[tokio::test(flavor = "multi_thread")]
+        async fn hosts_in_one_process_index_their_own_files() {
+            let first = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let second = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (first_token, first_root) = files_session(&first);
+            let (second_token, second_root) = files_session(&second);
+
+            let alpha = create_markdown(
+                &first,
+                &first_token,
+                &first_root,
+                "alpha.md",
+                "alpine zebra",
+            );
+            let beta = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "beta.md",
+                "boreal walrus",
+            );
+            wait_for_document(&first, "files/file", alpha, true).await;
+            wait_for_document(&second, "files/file", beta, true).await;
+            wait_for_hit(&first, &first_token, "zebra", "alpha.md").await;
+            wait_for_hit(&second, &second_token, "walrus", "beta.md").await;
+
+            // The host that started first goes away; the other keeps indexing.
+            first.stop().await;
+            let gamma = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "gamma.md",
+                "gentle ibex",
+            );
+            wait_for_document(&second, "files/file", gamma, true).await;
+            wait_for_hit(&second, &second_token, "ibex", "gamma.md").await;
+            second.stop().await;
+        }
+
+        /// A token that reads and writes Files, and the root of the first space.
+        fn files_session(f: &Fixture) -> (String, String) {
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
+            (token, root)
+        }
+
+        async fn document_exists(f: &Fixture, kind: &str, id: uuid::Uuid) -> bool {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let exists = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM core.search_documents WHERE household_id = $1 \
+                 AND kind = $2 AND object_id = $3)",
+            )
+            .bind(f.home)
+            .bind(kind)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            exists
+        }
+
+        async fn wait_for_document(f: &Fixture, kind: &str, id: uuid::Uuid, present: bool) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while document_exists(f, kind, id).await != present {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{kind} {id} never became {}",
+                    if present { "indexed" } else { "unindexed" }
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        async fn wait_for_hit(f: &Fixture, token: &str, query: &str, title: &str) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let response = f.rest(token, "GET", &format!("/api/v1/search?query={query}"), None);
+                assert_eq!(response.status, 200, "{}", response.text);
+                if response.body["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["title"] == title))
+                {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "search for {query:?} never returned {title:?}: {}",
+                    response.text
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        fn create_markdown(
             f: &Fixture,
             token: &str,
             parent: &str,

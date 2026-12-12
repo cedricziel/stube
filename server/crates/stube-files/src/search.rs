@@ -1,13 +1,15 @@
 //! Files search documents and indexing job (files design D16).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
-use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
+};
 use stube_sdk::scope::TxScope;
 use stube_sdk::search::{DocumentPage, DocumentSource, Facet, IndexDocument, SearchSource};
 use stube_sdk::time::OffsetDateTime;
@@ -15,6 +17,7 @@ use stube_sdk::{BoxFuture, CoreProblem, GlobalId, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
+use crate::jobs::Slot;
 use crate::tree::{Chain, Kind};
 
 /// The job that updates one live node's search document.
@@ -26,24 +29,26 @@ const INDEX_TEXT_BYTES: u64 = 256 * 1024;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
 
-static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
-
-/// Supplies the context used by the job and durable event handler.
-pub(crate) fn install(ctx: &ModuleCtx) {
-    let _ = CONTEXT.set(ctx.clone());
-}
-
-/// Adds Files search sources, the index job, and its event subscriber.
-pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions) {
+/// Adds Files search sources, the index job, and its event subscriber, all bound to `slot`.
+pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Slot) {
     contributions.add(SearchSource::new(
         "files/file",
-        Arc::new(FilesDocuments(Kind::File)),
+        Arc::new(FilesDocuments(Kind::File, Arc::clone(slot))),
     ));
     contributions.add(SearchSource::new(
         "files/folder",
-        Arc::new(FilesDocuments(Kind::Folder)),
+        Arc::new(FilesDocuments(Kind::Folder, Arc::clone(slot))),
     ));
-    contributions.add(JobKind::typed(index_job).lease(Duration::from_secs(120)));
+    let job_slot = Arc::clone(slot);
+    contributions.add(
+        JobKind::new(
+            IndexRequest::KIND,
+            typed_handler(move |job, request: IndexRequest| {
+                index_job(Arc::clone(&job_slot), job, request)
+            }),
+        )
+        .lease(Duration::from_secs(120)),
+    );
     contributions.add(EventSubscriber::new(
         "files.search-index",
         [
@@ -60,7 +65,7 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions) {
             "dev.stube.files.folder.restored",
             "dev.stube.files.folder.deleted",
         ],
-        Arc::new(IndexEvents),
+        Arc::new(IndexEvents(Arc::clone(slot))),
     ));
 }
 
@@ -76,7 +81,7 @@ impl JobPayload for IndexRequest {
 }
 
 #[derive(Debug)]
-struct IndexEvents;
+struct IndexEvents(Slot);
 
 impl EventHandler for IndexEvents {
     fn handle<'a>(
@@ -88,7 +93,7 @@ impl EventHandler for IndexEvents {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            let Some(ctx) = CONTEXT.get() else {
+            let Some(ctx) = self.0.get() else {
                 return Err(error_code("not-ready"));
             };
             let Some(revision) = event.subject_version else {
@@ -114,8 +119,8 @@ impl EventHandler for IndexEvents {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct FilesDocuments(Kind);
+#[derive(Debug)]
+struct FilesDocuments(Kind, Slot);
 
 impl DocumentSource for FilesDocuments {
     fn page<'a>(
@@ -124,7 +129,8 @@ impl DocumentSource for FilesDocuments {
         cursor: Option<String>,
     ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
         Box::pin(async move {
-            let ctx = CONTEXT
+            let ctx = self
+                .1
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
             let after = cursor
@@ -290,8 +296,8 @@ fn drop_invalid_utf8(bytes: &[u8]) -> String {
     text
 }
 
-async fn index_job(job: JobCtx, request: IndexRequest) -> JobOutcome {
-    let Some(ctx) = CONTEXT.get() else {
+async fn index_job(slot: Slot, job: JobCtx, request: IndexRequest) -> JobOutcome {
+    let Some(ctx) = slot.get() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
             code: error_code("not-ready"),

@@ -33,7 +33,9 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
 
     let mut validators = Validators::new();
@@ -74,7 +76,9 @@ fn contributes_the_purge_and_retention_jobs() {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);

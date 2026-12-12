@@ -248,7 +248,7 @@ pub fn context_with_services(
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
     let events = Arc::new(RecordedEvents::default());
-    let manifest: Manifest = stube_files::Files.manifest();
+    let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
     if let Ok(config) = stube_files::FilesConfig::parse(&section) {
         stube_files::mounts::record_presence(&config);
@@ -296,7 +296,7 @@ pub fn context_with_recorders(
 ) -> (ModuleCtx, Arc<RecordedEvents>, Arc<RecordedJobs>) {
     let events = Arc::new(RecordedEvents::default());
     let jobs = Arc::new(RecordedJobs::default());
-    let manifest: Manifest = stube_files::Files.manifest();
+    let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
     if let Ok(config) = stube_files::FilesConfig::parse(&section) {
         stube_files::mounts::record_presence(&config);
@@ -1029,7 +1029,9 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     let order = registry
         .resolve(&stube_sdk::ModulesConfig::default())
         .unwrap();
@@ -1120,7 +1122,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
+    registry
+        .register(Box::new(stube_files::Files::default()))
+        .unwrap();
     let order = registry
         .resolve(&stube_sdk::ModulesConfig::default())
         .unwrap();

@@ -391,7 +391,13 @@ pub fn world_with_jobs(db: &Db, files: &Files, jobs: Arc<dyn Jobs>) -> World {
 /// Builds the content service with the production Files module and its content source.
 #[must_use]
 pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
-    world_with_file_module(db, Box::new(stube_files::Files), blobs, true, None)
+    world_with_file_module(
+        db,
+        Box::new(stube_files::Files::default()),
+        blobs,
+        true,
+        None,
+    )
 }
 
 /// The capabilities the test server provides.
@@ -558,7 +564,7 @@ fn register_production_files_content(
     sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
     blobs: Arc<dyn stube_sdk::Blobs>,
 ) {
-    let files = stube_files::Files;
+    let files = stube_files::Files::default();
     let manifest = files.manifest();
     let ctx = ModuleCtxBuilder::new(
         &manifest,

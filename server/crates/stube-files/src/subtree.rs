@@ -3,17 +3,21 @@
 //! trash that is reverted before the job runs therefore converges on `restored`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
-use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
+};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{CoreProblem, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::events::{self, NodeData, Verb};
 use crate::items::hex;
+use crate::jobs::Slot;
 use crate::tree::{Chain, Kind};
 
 /// The job kind that publishes a folder's trashed/restored events file by file.
@@ -49,10 +53,15 @@ impl JobPayload for SyncRequest {
     const KIND: &'static str = KIND;
 }
 
-/// The job kind, contributed by the module.
+/// The job kind, contributed by the module and bound to its host's context `slot`.
 #[must_use]
-pub fn kind() -> JobKind {
-    JobKind::typed(job).lease(Duration::from_secs(300))
+pub(crate) fn kind(slot: &Slot) -> JobKind {
+    let slot = Arc::clone(slot);
+    JobKind::new(
+        SyncRequest::KIND,
+        typed_handler(move |ctx, request| job(Arc::clone(&slot), ctx, request)),
+    )
+    .lease(Duration::from_secs(300))
 }
 
 /// Enqueues the run for `folder`, deduplicated so a trash and its quick restore share one
@@ -291,8 +300,8 @@ async fn batch(
 }
 
 /// The `files.subtree-sync` handler: batch after batch until the subtree is done.
-async fn job(ctx: JobCtx, mut request: SyncRequest) -> JobOutcome {
-    let Some(module) = crate::jobs::module_context() else {
+async fn job(slot: Slot, ctx: JobCtx, mut request: SyncRequest) -> JobOutcome {
+    let Some(module) = slot.get() else {
         return retry("not-ready");
     };
     let Some(scope) = ctx.scope() else {
