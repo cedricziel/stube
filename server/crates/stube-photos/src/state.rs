@@ -635,6 +635,44 @@ mod tests {
         );
     }
 
+    /// A clip whose pair no longer holds (it moved to another folder, so it is no longer next
+    /// to its still) lists as an ordinary video, so the caller may favourite it like any other.
+    #[tokio::test]
+    async fn favourite_clip_whose_pair_no_longer_holds() {
+        let db = migrated().await;
+        let home = household(db.db(), "State stale pair").await;
+        let alice = member(db.db(), home, "owner").await;
+        let (still, _, clip, _) = pair(db.db(), home, &alice).await;
+        sql(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET folder_path = 'moved' WHERE id = $1 AND $2 = $2",
+            clip,
+            clip,
+        )
+        .await;
+        let app = gateway_app(db.db(), alice.clone());
+
+        let (status, _, body) = post(
+            &app,
+            serde_json::json!({"assets": [global(clip), global(still)], "favourite": true}),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            statuses(&body),
+            [
+                (global(clip), "updated".to_owned()),
+                (global(still), "updated".to_owned())
+            ]
+        );
+        assert_eq!(
+            row(db.db(), home, &alice, clip).await,
+            Some((true, false, false, 1))
+        );
+    }
+
     #[tokio::test]
     async fn clip_only_viewer_can_favourite_clip() {
         let db = migrated().await;
