@@ -558,7 +558,7 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Single assets are shared by link
 
-`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its motion video and its original, and never location, place names or faces.
+`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its original and, when the link carries it, its motion video, and never location, place names or faces.
 
 #### Scenario: Share one photo
 
@@ -579,3 +579,22 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 - **WHEN** the link creation is retried with the same `Idempotency-Key`
 - **THEN** one link exists
+
+### Requirement: Live Photo clips join new shares only when both files may be shared
+
+A new album addition or single-asset link of a still with a paired clip SHALL include the clip only when the sharer holds `share` on both assets; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change when a pair forms or dissolves, and a carried clip SHALL be revoked with its share.
+
+#### Scenario: Both files shareable
+
+- **WHEN** a member with `share` on a still and on its paired clip creates a single-asset link, or adds the still to an album
+- **THEN** the link principal or album viewer can request the still's motion video and gets the clip, subject to the download rules
+
+#### Scenario: Clip not shareable
+
+- **WHEN** a member with `share` on the still but not on its clip creates a single-asset link
+- **THEN** the still is shared alone and its motion request by the link principal is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Existing share after pairing
+
+- **WHEN** a still is shared by link or album before its clip is paired
+- **THEN** the share is unchanged after pairing and its motion request is 404 `urn:stube:problem:not-found`
