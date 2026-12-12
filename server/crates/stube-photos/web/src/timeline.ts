@@ -103,11 +103,27 @@ export function thumbHashDataUrl(encoded: string | null): string | null {
   }
 }
 
-export function thumbnailUrl(api: ApiAccess, asset: TimelineAsset): string {
+function mediaVariantUrl(api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string {
   const id = asset.id.slice(asset.id.lastIndexOf(":") + 1);
-  const path = `/api/photos/v1/assets/${encodeURIComponent(id)}/thumbnail/thumb?v=${encodeURIComponent(asset.thumb_v)}`;
+  const path = `/api/photos/v1/assets/${encodeURIComponent(id)}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
   return api.mediaUrl(path);
 }
+
+export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
+  mediaVariantUrl(api, asset, "thumb");
+
+export const previewUrl = (api: ApiAccess, asset: TimelineAsset): string =>
+  mediaVariantUrl(api, asset, "preview");
+
+export const PREVIEW_UNAVAILABLE = "Preview unavailable";
+export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
+
+export const assetLabel = (asset: TimelineAsset): string =>
+  `${asset.kind} from ${asset.taken_local}`;
+
+/** The local part of a global asset id, as the timeline tile's DOM id uses it. */
+export const tileId = (asset: TimelineAsset): string =>
+  `asset-${asset.id.slice(asset.id.lastIndexOf(":") + 1)}`;
 
 export function estimateRows(count: number, columns: number): number {
   return Math.max(1, Math.ceil(count / Math.max(columns, 1)));

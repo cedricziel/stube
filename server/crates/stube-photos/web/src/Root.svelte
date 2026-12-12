@@ -1,21 +1,21 @@
-<script module lang="ts">
-  const PREVIEW_UNAVAILABLE = "Preview unavailable";
-  const PREVIEW_UNAVAILABLE_SUFFIX = ", preview unavailable";
-</script>
-
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import Viewer from "./Viewer.svelte";
   import {
+    assetLabel,
     estimateRows,
     fetchBucketContents,
     fetchBuckets,
     monthLabel,
+    PREVIEW_UNAVAILABLE,
+    PREVIEW_UNAVAILABLE_SUFFIX,
     thumbnailUrl,
     thumbHashDataUrl,
+    tileId,
     type TimelineAsset,
     type TimelineBucket,
   } from "./timeline.ts";
@@ -36,6 +36,8 @@
   let loading = $state(true);
   let problem: ProblemError | null = $state(null);
   let activeIndex = $state(0);
+  let activeAssetId: string | null = $state(null);
+  let viewerOpen = $state(false);
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewportWidth = $state(0);
@@ -55,6 +57,28 @@
       top += layout.height;
       return layout;
     });
+  });
+
+  const loadedEntries = $derived(
+    buckets.flatMap((bucket, monthIndex) => {
+      const month = contents[bucket.key];
+      return month?.status === "ready"
+        ? month.items.map((asset, offset) => ({ asset, monthIndex, offset }))
+        : [];
+    }),
+  );
+  const loadedAssets = $derived(loadedEntries.map((entry) => entry.asset));
+  const activeEntryIndex = $derived(
+    loadedEntries.findIndex((entry) => entry.asset.id === activeAssetId),
+  );
+  const activeEntry = $derived(loadedEntries[activeEntryIndex]);
+  const activeTileId = $derived.by(() => {
+    const layout = activeEntry && monthLayouts[activeEntry.monthIndex];
+    if (!activeEntry || !layout) return undefined;
+    const { firstItem, lastItem } = itemWindow(layout);
+    return activeEntry.offset >= firstItem && activeEntry.offset < lastItem
+      ? tileId(activeEntry.asset)
+      : undefined;
   });
 
   const pending: {
@@ -239,6 +263,71 @@
     }
   }
 
+  function itemWindow(layout: { top: number; rowCount: number }) {
+    const firstRow = Math.max(
+      0,
+      Math.floor((scrollTop - layout.top - headerHeight) / targetRowHeight) - 2,
+    );
+    const lastRow = Math.min(
+      layout.rowCount,
+      Math.ceil((scrollTop + viewportHeight - layout.top) / targetRowHeight) + 2,
+    );
+    return { firstItem: firstRow * columns, lastItem: lastRow * columns };
+  }
+
+  function revealActive(): void {
+    const layout = activeEntry && monthLayouts[activeEntry.monthIndex];
+    if (!activeEntry || !layout || !viewport) return;
+    const top = layout.top + headerHeight + Math.floor(activeEntry.offset / columns) * targetRowHeight;
+    const bottom = top + targetRowHeight;
+    let next = scrollTop;
+    if (top - headerHeight < scrollTop) next = top - headerHeight;
+    else if (bottom > scrollTop + viewportHeight) next = bottom - viewportHeight;
+    viewport.scrollTop = next;
+    scrollTop = next;
+  }
+
+  function moveActive(delta: number): void {
+    if (loadedEntries.length === 0) return;
+    const from = activeEntryIndex >= 0
+      ? activeEntryIndex + delta
+      : loadedEntries.findIndex((entry) => entry.monthIndex === activeIndex);
+    const entry = loadedEntries[Math.min(loadedEntries.length - 1, Math.max(0, from))];
+    if (!entry) return;
+    activeAssetId = entry.asset.id;
+    activeIndex = entry.monthIndex;
+    revealActive();
+    void loadAround(entry.monthIndex);
+  }
+
+  function onTimelineClick(event: MouseEvent): void {
+    const tile = (event.target as Element).closest("[role=option]");
+    const asset = loadedAssets.find((candidate) => tileId(candidate) === tile?.id);
+    if (!asset) return;
+    viewport?.focus();
+    activeAssetId = asset.id;
+    viewerOpen = true;
+  }
+
+  function onTimelineKeydown(event: KeyboardEvent): void {
+    const steps: Record<string, number> = {
+      ArrowLeft: -1,
+      ArrowRight: 1,
+      ArrowUp: -columns,
+      ArrowDown: columns,
+    };
+    const step = steps[event.key];
+    if (step !== undefined) {
+      event.preventDefault();
+      moveActive(step);
+    } else if ((event.key === "Enter" || event.key === " ") && activeEntry) {
+      event.preventDefault();
+      viewerOpen = true;
+    } else {
+      onGridKeydown(event);
+    }
+  }
+
   function onGridKeydown(event: KeyboardEvent): void {
     if (buckets.length === 0) return;
     let index: number | undefined;
@@ -248,6 +337,7 @@
     else if (event.key === "PageDown") index = Math.min(buckets.length - 1, activeIndex + 1);
     if (index !== undefined) {
       event.preventDefault();
+      activeAssetId = null;
       scrollToMonth(index);
     }
   }
@@ -324,17 +414,15 @@
       class="timeline"
       role="listbox"
       aria-label="Photo timeline"
-      aria-activedescendant={activeBucket ? `month-${activeBucket.key}` : undefined}
+      aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
       tabindex="0"
       onscroll={onScroll}
-      onkeydown={onGridKeydown}
+      onkeydown={onTimelineKeydown}
+      onclick={onTimelineClick}
     >
       {#each monthLayouts as layout (layout.bucket.key)}
         {@const state = contents[layout.bucket.key]}
-        {@const firstRow = Math.max(0, Math.floor((scrollTop - layout.top - headerHeight) / targetRowHeight) - 2)}
-        {@const lastRow = Math.min(layout.rowCount, Math.ceil((scrollTop + viewportHeight - layout.top) / targetRowHeight) + 2)}
-        {@const firstItem = firstRow * columns}
-        {@const lastItem = lastRow * columns}
+        {@const { firstItem, lastItem } = itemWindow(layout)}
         <section
           id="month-{layout.bucket.key}"
           class="month"
@@ -362,11 +450,14 @@
                 {@const thumbnail = thumbnailUrl(ctx.api, asset)}
                 {@const unavailable = failedThumbnails.has(thumbnail)}
                 <div
+                  id={tileId(asset)}
                   class="tile"
+                  class:active={asset.id === activeAssetId}
                   role="option"
                   aria-selected="false"
                   tabindex="-1"
-                  aria-label="{asset.kind} from {asset.taken_local}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+                  aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+
                   style:top="{Math.floor(index / columns) * targetRowHeight}px"
                   style:left="{((index % columns) * 100) / columns}%"
                   style:width="{100 / columns}%"
@@ -386,7 +477,7 @@
                     <img
                       class="thumbnail"
                       src={thumbnail}
-                      alt="{asset.kind} from {asset.taken_local}"
+                      alt={assetLabel(asset)}
                       loading="lazy"
                       onload={() => failedThumbnails.delete(thumbnail)}
                       onerror={() => failedThumbnails.add(thumbnail)}
@@ -401,6 +492,13 @@
         </section>
       {/each}
     </div>
+    <Viewer
+      bind:open={viewerOpen}
+      bind:assetId={activeAssetId}
+      items={loadedAssets}
+      api={ctx.api}
+      onclose={revealActive}
+    />
   {/if}
 </main>
 
@@ -477,6 +575,16 @@
     position: absolute;
     box-sizing: border-box;
     padding: var(--space-1);
+  }
+  .tile.active::after {
+    content: "";
+    position: absolute;
+    inset: var(--space-1);
+    border-radius: var(--radius-md);
+    pointer-events: none;
+  }
+  .timeline:focus-visible .tile.active::after {
+    box-shadow: var(--focus-ring);
   }
   .tile img,
   .tile .unavailable {

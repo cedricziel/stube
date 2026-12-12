@@ -4,6 +4,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import type { CollectionEvent } from "@stube/sdk";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
+import { previewUrl, thumbnailUrl } from "../src/timeline.ts";
 
 const monthRows = [
   { key: "2026-07", count: 100_000, etag: '"bucket-2026"' },
@@ -267,5 +268,21 @@ describe("Photos timeline", () => {
       expect(refreshed.querySelector("img.thumbnail")).not.toBeNull();
       expect(refreshed.textContent).not.toContain("Preview unavailable");
     });
+  });
+});
+
+describe("Photos media URLs", () => {
+  it("preview_url_uses_preview_variant", () => {
+    const { api } = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const item = { ...asset("7"), kind: "photo" as const, thumb_v: "v 2" };
+
+    const preview = new URL(previewUrl(api, item));
+    const thumb = new URL(thumbnailUrl(api, item));
+
+    expect(preview.pathname).toBe(
+      "/api/photos/v1/assets/00000000-0000-7000-8000-000000000007/thumbnail/preview",
+    );
+    expect(preview.searchParams.get("v")).toBe("v 2");
+    expect(thumb.pathname).toBe(preview.pathname.replace("/preview", "/thumb"));
   });
 });
