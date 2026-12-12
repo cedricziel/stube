@@ -8,6 +8,11 @@
 //! without one, so a clip that cannot play is never paired and never hides another. A
 //! delayed Files update that sets a row back to `pending` drops it from the plan, which
 //! then clears its pair.
+//!
+//! Connected-group overflow: the group reachable from the seeds is weighed up to a cap.
+//! A bigger group plans no new pair, because a partial group could pair a clip that a
+//! member outside the weighed part fits better. Stale pairs still clear, since clearing
+//! never needs the rest of the group, and no step loads more than the cap plus one row.
 
 #![cfg_attr(
     not(test),
@@ -26,12 +31,15 @@ use crate::pairing::{self, Candidate, Kind};
 /// The most candidates one plan weighs; a bigger group plans no new pairs.
 const MAX_PLAN_CANDIDATES: usize = 128;
 
-/// What to write: apply `clear` first, then `set`, so no still briefly has two clips.
+/// What to write: set `motion_of` to NULL on every video in `clear`, then store every pair
+/// in `set`. In that order no write meets the unique index, whatever the order within each.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Plan {
-    /// `(photo, video)` pairs to store, sorted.
+    /// `(photo, video)` pairs to store that are not stored yet, sorted.
     pub set: Vec<(Uuid, Uuid)>,
-    /// Videos whose `motion_of` is to be cleared, sorted.
+    /// Every video whose stored `motion_of` is non-null and changes, sorted: stale pairs,
+    /// clips of a still that are no longer candidates, and videos `set` moves to another
+    /// still.
     pub clear: Vec<Uuid>,
     /// The connected group was too big to weigh, so no new pair is planned.
     pub overflow: bool,
@@ -136,32 +144,34 @@ async fn plan_capped(
         }
     }
 
-    let mut closure: HashMap<Uuid, Row> = HashMap::new();
-    let mut frontier: Vec<Uuid> = touching
-        .iter()
-        .filter(|row| row.is_candidate())
-        .map(|row| row.id)
+    let mut closure: HashMap<Uuid, Row> = touching
+        .into_iter()
+        .filter(Row::is_candidate)
+        .map(|row| (row.id, row))
         .collect();
-    let mut known: HashMap<Uuid, Row> = touching.into_iter().map(|row| (row.id, row)).collect();
-    let mut overflow = false;
-    while !frontier.is_empty() {
-        for id in frontier.drain(..) {
-            if let Some(row) = known.remove(&id) {
-                closure.insert(id, row);
-            }
-        }
-        if closure.len() > cap {
-            overflow = true;
+    let mut overflow = closure.len() > cap;
+    while !overflow {
+        let limit = cap - closure.len() + 1;
+        let added = expand(tx, &closure, limit).await?;
+        if added.is_empty() {
             break;
         }
-        let added = expand(tx, &closure).await?;
-        frontier = added
-            .iter()
-            .filter(|row| !closure.contains_key(&row.id))
-            .map(|row| row.id)
-            .collect();
-        known.extend(added.into_iter().map(|row| (row.id, row)));
+        overflow = added.len() >= limit;
+        closure.extend(added.into_iter().map(|row| (row.id, row)));
     }
+
+    // A stored clip that is not a candidate never enters the closure, yet it still holds
+    // its still and would make a new pair for that still break the unique index.
+    let ids: Vec<Uuid> = closure.keys().copied().collect();
+    let outside: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets \
+         WHERE household_id = $1 AND motion_of = ANY($2) AND NOT id = ANY($2)",
+    )
+    .bind(household)
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await?;
+    clear.extend(outside);
     if overflow {
         return Ok(Plan {
             set: Vec::new(),
@@ -172,33 +182,32 @@ async fn plan_capped(
 
     let candidates: Vec<Candidate> = closure.values().map(Row::candidate).collect();
     let matched: BTreeSet<(Uuid, Uuid)> = pairing::match_motion(&candidates).into_iter().collect();
-    let set: BTreeSet<(Uuid, Uuid)> = matched
+    let set: Vec<(Uuid, Uuid)> = matched
         .iter()
         .copied()
         .filter(|&(photo, video)| closure[&video].motion_of != Some(photo))
         .collect();
-    let overwritten: BTreeSet<Uuid> = matched.iter().map(|&(_, video)| video).collect();
     for video in closure.values().filter(|row| row.kind == "video") {
-        let Some(photo) = video.motion_of else {
-            continue;
-        };
-        if !matched.contains(&(photo, video.id)) && !overwritten.contains(&video.id) {
+        if let Some(photo) = video.motion_of
+            && !matched.contains(&(photo, video.id))
+        {
             clear.insert(video.id);
         }
     }
-    clear.retain(|video| !set.iter().any(|&(_, set_video)| set_video == *video));
     Ok(Plan {
-        set: set.into_iter().collect(),
+        set,
         clear: clear.into_iter().collect(),
         overflow: false,
     })
 }
 
 /// The candidates one step away from `closure`: those sharing a space and identifier, or a
-/// space, folder and lower-cased stem, with a member, or stored as a member's pair.
+/// space, folder and lower-cased stem, with a member, or stored as a member's pair. Members
+/// are left out, and at most `limit` rows are read.
 async fn expand(
     tx: &mut HouseholdTx,
     closure: &HashMap<Uuid, Row>,
+    limit: usize,
 ) -> Result<Vec<Row>, sqlx::Error> {
     let mut identifiers: BTreeSet<(Uuid, &str)> = BTreeSet::new();
     let mut stems: BTreeSet<(Uuid, &str, String)> = BTreeSet::new();
@@ -227,7 +236,8 @@ async fn expand(
         },
     );
     sqlx::query_as(rows!(
-        "a.state = 'ready' AND a.trashed_at IS NULL AND a.space_id IS NOT NULL \
+        "NOT a.id = ANY($2) AND a.state = 'ready' AND a.trashed_at IS NULL \
+         AND a.space_id IS NOT NULL \
          AND (a.kind = 'photo' OR (a.kind = 'video' AND a.file_etag IS NOT NULL)) \
          AND (a.motion_of = ANY($2) \
               OR a.id IN (SELECT s.motion_of FROM m_photos.assets s \
@@ -236,7 +246,8 @@ async fn expand(
               OR (a.space_id, a.content_identifier) IN \
                  (SELECT * FROM unnest($3::uuid[], $4::text[])) \
               OR (a.space_id, a.folder_path, lower(regexp_replace(a.file_name, '\\.[^.]*$', ''))) \
-                 IN (SELECT * FROM unnest($5::uuid[], $6::text[], $7::text[])))"
+                 IN (SELECT * FROM unnest($5::uuid[], $6::text[], $7::text[]))) \
+         LIMIT $8"
     ))
     .bind(tx.household())
     .bind(&ids)
@@ -245,6 +256,7 @@ async fn expand(
     .bind(&stem_spaces)
     .bind(&stem_folders)
     .bind(&stem_values)
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
     .fetch_all(tx.conn())
     .await
 }
@@ -328,8 +340,30 @@ mod tests {
             .unwrap();
     }
 
+    /// Applies a plan the way layer 2 will, against the real unique index.
+    async fn apply_for_test(tx: &mut HouseholdTx, plan: &Plan) {
+        sqlx::query("UPDATE m_photos.assets SET motion_of = NULL WHERE id = ANY($1)")
+            .bind(&plan.clear)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        for &(photo, video) in &plan.set {
+            pair(tx, photo, video).await;
+        }
+    }
+
     async fn plan_for(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Plan {
-        plan(tx, seeds).await.unwrap()
+        let plan = plan(tx, seeds).await.unwrap();
+        apply_for_test(tx, &plan).await;
+        plan
+    }
+
+    async fn motion_of(tx: &mut HouseholdTx, video: Uuid) -> Option<Uuid> {
+        sqlx::query_scalar("SELECT motion_of FROM m_photos.assets WHERE id = $1")
+            .bind(video)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -595,6 +629,8 @@ mod tests {
         pair(&mut tx, seed, pending).await;
 
         let plan = plan_capped(&mut tx, &[seed], 3).await.unwrap();
+        apply_for_test(&mut tx, &plan).await;
+        assert_eq!(motion_of(&mut tx, pending).await, None);
 
         assert_eq!(
             plan,
@@ -604,6 +640,165 @@ mod tests {
                 overflow: true
             }
         );
+    }
+
+    #[tokio::test]
+    async fn plan_clears_a_non_seed_stills_stale_clip_before_pairing_it_again() {
+        let space = Uuid::now_v7();
+        let cases: Vec<(&str, Spec)> = vec![
+            (
+                "pending",
+                Spec {
+                    state: "pending",
+                    ..clip("OLD.MOV", space)
+                },
+            ),
+            (
+                "trashed",
+                Spec {
+                    trashed: true,
+                    ..clip("OLD.MOV", space)
+                },
+            ),
+            (
+                "etagless",
+                Spec {
+                    etag: false,
+                    ..clip("OLD.MOV", space)
+                },
+            ),
+        ];
+        for (label, old_spec) in cases {
+            let test_db = migrated().await;
+            let db = test_db.db();
+            let home = household(db, "A").await;
+            let mut tx = begin(db, home).await;
+            let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+            let old = insert(&mut tx, &old_spec).await;
+            pair(&mut tx, still, old).await;
+            let new = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+
+            let plan = plan_for(&mut tx, &[new]).await;
+
+            assert_eq!(
+                plan,
+                Plan {
+                    set: vec![(still, new)],
+                    clear: vec![old],
+                    overflow: false
+                },
+                "{label}"
+            );
+            assert_eq!(motion_of(&mut tx, old).await, None, "{label}");
+            assert_eq!(motion_of(&mut tx, new).await, Some(still), "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_swaps_clips_without_breaking_uniqueness() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let with = |identifier| Spec {
+            identifier: Some(identifier),
+            ..photo("P.HEIC", space)
+        };
+        let p = insert(&mut tx, &with("X")).await;
+        let q = insert(
+            &mut tx,
+            &Spec {
+                name: "Q.HEIC",
+                ..with("Y")
+            },
+        )
+        .await;
+        let v1 = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("Y"),
+                ..clip("V1.MOV", space)
+            },
+        )
+        .await;
+        let v2 = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("X"),
+                ..clip("V2.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, p, v1).await;
+        pair(&mut tx, q, v2).await;
+
+        let plan = plan_for(&mut tx, &[p]).await;
+
+        let mut clear = vec![v1, v2];
+        clear.sort();
+        let mut set = vec![(p, v2), (q, v1)];
+        set.sort();
+        assert_eq!(
+            plan,
+            Plan {
+                set,
+                clear,
+                overflow: false
+            }
+        );
+        assert_eq!(motion_of(&mut tx, v1).await, Some(q));
+        assert_eq!(motion_of(&mut tx, v2).await, Some(p));
+    }
+
+    #[tokio::test]
+    async fn plan_moves_a_clip_to_another_still_in_either_uuid_order() {
+        let space = Uuid::now_v7();
+        for p_first in [true, false] {
+            let test_db = migrated().await;
+            let db = test_db.db();
+            let home = household(db, "A").await;
+            let mut tx = begin(db, home).await;
+            let (p, q) = if p_first {
+                let p = insert(&mut tx, &photo("P.HEIC", space)).await;
+                (p, insert(&mut tx, &photo("Q.HEIC", space)).await)
+            } else {
+                let q = insert(&mut tx, &photo("Q.HEIC", space)).await;
+                (insert(&mut tx, &photo("P.HEIC", space)).await, q)
+            };
+            let moving = insert(
+                &mut tx,
+                &Spec {
+                    identifier: Some("Y"),
+                    ..clip("V1.MOV", space)
+                },
+            )
+            .await;
+            let staying = insert(&mut tx, &clip("V2.MOV", space)).await;
+            sqlx::query("UPDATE m_photos.assets SET content_identifier = 'Y' WHERE id = $1")
+                .bind(q)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            pair(&mut tx, p, moving).await;
+            pair(&mut tx, q, staying).await;
+
+            let plan = plan_for(&mut tx, &[q]).await;
+
+            let mut clear = vec![moving, staying];
+            clear.sort();
+            assert_eq!(
+                plan,
+                Plan {
+                    set: vec![(q, moving)],
+                    clear,
+                    overflow: false
+                },
+                "p_first={p_first}"
+            );
+            assert_eq!(motion_of(&mut tx, moving).await, Some(q));
+            assert_eq!(motion_of(&mut tx, staying).await, None);
+        }
     }
 
     #[tokio::test]
