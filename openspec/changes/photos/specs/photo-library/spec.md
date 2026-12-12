@@ -347,7 +347,7 @@ After a change to an asset's description, capture time, location or (as reported
 #### Scenario: Owner reads an asset
 
 - **WHEN** a member with `view` on the file requests the asset
-- **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `state.favourite`
+- **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `account_state.favourite`
 
 #### Scenario: Not visible
 
@@ -358,6 +358,11 @@ After a change to an asset's description, capture time, location or (as reported
 
 - **WHEN** a member of household B requests an asset id of household A
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Paired clip is not a library item
+
+- **WHEN** a member with `view` on a Live Photo's clip requests the clip's own asset id
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, and the clip stays reachable only through `/assets/{id}/motion` of its still
 
 #### Scenario: Cursor of another user
 
