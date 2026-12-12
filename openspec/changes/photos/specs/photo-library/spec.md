@@ -345,6 +345,11 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** one member's requests set `favourite` and `archived` on an asset with no state row at the same time
 - **THEN** both are updated and the row keeps both flags, a flag left out of a request keeps its stored value, and a request that changes nothing leaves the version and the timeline etags alone and creates no row
 
+#### Scenario: Month items carry the caller's archived flag
+
+- **WHEN** a member lists a month in any view
+- **THEN** each item has `archived` true only when that member archived the asset, so it is true for every item of `view=archive`, false for the items of `view=timeline`, and mixed in `view=favourites`; another member with access to the same asset reads `archived` false and the same bucket etag as before, and after the member archives an asset the old month etag no longer answers 304 and the new items carry the flag
+
 #### Scenario: Hidden view needs recent sign-in
 
 - **WHEN** a member whose session authenticated 2 hours ago lists `GET /api/photos/v1/assets?view=hidden`

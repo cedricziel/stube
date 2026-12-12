@@ -2390,6 +2390,10 @@
       },
       "PhotosTimelineBucketItem": {
         "properties": {
+          "archived": {
+            "description": "Whether the caller archived the asset; the caller's own state, as `favourite` is.",
+            "type": "boolean"
+          },
           "duration_ms": {
             "format": "int32",
             "type": [
@@ -2442,6 +2446,7 @@
           "taken_local",
           "kind",
           "favourite",
+          "archived",
           "thumb_v",
           "has_motion"
         ],

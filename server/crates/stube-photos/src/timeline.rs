@@ -329,7 +329,7 @@ fn ensure_library_size(len: usize, max: u32) -> Result<(), Problem> {
 
 /// Names the shape and values of the bucket items an etag stands for; change it whenever
 /// they change, so clients holding an older etag read the bucket again.
-const BUCKET_FORMAT: &[u8] = b"photos-bucket-v3";
+const BUCKET_FORMAT: &[u8] = b"photos-bucket-v4";
 
 /// The etag of one bucket's contents.
 fn bucket_etag(members: &str) -> String {
