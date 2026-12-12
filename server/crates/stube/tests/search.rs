@@ -232,6 +232,130 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn nested_folders_leave_and_return_with_their_ancestor() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+
+            restore(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn individually_trashed_descendant_stays_out_after_ancestor_restore() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            trash(&f, &token, tree.c);
+            wait_for_document(&f, "files/folder", tree.c, false).await;
+            wait_for_document(&f, "files/file", tree.c_file, false).await;
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+            restore(&f, &token, tree.a);
+
+            for (kind, id) in [
+                ("files/folder", tree.a),
+                ("files/folder", tree.b),
+                ("files/file", tree.a_file),
+                ("files/file", tree.b_file),
+            ] {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            assert!(!document_exists(&f, "files/folder", tree.c).await);
+            assert!(!document_exists(&f, "files/file", tree.c_file).await);
+            f.stop().await;
+        }
+
+        /// Folders `a` > `b` > `c`, each holding one markdown file.
+        struct Tree {
+            a: uuid::Uuid,
+            b: uuid::Uuid,
+            c: uuid::Uuid,
+            a_file: uuid::Uuid,
+            b_file: uuid::Uuid,
+            c_file: uuid::Uuid,
+        }
+
+        impl Tree {
+            fn all(&self) -> [(&'static str, uuid::Uuid); 6] {
+                [
+                    ("files/folder", self.a),
+                    ("files/folder", self.b),
+                    ("files/folder", self.c),
+                    ("files/file", self.a_file),
+                    ("files/file", self.b_file),
+                    ("files/file", self.c_file),
+                ]
+            }
+        }
+
+        fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
+            let (a, a_global) = create_folder(f, token, root, "a");
+            let (b, b_global) = create_folder(f, token, &a_global, "b");
+            let (c, c_global) = create_folder(f, token, &b_global, "c");
+            Tree {
+                a,
+                b,
+                c,
+                a_file: create_markdown(f, token, &a_global, "one.md", "first"),
+                b_file: create_markdown(f, token, &b_global, "two.md", "second"),
+                c_file: create_markdown(f, token, &c_global, "three.md", "third"),
+            }
+        }
+
+        fn create_folder(
+            f: &Fixture,
+            token: &str,
+            parent: &str,
+            name: &str,
+        ) -> (uuid::Uuid, String) {
+            let folder = f.rest(
+                token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": parent, "name": name})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            let global = folder.body["id"].as_str().unwrap().to_owned();
+            let id = uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap();
+            (id, global)
+        }
+
+        fn trash(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest(token, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+            assert_eq!(response.status, 204, "{}", response.text);
+        }
+
+        fn restore(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest_with_idempotency(
+                token,
+                "POST",
+                &format!("/api/files/v1/trash/{id}/restore"),
+                Some(json!({})),
+                &format!("restore-{id}"),
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+
         /// A token that reads and writes Files, and the root of the first space.
         fn files_session(f: &Fixture) -> (String, String) {
             let token = f.token(
