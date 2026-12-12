@@ -73,6 +73,16 @@ Files SHALL record, in the transaction of each user action, an ActivityStreams a
 - **WHEN** member A uploads into A's private home
 - **THEN** member B's activity feed does not contain the activity
 
+#### Scenario: Large WebDAV copy
+
+- **WHEN** member A copies a folder of more than 500 nodes over `WebDAV`, so the job copies its descendants in batches
+- **THEN** exactly one `Create` activity by A for the copied root folder is recorded, and none for the descendants the job creates
+
+#### Scenario: Copy refused by the destination ACL
+
+- **WHEN** member B holds the files write scope but only view access to the destination folder and copies into it
+- **THEN** the copy is refused and no activity is recorded
+
 ### Requirement: Object resolution
 
 Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and the parent path truncated to the ancestors the caller can view as subtitle, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
