@@ -224,9 +224,9 @@ impl EventHandler for SpaceHydration {
                 let moves = sidecar::assign_owners(
                     tx,
                     sidecar::Scope::Media {
-                        folder: &folder,
+                        folder,
                         file_name: &data.name,
-                        stem: &stem,
+                        stem,
                         space_id,
                     },
                 )
@@ -418,10 +418,11 @@ async fn enqueue_restored(
     trashed: bool,
 ) -> Result<(), ErrorCode> {
     if !trashed {
-        for (asset, version, pending) in changed {
-            if pending {
-                crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
-            }
+        // Re-extract pending AND ready assets: a space_id hydration may have paired a
+        // new sidecar while the asset was trashed, requiring a fresh extraction now that
+        // it is visible again (SA-4 restore ordering fix).
+        for (asset, version, _pending) in changed {
+            crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
         }
     }
     Ok(())
@@ -556,7 +557,7 @@ async fn update_file(
                         THEN 'pending' ELSE state END, \
            file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
            folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
-           space_id = CASE WHEN $6 THEN $10::uuid ELSE space_id END, \
+           space_id = CASE WHEN $6 THEN $10::uuid ELSE m_photos.assets.space_id END, \
            revision = revision + 1, updated_at = now() \
          FROM old_space \
          WHERE m_photos.assets.household_id = $1 AND m_photos.assets.file_id = $2 \
@@ -3411,6 +3412,12 @@ pub(crate) mod tests {
 
         assert_eq!(subscriber.name, "photos.space.hydration.v1");
         assert!(subscriber.backfill);
-        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+        assert_eq!(
+            subscriber.patterns,
+            [
+                "dev.stube.files.file.snapshot",
+                "dev.stube.files.file.restored"
+            ]
+        );
     }
 }

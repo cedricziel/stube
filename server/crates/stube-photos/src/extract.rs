@@ -445,22 +445,21 @@ async fn extract(
         tx.commit().await.map_err(|_| retry("database"))?;
         return Ok(());
     };
-    let derive = EnqueueRequest::new(
-        crate::derive::DERIVE_KIND,
-        serde_json::json!({
-            "asset": asset,
-            "content_version": row.content_version,
-            "sidecar_file_id": observed.map(|(f, _)| f),
-            "sidecar_content_version": observed.map(|(_, v)| v),
-        })
-        .to_string(),
-    )
-    .dedup_key(format!(
-        "derive:{asset}:{}:{etag}:{}:{}",
-        row.content_version,
-        observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
-        observed.map(|(_, v)| v).unwrap_or(0),
-    ));
+    let mut derive_payload = serde_json::json!({
+        "asset": asset,
+        "content_version": row.content_version,
+    });
+    if let Some((f, v)) = observed {
+        derive_payload["sidecar_file_id"] = serde_json::json!(f);
+        derive_payload["sidecar_content_version"] = serde_json::json!(v);
+    }
+    let derive = EnqueueRequest::new(crate::derive::DERIVE_KIND, derive_payload.to_string())
+        .dedup_key(format!(
+            "derive:{asset}:{}:{etag}:{}:{}",
+            row.content_version,
+            observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+            observed.map_or(0, |(_, v)| v),
+        ));
     ctx.jobs()
         .map_err(|_| retry("jobs-unavailable"))?
         .enqueue(&mut tx, derive)
@@ -2570,15 +2569,7 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(
-            db,
-            home,
-            Some("etag-null-scope"),
-            "image/jpeg",
-            "IMG_1.JPG",
-            1,
-        )
-        .await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.JPG", 1).await;
         let sidecar = Uuid::now_v7();
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
@@ -2632,15 +2623,7 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(
-            db,
-            home,
-            Some("etag-cross-space"),
-            "image/jpeg",
-            "IMG_2.JPG",
-            1,
-        )
-        .await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_2.JPG", 1).await;
         let other_space = Uuid::now_v7();
         let sidecar = Uuid::now_v7();
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
