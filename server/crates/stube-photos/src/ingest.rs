@@ -5569,7 +5569,6 @@ pub(crate) mod tests {
         }
     }
 
-
     #[tokio::test]
     async fn folder_trash_and_restore_seed_pairing_only_in_the_events_space() {
         let test_db = migrated().await;
