@@ -497,7 +497,7 @@ async fn load_sidecar(
          JOIN m_photos.assets AS asset \
            ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
          WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-           AND sidecar.folder_path = asset.folder_path \
+           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
          ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
                   sidecar.file_id \
          LIMIT 1",
