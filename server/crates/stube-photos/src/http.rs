@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine as _;
@@ -650,8 +650,8 @@ async fn stream_file(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-cache"),
     );
-    // The bytes are user content on the shell's origin: no sniffing and no script, as Files
-    // serves them (files design D7).
+    // The bytes are user content on the shell's origin: no sniffing, no script and no
+    // cross-origin embedding, as Files serves them (files design D7).
     target.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -659,6 +659,10 @@ async fn stream_file(
     target.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(SANDBOX),
+    );
+    target.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
     );
     Ok(response)
 }
@@ -2804,6 +2808,7 @@ pub(crate) mod tests {
     /// The headers that keep stored bytes out of the shell's origin (files design D7).
     fn assert_safe_headers(headers: &http::HeaderMap) {
         assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
         assert_eq!(
             headers[http::header::CONTENT_SECURITY_POLICY],
             "sandbox; default-src 'none'; img-src 'self'; media-src 'self'"

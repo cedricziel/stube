@@ -416,7 +416,7 @@ After a change to an asset's description, capture time, location or (as reported
 #### Scenario: Unsafe media types download
 
 - **WHEN** a member requests the original of an asset whose file is served as `image/svg+xml`, HTML, XML, HEIC or an unknown type
-- **THEN** `Content-Disposition` is `attachment`, only JPEG, PNG, GIF, WebP, AVIF, video and audio are `inline`, and every streamed file carries `X-Content-Type-Options: nosniff` and the sandbox `Content-Security-Policy` that Files sets, because the shell shares the origin
+- **THEN** `Content-Disposition` is `attachment`, only JPEG, PNG, GIF, WebP, AVIF, video and audio are `inline`, and every streamed file carries `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` and the sandbox `Content-Security-Policy` that Files sets, because the shell shares the origin
 
 #### Scenario: Links wait for the link model
 
