@@ -6,11 +6,14 @@
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
   import {
+    coverage,
     empty as emptySelection,
+    extend,
     has as isSelected,
     prune as pruneSelection,
     SELECTION_CAP,
     toggle as toggleInSelection,
+    toggleMonth,
     type Change,
     type Selection,
   } from "./selection.ts";
@@ -86,13 +89,98 @@
     if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
     else selection = change.selection;
   }
+  // A range or a month waits for the months it covers; the grid is busy meanwhile. Every action that
+  // changes what is selected takes the next `intent`, so one that waited and finds it has been
+  // overtaken applies nothing.
+  let ranging = $state(false);
+  let intent = 0;
+  function overtake(): number {
+    ranging = false;
+    return ++intent;
+  }
+  function toggleTile(id: string): void {
+    overtake();
+    choose(toggleInSelection(selection, id));
+  }
   /** Every way out of select mode: Esc, the toggle and a view change say "0 selected" once, even from an empty selection. */
   function leaveSelecting(): void {
     const wasSelecting = selecting;
     selecting = false;
     selection = emptySelection;
     announcedCount = 0;
+    overtake();
+    // A control that went with the mode may have held the focus; the grid takes it.
+    void tick().then(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) viewport?.focus();
+    });
     if (wasSelecting) void announce("0 selected");
+  }
+  const monthIdsOf = (bucket: TimelineBucket): string[] =>
+    (contents[bucket.key]?.items ?? []).map((item) => item.id);
+  const monthIndexOf = (id: string): number =>
+    buckets.findIndex((bucket) => contents[bucket.key]?.items.some((item) => item.id === id));
+  /** A month that is read, or read again with the items it had, has what a range needs. */
+  const usable = (bucket: TimelineBucket): boolean => {
+    const month = contents[bucket.key];
+    return month?.status === "ready" || (month?.status === "loading" && month.items.length > 0);
+  };
+  /**
+   * Reads the months that have no items to use. "stale" means the view or a newer action replaced
+   * this one meanwhile, so its answer is dropped; "failed" that a month could not be read.
+   */
+  async function ensureMonths(
+    covered: readonly TimelineBucket[],
+    mine: number,
+  ): Promise<"ok" | "failed" | "stale"> {
+    const needed = covered.filter((bucket) => !usable(bucket));
+    if (needed.length === 0) return "ok";
+    const started = generation;
+    ranging = true;
+    try {
+      await Promise.all(needed.map((bucket) => loadMonth(bucket)));
+    } finally {
+      if (intent === mine) ranging = false;
+    }
+    if (started !== generation || intent !== mine) return "stale";
+    return covered.every(usable) ? "ok" : "failed";
+  }
+  const UNLOADED = "Some months couldn't be loaded; nothing was selected";
+  /**
+   * Selects from the anchor to the asset, reading the months in between that are not loaded yet.
+   * The anchor is the one at the start (or `from`, where there was none), so a range that was slow
+   * is the one the member asked for, or nothing.
+   */
+  async function selectRange(targetId: string, from: string | null = null): Promise<void> {
+    const mine = overtake();
+    const anchor = from ?? selection.anchor;
+    const span = () => {
+      const first = anchor === null ? -1 : monthIndexOf(anchor);
+      const last = monthIndexOf(targetId);
+      return first < 0 || last < 0
+        ? []
+        : buckets.slice(Math.min(first, last), Math.max(first, last) + 1);
+    };
+    const outcome = await ensureMonths(span(), mine);
+    if (outcome === "stale") return;
+    if (outcome === "failed") {
+      void announce(UNLOADED);
+      return;
+    }
+    const ordered = span().flatMap(monthIdsOf);
+    choose(extend(selection, ordered.length > 0 ? ordered : [targetId], targetId, anchor));
+  }
+  async function selectMonth(bucket: TimelineBucket): Promise<void> {
+    const mine = overtake();
+    if (coverage(selection, monthIdsOf(bucket)) !== "all") {
+      const outcome = await ensureMonths([bucket], mine);
+      if (outcome === "stale") return;
+      if (outcome === "failed") {
+        void announce(UNLOADED);
+        return;
+      }
+    }
+    choose(toggleMonth(selection, monthIdsOf(bucket)));
   }
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
@@ -491,8 +579,9 @@
     if (!asset) return;
     viewport?.focus();
     activeAssetId = asset.id;
-    if (selecting) choose(toggleInSelection(selection, asset.id));
-    else viewerOpen = true;
+    if (!selecting) viewerOpen = true;
+    else if (event.shiftKey) void selectRange(asset.id);
+    else toggleTile(asset.id);
   }
 
   // Esc leaves select mode and drops the selection, unless the viewer is the one that is open: its
@@ -507,6 +596,8 @@
   }
 
   function onTimelineKeydown(event: KeyboardEvent): void {
+    // Keys from a control inside the grid, such as a failed month's Retry, belong to that control.
+    if (event.target !== event.currentTarget) return;
     const steps: Record<string, number> = {
       ArrowLeft: -1,
       ArrowRight: 1,
@@ -516,10 +607,15 @@
     const step = steps[event.key];
     if (step !== undefined) {
       event.preventDefault();
+      const before = gridActive?.asset.id;
       moveActive(step);
+      // With Shift the selection grows from the anchor to the tile the arrow reached; the tile
+      // the member was on begins it when there is no anchor yet, and only if the range is applied.
+      if (selecting && event.shiftKey && activeAssetId !== null)
+        void selectRange(activeAssetId, selection.anchor === null ? (before ?? null) : null);
     } else if (event.key === " " && selecting && gridActive) {
       event.preventDefault();
-      choose(toggleInSelection(selection, gridActive.asset.id));
+      toggleTile(gridActive.asset.id);
     } else if ((event.key === "Enter" || event.key === " ") && gridActive) {
       event.preventDefault();
       viewerOpen = true;
@@ -607,6 +703,16 @@
           else selecting = true;
         }}
       >Select</Button>
+      {#if selecting && activeBucket}
+        {@const current = activeBucket}
+        {@const covered = coverage(selection, monthIdsOf(current))}
+        <Button
+          aria-pressed={covered === "all" ? "true" : covered === "some" ? "mixed" : "false"}
+          onclick={() => {
+            void selectMonth(current);
+          }}
+        >Select {monthLabel(current.key)}</Button>
+      {/if}
     {/if}
     {#if buckets.length > 0}
       <label class="scrubber">
@@ -652,6 +758,7 @@
       role="listbox"
       aria-label="Photo timeline"
       aria-multiselectable={selecting ? "true" : undefined}
+      aria-busy={ranging ? "true" : undefined}
       aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
       tabindex="0"
       onscroll={onScroll}
@@ -661,6 +768,7 @@
       {#each monthLayouts as layout (layout.bucket.key)}
         {@const state = contents[layout.bucket.key]}
         {@const { firstItem, lastItem } = itemWindow(layout)}
+        {@const covered = selecting ? coverage(selection, monthIdsOf(layout.bucket)) : "none"}
         <section
           id="month-{layout.bucket.key}"
           class="month"
@@ -671,7 +779,29 @@
           data-loaded={state?.status === "ready"}
           style:height="{layout.height}px"
         >
-          <h2>{monthLabel(layout.bucket.key)}</h2>
+          <div class="month-head">
+            <h2>{monthLabel(layout.bucket.key)}</h2>
+            {#if selecting}
+              <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
+              <button
+                type="button"
+                class="month-box"
+                data-coverage={covered}
+                tabindex="-1"
+                aria-hidden="true"
+                onmousedown={(event) => {
+                  // A clicked button takes the focus, and the grid's keys would stop with it.
+                  event.preventDefault();
+                }}
+                onclick={() => {
+                  viewport?.focus();
+                  void selectMonth(layout.bucket);
+                }}
+              >
+                {#if covered === "all"}<Icon name="check" size="sm" />{:else if covered === "some"}<span class="dash"></span>{/if}
+              </button>
+            {/if}
+          </div>
           {#if state?.status === "error" && state.problem}
             <ProblemView problem={state.problem} onretry={() => {
               void loadMonth(layout.bucket);
@@ -831,14 +961,43 @@
     padding-block-start: var(--space-8);
     border-bottom: 1px solid var(--line);
   }
-  .month h2 {
+  .month-head {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    background: var(--surface);
+  }
+  .month-box {
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    padding: 0;
+    border: 2px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--surface-raised);
+    cursor: pointer;
+  }
+  .month-box[data-coverage="all"],
+  .month-box[data-coverage="some"] {
+    border-color: var(--accent);
+  }
+  .month-box[data-coverage="all"] {
+    background: var(--accent);
+  }
+  .month-box .dash {
+    inline-size: var(--space-3);
+    block-size: 2px;
+    background: var(--accent);
+  }
+  .month h2 {
     margin: 0;
     padding: var(--space-2) 0;
     color: var(--ink-muted);
-    background: var(--surface);
     font: var(--type-title);
     letter-spacing: var(--type-title-tracking);
   }

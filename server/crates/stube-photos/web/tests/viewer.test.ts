@@ -222,8 +222,8 @@ function open(
       );
     },
     /** Fails every request for the month from now on, as a server that stays down. */
-    failAlways(status: number, key: string) {
-      const problem = { type: "about:blank", title: "Gone", status };
+    failAlways(status: number, key: string, type = "about:blank") {
+      const problem = { type, title: "Gone", status };
       monthKey = key;
       month = () =>
         new Response(JSON.stringify(problem), {
@@ -2851,6 +2851,738 @@ describe("Photos preview viewer", () => {
       });
     }, 30000);
 
+    const MONTHS = ["07", "06", "05", "04", "03"];
+    /** Two photos in each of five months, newest first: 1 and 2 in July, 3 and 4 in June, and so on. */
+    const fiveMonths = () =>
+      MONTHS.flatMap((month, m) =>
+        [1, 2].map((k) => asset(m * 2 + k, { taken_local: `2026-${month}-12T10:00:0${String(k)}` })),
+      );
+    const monthRead = (app: ReturnType<typeof open>, month: string) =>
+      app.ctx.calls.api.some((call) => call.startsWith(`GET /api/photos/v1/timeline/buckets/2026-${month}`));
+    const MAY = (): Record<string, unknown>[] => [5, 6].map((n, k) => asset(n, { taken_local: `2026-05-12T10:00:0${String(k + 1)}` }));
+    const ticked = () => document.querySelectorAll('[role="option"][aria-selected="true"]').length;
+    /** Selects photo 1 in select mode, then walks to the last month so that March's tiles show. */
+    async function anchorThenEnd(app: ReturnType<typeof open>) {
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.keyDown(grid(), { key: "End" });
+      await waitFor(() => {
+        expect(tile(9)).not.toBeNull();
+      });
+      // May was never read: the grid loads the months around the one it shows.
+      expect(monthRead(app, "05")).toBe(false);
+    }
+
+    describe("shift_click_after_anchor_lost_keeps_surviving_range", () => {
+      const six = () => [1, 2, 3, 4, 5, 6].map((n) => asset(n));
+
+      it("after_a_read_without_the_anchor", async () => {
+        const app = await start(six());
+        await fireEvent.click(present(tile(6)));
+        await fireEvent.click(present(tile(2)));
+        await fireEvent.click(present(tile(5)), { shiftKey: true });
+        await waitFor(() => {
+          expect(count()).toBe("5 selected");
+        });
+
+        app.replaceItems(six().filter((_, index) => index !== 1));
+        await waitFor(() => {
+          expect(count()).toBe("4 selected");
+        });
+        await fireEvent.click(present(tile(1)), { shiftKey: true });
+
+        await waitFor(() => {
+          expect(count()).toBe("5 selected");
+        });
+        for (const n of [1, 3, 4, 5, 6]) expect(picked(n)).toBe("true");
+        expect(tile(2)).toBeNull();
+      });
+
+      it("after_a_month_answers_403", async () => {
+        const july = [1, 2, 3, 4, 5].map((n) => asset(n, { taken_local: `2026-07-12T10:00:0${String(n)}` }));
+        const june = [6, 7].map((n) => asset(n, { taken_local: `2026-06-12T10:00:0${String(n)}` }));
+        const app = await start([...july, ...june]);
+        await fireEvent.click(present(tile(5)));
+        await fireEvent.click(present(tile(6)));
+        await fireEvent.click(present(tile(2)), { shiftKey: true });
+        await waitFor(() => {
+          expect(count()).toBe("5 selected");
+        });
+
+        app.failAlways(403, "2026-06");
+        app.emit();
+        await waitFor(() => {
+          expect(count()).toBe("4 selected");
+        });
+        await fireEvent.click(present(tile(1)), { shiftKey: true });
+
+        await waitFor(() => {
+          expect(count()).toBe("5 selected");
+        });
+        for (const n of [1, 2, 3, 4, 5]) expect(picked(n)).toBe("true");
+        expect(tile(6)).toBeNull();
+      });
+    });
+
+    it("shift_click_selects_range", async () => {
+      await start([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await fireEvent.click(present(tile(2)));
+
+      await fireEvent.click(present(tile(4)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      expect([2, 3, 4].map(picked)).toEqual(["true", "true", "true"]);
+      expect([1, 5].map(picked)).toEqual(["false", "false"]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("shift_arrow_extends_range", async () => {
+      await start([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await activate(1);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      expect([1, 2, 3].map(picked)).toEqual(["true", "true", "true"]);
+      expect(picked(4)).toBe("false");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("range_loads_unloaded_months_first", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+
+      // While May is read the grid is busy and nothing is applied.
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+      expect(count()).toBe("1 selected");
+      release(json({ items: MAY() }, '"may"'));
+      await waitFor(() => {
+        expect(count()).toBe("9 selected");
+      });
+      expect(monthRead(app, "05")).toBe(true);
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+    });
+
+    it("range_with_failed_month_selects_nothing", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      app.failNext(500, "2026-05");
+
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("Some months couldn't be loaded; nothing was selected");
+      });
+      expect(picked(9)).toBe("false");
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+      // Nothing was added: back at the top, the one tile is still the only one selected.
+      await fireEvent.keyDown(grid(), { key: "Home" });
+      await waitFor(() => {
+        expect(picked(1)).toBe("true");
+      });
+      expect(ticked()).toBe(1);
+    });
+
+    it("range_result_ignored_after_view_change", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(ticked()).toBe(0);
+      expect(count()).toBe("0 selected");
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    const box = (month: string) =>
+      document.querySelector<HTMLElement>(`[data-month-key="2026-${month}"] .month-box`);
+    const coverageOf = (month: string) => box(month)?.getAttribute("data-coverage");
+    const MONTH_BUTTON = /^Select [A-Z][a-z]+ 20\d\d$/;
+    const monthButton = () => screen.getByRole("button", { name: MONTH_BUTTON });
+    const jump = async (index: number) => {
+      await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+        target: { value: String(index) },
+      });
+    };
+
+    it("select_month_box_mixed_state", async () => {
+      await start(fiveMonths());
+      expect(coverageOf("07")).toBe("none");
+
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(coverageOf("07")).toBe("some");
+      });
+
+      await fireEvent.click(present(box("07")));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect(coverageOf("07")).toBe("all");
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+
+      await fireEvent.click(present(box("07")));
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(coverageOf("07")).toBe("none");
+    });
+
+    it("select_month_box_only_in_select_mode", async () => {
+      open(fiveMonths());
+      await tiles();
+      expect(box("07")).toBeNull();
+      expect(screen.queryByRole("button", { name: MONTH_BUTTON })).toBeNull();
+
+      await fireEvent.click(selectButton());
+
+      expect(document.querySelectorAll(".month-box")).toHaveLength(5);
+      expect(monthButton()).not.toBeNull();
+    });
+
+    it("select_month_loads_month_first", async () => {
+      const app = await start(fiveMonths());
+      expect(monthRead(app, "05")).toBe(false);
+
+      await fireEvent.click(present(box("05")));
+
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect(monthRead(app, "05")).toBe(true);
+      expect(coverageOf("05")).toBe("all");
+      expect(ticked()).toBe(2);
+    });
+
+    it("listbox_contains_no_tab_stops_besides_itself", async () => {
+      await start(fiveMonths());
+      await fireEvent.click(present(tile(1)));
+
+      const stops = grid().querySelectorAll(
+        'button:not([tabindex="-1"]), input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
+      );
+
+      expect(stops).toHaveLength(0);
+      // What a pointer can reach in a month heading is hidden from assistive technology.
+      expect(document.querySelectorAll(".month-box")).toHaveLength(5);
+      for (const marker of document.querySelectorAll(".month-box")) {
+        expect(marker.getAttribute("aria-hidden")).toBe("true");
+        expect(marker.getAttribute("tabindex")).toBe("-1");
+      }
+    });
+
+    it("failed_month_retry_stays_reachable", async () => {
+      const app = await start(fiveMonths());
+      await fireEvent.click(present(tile(1)));
+      app.failAlways(500, "2026-05", "urn:stube:problem:internal");
+      await jump(2);
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      const reads = () =>
+        app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets/2026-05")).length;
+      const before = reads();
+      const active = grid().getAttribute("aria-activedescendant");
+
+      // It is a control of the grid's own: a real tab stop, in the accessibility tree, whose keys
+      // are its own and neither move nor select tiles.
+      expect(retry.getAttribute("tabindex")).not.toBe("-1");
+      expect(retry.closest("[aria-hidden='true']")).toBeNull();
+      await fireEvent.keyDown(retry, { key: "ArrowRight" });
+      await fireEvent.keyDown(retry, { key: " " });
+      await fireEvent.keyDown(retry, { key: "Enter" });
+      expect(grid().getAttribute("aria-activedescendant")).toBe(active);
+      expect(count()).toBe("1 selected");
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await fireEvent.click(retry);
+      await waitFor(() => {
+        expect(reads()).toBeGreaterThan(before);
+      });
+    });
+
+    it("month_button_follows_active_month_and_coverage", async () => {
+      await start(fiveMonths());
+      expect(monthButton().textContent.trim()).toBe("Select July 2026");
+      expect(monthButton().getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(monthButton().getAttribute("aria-pressed")).toBe("mixed");
+      });
+
+      await jump(1);
+      await waitFor(() => {
+        expect(monthButton().textContent.trim()).toBe("Select June 2026");
+      });
+      expect(monthButton().getAttribute("aria-pressed")).toBe("false");
+
+      await jump(0);
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(monthButton().textContent.trim()).toBe("Select July 2026");
+      });
+      expect(monthButton().getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("month_button_selects_and_deselects_active_month", async () => {
+      await start(fiveMonths());
+
+      await fireEvent.click(monthButton());
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+
+      await fireEvent.click(monthButton());
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(monthButton().textContent.trim()).toBe("Select July 2026");
+      expect(picked(1)).toBe("false");
+    });
+
+    it("month_box_click_returns_focus_to_grid", async () => {
+      await start(fiveMonths());
+      await activate(1);
+      const active = grid().getAttribute("aria-activedescendant");
+      expect(active).not.toBeNull();
+      // The browser focuses a button that is clicked, whatever its tabindex; the grid takes it back.
+      present(box("07")).focus();
+
+      await fireEvent.click(present(box("07")));
+
+      await waitFor(() => {
+        expect(coverageOf("07")).toBe("all");
+      });
+      expect(document.activeElement).toBe(grid());
+      expect(grid().getAttribute("aria-activedescendant")).toBe(active);
+    });
+
+    it("month_box_mousedown_keeps_focus_where_it_was", async () => {
+      await start(fiveMonths());
+      grid().focus();
+
+      const proceeded = await fireEvent.mouseDown(present(box("07")));
+
+      expect(proceeded).toBe(false);
+      expect(document.activeElement).toBe(grid());
+    });
+
+    it("month_state_follows_selection_after_failed_read", async () => {
+      const app = await start(fiveMonths());
+      app.failAlways(500, "2026-05");
+
+      await fireEvent.click(present(box("05")));
+
+      await waitFor(() => {
+        expect(count()).toBe("Some months couldn't be loaded; nothing was selected");
+      });
+      expect(coverageOf("05")).toBe("none");
+      // The header's button, for the active month, says the same.
+      await jump(2);
+      await waitFor(() => {
+        expect(monthButton().textContent.trim()).toBe("Select May 2026");
+      });
+      await fireEvent.click(monthButton());
+      await waitFor(() => {
+        expect(monthButton().getAttribute("aria-pressed")).toBe("false");
+      });
+      expect(coverageOf("05")).toBe("none");
+    });
+
+    it("month_state_follows_selection_after_stale_read", async () => {
+      const app = await start(fiveMonths());
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(box("05")));
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      // A newer choice replaces the month that was being read.
+      await fireEvent.click(present(tile(1)));
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(coverageOf("05")).toBe("none");
+      expect(count()).toBe("1 selected");
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+    });
+
+    it("month_state_follows_selection_after_403", async () => {
+      const app = await start(fiveMonths());
+      app.failAlways(403, "2026-05");
+
+      await fireEvent.click(present(box("05")));
+
+      await waitFor(() => {
+        expect(count()).toBe("Some months couldn't be loaded; nothing was selected");
+      });
+      expect(coverageOf("05")).toBe("none");
+      expect(ticked()).toBe(0);
+    });
+
+    it("range_over_cap_refused", async () => {
+      const many = Array.from({ length: 501 }, (_, n) => asset(n + 1));
+      await start(many);
+      await fireEvent.click(present(tile(1)));
+      let top = 0;
+      Object.defineProperty(grid(), "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      top = 19000;
+      await fireEvent.scroll(grid());
+      await waitFor(() => {
+        expect(tile(501)).not.toBeNull();
+      });
+
+      await fireEvent.click(present(tile(501)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      expect(picked(501)).toBe("false");
+      top = 0;
+      await fireEvent.scroll(grid());
+      await waitFor(() => {
+        expect(picked(1)).toBe("true");
+      });
+    });
+
+    it("cap_refusal_keeps_focus_on_month_control", async () => {
+      await start(Array.from({ length: 501 }, (_, n) => asset(n + 1)));
+      const button = monthButton();
+      button.focus();
+
+      await fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      expect(monthButton()).toBe(button);
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("escape_from_month_control_focuses_grid", async () => {
+      await start();
+      const button = monthButton();
+      button.focus();
+
+      await fireEvent.keyDown(button, { key: "Escape" });
+
+      await waitFor(() => {
+        expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(grid());
+      });
+    });
+
+    it("newer_toggle_wins_over_slow_range", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(present(tile(10)));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(count()).toBe("2 selected");
+      expect(picked(9)).toBe("false");
+      expect(picked(10)).toBe("true");
+    });
+
+    it("newer_loaded_range_wins_over_slow_range", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(present(tile(7)));
+      await fireEvent.click(present(tile(8)), { shiftKey: true });
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(count()).toBe("3 selected");
+      expect(picked(9)).toBe("false");
+    });
+
+    it("month_untick_wins_over_slow_range", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      await fireEvent.click(present(box("03")));
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(present(box("03")));
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(count()).toBe("1 selected");
+      expect(coverageOf("03")).toBe("none");
+    });
+
+    it("slow_range_uses_anchor_from_its_start", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      release(json({ items: MAY() }, '"may"'));
+      await waitFor(() => {
+        expect(count()).toBe("9 selected");
+      });
+      // The anchor is still where the range began: the next range runs from it too.
+      await fireEvent.click(present(tile(10)), { shiftKey: true });
+      await waitFor(() => {
+        expect(count()).toBe("10 selected");
+      });
+    });
+
+    it("view_change_during_range_clears_busy", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      });
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(count()).toBe("0 selected");
+    });
+
+    it("escape_during_range_announces_zero_once_and_clears_busy", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      expect(count()).toBe("0 selected");
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
+    /**
+     * June is no longer allowed, so the grid skips it: the arrow from the last of July reaches the first of
+     * May, and the range covers June, which has no items to use.
+     */
+    async function overFailedJune(app: ReturnType<typeof open>) {
+      await activate(2);
+      app.failAlways(403, "2026-06");
+      app.emit();
+      await waitFor(() => {
+        expect(document.querySelector('[data-month-key="2026-06"]')?.getAttribute("data-loaded")).toBe("false");
+      });
+      await jump(2);
+      await waitFor(() => {
+        expect(tile(5)).not.toBeNull();
+      });
+    }
+
+    it("shift_arrow_without_anchor_failed_load_selects_nothing", async () => {
+      const app = await start(fiveMonths());
+      await overFailedJune(app);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("Some months couldn't be loaded; nothing was selected");
+      });
+      // The tile the member was on is not selected either.
+      expect(picked(2)).toBe("false");
+      expect(ticked()).toBe(0);
+    });
+
+    it("shift_arrow_without_anchor_stale_selects_nothing", async () => {
+      const app = await start(fiveMonths());
+      await overFailedJune(app);
+      const release = app.hold("2026-06");
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(present(tile(7)));
+      release(
+        json(
+          {
+            items: [3, 4].map((n, k) => asset(n, { taken_local: `2026-06-12T10:00:0${String(k + 1)}` })),
+          },
+          '"june"',
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(count()).toBe("1 selected");
+      expect(picked(7)).toBe("true");
+      expect(picked(2)).toBe("false");
+    });
+
+    it("shift_arrow_without_anchor_over_cap_selects_nothing", async () => {
+      // 499 photos in June fill the selection up to the last place but one; July has two more.
+      const june = Array.from({ length: 499 }, (_, n) =>
+        asset(n + 1, { taken_local: "2026-06-12T10:00:00" }),
+      );
+      await start([asset(500), asset(501), ...june]);
+      await fireEvent.click(present(box("06")));
+      await waitFor(() => {
+        expect(count()).toBe("499 selected");
+      });
+      await activate(1);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      expect([500, 501].map(picked)).toEqual(["false", "false"]);
+    }, 30000);
+
+    it("reverse_shift_arrow_shrinks_or_matches_collection", async () => {
+      // The shared Collection makes the range from the anchor the selection each time, so going
+      // back towards the anchor gives up what the longer range took.
+      await start([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await activate(1);
+      for (let n = 0; n < 3; n++)
+        await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+      await waitFor(() => {
+        expect(count()).toBe("4 selected");
+      });
+
+      for (let n = 0; n < 2; n++)
+        await fireEvent.keyDown(grid(), { key: "ArrowLeft", shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect([1, 2, 3, 4].map(picked)).toEqual(["true", "true", "false", "false"]);
+    });
+
+    it("range_over_revalidating_month_applies_with_current_items", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      // May is read, and then read again while the member selects.
+      await jump(2);
+      await waitFor(() => {
+        expect(monthRead(app, "05")).toBe(true);
+      });
+      await waitFor(() => {
+        expect(tile(9)).not.toBeNull();
+      });
+      const release = app.hold("2026-05");
+      app.emit();
+      await waitFor(() => {
+        expect(
+          app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets/2026-05"))
+            .length,
+        ).toBeGreaterThan(1);
+      });
+
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+
+      // No wait for the read in flight, and no failure: May's items are the ones it had.
+      await waitFor(() => {
+        expect(count()).toBe("9 selected");
+      });
+      release(json({ items: MAY() }, '"may2"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(count()).toBe("9 selected");
+    });
+
+    it("range_over_unloaded_months_over_cap_refused", async () => {
+      // Two photos in July and in June, 498 in May that is not loaded, two in April and in March:
+      // from the first to the first of March is 505.
+      const may = Array.from({ length: 498 }, (_, n) =>
+        asset(n + 5, { taken_local: "2026-05-12T10:00:00" }),
+      );
+      const pair = (month: string, from: number) =>
+        [from, from + 1].map((n) =>
+          asset(n, { taken_local: `2026-${month}-12T10:00:0${String(n - from + 1)}` }),
+        );
+      await start([...pair("07", 1), ...pair("06", 3), ...may, ...pair("04", 503), ...pair("03", 505)]);
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.keyDown(grid(), { key: "End" });
+      await waitFor(() => {
+        expect(tile(505)).not.toBeNull();
+      });
+
+      await fireEvent.click(present(tile(505)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      expect(picked(505)).toBe("false");
+    }, 30000);
+
     it("no_select_for_link_sessions", async () => {
       open(three(), gone, { kind: "link" });
       await tiles();
@@ -3769,7 +4501,7 @@ describe("Photos preview viewer", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     // June now fails to load again but keeps the two assets it had.
-    app.failAlways(500, "2026-06");
+    app.failAlways(403, "2026-06");
     app.emit();
     await waitFor(() => {
       expect(document.querySelector('[data-month-key="2026-06"]')?.textContent).toContain("Gone");
