@@ -156,7 +156,7 @@ async fn bucket_list_for_ids(
         .map(|(key, count, members)| Bucket {
             key: key.clone(),
             count: u64::try_from(*count).unwrap_or(u64::MAX),
-            etag: blake3::hash(members.as_bytes()).to_hex()[..16].to_owned(),
+            etag: bucket_etag(members),
         })
         .collect();
     let mut hasher = blake3::Hasher::new();
@@ -263,6 +263,18 @@ fn ensure_library_size(len: usize, max: u32) -> Result<(), Problem> {
         ));
     }
     Ok(())
+}
+
+/// Names the shape and values of the bucket items an etag stands for; change it whenever
+/// they change, so clients holding an older etag read the bucket again.
+const BUCKET_FORMAT: &[u8] = b"photos-bucket-v2";
+
+/// The etag of one bucket's contents.
+fn bucket_etag(members: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(BUCKET_FORMAT);
+    hasher.update(members.as_bytes());
+    hasher.finalize().to_hex()[..16].to_owned()
 }
 
 fn strong_etag(hex: &str) -> String {
@@ -529,6 +541,16 @@ mod tests {
         assert_eq!(before.buckets[0].count, 1);
         assert_eq!(after.buckets, Vec::new());
         assert_ne!(before.etag, after.etag);
+    }
+
+    #[test]
+    fn bucket_etags_change_with_the_item_format() {
+        let members = "0190f0d2-0000-7000-8000-000000000001:1";
+
+        assert_ne!(
+            super::bucket_etag(members),
+            blake3::hash(members.as_bytes()).to_hex()[..16]
+        );
     }
 
     #[tokio::test]

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
@@ -42,7 +42,12 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-function open(initial: readonly Record<string, unknown>[]) {
+const gone = () => new Response(null, { status: 404 });
+
+function open(
+  initial: readonly Record<string, unknown>[],
+  details: (id: string) => Response | Promise<Response> = gone,
+) {
   let items = initial;
   let month: (() => Response | Promise<Response>) | undefined;
   const listeners: ((event: CollectionEvent) => void)[] = [];
@@ -67,7 +72,8 @@ function open(initial: readonly Record<string, unknown>[]) {
       );
     if (pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(month?.() ?? json({ items }, '"c"'));
-    return Promise.resolve(new Response(null, { status: 404 }));
+    const detail = /^\/api\/photos\/v1\/assets\/([^/]+)$/.exec(pathname);
+    return Promise.resolve(detail?.[1] ? details(detail[1]) : gone());
   };
   const handle = mount(element, ctx);
   mounted.push(() => {
@@ -300,5 +306,197 @@ describe("Photos preview viewer", () => {
     });
     expect(document.activeElement).toBe(listbox);
     expectActiveDescendantRendered(listbox);
+  });
+
+  describe("info panel", () => {
+    const uuid = (n: number) => assetId(n);
+    const detail = (n: number, extra: Record<string, unknown> = {}) => ({
+      id: `stube:photos:asset:${assetId(n)}`,
+      kind: "photo",
+      file_name: `IMG_${String(n)}.jpg`,
+      taken_local: `2026-07-12 10:00:0${String(n)}.0`,
+      tz_offset_min: 120,
+      camera: { make: "Pixel", model: "8", lens: null, f_number: 1.8, exposure_s: 0.005, iso: 100, focal_mm: 6.9 },
+      description: null,
+      width: 4000,
+      height: 3000,
+      duration_ms: null,
+      ...extra,
+    });
+    const full = (n: number) =>
+      detail(n, {
+        location: { latitude: 48.1, longitude: 11.5, altitude: null },
+        place: { city: "Munich", region: "Bavaria", country: "Germany" },
+        file_path: `Photos/IMG_${String(n)}.jpg`,
+      });
+    const byId =
+      (answers: Record<string, () => Response | Promise<Response>>) => (id: string) =>
+        (answers[id] ?? gone)();
+    const ok = (body: unknown) => () => json(body, '"d"');
+
+    async function openInfo(n = 1) {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[n - 1]));
+      const dialog = await screen.findByRole("dialog");
+      await fireEvent.click(screen.getByRole("button", { name: "Info" }));
+      return { dialog, panel: await screen.findByRole("complementary", { name: "Details" }) };
+    }
+
+    it("info_shows_only_authorized_fields", async () => {
+      open(three(), byId({ [uuid(1)]: ok(detail(1)), [uuid(2)]: ok(full(2)) }));
+      const { dialog, panel } = await openInfo();
+
+      await waitFor(() => {
+        expect(panel.textContent).toContain("IMG_1.jpg");
+      });
+      expect(panel.textContent).toContain("UTC+02:00");
+      expect(panel.textContent).toContain("Pixel 8");
+      expect(panel.textContent).toContain("4000 × 3000");
+      for (const label of ["Place", "Coordinates", "Path"])
+        expect(panel.textContent).not.toContain(label);
+      expect(panel.textContent).not.toContain("Munich");
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Munich, Bavaria, Germany");
+      });
+      expect(panel.textContent).toContain("48.1");
+      expect(panel.textContent).toContain("Photos/IMG_2.jpg");
+    });
+
+    it("info_follows_navigation_without_stale_metadata", async () => {
+      let answer!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      open(three(), byId({ [uuid(1)]: ok(detail(1)), [uuid(2)]: () => held }));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("IMG_1.jpg");
+      });
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+
+      expect(panel.textContent).not.toContain("IMG_1.jpg");
+      expect(panel.getAttribute("aria-busy")).toBe("true");
+      expect(within(panel).getByRole("progressbar")).not.toBeNull();
+      answer(json(detail(2), '"d"'));
+      await waitFor(() => {
+        expect(panel.textContent).toContain("IMG_2.jpg");
+      });
+      expect(panel.getAttribute("aria-busy")).not.toBe("true");
+    });
+
+    it("late_response_for_previous_asset_is_ignored", async () => {
+      let answer!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      open(three(), byId({ [uuid(1)]: () => held, [uuid(2)]: ok(detail(2)) }));
+      const { dialog, panel } = await openInfo();
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      await waitFor(() => {
+        expect(panel.textContent).toContain("IMG_2.jpg");
+      });
+      answer(json(detail(1), '"d"'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(panel.textContent).toContain("IMG_2.jpg");
+      expect(panel.textContent).not.toContain("IMG_1.jpg");
+    });
+
+    it("info_access_loss_shows_unavailable", async () => {
+      open(three(), byId({ [uuid(1)]: ok(detail(1)) }));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("IMG_1.jpg");
+      });
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Details are no longer available");
+      });
+      expect(panel.textContent).not.toContain("IMG_1.jpg");
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
+    /** Focuses the window while the timeline answers 304: the viewer keeps the same asset. */
+    async function revalidateUnchanged(app: ReturnType<typeof open>) {
+      const answer = app.hold();
+      window.dispatchEvent(new Event("focus"));
+      answer(new Response(null, { status: 304 }));
+      await waitFor(() => {
+        expect(monthLoaded()).toBe(true);
+      });
+    }
+
+    it("info_refresh_drops_withdrawn_fields_for_same_asset", async () => {
+      const answers: Record<string, () => Response | Promise<Response>> = {
+        [uuid(1)]: ok(full(1)),
+      };
+      const app = open(three(), byId(answers));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Photos/IMG_1.jpg");
+      });
+      answers[uuid(1)] = ok(detail(1));
+
+      await revalidateUnchanged(app);
+
+      await waitFor(() => {
+        expect(panel.textContent).not.toContain("Photos/IMG_1.jpg");
+      });
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      expect(panel.textContent).toContain("IMG_1.jpg");
+      for (const label of ["Place", "Coordinates", "Path"])
+        expect(panel.textContent).not.toContain(label);
+      expect(panel.textContent).not.toContain("Munich");
+    });
+
+    it("info_refresh_access_loss_shows_unavailable", async () => {
+      const answers: Record<string, () => Response | Promise<Response>> = {
+        [uuid(1)]: ok(full(1)),
+      };
+      const app = open(three(), byId(answers));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Photos/IMG_1.jpg");
+      });
+      answers[uuid(1)] = gone;
+
+      await revalidateUnchanged(app);
+
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Details are no longer available");
+      });
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      expect(panel.textContent).not.toContain("IMG_1.jpg");
+      expect(panel.textContent).not.toContain("Munich");
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
+    it("info_toggle_is_keyboard_accessible", async () => {
+      open(three(), byId({ [uuid(1)]: ok(detail(1)) }));
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      await screen.findByRole("dialog");
+      const toggle = screen.getByRole("button", { name: "Info" });
+      const panel = present(document.getElementById(present(toggle.getAttribute("aria-controls"))));
+
+      expect(toggle.tagName).toBe("BUTTON");
+      expect(toggle.hasAttribute("tabindex")).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(panel.getAttribute("aria-label")).toBe("Details");
+      expect(panel.hasAttribute("hidden")).toBe(true);
+      await fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(panel.hasAttribute("hidden")).toBe(false);
+      expect(panel.getAttribute("tabindex")).toBe("0");
+      await fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
   });
 });
