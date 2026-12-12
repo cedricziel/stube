@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { viewerStatusText, viewerStatus } from "../status.ts";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const items = [1, 2].map((n) => ({
@@ -137,7 +138,7 @@ describe("Photos Live Photo playback in a real browser", () => {
     );
     expect(dialog.querySelector("img.preview")).not.toBeNull();
     expect(button().getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(viewerStatusText()).toBe("");
   });
 
   it("motion_404_falls_back_to_still", async () => {
@@ -147,7 +148,7 @@ describe("Photos Live Photo playback in a real browser", () => {
     await userEvent.click(button());
 
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe("The Live Photo can't be played here");
+      expect(viewerStatus().textContent).toBe("The Live Photo can't be played here");
     });
     expect(video()).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();

@@ -37,6 +37,7 @@
     canDownload,
     canChangeState,
     onstate,
+    onannounce,
     signal,
     onclose,
   }: {
@@ -58,6 +59,8 @@
     canChangeState: boolean;
     /** Reads the timeline again after a state write; resolves once it has. */
     onstate?: () => Promise<void>;
+    /** Says what a change did once the viewer closed because of it, as the viewer is gone. */
+    onannounce?: (message: string) => void;
     /** Ends with the module; a download in flight stops with it. */
     signal: AbortSignal;
     onclose?: () => void;
@@ -238,6 +241,7 @@
       String(liveShown),
       String(sourceFile !== undefined),
       String(canChangeState),
+      String(archivedNow),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -263,7 +267,10 @@
 
   function move(delta: number): void {
     const next = items[index + delta];
-    if (next) assetId = next.id;
+    if (next) {
+      assetId = next.id;
+      note = null;
+    }
   }
 
   // An asset that left the list closes the viewer, unless the member's own change took it out of
@@ -405,6 +412,22 @@
       ? undefined
       : (confirmed.get(confirmation(asset.id, flag))?.value ?? knownValue(asset, view, flag));
   const pressed = $derived(valueOf("favourite") ?? false);
+  /** Whether the asset on screen is archived; undefined when the list does not say. */
+  const archivedNow = $derived(valueOf("archived"));
+  /** What the last archive or unarchive did, for the viewer to show until the member moves on. */
+  let note = $state<string | null>(null);
+  /** What the viewer says about the asset on screen: one message at a time, the newest news first. */
+  const statusText = $derived.by(() => {
+    if (writeFailed && writeError) return writeFailed.message;
+    if (note) return note;
+    if (!asset) return "";
+    if (downloadError) return "The original couldn't be downloaded";
+    if (unplayable === asset.id) return "This video can't be played here";
+    if (originalStatus === "failed") return "The original can't be shown here; showing the preview";
+    if (asset.kind === "photo" && motionFailed.has(motionKey))
+      return "The Live Photo can't be played here";
+    return "";
+  });
   const writeBusy = $derived(asset !== undefined && writing.has(asset.id));
   const writeError = $derived(writeFailed !== null && writeFailed.id === asset?.id);
 
@@ -426,11 +449,13 @@
     writeFailed = null;
     confirmed.clear();
     leaving = null;
+    note = null;
   }
 
   /** What to say when a write of `flag` to `value` failed. */
-  function failureMessage(flag: StateFlag): string {
-    return flag === "favourite" ? "The favourite couldn't be saved" : "";
+  function failureMessage(flag: StateFlag, value: boolean): string {
+    if (flag === "favourite") return "The favourite couldn't be saved";
+    return value ? "The photo couldn't be archived" : "The photo couldn't be unarchived";
   }
 
   /**
@@ -445,6 +470,7 @@
     const current = () => !stop.aborted && writing.get(id) === controller;
     writing.set(id, controller);
     writeFailed = null;
+    note = null;
     let saved = false;
     let write = 0;
     try {
@@ -454,7 +480,7 @@
         body: JSON.stringify({ assets: [id], [flag]: value }),
         signal: stop,
       });
-      if (!response.ok) return await throwProblem(response, failureMessage(flag));
+      if (!response.ok) return await throwProblem(response, failureMessage(flag, value));
       const answer = (await response.json()) as { results?: { status?: string }[] };
       if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
@@ -465,9 +491,10 @@
         if (assetId === id && at >= 0 && leavesView(view, { flag, value }))
           leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
         else if (leaving?.id === id) leaving = null;
+        if (flag === "archived" && assetId === id) note = value ? "Archived" : "Unarchived";
       }
     } catch {
-      if (current() && open && assetId === id) writeFailed = { id, message: failureMessage(flag) };
+      if (current() && open && assetId === id) writeFailed = { id, message: failureMessage(flag, value) };
     } finally {
       if (writing.get(id) === controller) writing.delete(id);
     }
@@ -493,11 +520,17 @@
   // The viewer stays mounted while closed: a closed viewer holds no download, write or error.
   $effect(() => {
     if (!open) {
+      // A viewer closed by its own change says what it did, as nothing of it is left to show.
+      untrack(() => {
+        if (note && leaving) onannounce?.(note);
+      });
       untrack(cancelDownloads);
       untrack(cancelWrites);
     }
   });
   $effect(() => () => {
+    // Taken out of the page with the list it was in: what the change did is still to be said.
+    if (note && leaving) onannounce?.(note);
     cancelDownloads();
     cancelWrites();
   });
@@ -579,6 +612,7 @@
   description={asset ? `${String(index + 1)} of ${String(items.length)} loaded` : undefined}
   {onclose}
 >
+  <div class="frame">
   {#if asset}
     {@const src = previewUrl(api, asset)}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
@@ -673,19 +707,6 @@
               Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
             </span>
           {/if}
-          {#if unplayable === asset.id}
-            <p class="notice" role="status">This video can't be played here</p>
-          {:else if originalStatus === "failed"}
-            <p class="notice" role="status">The original can't be shown here; showing the preview</p>
-          {:else if asset.kind === "photo" && motionFailed.has(motionKey)}
-            <p class="notice" role="status">The Live Photo can't be played here</p>
-          {/if}
-        {/if}
-        {#if downloadError}
-          <p class="notice download" role="status">The original couldn't be downloaded</p>
-        {/if}
-        {#if writeFailed && writeError}
-          <p class="notice favourite-failed" role="status">{writeFailed.message}</p>
         {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -711,6 +732,10 @@
       </aside>
     </div>
   {/if}
+  <!-- Outside the asset's block, so the node lives as long as the dialog and only its text changes; a
+       live region that is replaced together with its message may not be announced. -->
+  <p class="notice state-notice" role="status">{statusText}</p>
+  </div>
   {#snippet actions()}
     <IconButton
       label="Info"
@@ -746,6 +771,15 @@
         onclick={() => void change("favourite", !pressed)}
       />
     {/if}
+    {#if canChangeState && asset && archivedNow !== undefined}
+      <IconButton
+        label={archivedNow ? "Unarchive" : "Archive"}
+        icon="archive"
+        aria-busy={writeBusy || undefined}
+        aria-disabled={writeBusy || undefined}
+        onclick={() => void change("archived", !archivedNow)}
+      />
+    {/if}
     {#if canDownload && asset}
       <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
       <IconButton
@@ -762,6 +796,9 @@
 </Dialog>
 
 <style>
+  .frame {
+    position: relative;
+  }
   .viewer {
     display: grid;
     gap: var(--space-3);
@@ -865,8 +902,10 @@
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
   }
-  .notice.favourite-failed {
-    inset-block-start: calc(var(--space-3) + 2 * var(--control-md));
+  /* The one place the viewer says what happened; with nothing to say it shows no box. */
+  .state-notice:empty {
+    padding: 0;
+    background: none;
   }
   :global(.favourite[aria-pressed="true"]) {
     color: var(--ink);
@@ -876,9 +915,6 @@
   }
   :global(.favourite[aria-disabled="true"]) {
     cursor: progress;
-  }
-  .notice.download {
-    inset-block-start: calc(var(--space-3) + var(--control-md));
   }
   .unavailable {
     display: flex;

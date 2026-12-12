@@ -331,6 +331,26 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a month read fails because of the network, a status of 500 or above, 408 or 429
 - **THEN** the month shows its problem and keeps its items for the viewer, which stays open, while the grid's keyboard navigation, `aria-activedescendant` and `Enter` reach only the tiles the grid shows and skip the months it does not
 
+#### Scenario: Archive in the viewer
+
+- **WHEN** a member session views an asset whose archived state is known (the item's own `archived`, else false in the timeline and true in the Archive view; unknown in Favourites when the list does not carry it) and presses "Archive" or "Unarchive"
+- **THEN** `POST /api/photos/v1/assets/state` carries `{"assets": [<global id>], "archived": <the other value>}`, the label flips only after the answer is `updated`, both state buttons are busy and ignore presses while any state write for that asset runs, and the state of an asset that is not known shows no Archive action
+
+#### Scenario: Archive moves the viewer on only where it leaves the view
+
+- **WHEN** a confirmed Archive takes the asset out of the timeline, or Unarchive out of the Archive view
+- **THEN** the viewer shows the nearest remaining neighbour (else closes, with focus on the view choice) and says "Archived" or "Unarchived", in the viewer while it stays open and in the page's status region once it closed; archiving in Favourites or unfavouriting in the Archive view leaves the asset shown with its new label
+
+#### Scenario: A state failure is said in words
+
+- **WHEN** a state write fails for any reason, whether a problem answer with any or no title, a network failure or a result that is not `updated`
+- **THEN** the viewer's one status region reads "The photo couldn't be archived", "The photo couldn't be unarchived" or "The favourite couldn't be saved", never empty and never the server's title, the label and the focus stay where they were, and the region exists, empty, while nothing is to be said
+
+#### Scenario: Status regions exist before their message and keep their node
+
+- **WHEN** a confirmed archive or unarchive, or a failed state write, is said while the viewer advances to a neighbour or closes
+- **THEN** the viewer's status region and the page's status region already exist, empty, before the message, and each keeps its node across the advance and the close, so that only its text changes; an identical message said twice arrives as an emptied region that then gets its text again (the tests check that the live-region nodes persist and that their text changes; they are not a screen-reader test)
+
 #### Scenario: Read-only viewer
 
 - **WHEN** a member sees the asset only through a shared album

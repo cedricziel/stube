@@ -38,6 +38,17 @@
   let activeIndex = $state(0);
   let activeAssetId: string | null = $state(null);
   let viewerOpen = $state(false);
+  /** What a change that closed the viewer did, for the member who cannot see the viewer any more. */
+  let announcement = $state("");
+  $effect(() => {
+    if (viewerOpen) announcement = "";
+  });
+  /** The same message twice in a row still changes the text, so it is said again. */
+  async function announce(message: string): Promise<void> {
+    announcement = "";
+    await tick();
+    announcement = message;
+  }
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewportWidth = $state(0);
@@ -654,10 +665,16 @@
       canDownload={ctx.session.kind !== "link"}
       canChangeState={ctx.session.kind !== "link"}
       onstate={revalidate}
+      onannounce={(message: string) => {
+        void announce(message);
+      }}
       signal={ctx.signal}
       onclose={revealActive}
     />
   {/if}
+  <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
+       inserted together with its message may not be announced. -->
+  <p class="announcement" role="status">{announcement}</p>
 </main>
 
 <style>
@@ -707,6 +724,15 @@
     flex: 1;
     accent-color: var(--accent);
     min-height: var(--touch-target);
+  }
+  .announcement {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .timeline {
     position: relative;

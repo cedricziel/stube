@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { viewerStatusText } from "../status.ts";
 
 const id = "00000000-0000-7000-8000-000000000001";
 const tile = {
@@ -197,7 +198,7 @@ describe("Photos viewer info panel browser behavior", () => {
     expect(opened).toEqual([[file], [file]]);
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(document.activeElement).toBe(files);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(viewerStatusText()).toBe("");
     expect(location.href).toBe(before);
   });
 });
