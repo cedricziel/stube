@@ -1161,8 +1161,7 @@ async fn bucket_items(
     };
     let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
         "SELECT a.id, a.taken_local, \
-           CASE WHEN a.orientation BETWEEN 5 AND 8 THEN a.height ELSE a.width END AS width, \
-           CASE WHEN a.orientation BETWEEN 5 AND 8 THEN a.width ELSE a.height END AS height, \
+           a.width, a.height, \
            a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, a.thumbhash, \
             COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
@@ -2020,6 +2019,48 @@ pub(crate) mod tests {
         .await;
         assert_eq!(unchanged.0, http::StatusCode::NOT_MODIFIED);
         assert_eq!(unchanged.1[http::header::ETAG], etag);
+    }
+
+    #[tokio::test]
+    async fn rotated_photo_keeps_display_dimensions_in_bucket() {
+        let db = migrated().await;
+        let home = household(db.db(), "Timeline").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let rotated = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-02 10:00:00").await;
+        let upright = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-01 10:00:00").await;
+        // Stored dimensions are display-oriented already: a portrait photo shot with
+        // orientation 6 is 3024 wide and 4032 high.
+        for (id, orientation, width, height) in [
+            (rotated, 6_i16, 3024_i32, 4032_i32),
+            (upright, 1, 4032, 3024),
+        ] {
+            sqlx::query(
+                "UPDATE m_photos.assets SET orientation = $2, width = $3, height = $4 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(orientation)
+            .bind(width)
+            .bind(height)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let response = get(&app(db.db(), alice), "/timeline/buckets/2026-07", None).await;
+
+        assert_eq!(response.0, http::StatusCode::OK);
+        let items = &response.2["items"];
+        assert_eq!(items[0]["id"], format!("stube:photos:asset:{rotated}"));
+        assert_eq!(
+            (items[0]["w"].clone(), items[0]["h"].clone()),
+            (3024.into(), 4032.into())
+        );
+        assert_eq!(
+            (items[1]["w"].clone(), items[1]["h"].clone()),
+            (4032.into(), 3024.into())
+        );
     }
 
     #[tokio::test]
