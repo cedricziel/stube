@@ -24,7 +24,7 @@
     type TimelineAsset,
   } from "./timeline.ts";
   import { filenameFrom, saveBlob } from "./save.ts";
-  import { leavesView } from "./state.ts";
+  import { knownValue, leavesView, type StateFlag } from "./state.ts";
 
   let {
     open = $bindable(false),
@@ -35,8 +35,8 @@
     refresh = 0,
     openFile,
     canDownload,
-    canFavourite,
-    onfavourite,
+    canChangeState,
+    onstate,
     signal,
     onclose,
   }: {
@@ -45,7 +45,7 @@
     assetId?: string | null;
     /** The loaded assets in timeline order. */
     items: readonly TimelineAsset[];
-    /** The timeline view the items come from: `timeline` or `favourites`. */
+    /** The timeline view the items come from: `timeline`, `favourites` or `archive`. */
     view?: string;
     api: ApiAccess;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
@@ -54,10 +54,10 @@
     openFile: (fileId: string) => Promise<void>;
     /** Whether this session may fetch originals; share links may not, yet. */
     canDownload: boolean;
-    /** Whether this session may favourite; share links have no account to keep it for. */
-    canFavourite: boolean;
-    /** Reads the timeline again after a favourite changed; resolves once it has. */
-    onfavourite?: () => Promise<void>;
+    /** Whether this session may change the asset's own state; share links have no account for it. */
+    canChangeState: boolean;
+    /** Reads the timeline again after a state write; resolves once it has. */
+    onstate?: () => Promise<void>;
     /** Ends with the module; a download in flight stops with it. */
     signal: AbortSignal;
     onclose?: () => void;
@@ -237,7 +237,7 @@
       originalStatus,
       String(liveShown),
       String(sourceFile !== undefined),
-      String(canFavourite),
+      String(canChangeState),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -363,23 +363,31 @@
   });
 
   /**
-   * Favourite writes in flight, by asset id. Navigating away leaves them running and their
-   * result is kept off the asset then on screen; closing the viewer aborts and forgets them.
+   * State writes (favourite, archived) in flight, by asset id: one write per asset at a time,
+   * whichever flag it changes. Navigating away leaves them running and their result is kept off
+   * the asset then on screen; closing the viewer aborts and forgets them.
    */
-  const favouriting = new SvelteMap<string, AbortController>();
-  /** The asset whose last favourite write failed; it belongs to that asset alone. */
-  let favouriteFailed = $state<string | null>(null);
+  const writing = new SvelteMap<string, AbortController>();
+  /** The asset whose last state write failed, with what to say; it belongs to that asset alone. */
+  let writeFailed = $state<{ id: string; message: string } | null>(null);
   /**
-   * The value each write confirmed, by asset id, with the number of that write. It is shown over
-   * the list's own value; a read that is late, stale or failed does not take it back, and neither
-   * does moving to another asset. It is settled once the timeline was read again after its write,
-   * and only then may the list's agreement, or its no longer holding the asset, clear it. A newer
-   * write replaces it, so the older write's read can not clear the newer one.
+   * The value each write confirmed, by asset id and flag, with the number of that write. It is
+   * shown over the list's own value; a read that is late, stale or failed does not take it back,
+   * and neither does moving to another asset. It is settled once the timeline was read again after
+   * its write, and only then may the list's agreement, or its no longer holding the asset, clear
+   * it. A newer write replaces it, so the older write's read can not clear the newer one.
    */
   const confirmed = new SvelteMap<
     string,
-    { readonly value: boolean; readonly write: number; readonly settled: boolean }
+    {
+      readonly id: string;
+      readonly flag: StateFlag;
+      readonly value: boolean;
+      readonly write: number;
+      readonly settled: boolean;
+    }
   >();
+  const confirmation = (id: string, flag: StateFlag) => `${id}|${flag}`;
   let writes = 0;
   /**
    * The asset a confirmed write took out of the view, with the neighbours it had and where it
@@ -391,74 +399,85 @@
     prev: string | undefined;
     index: number;
   } | null = null;
-  const pressed = $derived(
-    asset === undefined ? false : (confirmed.get(asset.id)?.value ?? asset.favourite),
-  );
-  const favouriteBusy = $derived(asset !== undefined && favouriting.has(asset.id));
-  const favouriteError = $derived(favouriteFailed !== null && favouriteFailed === asset?.id);
+  /** What `flag` is on the asset on screen: the confirmed value, else the list's own, if it says. */
+  const valueOf = (flag: StateFlag): boolean | undefined =>
+    asset === undefined
+      ? undefined
+      : (confirmed.get(confirmation(asset.id, flag))?.value ?? knownValue(asset, view, flag));
+  const pressed = $derived(valueOf("favourite") ?? false);
+  const writeBusy = $derived(asset !== undefined && writing.has(asset.id));
+  const writeError = $derived(writeFailed !== null && writeFailed.id === asset?.id);
 
   $effect(() => {
-    if (favouriteFailed !== null && favouriteFailed !== asset?.id) favouriteFailed = null;
+    if (writeFailed !== null && writeFailed.id !== asset?.id) writeFailed = null;
   });
 
   $effect(() => {
-    for (const [id, entry] of [...confirmed]) {
+    for (const [key, entry] of [...confirmed]) {
       if (!entry.settled) continue;
-      const item = items.find((candidate) => candidate.id === id);
-      if (!item || item.favourite === entry.value) confirmed.delete(id);
+      const item = items.find((candidate) => candidate.id === entry.id);
+      if (!item || knownValue(item, view, entry.flag) === entry.value) confirmed.delete(key);
     }
   });
 
-  function cancelFavourites(): void {
-    for (const controller of favouriting.values()) controller.abort();
-    favouriting.clear();
-    favouriteFailed = null;
+  function cancelWrites(): void {
+    for (const controller of writing.values()) controller.abort();
+    writing.clear();
+    writeFailed = null;
     confirmed.clear();
     leaving = null;
   }
 
-  /** Sets the shown asset's favourite through the state route; the flag flips only on success. */
-  async function toggleFavourite(): Promise<void> {
-    if (!asset || favouriting.has(asset.id)) return;
+  /** What to say when a write of `flag` to `value` failed. */
+  function failureMessage(flag: StateFlag): string {
+    return flag === "favourite" ? "The favourite couldn't be saved" : "";
+  }
+
+  /**
+   * Sets one flag of the shown asset through the state route; it changes on screen only once the
+   * route answers `updated`. Writes for one asset run one at a time.
+   */
+  async function change(flag: StateFlag, value: boolean): Promise<void> {
+    if (!asset || writing.has(asset.id)) return;
     const { id } = asset;
-    const value = !pressed;
     const controller = new AbortController();
     const stop = AbortSignal.any([controller.signal, signal]);
-    const current = () => !stop.aborted && favouriting.get(id) === controller;
-    favouriting.set(id, controller);
-    favouriteFailed = null;
+    const current = () => !stop.aborted && writing.get(id) === controller;
+    writing.set(id, controller);
+    writeFailed = null;
     let saved = false;
     let write = 0;
     try {
       const response = await api.fetch("/api/photos/v1/assets/state", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ assets: [id], favourite: value }),
+        body: JSON.stringify({ assets: [id], [flag]: value }),
         signal: stop,
       });
-      if (!response.ok) return await throwProblem(response, "The favourite could not be saved");
+      if (!response.ok) return await throwProblem(response, failureMessage(flag));
       const answer = (await response.json()) as { results?: { status?: string }[] };
       if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
       if (saved) {
         write = ++writes;
-        confirmed.set(id, { value, write, settled: false });
+        confirmed.set(confirmation(id, flag), { id, flag, value, write, settled: false });
         const at = items.findIndex((candidate) => candidate.id === id);
-        if (assetId === id && at >= 0 && leavesView(view, { flag: "favourite", value }))
+        if (assetId === id && at >= 0 && leavesView(view, { flag, value }))
           leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
         else if (leaving?.id === id) leaving = null;
       }
     } catch {
-      if (current() && open && assetId === id) favouriteFailed = id;
+      if (current() && open && assetId === id) writeFailed = { id, message: failureMessage(flag) };
     } finally {
-      if (favouriting.get(id) === controller) favouriting.delete(id);
+      if (writing.get(id) === controller) writing.delete(id);
     }
     if (saved) {
       try {
-        await onfavourite?.();
+        await onstate?.();
       } finally {
-        const entry = confirmed.get(id);
-        if (entry?.write === write) confirmed.set(id, { ...entry, settled: true });
+        const key = confirmation(id, flag);
+        const entry = confirmed.get(key);
+        if (entry?.write === write) confirmed.set(key, { ...entry, settled: true });
       }
       await tick();
       if (leaving?.id === id) leaving = null;
@@ -475,12 +494,12 @@
   $effect(() => {
     if (!open) {
       untrack(cancelDownloads);
-      untrack(cancelFavourites);
+      untrack(cancelWrites);
     }
   });
   $effect(() => () => {
     cancelDownloads();
-    cancelFavourites();
+    cancelWrites();
   });
 
   /** Fetches the original through the session's transport, then saves it under the server's name. */
@@ -665,8 +684,8 @@
         {#if downloadError}
           <p class="notice download" role="status">The original couldn't be downloaded</p>
         {/if}
-        {#if favouriteError}
-          <p class="notice favourite-failed" role="status">The favourite couldn't be saved</p>
+        {#if writeFailed && writeError}
+          <p class="notice favourite-failed" role="status">{writeFailed.message}</p>
         {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -716,15 +735,15 @@
         onclick={() => { zoomTo(!zoomed); }}
       />
     {/if}
-    {#if canFavourite && asset}
+    {#if canChangeState && asset}
       <IconButton
         class="favourite"
         label="Favourite"
         icon="favourite"
         aria-pressed={pressed}
-        aria-busy={favouriteBusy || undefined}
-        aria-disabled={favouriteBusy || undefined}
-        onclick={() => void toggleFavourite()}
+        aria-busy={writeBusy || undefined}
+        aria-disabled={writeBusy || undefined}
+        onclick={() => void change("favourite", !pressed)}
       />
     {/if}
     {#if canDownload && asset}

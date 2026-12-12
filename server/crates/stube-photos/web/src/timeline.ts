@@ -17,6 +17,8 @@ export interface TimelineAsset {
   /** The caller may play this photo's Live Photo clip; absent counts as false. */
   readonly has_motion?: boolean;
   readonly favourite: boolean;
+  /** The caller archived this asset; absent from a server that does not list it yet. */
+  readonly archived?: boolean;
   readonly thumbhash: string | null;
   readonly thumb_v: string;
 }
