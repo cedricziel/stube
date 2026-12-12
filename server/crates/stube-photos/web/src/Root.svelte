@@ -62,8 +62,11 @@
   let selecting = $state(false);
   let selection: Selection = $state.raw(emptySelection);
   let announcedCount = 0;
-  // The count is said whenever it changes, in the page's one status region.
+  // The count is said whenever it changes while selecting, in the page's one status region. Leaving
+  // select mode says it once itself (see `leaveSelecting`), so a selection that goes with it, or a
+  // prune outside select mode, adds nothing.
   $effect(() => {
+    if (!selecting) return;
     const size = selection.ids.size;
     if (size === announcedCount) return;
     announcedCount = size;
@@ -83,9 +86,13 @@
     if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
     else selection = change.selection;
   }
+  /** Every way out of select mode: Esc, the toggle and a view change say "0 selected" once, even from an empty selection. */
   function leaveSelecting(): void {
+    const wasSelecting = selecting;
     selecting = false;
     selection = emptySelection;
+    announcedCount = 0;
+    if (wasSelecting) void announce("0 selected");
   }
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
