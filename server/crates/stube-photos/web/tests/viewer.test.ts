@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
@@ -204,19 +204,135 @@ describe("Photos preview viewer", () => {
     expect(dialog.querySelector("img.preview")).not.toBeNull();
   });
 
-  it("video_shows_poster_without_playback", async () => {
-    open([asset(1, { kind: "video", duration_ms: 62_000 })]);
-    const { options } = await tiles();
+  describe("video playback", () => {
+    const videos = () => [
+      asset(1, { kind: "video", duration_ms: 62_000 }),
+      asset(2, { kind: "video", duration_ms: 5_000 }),
+      asset(3),
+    ];
 
-    await fireEvent.click(present(options[0]));
+    async function openVideo(n = 1) {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[n - 1]));
+      const dialog = await screen.findByRole("dialog");
+      return { dialog, video: dialog.querySelector("video") };
+    }
 
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("Video");
-    expect(dialog.textContent).toContain("1:02");
-    expect(
-      present(dialog.querySelector("img.preview")).getAttribute("src"),
-    ).toContain("/thumbnail/preview");
-    expect(dialog.querySelector("video, audio, source")).toBeNull();
+    it("video_plays_from_original_with_poster", async () => {
+      open(videos());
+
+      const { dialog, video } = await openVideo();
+
+      const player = present(video);
+      expect(player.hasAttribute("controls")).toBe(true);
+      expect(player.getAttribute("preload")).toBe("metadata");
+      expect(player.hasAttribute("playsinline")).toBe(true);
+      expect(player.hasAttribute("autoplay")).toBe(false);
+      expect(player.hasAttribute("loop")).toBe(false);
+      expect(player.getAttribute("poster")).toContain(`/assets/${assetId(1)}/thumbnail/preview`);
+      expect(player.getAttribute("src")).toContain(`/assets/${assetId(1)}/original`);
+      expect(player.getAttribute("aria-label")).toBe("video from 2026-07-12T10:00:01");
+      expect(dialog.querySelector(".badge")).toBeNull();
+      expect(dialog.querySelector("img.preview")).toBeNull();
+    });
+
+    it("arrow_keys_seek_instead_of_navigating_while_video_focused", async () => {
+      open(videos());
+      const { dialog, video } = await openVideo();
+      const player = present(video);
+
+      await fireEvent.keyDown(player, { key: "ArrowRight" });
+      expect(dialog.textContent).toContain("1 of 3 loaded");
+      await fireEvent.keyDown(player, { key: "ArrowLeft" });
+      expect(dialog.textContent).toContain("1 of 3 loaded");
+
+      await fireEvent.keyDown(screen.getByRole("button", { name: "Next photo" }), {
+        key: "ArrowRight",
+      });
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+    });
+
+    it("navigation_and_close_release_the_video", async () => {
+      const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      try {
+        open(videos());
+        const { dialog, video } = await openVideo();
+        const first = present(video);
+
+        await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+
+        expect(pause.mock.contexts).toContain(first);
+        expect(load).toHaveBeenCalled();
+        expect(first.hasAttribute("src")).toBe(false);
+        const second = present(dialog.querySelector("video"));
+        expect(second).not.toBe(first);
+        expect(second.getAttribute("src")).toContain(`/assets/${assetId(2)}/original`);
+        pause.mockClear();
+
+        await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+        await waitFor(() => {
+          expect(screen.queryByRole("dialog")).toBeNull();
+        });
+        expect(pause.mock.contexts).toContain(second);
+        expect(second.hasAttribute("src")).toBe(false);
+        expect(document.querySelector("video")).toBeNull();
+      } finally {
+        pause.mockRestore();
+        load.mockRestore();
+      }
+    });
+
+    it("unplayable_video_falls_back_to_poster", async () => {
+      open(videos());
+      const { dialog, video } = await openVideo();
+
+      await fireEvent.error(present(video));
+
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("This video can't be played here");
+      });
+      expect(screen.getByRole("status").textContent).toBe("This video can't be played here");
+      expect(dialog.querySelector("video")).toBeNull();
+      expect(
+        present(dialog.querySelector("img.preview")).getAttribute("src"),
+      ).toContain("/thumbnail/preview");
+      expect(dialog.textContent).toContain("Video");
+      expect(dialog.textContent).toContain("1:02");
+      expect(dialog.querySelector("a")).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(dialog.textContent).not.toContain("can't be played");
+      expect(dialog.querySelector("video")).not.toBeNull();
+    });
+
+    it("unplayable_video_keeps_focus_in_dialog", async () => {
+      open(videos());
+      const { dialog, video } = await openVideo();
+      const player = present(video);
+      player.focus();
+      expect(document.activeElement).toBe(player);
+
+      await fireEvent.error(player);
+
+      // Focus moves to the dialog itself, whose next Tab and arrow keys still work.
+      await waitFor(() => {
+        expect(dialog.querySelector("video")).toBeNull();
+      });
+      expect(document.activeElement).toBe(dialog);
+    });
+
+    it("unplayable_video_with_failed_poster_says_preview_unavailable", async () => {
+      open(videos());
+      const { dialog, video } = await openVideo();
+      await fireEvent.error(present(video));
+      await fireEvent.error(present(await waitFor(() => present(dialog.querySelector("img.preview")))));
+
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("Preview unavailable");
+      });
+    });
   });
 
   it("end_button_keeps_focus_at_last_photo", async () => {

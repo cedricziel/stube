@@ -2897,6 +2897,7 @@ pub(crate) mod tests {
     struct IdentifyRun {
         outcome: JobOutcome,
         reads: usize,
+        ranges: Vec<ByteRange>,
         jobs: usize,
         kinds: Vec<String>,
         events: usize,
@@ -2960,7 +2961,7 @@ pub(crate) mod tests {
                 json!({"asset": asset, "content_version": content_version}).to_string(),
             )
             .await;
-        let reads = reads.lock().unwrap().len();
+        let ranges = reads.lock().unwrap().clone();
         let kinds: Vec<String> = jobs
             .0
             .lock()
@@ -2970,7 +2971,8 @@ pub(crate) mod tests {
             .collect();
         IdentifyRun {
             outcome,
-            reads,
+            reads: ranges.len(),
+            ranges,
             jobs: kinds.len(),
             kinds,
             events: events.0.lock().unwrap().len(),
@@ -3036,7 +3038,8 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        let size = live_photo_jpeg(LIVE_IDENTIFIER).len();
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", size).await;
         update_asset(db, home, asset, MAKE_READY).await;
 
         let run = run_identify_with(
@@ -3069,7 +3072,8 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_2.jpg", 8).await;
+        let (asset, _) =
+            insert_asset(db, home, None, "image/jpeg", "IMG_2.jpg", exif_jpeg().len()).await;
         update_asset(db, home, asset, MAKE_READY).await;
 
         let run = run_identify(
@@ -3171,8 +3175,11 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        for (media_type, name) in [("image/png", "a.png"), ("video/mp4", "a.mp4")] {
-            let (asset, _) = insert_asset(db, home, None, media_type, name, 8).await;
+        for (media_type, name, etag) in [
+            ("image/png", "a.png", None),
+            ("video/mp4", "a.mp4", Some("etag-old")),
+        ] {
+            let (asset, _) = insert_asset(db, home, etag, media_type, name, 8).await;
             update_asset(db, home, asset, MAKE_READY).await;
 
             let run = run_identify(
@@ -3478,5 +3485,269 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(again.reads, 0);
+    }
+
+    #[tokio::test]
+    async fn identify_stores_the_etag_of_an_ineligible_video_without_an_identifier() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            None,
+            "video/mp4",
+            "IMG_1.MP4",
+            live_video_mov(LIVE_IDENTIFIER).len(),
+        )
+        .await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        let before = identified(db, home, asset).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_video_mov(LIVE_IDENTIFIER), "video/mp4"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!(etag.as_deref(), Some("etag-v1"));
+        assert_eq!(identifier, None);
+        let after = identified(db, home, asset).await;
+        assert_eq!(after.version, Some(1));
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.state, "ready");
+        assert_eq!((run.jobs, run.events), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn identify_reads_at_most_one_byte_for_an_etag_only_recovery() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", 4096).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(vec![7; 4096], "video/mp4"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(run.ranges, [ByteRange::Bounded { first: 0, last: 0 }]);
+    }
+
+    #[tokio::test]
+    async fn identify_never_replaces_a_stored_etag_and_skips_a_moved_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (tagged, _) =
+            insert_asset(db, home, Some("etag-old"), "video/mp4", "IMG_1.MP4", 8).await;
+        update_asset(db, home, tagged, MAKE_READY).await;
+        let (moved, _) = insert_asset(db, home, None, "video/mp4", "IMG_2.MP4", 8).await;
+        update_asset(db, home, moved, MAKE_READY).await;
+        update_asset(
+            db,
+            home,
+            moved,
+            "UPDATE m_photos.assets SET content_version = 2 WHERE household_id = $1 AND id = $2",
+        )
+        .await;
+
+        for (asset, why) in [(tagged, "stored etag"), (moved, "moved version")] {
+            let run = run_identify(
+                db,
+                home,
+                asset,
+                1,
+                fixture(vec![7; 64], "video/mp4"),
+                all_modules(),
+            )
+            .await;
+            assert!(matches!(run.outcome, JobOutcome::Done), "{why}");
+            assert_eq!(run.reads, 0, "{why}");
+        }
+
+        let (etag, _) = etag_and_identifier(db, home, tagged).await;
+        assert_eq!(etag.as_deref(), Some("etag-old"));
+        let (etag, _) = etag_and_identifier(db, home, moved).await;
+        assert_eq!(etag, None);
+    }
+
+    #[tokio::test]
+    async fn identify_retries_an_etag_recovery_while_the_source_is_offline() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        let mut content = fixture(vec![7; 64], "video/mp4");
+        content.offline = true;
+
+        let run = run_identify(db, home, asset, 1, content, all_modules()).await;
+
+        assert!(matches!(
+            run.outcome,
+            JobOutcome::Retry { ref code, .. } if code.as_str() == "source-unavailable"
+        ));
+        let (etag, _) = etag_and_identifier(db, home, asset).await;
+        assert_eq!(etag, None);
+        assert_eq!(identified(db, home, asset).await.version, None);
+    }
+
+    #[tokio::test]
+    async fn identify_leaves_ineligible_photos_unchanged() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/png", "a.png", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(test_png_bytes(), "image/png"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(run.reads, 0);
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!((etag, identifier), (None, None));
+        assert_eq!(identified(db, home, asset).await.version, Some(1));
+    }
+
+    /// Runs identify over a ready MP4 without an etag, whose stored size is `size`.
+    async fn run_mp4_etag_recovery(
+        config: serde_json::Value,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+        adjust: Option<&'static str>,
+        size: usize,
+    ) -> (IdentifyRun, Option<String>) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", size).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        if let Some(adjust) = adjust {
+            update_asset(db, home, asset, adjust).await;
+        }
+
+        let run = run_identify_with(
+            config,
+            db,
+            home,
+            asset,
+            1,
+            fixture(vec![7; 64], "video/mp4"),
+            modules,
+        )
+        .await;
+
+        let (etag, _) = etag_and_identifier(db, home, asset).await;
+        (run, etag)
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_enqueues_pairing_for_a_ready_video_when_enabled() {
+        let (run, etag) = run_mp4_etag_recovery(
+            json!({"live_photos_pairing": true}),
+            all_modules(),
+            None,
+            64,
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(etag.as_deref(), Some("etag-v1"));
+        assert_eq!(run.kinds, vec!["photos.pair"]);
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_enqueues_no_pairing_when_disabled_unchanged_or_stale() {
+        let cases: [(&str, bool, bool, Option<&'static str>); 4] = [
+            ("gate off", false, true, None),
+            ("photos disabled", true, false, None),
+            (
+                "etag already stored",
+                true,
+                true,
+                Some(
+                    "UPDATE m_photos.assets SET file_etag = 'etag-old' \
+                     WHERE household_id = $1 AND id = $2",
+                ),
+            ),
+            (
+                "content version moved",
+                true,
+                true,
+                Some(
+                    "UPDATE m_photos.assets SET content_version = 2 \
+                     WHERE household_id = $1 AND id = $2",
+                ),
+            ),
+        ];
+        for (why, gate, enabled, adjust) in cases {
+            let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> = if enabled {
+                all_modules()
+            } else {
+                Arc::new(NoModules)
+            };
+            let (run, _) =
+                run_mp4_etag_recovery(json!({"live_photos_pairing": gate}), modules, adjust, 64)
+                    .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{why}");
+            assert_eq!(run.kinds, Vec::<String>::new(), "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_skips_a_file_whose_size_changed() {
+        let (run, etag) =
+            run_mp4_etag_recovery(json!({"live_photos_pairing": true}), all_modules(), None, 8)
+                .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(etag, None);
+        assert_eq!(run.kinds, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn identify_skips_an_eligible_file_whose_size_changed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!((etag, identifier), (None, None));
+        assert_eq!(identified(db, home, asset).await.version, None);
     }
 }
