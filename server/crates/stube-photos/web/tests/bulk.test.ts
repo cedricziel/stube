@@ -37,7 +37,7 @@ describe("bulk", () => {
 
   it("results_count_updated_and_missing", () => {
     const counts = parseResults({
-      results: [{ status: "updated" }, { status: "updated" }, { status: "not_found" }],
+      results: [{ status: "updated" }, { status: "updated" }, { status: "not-found" }],
     });
 
     expect(counts).toEqual({ updated: 2, missing: 1 });
@@ -46,7 +46,7 @@ describe("bulk", () => {
 
   it("unknown_status_counts_as_missing", () => {
     expect(
-      parseResults({ results: [{ status: "updated" }, { status: "teleported" }, {}, null, 7] }),
+      parseResults({ results: [{ status: "updated" }, { status: "weird" }, {}, null, 7] }),
     ).toEqual({ updated: 1, missing: 4 });
     // An answer without a list of results says nothing about what was written.
     expect(parseResults({})).toBeUndefined();
@@ -70,15 +70,49 @@ describe("bulk", () => {
     expect(bulkFailure("archived", false)).toBe("The photos couldn't be unarchived");
   });
 
-  it("problem_title_trims_and_falls_back", async () => {
-    const answer = (body: string) => new Response(body, { status: 403 });
+  /** An answer as the server gives a problem: `application/problem+json`, whatever its parameters. */
+  const problem = (body: string, type = "application/problem+json", statusText = "") =>
+    new Response(body, { status: 403, statusText, headers: { "content-type": type } });
 
-    expect(await problemTitle(answer('{"title":"  Not allowed \\n"}'))).toBe("Not allowed");
-    expect(await problemTitle(answer("{}"))).toBe("");
-    expect(await problemTitle(answer('{"title":7}'))).toBe("");
-    expect(await problemTitle(answer('{"title":"   "}'))).toBe("");
-    expect(await problemTitle(answer("not json"))).toBe("");
-    expect(await problemTitle(answer("null"))).toBe("");
+  it("problem_title_trims_and_falls_back", async () => {
+    expect(await problemTitle(problem('{"title":"  Not allowed \\n"}'))).toBe("Not allowed");
+    expect(await problemTitle(problem("{}"))).toBe("");
+    expect(await problemTitle(problem('{"title":7}'))).toBe("");
+    expect(await problemTitle(problem('{"title":"   "}'))).toBe("");
+  });
+
+  it("problem_title_from_problem_json_with_charset", async () => {
+    expect(
+      await problemTitle(problem('{"title":"Forbidden"}', "application/problem+json; charset=utf-8")),
+    ).toBe("Forbidden");
+    expect(
+      await problemTitle(problem('{"title":"Forbidden"}', "Application/Problem+JSON;charset=UTF-8")),
+    ).toBe("Forbidden");
+  });
+
+  it("non_problem_json_title_ignored", async () => {
+    // A proxy's or gateway's answer is not the server's problem, whatever it calls itself.
+    expect(await problemTitle(problem('{"title":"Bad Gateway"}', "application/json"))).toBe("");
+    expect(await problemTitle(problem('{"title":"Bad Gateway"}', "text/html"))).toBe("");
+    expect(await problemTitle(problem('{"title":"Bad Gateway"}', "application/problem+jsonx"))).toBe("");
+    expect(await problemTitle(new Response('{"title":"x"}', { status: 502 }))).toBe("");
+  });
+
+  it("problem_json_empty_or_missing_title_falls_back", async () => {
+    // The SDK names a problem without a title after the status line; that is not the server's word.
+    expect(await problemTitle(problem("{}", "application/problem+json", "Forbidden"))).toBe("");
+    expect(await problemTitle(problem('{"title":""}', "application/problem+json", "Forbidden"))).toBe("");
+    expect(await problemTitle(problem('{"title":"  "}'))).toBe("");
+    expect(await problemTitle(problem('{"title":null,"status":403}'))).toBe("");
+    // A real title that equals the status line is still the server's.
+    expect(await problemTitle(problem('{"title":"Forbidden"}', "application/problem+json", "Forbidden"))).toBe(
+      "Forbidden",
+    );
+  });
+
+  it("problem_json_non_object_or_bad_json_falls_back", async () => {
+    for (const body of ["not json", "null", "[]", '"Forbidden"', "7", ""])
+      expect(await problemTitle(problem(body))).toBe("");
   });
 
   it("labels_unfavourite_only_when_all_favourite", () => {
