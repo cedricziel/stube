@@ -59,6 +59,7 @@ pub struct LibraryStatus {
     pub failed: Vec<FailedIndex>,
     /// The latest successful index time among tracks visible to the caller.
     #[schema(value_type = Option<String>, format = "date-time")]
+    #[serde(with = "stube_sdk::time::serde::rfc3339::option")]
     pub last_indexed_at: Option<OffsetDateTime>,
 }
 
@@ -132,7 +133,7 @@ pub async fn status(
     })?;
     let (pending, failed) = index_progress(tx).await?;
     let last_indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
-        "SELECT max(updated_at) FROM m_music.tracks \
+        "SELECT max(indexed_at) FROM m_music.tracks \
          WHERE household_id=core.current_household() AND id = ANY($1) \
            AND state='indexed' AND trashed_at IS NULL",
     )
@@ -574,25 +575,38 @@ mod tests {
         let visible_indexed_at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
         let hidden_indexed_at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        sqlx::query("UPDATE m_music.tracks SET updated_at=$2 WHERE id=$1")
+        sqlx::query("UPDATE m_music.tracks SET indexed_at=$2, updated_at=$3 WHERE id=$1")
             .bind(seed.visible[0].0)
+            .bind(visible_indexed_at)
             .bind(visible_indexed_at)
             .execute(tx.conn())
             .await
             .unwrap();
-        sqlx::query("UPDATE m_music.tracks SET updated_at=$2 WHERE id=$1")
+        sqlx::query("UPDATE m_music.tracks SET indexed_at=$2, updated_at=$3 WHERE id=$1")
             .bind(seed.hidden.0)
+            .bind(hidden_indexed_at)
             .bind(hidden_indexed_at)
             .execute(tx.conn())
             .await
             .unwrap();
+        sqlx::query(
+            "UPDATE m_music.tracks SET folder_path='Renamed', \
+             album_id=(SELECT album_id FROM m_music.tracks WHERE id=$3), updated_at=$2 \
+             WHERE id=$1",
+        )
+        .bind(seed.visible[0].0)
+        .bind(hidden_indexed_at)
+        .bind(seed.hidden.0)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let response = serde_json::to_value(status(&fixture, &viewer).await).unwrap();
 
         assert_eq!(
             response["last_indexed_at"],
-            serde_json::json!(visible_indexed_at)
+            serde_json::json!("2023-11-14T22:13:20Z")
         );
     }
 

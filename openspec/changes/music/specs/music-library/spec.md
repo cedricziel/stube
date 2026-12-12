@@ -293,7 +293,7 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 
 ### Requirement: Library status and rescan
 
-`GET /api/music/v1/library` and `music_library_status` SHALL report counts of the caller's visible tracks, albums and artists and the household's pending and failed index counts with error codes. `POST /api/music/v1/library/rescan` and `music_rescan_library` SHALL require household `manage`, re-read the tags of every track in the background and answer `202` with the job reference; a retry with the same `Idempotency-Key` SHALL return the same job.
+`GET /api/music/v1/library` and `music_library_status` SHALL report counts of the caller's visible tracks, albums and artists and the household's pending and failed index counts with error codes. `last_indexed_at` SHALL be the latest successful indexing time among the caller's visible tracks, serialized as an RFC 3339 date-time; metadata and path updates SHALL NOT advance it. `POST /api/music/v1/library/rescan` and `music_rescan_library` SHALL require household `manage`, re-read the tags of every track in the background and answer `202` with the job reference; a retry with the same `Idempotency-Key` SHALL return the same job.
 
 #### Scenario: Status during backfill
 

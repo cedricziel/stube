@@ -614,7 +614,7 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 
 ## Migration Plan
 
-- **Forward.** Migration `m_music/0001_music.sql` creates the schema's tables and RLS (schema-only, no data). Enabling the module (default on) creates backfill lanes; the backfill indexes existing audio files. Large libraries index in the background at the `media` queue's fairness share; the UI shows progress from `GET /library`.
+- **Forward.** Migration `m_music/0001_music.sql` creates the schema's tables and RLS (schema-only, no data); `0004_indexed_at.sql` adds the nullable timestamp set only by successful index writes. Migration rollback is forward-only (R23); restoring a pre-upgrade backup removes the column. Enabling the module (default on) creates backfill lanes; the backfill indexes existing audio files. Large libraries index in the background at the `media` queue's fairness share; the UI shows progress from `GET /library`.
 - **Rollback.** Forward-only (R23): restore the pre-upgrade backup and start the previous binary. For this first release, rollback is disabling the module and purging its data (`DELETE /api/v1/household/modules/music/data`), or `DROP SCHEMA m_music CASCADE`; Music's blob references are then released by the purge and its derived blobs collected by GC. No user data is lost because audio stays in Files.
 - **Scratch.** The `[scratch]` section is new with defaults; no migration.
 
