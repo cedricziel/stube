@@ -244,6 +244,21 @@ async fn lanes(fx: &Fixture) -> Vec<(HouseholdId, i64, i64)> {
     rows
 }
 
+/// Sets the target of the lane of `subscriber` in `household`.
+async fn set_target(fx: &Fixture, subscriber: &str, household: HouseholdId, target: i64) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.event_lanes SET target = $3 WHERE subscriber = $1 AND household_id = $2",
+    )
+    .bind(subscriber)
+    .bind(household)
+    .bind(target)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Claims up to `n` lanes of `subscriber`.
 async fn claim(fx: &Fixture, subscriber: &str, n: i64) -> Vec<Lane> {
     let mut tx = fx.db().instance_tx().await.unwrap();
@@ -470,6 +485,54 @@ async fn lost_lane_lease_rolls_back_handler_writes() {
         "a delivery that lost its lease committed its handler's writes"
     );
     assert_eq!(lane(&fx, "files.indexer", a).await, (1, 1));
+}
+
+#[tokio::test]
+async fn lane_whose_target_moved_during_delivery_is_claimable_at_once() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (a, subs) = ready(&fx, Arc::new(Recorder::new())).await;
+    let claimed = claim(&fx, "files.indexer", 1).await;
+    assert_eq!(claimed.len(), 1);
+    // The router moves the target after the claim, as it does while a delivery runs.
+    publish(&fx, a, CREATED).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+    assert_eq!(lane(&fx, "files.indexer", a).await, (0, 2));
+
+    let info = subs.get("files.indexer").unwrap();
+    deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
+
+    assert_eq!(lane(&fx, "files.indexer", a).await, (1, 2));
+    let next = claim(&fx, "files.indexer", 1).await;
+    assert_eq!(
+        next.len(),
+        1,
+        "the delivery stopped at its old target and kept the lane leased"
+    );
+    deliver_lane(fx.db(), info, &[], &next[0]).await.unwrap();
+    assert_eq!(lane(&fx, "files.indexer", a).await, (2, 2));
+}
+
+/// A lane routed past every event it can deliver keeps its claim, so a lane that finds
+/// nothing is not claimed again every poll.
+#[tokio::test]
+async fn lane_with_no_deliverable_event_keeps_its_lease() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (a, subs) = ready(&fx, Arc::new(Recorder::new())).await;
+    // A target beyond the last matching event, as a narrowed pattern leaves it.
+    set_target(&fx, "files.indexer", a, 5).await;
+    let claimed = claim(&fx, "files.indexer", 1).await;
+
+    let info = subs.get("files.indexer").unwrap();
+    deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
+
+    assert_eq!(lane(&fx, "files.indexer", a).await, (1, 5));
+    assert!(
+        claim(&fx, "files.indexer", 1).await.is_empty(),
+        "a lane with nothing to deliver was claimable again at once"
+    );
 }
 
 #[tokio::test]
@@ -962,4 +1025,69 @@ async fn instance_subscriber_delivers_in_instance_scope() {
         "an instance subscriber gets no household scope"
     );
     assert_eq!(lane(&fx, "core.instance-probe", household).await, (1, 1));
+}
+
+/// An instance subscriber over one household's `ENABLED` event, with its lane routed.
+async fn instance_probe(fx: &Fixture) -> (HouseholdId, Subscriptions) {
+    let household = fx.household("a").await;
+    let recorder = Arc::new(ScopeRecorder {
+        household_tx: Arc::new(Mutex::new(Vec::new())),
+        household_scope: Arc::new(Mutex::new(Vec::new())),
+    });
+    let mut subs = Subscriptions::new();
+    subs.register(
+        CORE_ID,
+        EventSubscriber::new("core.instance-probe", [ENABLED], recorder)
+            .scope(SubscriberScope::Instance),
+    )
+    .unwrap();
+    register(fx, &subs).await;
+    publish(fx, household, ENABLED).await;
+    sequence_all(fx).await;
+    route_all(fx, &subs).await;
+    (household, subs)
+}
+
+#[tokio::test]
+async fn instance_lane_whose_target_moved_during_delivery_is_claimable_at_once() {
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (household, subs) = instance_probe(&fx).await;
+    let claimed = claim(&fx, "core.instance-probe", 1).await;
+    assert_eq!(claimed.len(), 1);
+    publish(&fx, household, ENABLED).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+    assert_eq!(lane(&fx, "core.instance-probe", household).await, (0, 2));
+
+    let info = subs.iter().next().unwrap();
+    deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
+
+    assert_eq!(lane(&fx, "core.instance-probe", household).await, (1, 2));
+    let next = claim(&fx, "core.instance-probe", 1).await;
+    assert_eq!(
+        next.len(),
+        1,
+        "the delivery stopped at its old target and kept the lane leased"
+    );
+    deliver_lane(fx.db(), info, &[], &next[0]).await.unwrap();
+    assert_eq!(lane(&fx, "core.instance-probe", household).await, (2, 2));
+}
+
+#[tokio::test]
+async fn instance_lane_with_no_deliverable_event_keeps_its_lease() {
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (household, subs) = instance_probe(&fx).await;
+    set_target(&fx, "core.instance-probe", household, 5).await;
+    let claimed = claim(&fx, "core.instance-probe", 1).await;
+
+    let info = subs.iter().next().unwrap();
+    deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
+
+    assert_eq!(lane(&fx, "core.instance-probe", household).await, (1, 5));
+    assert!(
+        claim(&fx, "core.instance-probe", 1).await.is_empty(),
+        "a lane with nothing to deliver was claimable again at once"
+    );
 }

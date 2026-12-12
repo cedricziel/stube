@@ -36,6 +36,11 @@ const contentsResponse = (id: string) =>
 
 const mounted: (() => void)[] = [];
 
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  return value;
+}
+
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
@@ -166,5 +171,101 @@ describe("Photos timeline", () => {
     });
     const listRequests = app.requests.filter(({ path }) => path === "/api/photos/v1/timeline/buckets");
     expect(listRequests[1]?.request.headers.get("if-none-match")).toBe('"list-v1"');
+  });
+
+  describe("when a thumbnail cannot be shown", () => {
+    const firstTile = async (app: ReturnType<typeof open>) => {
+      await waitFor(() => {
+        expect(app.element.querySelector('[data-month-key="2026-07"] .tile')).not.toBeNull();
+      });
+      return present(app.element.querySelector<HTMLElement>('[data-month-key="2026-07"] .tile'));
+    };
+    const box = (tile: HTMLElement) => [
+      tile.style.top,
+      tile.style.left,
+      tile.style.width,
+      tile.style.height,
+    ];
+
+    async function expectUnavailableTile(thumbhash: string | null) {
+      const app = open();
+      if (thumbhash === null) {
+        app.api[`GET ${monthPath("2026-07")}`] = () =>
+          new Response(JSON.stringify({ items: [{ ...asset("2026-07"), thumbhash: null }] }), {
+            headers: { "content-type": "application/json", etag: '"contents-2026-07"' },
+          });
+      }
+      const tile = await firstTile(app);
+      const before = box(tile);
+      const thumbnail = tile.querySelector<HTMLImageElement>("img.thumbnail");
+      expect(thumbnail).not.toBeNull();
+      expect(Boolean(tile.querySelector("img.placeholder"))).toBe(thumbhash !== null);
+      const requestsBefore = app.requests.length;
+
+      await fireEvent.error(present(thumbnail));
+
+      await waitFor(() => {
+        expect(tile.getAttribute("aria-label")).toMatch(/, preview unavailable$/);
+      });
+      expect(tile.textContent).toContain("Preview unavailable");
+      expect(tile.querySelector("img.thumbnail")).toBeNull();
+      expect(tile.querySelector("img.placeholder")).toBeNull();
+      expect(box(tile)).toEqual(before);
+      expect(tile.textContent).not.toMatch(/retry|failed|error/i);
+      expect(tile.querySelector("button, a")).toBeNull();
+      expect(app.requests.length).toBe(requestsBefore);
+    }
+
+    it("failed_thumbnail_shows_unavailable_tile", async () => {
+      await expectUnavailableTile("AQID");
+    });
+
+    it("failed_thumbnail_without_thumbhash_shows_unavailable_tile", async () => {
+      await expectUnavailableTile(null);
+    });
+
+    it("new_thumbnail_version_replaces_unavailable_tile", async () => {
+      const listeners: ((event: CollectionEvent) => void)[] = [];
+      const app = open((ctx) => {
+        ctx.events.subscribe = (_collections, listener) => {
+          listeners.push(listener);
+          return () => undefined;
+        };
+      });
+      const tile = await firstTile(app);
+      await fireEvent.error(present(tile.querySelector("img.thumbnail")));
+      await waitFor(() => {
+        expect(tile.textContent).toContain("Preview unavailable");
+      });
+
+      app.api["GET /api/photos/v1/timeline/buckets"] = () =>
+        bucketsResponse(
+          monthRows.map((row) => (row.key === "2026-07" ? { ...row, etag: '"bucket-2026-v2"' } : row)),
+          '"list-v2"',
+        );
+      app.api[`GET ${monthPath("2026-07")}`] = () =>
+        new Response(
+          JSON.stringify({ items: [{ ...asset("2026-07"), thumb_v: "v2" }] }),
+          { headers: { "content-type": "application/json", etag: '"contents-2026-07-v2"' } },
+        );
+      await waitFor(() => {
+        expect(listeners).toHaveLength(1);
+      });
+      listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+
+      await waitFor(() => {
+        const thumbnail = app.element.querySelector<HTMLImageElement>(
+          '[data-month-key="2026-07"] img.thumbnail',
+        );
+        expect(thumbnail?.getAttribute("src")).toContain("v=v2");
+      });
+      const refreshed = await firstTile(app);
+      expect(refreshed.textContent).not.toContain("Preview unavailable");
+      expect(refreshed.getAttribute("aria-label")).not.toMatch(/preview unavailable/);
+
+      await fireEvent.load(present(refreshed.querySelector("img.thumbnail")));
+      expect(refreshed.querySelector("img.thumbnail")).not.toBeNull();
+      expect(refreshed.textContent).not.toContain("Preview unavailable");
+    });
   });
 });
