@@ -574,15 +574,21 @@ mod tests {
         let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
         let seed = seed(&fixture, &owner, &viewer).await;
         let visible_indexed_at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let older_visible_indexed_at = OffsetDateTime::from_unix_timestamp(1_600_000_000).unwrap();
         let hidden_indexed_at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        sqlx::query("UPDATE m_music.tracks SET indexed_at=$2, updated_at=$3 WHERE id=$1")
-            .bind(seed.visible[0].0)
-            .bind(visible_indexed_at)
-            .bind(visible_indexed_at)
-            .execute(tx.conn())
-            .await
-            .unwrap();
+        for (track, indexed_at) in [
+            (seed.visible[0].0, visible_indexed_at),
+            (seed.visible[1].0, older_visible_indexed_at),
+        ] {
+            sqlx::query("UPDATE m_music.tracks SET indexed_at=$2, updated_at=$3 WHERE id=$1")
+                .bind(track)
+                .bind(indexed_at)
+                .bind(indexed_at)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
         sqlx::query("UPDATE m_music.tracks SET indexed_at=$2, updated_at=$3 WHERE id=$1")
             .bind(seed.hidden.0)
             .bind(hidden_indexed_at)
