@@ -18,6 +18,7 @@ pub mod nodes;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
+pub mod search;
 pub mod settings;
 pub mod snapshot;
 pub mod spaces;
@@ -83,8 +84,11 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// The Files module.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Files;
+#[derive(Debug, Default, Clone)]
+pub struct Files {
+    /// This host's context, which the handlers contributed to the host read.
+    context: jobs::Slot,
+}
 
 impl Module for Files {
     fn manifest(&self) -> Manifest {
@@ -99,6 +103,7 @@ impl Module for Files {
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
+                Capability::Search,
             ])
             .protocols(&["webdav"])
     }
@@ -158,7 +163,8 @@ impl Module for Files {
         for kind in scan::job_kinds() {
             contributions.add(kind);
         }
-        contributions.add(subtree::kind());
+        search::contribute(contributions, &self.context);
+        contributions.add(subtree::kind(&self.context));
         contributions.add(EventSubscriber::new(
             "files.watcher",
             [
@@ -192,18 +198,7 @@ impl Module for Files {
             RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
                 .per_household(),
         );
-        contributions.add(mounts::recover_kind());
-        contributions.add(JobKind::new(
-            mounts::DETACH_KIND,
-            Arc::new(mounts::DetachJob),
-        ));
-        contributions.add(mounts::recover_schedule());
-        // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
-        // often enough that the longest interval is never late by much.
-        contributions.add(
-            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
-                .per_household(),
-        );
+        add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         Ok(())
     }
@@ -221,7 +216,7 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            install_job_context(&ctx);
+            self.install_job_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
@@ -233,9 +228,23 @@ impl Module for Files {
     }
 
     fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
-        install_job_context(&ctx);
+        self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_mount_jobs(contributions: &mut Contributions) {
+    contributions.add(mounts::recover_kind());
+    contributions.add(JobKind::new(
+        mounts::DETACH_KIND,
+        Arc::new(mounts::DetachJob),
+    ));
+    contributions.add(mounts::recover_schedule());
+    // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
+    // often enough that the longest interval is never late by much.
+    contributions.add(
+        RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *").per_household(),
+    );
 }
 
 fn add_copy_and_lock_jobs(contributions: &mut Contributions) {
@@ -254,10 +263,13 @@ fn add_copy_and_lock_jobs(contributions: &mut Contributions) {
     );
 }
 
-fn install_job_context(ctx: &ModuleCtx) {
-    jobs::remember_context(ctx);
-    copy::install(ctx);
-    scan::install(ctx);
+impl Files {
+    fn install_job_context(&self, ctx: &ModuleCtx) {
+        jobs::remember_context(ctx);
+        copy::install(ctx);
+        scan::install(ctx);
+        let _ = self.context.set(ctx.clone());
+    }
 }
 
 #[cfg(test)]
@@ -266,7 +278,7 @@ mod tests {
 
     #[test]
     fn manifest_declares_provided_capabilities() {
-        let manifest = Files.manifest();
+        let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
         assert_eq!(manifest.contract, "^1");
@@ -280,12 +292,16 @@ mod tests {
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
+                Capability::Search,
             ]
         );
     }
 
     #[test]
     fn empty_section_is_valid() {
-        assert_eq!(Files.validate_config(&serde_json::json!({})), Ok(()));
+        assert_eq!(
+            Files::default().validate_config(&serde_json::json!({})),
+            Ok(())
+        );
     }
 }

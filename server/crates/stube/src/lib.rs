@@ -1,5 +1,6 @@
 //! HTTP surface of the Stube server.
 
+pub mod activity;
 pub mod config;
 pub mod core_module;
 mod ctx;
@@ -265,6 +266,7 @@ mod tests {
         let (registry, _) = server::registry_with_core(
             vec![Box::new(stube_photos::Photos::default())],
             stube_blobs::BlobsConfig::default().max_upload_size.0,
+            None,
         )
         .unwrap();
 

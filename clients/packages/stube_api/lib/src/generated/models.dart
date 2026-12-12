@@ -3,6 +3,219 @@
 
 // ignore_for_file: type=lint
 
+/// One `ActivityStreams` actor.
+class ActivityActor {
+  const ActivityActor({required this.id, this.name, required this.type_});
+
+  factory ActivityActor.fromJson(Map<String, dynamic> json) => ActivityActor(
+    id: json['id'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+    type_: json['type'] as String,
+  );
+
+  final String id;
+  final String? name;
+  final String type_;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    if (name != null) 'name': name!,
+    'type': type_,
+  };
+}
+
+/// One `ActivityStreams` activity entry.
+class ActivityEntry {
+  const ActivityEntry({
+    required this.actor,
+    required this.id,
+    required this.object,
+    this.origin,
+    required this.published,
+    this.startTime,
+    this.target,
+    required this.type_,
+  });
+
+  factory ActivityEntry.fromJson(Map<String, dynamic> json) => ActivityEntry(
+    actor: ActivityActor.fromJson(json['actor'] as Map<String, dynamic>),
+    id: json['id'] as String,
+    object: ActivityObject.fromJson(json['object'] as Map<String, dynamic>),
+    origin: json['origin'] == null
+        ? null
+        : ActivityObject.fromJson(json['origin'] as Map<String, dynamic>),
+    published: json['published'] as String,
+    startTime: json['startTime'] == null ? null : json['startTime'] as String,
+    target: json['target'] == null
+        ? null
+        : ActivityObject.fromJson(json['target'] as Map<String, dynamic>),
+    type_: json['type'] as String,
+  );
+
+  final ActivityActor actor;
+  final String id;
+  final ActivityObject object;
+  final ActivityObject? origin;
+  final String published;
+  final String? startTime;
+  final ActivityObject? target;
+  final String type_;
+  Map<String, dynamic> toJson() => {
+    'actor': actor.toJson(),
+    'id': id,
+    'object': object.toJson(),
+    if (origin != null) 'origin': origin!.toJson(),
+    'published': published,
+    if (startTime != null) 'startTime': startTime!,
+    if (target != null) 'target': target!.toJson(),
+    'type': type_,
+  };
+}
+
+/// An `ActivityStreams` object, tombstone, or aggregate collection.
+class ActivityObject {
+  const ActivityObject({
+    this.id,
+    this.items,
+    this.name,
+    this.stubeSummary,
+    this.totalItems,
+    required this.type_,
+    this.url,
+  });
+
+  factory ActivityObject.fromJson(Map<String, dynamic> json) => ActivityObject(
+    id: json['id'] == null ? null : json['id'] as String,
+    items: json['items'] == null
+        ? null
+        : (json['items'] as List<dynamic>)
+              .map(
+                (item) => ActivityObject.fromJson(item as Map<String, dynamic>),
+              )
+              .toList(),
+    name: json['name'] == null ? null : json['name'] as String,
+    stubeSummary: json['stube:summary'] == null
+        ? null
+        : ActivitySummary.fromJson(
+            json['stube:summary'] as Map<String, dynamic>,
+          ),
+    totalItems: json['totalItems'] == null ? null : json['totalItems'] as int,
+    type_: json['type'] as String,
+    url: json['url'] == null ? null : json['url'] as String,
+  );
+
+  final String? id;
+  final List<ActivityObject>? items;
+  final String? name;
+  final ActivitySummary? stubeSummary;
+  final int? totalItems;
+  final String type_;
+  final String? url;
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id!,
+    if (items != null) 'items': items!.map((item) => item.toJson()).toList(),
+    if (name != null) 'name': name!,
+    if (stubeSummary != null) 'stube:summary': stubeSummary!.toJson(),
+    if (totalItems != null) 'totalItems': totalItems!,
+    'type': type_,
+    if (url != null) 'url': url!,
+  };
+}
+
+/// One `ActivityStreams` collection page.
+class ActivityPage {
+  const ActivityPage({
+    required this.context,
+    required this.id,
+    this.next,
+    this.nextCursor,
+    required this.orderedItems,
+    required this.partOf,
+    required this.type_,
+  });
+
+  factory ActivityPage.fromJson(Map<String, dynamic> json) => ActivityPage(
+    context: (json['@context'] as List<dynamic>)
+        .map((item) => item as Object?)
+        .toList(),
+    id: json['id'] as String,
+    next: json['next'] == null ? null : json['next'] as String,
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+    orderedItems: (json['orderedItems'] as List<dynamic>)
+        .map((item) => ActivityEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    partOf: json['partOf'] as String,
+    type_: json['type'] as String,
+  );
+
+  final List<Object?> context;
+  final String id;
+  final String? next;
+  final String? nextCursor;
+  final List<ActivityEntry> orderedItems;
+  final String partOf;
+  final String type_;
+  Map<String, dynamic> toJson() => {
+    '@context': context.map((item) => item).toList(),
+    'id': id,
+    if (next != null) 'next': next!,
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+    'orderedItems': orderedItems.map((item) => item.toJson()).toList(),
+    'partOf': partOf,
+    'type': type_,
+  };
+}
+
+/// Typed Stube metadata attached to an `ActivityStreams` object.
+class ActivitySummary {
+  const ActivitySummary({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory ActivitySummary.fromJson(Map<String, dynamic> json) =>
+      ActivitySummary(
+        deepLink: json['deep_link'] as String,
+        icon: json['icon'] as String,
+        id: json['id'] as String,
+        mime: json['mime'] == null ? null : json['mime'] as String,
+        subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+        title: json['title'] as String,
+        type_: json['type'] as String,
+        updatedAt: json['updated_at'] as String,
+        webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+      );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -807,6 +1020,18 @@ class ExportSummary {
   };
 }
 
+/// One failed-index reason and how many tracks carry it.
+class FailedIndex {
+  const FailedIndex({required this.code, required this.count});
+
+  factory FailedIndex.fromJson(Map<String, dynamic> json) =>
+      FailedIndex(code: json['code'] as String, count: json['count'] as int);
+
+  final String code;
+  final int count;
+  Map<String, dynamic> toJson() => {'code': code, 'count': count};
+}
+
 class FilesCopyAccepted {
   const FilesCopyAccepted({required this.folder, required this.job});
 
@@ -1202,6 +1427,47 @@ class JoinRules {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'providers': providers.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// The counts `GET /library` reports.
+class LibraryStatus {
+  const LibraryStatus({
+    required this.albums,
+    required this.artists,
+    required this.failed,
+    this.lastIndexedAt,
+    required this.pending,
+    required this.tracks,
+  });
+
+  factory LibraryStatus.fromJson(Map<String, dynamic> json) => LibraryStatus(
+    albums: json['albums'] as int,
+    artists: json['artists'] as int,
+    failed: (json['failed'] as List<dynamic>)
+        .map((item) => FailedIndex.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    lastIndexedAt: json['last_indexed_at'] == null
+        ? null
+        : DateTime.parse(json['last_indexed_at'] as String),
+    pending: json['pending'] as int,
+    tracks: json['tracks'] as int,
+  );
+
+  final int albums;
+  final int artists;
+  final List<FailedIndex> failed;
+  final DateTime? lastIndexedAt;
+  final int pending;
+  final int tracks;
+  Map<String, dynamic> toJson() => {
+    'albums': albums,
+    'artists': artists,
+    'failed': failed.map((item) => item.toJson()).toList(),
+    if (lastIndexedAt != null)
+      'last_indexed_at': lastIndexedAt!.toUtc().toIso8601String(),
+    'pending': pending,
+    'tracks': tracks,
   };
 }
 
@@ -1692,6 +1958,16 @@ class RescanAccepted {
 
   factory RescanAccepted.fromJson(Map<String, dynamic> json) =>
       RescanAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
+class RescanJob {
+  const RescanJob({required this.job});
+
+  factory RescanJob.fromJson(Map<String, dynamic> json) =>
+      RescanJob(job: json['job'] as String);
 
   final String job;
   Map<String, dynamic> toJson() => {'job': job};

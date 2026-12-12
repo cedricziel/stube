@@ -14,10 +14,26 @@ mod net;
 
 mod http {
     mod tests {
-        use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
-        use serde_json::json;
+        use super::super::fixture::{
+            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, UNAVAILABLE_NOTE,
+        };
+        use serde_json::{Value, json};
         use std::sync::Arc;
         use stube_sdk::db::sqlx;
+        use stube_sdk::time::OffsetDateTime;
+        use stube_sdk::{GlobalId, time};
+
+        fn user(f: &Fixture) -> String {
+            f.token("user", "core:read demo:read demo:write", "/api", f.home)
+        }
+
+        fn activity_time(seconds_ago: i64) -> OffsetDateTime {
+            OffsetDateTime::now_utc() - time::Duration::seconds(seconds_ago)
+        }
+
+        fn activity_object(item: &Value) -> GlobalId {
+            item["id"].as_str().unwrap().parse().unwrap()
+        }
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_returns_visible_items() {
@@ -40,6 +56,422 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn text_file_is_found_by_content() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe");
+
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let indexed = loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let indexed = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM core.search_documents d \
+                     WHERE d.household_id = $1 AND d.kind = 'files/file' \
+                       AND d.title = 'recipes.md')",
+                )
+                .bind(f.home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                if indexed || tokio::time::Instant::now() >= deadline {
+                    break indexed;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            };
+            assert!(
+                indexed,
+                "the uploaded text file was never submitted to core search"
+            );
+            let response = f.rest(&token, "GET", "/api/v1/search?query=lasagne", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert!(
+                response.body["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["title"] == "recipes.md")),
+                "content search did not return the uploaded file: {}",
+                response.text
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn invisible_file_never_appears_in_search() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
+            wait_for_document(&f, "files/file", id, true).await;
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_id = $2 \
+                 AND object_type = 'files/file' AND relation = 'parent'",
+            )
+            .bind(f.home)
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(&token, "GET", "/api/v1/search?query=secret", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert!(
+                !response.body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == format!("stube:files:file:{id}")),
+                "an invisible file appeared in search: {}",
+                response.text
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn trashed_subtree_leaves_search() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let folder = f.rest(
+                &token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": root, "name": "secret folder"})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            let folder_id = folder.body["id"].as_str().unwrap();
+            let folder_uuid = folder_id.rsplit(':').next().unwrap();
+            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
+            wait_for_document(&f, "files/file", id, true).await;
+
+            let trashed = f.rest(
+                &token,
+                "DELETE",
+                &format!("/api/files/v1/nodes/{folder_uuid}"),
+                None,
+            );
+            assert_eq!(trashed.status, 204, "{}", trashed.text);
+            wait_for_document(&f, "files/file", id, false).await;
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn hosts_in_one_process_index_their_own_files() {
+            let first = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let second = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (first_token, first_root) = files_session(&first);
+            let (second_token, second_root) = files_session(&second);
+
+            let alpha = create_markdown(
+                &first,
+                &first_token,
+                &first_root,
+                "alpha.md",
+                "alpine zebra",
+            );
+            let beta = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "beta.md",
+                "boreal walrus",
+            );
+            wait_for_document(&first, "files/file", alpha, true).await;
+            wait_for_document(&second, "files/file", beta, true).await;
+            wait_for_hit(&first, &first_token, "zebra", "alpha.md").await;
+            wait_for_hit(&second, &second_token, "walrus", "beta.md").await;
+
+            // The host that started first goes away; the other keeps indexing.
+            first.stop().await;
+            let gamma = create_markdown(
+                &second,
+                &second_token,
+                &second_root,
+                "gamma.md",
+                "gentle ibex",
+            );
+            wait_for_document(&second, "files/file", gamma, true).await;
+            wait_for_hit(&second, &second_token, "ibex", "gamma.md").await;
+            second.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn empty_text_file_is_searchable_by_title() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+
+            let id = create_markdown(&f, &token, &root, "quokka notes.md", "");
+
+            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_hit(&f, &token, "quokka", "quokka notes.md").await;
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn nested_folders_leave_and_return_with_their_ancestor() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+
+            restore(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn individually_trashed_descendant_stays_out_after_ancestor_restore() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            trash(&f, &token, tree.c);
+            wait_for_document(&f, "files/folder", tree.c, false).await;
+            wait_for_document(&f, "files/file", tree.c_file, false).await;
+
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false).await;
+            }
+            restore(&f, &token, tree.a);
+
+            for (kind, id) in [
+                ("files/folder", tree.a),
+                ("files/folder", tree.b),
+                ("files/file", tree.a_file),
+                ("files/file", tree.b_file),
+            ] {
+                wait_for_document(&f, kind, id, true).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            assert!(!document_exists(&f, "files/folder", tree.c).await);
+            assert!(!document_exists(&f, "files/file", tree.c_file).await);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// Folders `a` > `b` > `c`, each holding one markdown file.
+        struct Tree {
+            a: uuid::Uuid,
+            b: uuid::Uuid,
+            c: uuid::Uuid,
+            a_file: uuid::Uuid,
+            b_file: uuid::Uuid,
+            c_file: uuid::Uuid,
+        }
+
+        #[cfg(feature = "files")]
+        impl Tree {
+            fn all(&self) -> [(&'static str, uuid::Uuid); 6] {
+                [
+                    ("files/folder", self.a),
+                    ("files/folder", self.b),
+                    ("files/folder", self.c),
+                    ("files/file", self.a_file),
+                    ("files/file", self.b_file),
+                    ("files/file", self.c_file),
+                ]
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
+            let (a, a_global) = create_folder(f, token, root, "a");
+            let (b, b_global) = create_folder(f, token, &a_global, "b");
+            let (c, c_global) = create_folder(f, token, &b_global, "c");
+            Tree {
+                a,
+                b,
+                c,
+                a_file: create_markdown(f, token, &a_global, "one.md", "first"),
+                b_file: create_markdown(f, token, &b_global, "two.md", "second"),
+                c_file: create_markdown(f, token, &c_global, "three.md", "third"),
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_folder(
+            f: &Fixture,
+            token: &str,
+            parent: &str,
+            name: &str,
+        ) -> (uuid::Uuid, String) {
+            let folder = f.rest(
+                token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": parent, "name": name})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            let global = folder.body["id"].as_str().unwrap().to_owned();
+            let id = uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap();
+            (id, global)
+        }
+
+        #[cfg(feature = "files")]
+        fn trash(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest(token, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+            assert_eq!(response.status, 204, "{}", response.text);
+        }
+
+        #[cfg(feature = "files")]
+        fn restore(f: &Fixture, token: &str, id: uuid::Uuid) {
+            let response = f.rest_with_idempotency(
+                token,
+                "POST",
+                &format!("/api/files/v1/trash/{id}/restore"),
+                Some(json!({})),
+                &format!("restore-{id}"),
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+
+        #[cfg(feature = "files")]
+        /// A token that reads and writes Files, and the root of the first space.
+        fn files_session(f: &Fixture) -> (String, String) {
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
+            (token, root)
+        }
+
+        #[cfg(feature = "files")]
+        async fn document_exists(f: &Fixture, kind: &str, id: uuid::Uuid) -> bool {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let exists = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM core.search_documents WHERE household_id = $1 \
+                 AND kind = $2 AND object_id = $3)",
+            )
+            .bind(f.home)
+            .bind(kind)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            exists
+        }
+
+        #[cfg(feature = "files")]
+        async fn wait_for_document(f: &Fixture, kind: &str, id: uuid::Uuid, present: bool) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while document_exists(f, kind, id).await != present {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{kind} {id} never became {}",
+                    if present { "indexed" } else { "unindexed" }
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        async fn wait_for_hit(f: &Fixture, token: &str, query: &str, title: &str) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let response = f.rest(token, "GET", &format!("/api/v1/search?query={query}"), None);
+                assert_eq!(response.status, 200, "{}", response.text);
+                if response.body["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["title"] == title))
+                {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "search for {query:?} never returned {title:?}: {}",
+                    response.text
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        fn create_markdown(
+            f: &Fixture,
+            token: &str,
+            parent: &str,
+            name: &str,
+            content: &str,
+        ) -> uuid::Uuid {
+            let upload = f.rest_with_headers(
+                token,
+                "POST",
+                "/api/v1/uploads",
+                &[
+                    ("Upload-Complete", "?1".to_owned()),
+                    ("Upload-Length", content.len().to_string()),
+                    ("Content-Type", "text/markdown".to_owned()),
+                ],
+                Some(content),
+            );
+            assert_eq!(upload.status, 201, "{}", upload.text);
+            let file = f.rest_with_idempotency(
+                token,
+                "POST",
+                "/api/files/v1/files",
+                Some(json!({"parent": parent, "name": name, "blob": upload.body["blake3"]})),
+                &format!("search-{name}"),
+            );
+            assert_eq!(file.status, 201, "{}", file.text);
+            uuid::Uuid::parse_str(
+                file.body["id"]
+                    .as_str()
+                    .unwrap()
+                    .rsplit(':')
+                    .next()
+                    .unwrap(),
+            )
+            .unwrap()
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn search_unauthenticated_is_401_problem() {
             let f = Fixture::new().await;
@@ -52,10 +484,256 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn activity_unauthenticated_is_401_problem() {
+            let f = Fixture::new().await;
+
+            let response = f.rest("invalid", "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 401, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:unauthenticated");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_feed_is_ordered_collection_page() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.headers["content-type"],
+                "application/activity+json"
+            );
+            assert_eq!(
+                response.body["@context"][0],
+                "https://www.w3.org/ns/activitystreams"
+            );
+            assert_eq!(response.body["type"], "OrderedCollectionPage");
+            assert_eq!(
+                response.body["partOf"],
+                format!("http://{}/api/v1/activity", f.addr)
+            );
+            assert_eq!(response.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(response.body["orderedItems"][0]["type"], "Update");
+            assert!(response.body["next_cursor"].as_str().is_some());
+            assert!(response.body["next"].as_str().unwrap().contains("cursor="));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_hidden_scan_cursor_reaches_older_visible_activity_opaquely() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Older visible activity");
+            let object = activity_object(&item);
+            f.seed_hidden_photo_activities(20_000).await;
+            f.seed_activity("Create", &object, activity_time(50_000))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]));
+            let cursor = first.body["next_cursor"].as_str().unwrap();
+            assert!(!cursor.contains("00000000-0000-7000-8000-000000020000"));
+            assert!(first.body["next"].as_str().unwrap().contains("cursor="));
+            assert!(
+                !first.body["next"]
+                    .as_str()
+                    .unwrap()
+                    .contains("00000000-0000-7000-8000-000000020000")
+            );
+
+            let second = f.rest(
+                &user(&f),
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            assert_eq!(second.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                second.body["orderedItems"][0]["object"]["id"],
+                object.to_string()
+            );
+            assert!(second.body["next"].is_null());
+            assert!(second.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_withheld_burst_at_maximum_carry_follows_the_next_url() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Burst object");
+            let object = activity_object(&item);
+            let newest = OffsetDateTime::now_utc() - time::Duration::hours(1);
+            // 999 members, 19,001 hidden rows, then the member that fills the group.
+            for index in 0..999_i64 {
+                f.seed_activity("Create", &object, newest - time::Duration::seconds(index))
+                    .await;
+            }
+            f.seed_dense_hidden_photo_activities(newest - time::Duration::seconds(998), 19_001)
+                .await;
+            f.seed_activity("Create", &object, newest - time::Duration::seconds(1_020))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=20", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]), "the burst waits");
+            let next = first.body["next"].as_str().unwrap();
+            let target = next.strip_prefix(&format!("http://{}", f.addr)).unwrap();
+            assert!(
+                target.len() < 32 * 1024,
+                "a maximum carry keeps the request target under 32 KiB, got {}",
+                target.len()
+            );
+
+            let second = f.rest(&user(&f), "GET", target, None);
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            let items = second.body["orderedItems"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["object"]["totalItems"], 1_000);
+            assert!(second.body["next"].is_null());
+            f.stop().await;
+        }
+
+        /// A Delete burst whose origin the caller may view, over objects the resolver
+        /// either describes (as if they still existed) or cannot read at all.
+        async fn delete_burst(f: &Fixture, deleted: &[GlobalId]) -> GlobalId {
+            let origin = f.seed_search_note("Folder", "visible origin").await;
+            let now = OffsetDateTime::now_utc();
+            for (index, object) in deleted.iter().enumerate() {
+                f.seed_delete_activity_from(
+                    object,
+                    &origin,
+                    now - time::Duration::seconds(i64::try_from(index).unwrap()),
+                )
+                .await;
+            }
+            origin
+        }
+
+        fn notes_user(f: &Fixture) -> String {
+            f.token("user", "core:read notes:read", "/api", f.home)
+        }
+
+        fn note(uuid: uuid::Uuid) -> GlobalId {
+            GlobalId::from_parts("notes", "note", uuid).unwrap()
+        }
+
+        fn assert_id_only_tombstones(items: &Value, expected: &[GlobalId]) {
+            let items = items.as_array().unwrap();
+            assert_eq!(items.len(), expected.len(), "{items:?}");
+            for (item, id) in items.iter().zip(expected) {
+                assert_eq!(item, &json!({"type": "Tombstone", "id": id.to_string()}));
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_samples_are_id_only_tombstones() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(uuid::Uuid::now_v7())];
+            let origin = delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            let entry = &response.body["orderedItems"][0];
+            assert_eq!(entry["object"]["type"], "Collection");
+            assert_eq!(entry["object"]["totalItems"], 2);
+            assert_id_only_tombstones(
+                &entry["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            assert_eq!(entry["origin"]["id"], origin.to_string());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_id_only_tombstones(
+                &response.body["orderedItems"][0]["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_single_delete_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["orderedItems"][0]["object"],
+                json!({"type": "Tombstone", "id": deleted[0].to_string()})
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_exhausted_hidden_scan_has_no_continuation() {
+            let f = Fixture::new().await;
+            f.seed_hidden_photo_activities(20_000).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["orderedItems"], json!([]));
+            assert!(response.body["next"].is_null());
+            assert!(response.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_cursor_of_other_user_is_invalid_cursor_problem() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let cursor = response.body["next_cursor"].as_str().unwrap();
+            let other = f.other_member_token("core:read demo:read", "/api").await;
+
+            let response = f.rest(
+                &other,
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(response.status, 400, "{}", response.text);
+            assert_eq!(
+                response.problem(),
+                "urn:stube:problem:search:invalid-cursor"
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn link_principal_settings_is_403_problem() {
             let f = Fixture::new().await;
             let link_uuid = uuid::Uuid::now_v7();
-            let link_id = stube_sdk::GlobalId::from_parts("core", "link", link_uuid).unwrap();
+            let link_id = GlobalId::from_parts("core", "link", link_uuid).unwrap();
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
                 "INSERT INTO core.share_links \
@@ -151,6 +829,294 @@ mod http {
             assert_eq!(response.status, 403, "{}", response.text);
             assert_eq!(response.problem(), "urn:stube:problem:forbidden");
             f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn invalid_music_sort_is_a_validation_problem() {
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files::default()),
+                Box::new(stube_music::Music),
+            ])
+            .await;
+            let token = f.token("user", "core:read music:read", "/api", f.home);
+
+            for path in [
+                "/api/music/v1/tracks?sort=loudness",
+                "/api/music/v1/albums?sort=loudness",
+            ] {
+                let response = f.rest(&token, "GET", path, None);
+
+                assert_eq!(response.status, 400, "{path}: {}", response.text);
+                assert_eq!(response.headers["content-type"], "application/problem+json");
+                assert_eq!(response.problem(), "urn:stube:problem:validation");
+                assert_eq!(response.body["errors"][0]["pointer"], "/sort");
+            }
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_by_member_is_forbidden() {
+            let f = Fixture::with_modules_and_env(
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let before = music_rescan_count(&f).await;
+
+            let response = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                "member-music-rescan",
+            );
+
+            let after = music_rescan_count(&f).await;
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:forbidden");
+            assert_eq!(after, before, "forbidden request must not enqueue a rescan");
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_retry_reauthorizes_after_manage_revocation() {
+            let f = Fixture::with_modules_and_env(
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let body = json!({});
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body.clone()),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(first.status, 202, "{}", first.text);
+            assert!(!first.idempotency_replayed());
+            let first_job = first.body["job"].as_str().unwrap().to_owned();
+            mark_music_rescan_succeeded(&f, &first_job).await;
+
+            let second = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body.clone()),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(second.status, 202, "{}", second.text);
+            assert_eq!(second.body["job"], first_job);
+            assert_eq!(second.headers["idempotency-replayed"], "true");
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let manager = stube_sdk::AccountId::new();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, 'person', $2, 'Manager', now())",
+            )
+            .bind(manager)
+            .bind(format!("manager-{}", manager.uuid().simple()))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'owner', now())",
+            )
+            .bind(f.home)
+            .bind(manager)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            stube_identity::accounts::Accounts::new(f.db().clone())
+                .change_role(f.home, manager, f.account, stube_sdk::Role::Member)
+                .await
+                .unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let role: String = sqlx::query_scalar(
+                "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(role, "member", "the membership change must be live");
+
+            let denied_replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(denied_replay.status, 403, "{}", denied_replay.text);
+            assert_eq!(denied_replay.problem(), "urn:stube:problem:forbidden");
+            assert!(!denied_replay.headers.contains_key("idempotency-replayed"));
+            assert!(!denied_replay.text.contains(&first_job));
+            assert_eq!(music_rescan_count(&f).await, 1);
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_rolls_back_enqueue_when_replay_storage_fails() {
+            use sha2::{Digest, Sha256};
+
+            let f = Fixture::with_modules_and_env(
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let key = "music-rescan-replay-write-failure";
+            let mut key_hash = String::with_capacity(64);
+            for byte in Sha256::digest(key.as_bytes()) {
+                use std::fmt::Write as _;
+                write!(&mut key_hash, "{byte:02x}").unwrap();
+            }
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "CREATE FUNCTION core.fail_idempotency_completion() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN \
+                   IF NEW.state = 'completed' AND NEW.key_hash = decode(TG_ARGV[0], 'hex') THEN \
+                     RAISE EXCEPTION 'injected replay-record failure'; \
+                   END IF; RETURN NEW; END; $$",
+            )
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "CREATE TRIGGER fail_one_idempotency_completion BEFORE UPDATE \
+                 ON core.idempotency_keys FOR EACH ROW EXECUTE FUNCTION \
+                 core.fail_idempotency_completion('{key_hash}')"
+            )))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DROP TRIGGER fail_one_idempotency_completion ON core.idempotency_keys")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            sqlx::query("DROP FUNCTION core.fail_idempotency_completion()")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            assert_eq!(first.status, 500, "{}", first.text);
+            assert_eq!(music_rescan_count(&f).await, 0);
+
+            let retry = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(retry.status, 202, "{}", retry.text);
+            assert_eq!(music_rescan_count(&f).await, 1);
+            let retry_job = retry.body["job"].as_str().unwrap().to_owned();
+            mark_music_rescan_succeeded(&f, &retry_job).await;
+
+            let replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(replay.status, 202, "{}", replay.text);
+            assert_eq!(replay.body, retry.body);
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let unkeyed = f.rest(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+            );
+            assert_eq!(unkeyed.status, 202, "{}", unkeyed.text);
+            assert_eq!(music_rescan_count(&f).await, 2);
+            assert_ne!(unkeyed.body["job"], retry.body["job"]);
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        async fn mark_music_rescan_succeeded(f: &Fixture, job: &str) {
+            let job_id = job.parse::<GlobalId>().unwrap().uuid();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let moved = sqlx::query(
+                "UPDATE core.jobs SET state = 'succeeded', finished_at = now() \
+                 WHERE household_id = $1 AND id = $2 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .bind(job_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(moved.rows_affected(), 1, "the job must leave pending");
+            tx.commit().await.unwrap();
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        async fn music_rescan_count(f: &Fixture) -> i64 {
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let count = sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs \
+                 WHERE household_id = $1 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            count
         }
 
         #[tokio::test(flavor = "multi_thread")]

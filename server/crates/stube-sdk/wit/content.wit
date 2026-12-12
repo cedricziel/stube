@@ -3,7 +3,7 @@
 // implicit in the host call context, so a WASM module cannot read on behalf of anyone
 // else. Every read is authorized by the host before the owning module's
 // `open-content` export runs, so that export never checks permissions.
-package stube:core@1.5.0;
+package stube:core@1.7.0;
 
 interface content-types {
   use wasi:io/streams@0.2.0.{input-stream};

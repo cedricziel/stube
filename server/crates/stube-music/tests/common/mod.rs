@@ -391,7 +391,13 @@ pub fn world_with_jobs(db: &Db, files: &Files, jobs: Arc<dyn Jobs>) -> World {
 /// Builds the content service with the production Files module and its content source.
 #[must_use]
 pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) -> World {
-    world_with_file_module(db, Box::new(stube_files::Files), blobs, true, None)
+    world_with_file_module(
+        db,
+        Box::new(stube_files::Files::default()),
+        blobs,
+        true,
+        None,
+    )
 }
 
 /// The capabilities the test server provides.
@@ -558,7 +564,7 @@ fn register_production_files_content(
     sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
     blobs: Arc<dyn stube_sdk::Blobs>,
 ) {
-    let files = stube_files::Files;
+    let files = stube_files::Files::default();
     let manifest = files.manifest();
     let ctx = ModuleCtxBuilder::new(
         &manifest,
@@ -578,6 +584,10 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<dyn stube_sdk::search::Search>(
+        Capability::Search,
+        Arc::new(RecordedSearch::default()),
+    )
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))

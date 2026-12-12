@@ -314,6 +314,33 @@ pub(crate) mod tests {
             tx.commit().await.unwrap();
         }
 
+        /// Inserts `count` hidden Photos activities, one millisecond apart and older than `newest`.
+        pub(crate) async fn seed_dense_hidden_photo_activities(
+            &self,
+            newest: OffsetDateTime,
+            count: i64,
+        ) {
+            let mut tx = self.begin().await;
+            sqlx::query(
+                "INSERT INTO core.activities \
+                 (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+                 SELECT $1, \
+                        ('00000000-0000-7000-8000-' || lpad(sequence::text, 12, '0'))::uuid, \
+                        'Create', 'core/account', $2, 'photos/photo', $3, \
+                        $4::timestamptz - sequence * interval '1 millisecond' \
+                 FROM generate_series(1, $5::bigint) AS generated(sequence)",
+            )
+            .bind(tx.household())
+            .bind(Uuid::now_v7())
+            .bind(Uuid::now_v7())
+            .bind(newest)
+            .bind(count)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
         async fn counts(&self) -> (i64, i64) {
             let mut tx = self.begin().await;
             let activities =

@@ -694,7 +694,7 @@ async fn sweep_removes_expired_locks_and_keeps_active_locks() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    stube_files::Files
+    stube_files::Files::default()
         .worker_context_ready(world.ctx.clone())
         .unwrap();
     let all = common::contributions();

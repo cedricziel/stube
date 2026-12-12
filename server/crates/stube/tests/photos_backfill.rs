@@ -71,7 +71,7 @@ async fn startup_backfill_exposes_existing_managed_file_in_photos_timeline() {
         cwd: dir.path().to_path_buf(),
     };
     let modules: Vec<Box<dyn Module>> = vec![
-        Box::new(stube_files::Files),
+        Box::new(stube_files::Files::default()),
         Box::new(stube_photos::Photos::default()),
     ];
     let loaded = server::load(&sources, modules).unwrap();
@@ -297,7 +297,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         cwd: dir.path().to_path_buf(),
     };
     let modules: Vec<Box<dyn Module>> = vec![
-        Box::new(stube_files::Files),
+        Box::new(stube_files::Files::default()),
         Box::new(stube_photos::Photos::default()),
     ];
     let loaded = server::load(&sources, modules).unwrap();

@@ -11,7 +11,7 @@ use stube_sdk::{Capability, Manifest};
 #[must_use]
 pub fn manifest() -> Manifest {
     Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION"))
-        .contract("^1.1")
+        .contract("^1.7")
         .capabilities(&[
             Capability::Db,
             Capability::Blobs,
@@ -35,7 +35,7 @@ mod tests {
         let manifest = manifest();
 
         assert_eq!(manifest.id, "music");
-        assert_eq!(manifest.contract, "^1.1");
+        assert_eq!(manifest.contract, "^1.7");
         assert!(manifest.default_enabled);
         assert!(
             manifest.requires.is_empty(),
@@ -59,5 +59,12 @@ mod tests {
             "a protocol is advertised only once served"
         );
         assert_eq!(manifest.content_reads, ["files/file"]);
+
+        let compatibility = stube_sdk::semver::VersionReq::parse(manifest.contract).unwrap();
+        assert!(!compatibility.matches(&stube_sdk::semver::Version::new(1, 6, 99)));
+        assert!(compatibility.matches(&stube_sdk::semver::Version::new(1, 7, 0)));
+
+        let mut registry = stube_sdk::Registry::default();
+        registry.register(Box::new(crate::Music)).unwrap();
     }
 }
