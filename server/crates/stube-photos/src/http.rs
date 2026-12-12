@@ -443,18 +443,33 @@ async fn motion_route(
     let Some(stored_etag) = clip.file_etag.as_deref() else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
-    let range = requested_range(&headers, stored_etag);
+    stream_file(&ctx, &scope, &headers, clip.id, clip.file_id, stored_etag).await
+}
+
+/// Streams the file of asset `asset_id` with the range and validators of the request.
+///
+/// The bytes are read with the asset as `via`, so the caller needs `view` on the asset and
+/// not on the file. `stored_etag` is the version the asset was extracted from; bytes of any
+/// other version are refused, because `read_for` takes no version.
+async fn stream_file(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    headers: &HeaderMap,
+    asset_id: Uuid,
+    file_id: Uuid,
+    stored_etag: &str,
+) -> Result<Response, Problem> {
+    let range = requested_range(headers, stored_etag);
     let ranged = !matches!(range, ByteRange::Full);
-    let asset = global_asset_id(clip.id)?;
-    let file = stube_sdk::GlobalId::from_parts("files", "file", clip.file_id)
+    let asset = global_asset_id(asset_id)?;
+    let file = stube_sdk::GlobalId::from_parts("files", "file", file_id)
         .map_err(|error| Problem::internal(&error))?;
     let read = ctx
         .content()
         .map_err(|error| Problem::internal(&error))?
-        .read_for(&scope, &file, &asset, range)
+        .read_for(scope, &file, &asset, range)
         .await
         .map_err(source_unavailable)?;
-    // `read_for` takes no version, so a clip replaced since the check is caught here.
     if read.meta.etag != stored_etag {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -507,8 +522,8 @@ struct PairedClip {
 }
 
 /// The range the request selects. `If-Range` (RFC 9110 §13.1.5) keeps it only when it is
-/// a strong entity tag equal to the clip's known strong tag; a date, a weak tag or a
-/// mismatch serves the whole clip.
+/// a strong entity tag equal to the file's known strong tag; a date, a weak tag or a
+/// mismatch serves the whole file.
 fn requested_range(headers: &HeaderMap, stored_etag: &str) -> ByteRange {
     let Some(range) = headers
         .get(header::RANGE)
@@ -677,7 +692,7 @@ fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
 }
 
 /// One byte range of RFC 9110 (`bytes=1000-1999`, `bytes=1000-`, `bytes=-500`); several
-/// ranges, or anything malformed, select the whole clip.
+/// ranges, or anything malformed, select the whole file.
 fn parse_range(value: &str) -> ByteRange {
     let Some((first, last)) = value
         .strip_prefix("bytes=")
@@ -1161,8 +1176,7 @@ async fn bucket_items(
     };
     let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
         "SELECT a.id, a.taken_local, \
-           CASE WHEN a.orientation BETWEEN 5 AND 8 THEN a.height ELSE a.width END AS width, \
-           CASE WHEN a.orientation BETWEEN 5 AND 8 THEN a.width ELSE a.height END AS height, \
+           a.width, a.height, \
            a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, a.thumbhash, \
             COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
@@ -2020,6 +2034,48 @@ pub(crate) mod tests {
         .await;
         assert_eq!(unchanged.0, http::StatusCode::NOT_MODIFIED);
         assert_eq!(unchanged.1[http::header::ETAG], etag);
+    }
+
+    #[tokio::test]
+    async fn rotated_photo_keeps_display_dimensions_in_bucket() {
+        let db = migrated().await;
+        let home = household(db.db(), "Timeline").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let rotated = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-02 10:00:00").await;
+        let upright = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-01 10:00:00").await;
+        // Stored dimensions are display-oriented already: a portrait photo shot with
+        // orientation 6 is 3024 wide and 4032 high.
+        for (id, orientation, width, height) in [
+            (rotated, 6_i16, 3024_i32, 4032_i32),
+            (upright, 1, 4032, 3024),
+        ] {
+            sqlx::query(
+                "UPDATE m_photos.assets SET orientation = $2, width = $3, height = $4 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(orientation)
+            .bind(width)
+            .bind(height)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let response = get(&app(db.db(), alice), "/timeline/buckets/2026-07", None).await;
+
+        assert_eq!(response.0, http::StatusCode::OK);
+        let items = &response.2["items"];
+        assert_eq!(items[0]["id"], format!("stube:photos:asset:{rotated}"));
+        assert_eq!(
+            (items[0]["w"].clone(), items[0]["h"].clone()),
+            (3024.into(), 4032.into())
+        );
+        assert_eq!(
+            (items[1]["w"].clone(), items[1]["h"].clone()),
+            (4032.into(), 3024.into())
+        );
     }
 
     #[tokio::test]
