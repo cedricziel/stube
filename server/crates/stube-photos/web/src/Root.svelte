@@ -47,7 +47,16 @@
     readonly etag: string | null;
     readonly sourceEtag: string | null;
     readonly problem?: ProblemError;
+    /** A read over a month that was ready, with the items it had; the tiles stay while it runs. */
+    readonly refreshing?: boolean;
   }
+  /**
+   * Whether the grid shows a month's tiles: a ready month, or one read again over what it had. A
+   * month that is read for the first time, or again after a failure, shows its spinner or its
+   * problem instead; the items such a month keeps are for the viewer.
+   */
+  const showsTiles = (month: MonthState | undefined): boolean =>
+    month?.status === "ready" || (month?.status === "loading" && month.refreshing === true);
 
   let { ctx }: { ctx: ModuleContext } = $props();
   let route: Route = $state(untrack(() => ctx.route));
@@ -294,11 +303,8 @@
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
   const monthIndexOf = (id: string): number =>
     buckets.findIndex((bucket) => contents[bucket.key]?.items.some((item) => item.id === id));
-  /** A month that is read, or read again with the items it had, has what a range needs. */
-  const usable = (bucket: TimelineBucket): boolean => {
-    const month = contents[bucket.key];
-    return month?.status === "ready" || (month?.status === "loading" && month.items.length > 0);
-  };
+  /** A month the grid shows has what a range needs. */
+  const usable = (bucket: TimelineBucket): boolean => showsTiles(contents[bucket.key]);
   /**
    * Reads the months that have no items to use. "stale" means the view or a newer action replaced
    * this one meanwhile, so its answer is dropped; "failed" that a month could not be read.
@@ -411,19 +417,18 @@
     });
   });
 
-  // The grid walks the tiles it shows, which are those of ready months. The viewer also walks the
-  // items a month holds while it is read again or failed in a way that may pass: a failed read
-  // removes nothing. A month keeps no items when the failure says it is gone or not allowed (see
+  // The grid walks the tiles it shows (see `showsTiles`). The viewer also walks the items a month
+  // holds while it is read again or failed in a way that may pass: a failed read removes nothing. A month keeps no items when the failure says it is gone or not allowed (see
   // `keepsItems`).
-  const entriesOf = (statuses: readonly MonthState["status"][]) =>
+  const entriesOf = (included: (month: MonthState | undefined) => boolean) =>
     buckets.flatMap((bucket, monthIndex) => {
       const month = contents[bucket.key];
-      return month && statuses.includes(month.status)
+      return month && included(month)
         ? month.items.map((asset, offset) => ({ asset, monthIndex, offset }))
         : [];
     });
-  const gridEntries = $derived(entriesOf(["ready"]));
-  const viewerEntries = $derived(entriesOf(["ready", "loading", "error"]));
+  const gridEntries = $derived(entriesOf(showsTiles));
+  const viewerEntries = $derived(entriesOf(() => true));
   const viewerAssets = $derived(viewerEntries.map((entry) => entry.asset));
   const gridActiveIndex = $derived(
     gridEntries.findIndex((entry) => entry.asset.id === activeAssetId),
@@ -432,7 +437,7 @@
   const activeEntry = $derived(viewerEntries.find((entry) => entry.asset.id === activeAssetId));
   const activeTileId = $derived.by(() => {
     const layout = gridActive && monthLayouts[gridActive.monthIndex];
-    if (!gridActive || !layout || contents[layout.bucket.key]?.status !== "ready") return undefined;
+    if (!gridActive || !layout || !showsTiles(contents[layout.bucket.key])) return undefined;
     const { firstItem, lastItem } = itemWindow(layout);
     return gridActive.offset >= firstItem && gridActive.offset < lastItem
       ? tileId(gridActive.asset)
@@ -607,6 +612,7 @@
       ...contents,
       [bucket.key]: {
         status: "loading",
+        refreshing: current?.status === "ready",
         items: current?.items ?? [],
         etag: current?.etag ?? null,
         sourceEtag: current?.sourceEtag ?? null,
@@ -978,6 +984,7 @@
           data-month-key={layout.bucket.key}
           data-count={layout.bucket.count}
           data-loaded={state?.status === "ready"}
+          aria-busy={state?.status === "loading" && state.refreshing ? "true" : undefined}
           style:height="{layout.height}px"
         >
           <div class="month-head">
@@ -1007,9 +1014,9 @@
             <ProblemView problem={state.problem} onretry={() => {
               void loadMonth(layout.bucket);
             }} />
-          {:else if state?.status === "loading"}
+          {:else if state?.status === "loading" && !state.refreshing}
             <div class="month-state"><Spinner label="Loading {monthLabel(layout.bucket.key)}" /></div>
-          {:else if state?.status === "ready" && state.items.length === 0}
+          {:else if showsTiles(state) && state?.items.length === 0}
             <p class="month-state">No photos in this month.</p>
           {:else if state?.items.length}
             <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * targetRowHeight}px">
