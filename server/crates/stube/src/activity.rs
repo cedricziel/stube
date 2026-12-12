@@ -284,11 +284,15 @@ fn render_activity(activity: &ActivityRecord) -> Result<ActivityEntry, Problem> 
         name: activity.actor_name.clone(),
     };
     let object = if let Some(aggregate) = &activity.aggregate {
-        let items: Vec<_> = aggregate
-            .item_summaries
-            .iter()
-            .map(render_summary)
-            .collect::<Result<_, _>>()?;
+        let items = if activity.object_tombstone {
+            aggregate.items.iter().map(render_tombstone).collect()
+        } else {
+            aggregate
+                .item_summaries
+                .iter()
+                .map(render_summary)
+                .collect::<Result<_, _>>()?
+        };
         ActivityObject {
             type_name: "Collection".to_owned(),
             total_items: Some(aggregate.total_items),
@@ -296,11 +300,7 @@ fn render_activity(activity: &ActivityRecord) -> Result<ActivityEntry, Problem> 
             ..ActivityObject::default()
         }
     } else if activity.object_tombstone {
-        ActivityObject {
-            type_name: "Tombstone".to_owned(),
-            id: Some(activity.object.to_string()),
-            ..ActivityObject::default()
-        }
+        render_tombstone(&activity.object)
     } else if let Some(summary) = &activity.object_summary {
         render_summary(summary)?
     } else {
@@ -336,6 +336,15 @@ fn render_activity(activity: &ActivityRecord) -> Result<ActivityEntry, Problem> 
         origin,
         start_time,
     })
+}
+
+/// A deleted object is never resolved: only its ID is known to be safe to show.
+fn render_tombstone(id: &stube_sdk::GlobalId) -> ActivityObject {
+    ActivityObject {
+        type_name: "Tombstone".to_owned(),
+        id: Some(id.to_string()),
+        ..ActivityObject::default()
+    }
 }
 
 fn render_summary(summary: &stube_sdk::ObjectSummary) -> Result<ActivityObject, Problem> {

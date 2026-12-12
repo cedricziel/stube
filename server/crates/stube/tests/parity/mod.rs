@@ -681,6 +681,9 @@ impl stube_sdk::search::DocumentSource for BlockingNotes {
     }
 }
 
+/// A note the fixture resolver cannot read, as for a deleted or unavailable object.
+pub const UNAVAILABLE_NOTE: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_dead);
+
 struct NoteResolver;
 
 impl stube_sdk::ObjectResolver for NoteResolver {
@@ -695,6 +698,9 @@ impl stube_sdk::ObjectResolver for NoteResolver {
         ids: &'a [GlobalId],
     ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
         Box::pin(async move {
+            if ids.iter().any(|id| id.uuid() == UNAVAILABLE_NOTE) {
+                return Err(stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady));
+            }
             Ok(ids
                 .iter()
                 .map(|id| {

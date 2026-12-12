@@ -86,14 +86,25 @@ pub(crate) async fn feed(
     for activity in &mut activities {
         activity.actor_name = crate::render::activity_actor_name(&activity.actor, &actor_names);
     }
-    let grouped = crate::aggregate::aggregate(activities);
+    let mut grouped = crate::aggregate::aggregate(activities);
     let limit = query.limit.unwrap_or(20).clamp(1, 100) as usize;
     let visible_groups_remain = grouped.len() > limit;
+    let resume_before = if visible_groups_remain {
+        None
+    } else {
+        rows.get(scanned_rows.len())
+            .and_then(|oldest_candidate| {
+                withhold_open_tail(&mut grouped, &visible, scanned_rows, oldest_candidate)
+            })
+            .map(|index| &scanned_rows[index])
+    };
     let has_more = visible_groups_remain || has_older_candidates;
     let mut page: Vec<_> = grouped.into_iter().take(limit).collect();
     enrich_summaries(service, &scope, &mut page).await?;
     let next_cursor = if has_more {
-        if visible_groups_remain {
+        if let Some(row) = resume_before {
+            Some((row.published, row.id))
+        } else if visible_groups_remain {
             page.last().map(crate::aggregate::keyset)
         } else {
             scanned_rows.last().map(|row| (row.published, row.id))
@@ -104,6 +115,34 @@ pub(crate) async fn feed(
         None
     };
     Ok(FeedPage::new(page, next_cursor))
+}
+
+/// Withholds the last group when older candidates could still join it.
+///
+/// A burst is shown whole or not yet: the page leaves out an open trailing group and
+/// the cursor resumes just before its first member, so the next request rescans and
+/// reauthorizes it together with the older rows. Returns the index of the scanned row
+/// that precedes the group. A group that starts the scan stays, because resuming
+/// before it would make no progress; that bounds each request to one scan.
+fn withhold_open_tail(
+    grouped: &mut Vec<ActivityRecord>,
+    visible: &[ActivityRow],
+    scanned_rows: &[ActivityRow],
+    oldest_candidate: &ActivityRow,
+) -> Option<usize> {
+    let tail = grouped.last()?;
+    if !crate::aggregate::may_continue(tail, oldest_candidate.published) {
+        return None;
+    }
+    let members = tail
+        .aggregate
+        .as_ref()
+        .map_or(1, |aggregate| aggregate.total_items as usize);
+    let first = visible.get(visible.len().checked_sub(members)?)?;
+    let index = scanned_rows.iter().position(|row| row.id == first.id)?;
+    let before = index.checked_sub(1)?;
+    grouped.pop();
+    Some(before)
 }
 
 fn open_cursor(
@@ -373,7 +412,9 @@ async fn enrich_summaries(
         }
         ids.extend(activity.target.iter().cloned());
         ids.extend(activity.origin.iter().cloned());
-        if let Some(aggregate) = &activity.aggregate {
+        if let Some(aggregate) = &activity.aggregate
+            && !activity.object_tombstone
+        {
             ids.extend(aggregate.items.iter().cloned());
         }
     }
@@ -398,7 +439,9 @@ async fn enrich_summaries(
             .origin
             .as_ref()
             .and_then(|id| summaries.get(id).cloned());
-        if let Some(aggregate) = activity.aggregate.as_mut() {
+        if let Some(aggregate) = activity.aggregate.as_mut()
+            && !activity.object_tombstone
+        {
             aggregate.item_summaries = aggregate
                 .items
                 .iter()
@@ -531,6 +574,191 @@ mod tests {
 
         assert_eq!(second.items.len(), 1);
         assert_eq!(second.items[0].object, file);
+    }
+
+    /// Two visible `Add`s of one burst, split by a dense run of hidden rows so that the
+    /// first scan ends between them. `leading_hidden` puts a hidden row before the first
+    /// `Add`, which lets a cursor resume just before the burst.
+    struct Boundary {
+        fixture: Fixture,
+        principal: Principal,
+        first: GlobalId,
+        second: GlobalId,
+    }
+
+    async fn boundary(leading_hidden: bool, older_gap: Duration) -> Boundary {
+        let fixture = Fixture::new().await;
+        let newest = OffsetDateTime::now_utc() - Duration::hours(1);
+        let actor = GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap();
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        let first = GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap();
+        let second = GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap();
+        for id in [&album, &first, &second] {
+            fixture.authz.grant(id.uuid(), true);
+        }
+        if leading_hidden {
+            fixture
+                .record(
+                    NewActivity::new(
+                        ActivityType::Create,
+                        actor.clone(),
+                        GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap(),
+                    )
+                    .published(newest + Duration::seconds(1)),
+                )
+                .await;
+        }
+        fixture
+            .record(
+                NewActivity::new(ActivityType::Add, actor.clone(), first.clone())
+                    .target(album.clone())
+                    .published(newest),
+            )
+            .await;
+        fixture
+            .seed_dense_hidden_photo_activities(
+                newest,
+                if leading_hidden { 19_998 } else { 19_999 },
+            )
+            .await;
+        fixture
+            .record(
+                NewActivity::new(ActivityType::Add, actor, second.clone())
+                    .target(album)
+                    .published(newest - older_gap),
+            )
+            .await;
+        let principal = fixture.principal(&["core:read", "photos:read"]);
+        Boundary {
+            fixture,
+            principal,
+            first,
+            second,
+        }
+    }
+
+    #[tokio::test]
+    async fn burst_across_scan_boundary_is_one_aggregate() {
+        let Boundary {
+            fixture, principal, ..
+        } = boundary(true, Duration::seconds(30)).await;
+
+        let first = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            first.items.as_slice(),
+            &[],
+            "an open trailing burst waits for its older members"
+        );
+        let second = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(first.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].aggregate.as_ref().unwrap().total_items, 2);
+        assert!(second.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn withheld_burst_is_reauthorized_when_the_cursor_continues() {
+        let Boundary {
+            fixture,
+            principal,
+            first,
+            second,
+        } = boundary(true, Duration::seconds(30)).await;
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            page.items.as_slice(),
+            &[],
+            "the burst is withheld, not shown"
+        );
+        fixture.authz.grant(first.uuid(), false);
+
+        let page = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(page.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(page.items.len(), 1);
+        assert!(page.items[0].aggregate.is_none());
+        assert_eq!(page.items[0].object, second);
+    }
+
+    #[tokio::test]
+    async fn timeline_gap_closes_trailing_group_despite_older_candidates() {
+        let Boundary {
+            fixture,
+            principal,
+            first,
+            second,
+        } = boundary(true, Duration::minutes(20)).await;
+
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].object, first);
+        let next = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(page.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].object, second);
+    }
+
+    #[tokio::test]
+    async fn open_group_that_starts_the_scan_is_shown_and_older_activity_stays_reachable() {
+        let Boundary {
+            fixture,
+            principal,
+            first,
+            second,
+        } = boundary(false, Duration::seconds(30)).await;
+
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].object, first);
+        let next = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(page.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].object, second);
+        assert!(next.next_cursor.is_none());
     }
 
     #[tokio::test]

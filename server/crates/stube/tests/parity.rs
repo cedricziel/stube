@@ -326,6 +326,22 @@ mod mcp {
             );
 
             assert_eq!(authorized.status, 200, "{}", authorized.text);
+            assert_ne!(
+                authorized.body["result"]["isError"], true,
+                "{}",
+                authorized.text
+            );
+            assert_eq!(
+                authorized.structured()["type"],
+                "OrderedCollectionPage",
+                "{}",
+                authorized.text
+            );
+            assert!(
+                authorized.structured()["orderedItems"].is_array(),
+                "{}",
+                authorized.text
+            );
 
             assert_eq!(
                 response.body["result"]["isError"], true,
@@ -372,6 +388,12 @@ mod mcp {
                 mcp.structured()["orderedItems"][0]["object"]["type"],
                 "Collection"
             );
+            for body in [&rest.body, mcp.structured()] {
+                let samples = &body["orderedItems"][0]["object"]["items"];
+                for (sample, id) in samples.as_array().unwrap().iter().zip([&first, &second]) {
+                    assert_eq!(sample, &json!({"type": "Tombstone", "id": id.to_string()}));
+                }
+            }
             f.stop().await;
         }
     }

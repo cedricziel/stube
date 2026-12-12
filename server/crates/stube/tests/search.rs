@@ -14,7 +14,9 @@ mod net;
 
 mod http {
     mod tests {
-        use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
+        use super::super::fixture::{
+            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, UNAVAILABLE_NOTE,
+        };
         use serde_json::{Value, json};
         use std::sync::Arc;
         use stube_sdk::db::sqlx;
@@ -145,6 +147,90 @@ mod http {
             );
             assert!(second.body["next"].is_null());
             assert!(second.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        /// A Delete burst whose origin the caller may view, over objects the resolver
+        /// either describes (as if they still existed) or cannot read at all.
+        async fn delete_burst(f: &Fixture, deleted: &[GlobalId]) -> GlobalId {
+            let origin = f.seed_search_note("Folder", "visible origin").await;
+            let now = OffsetDateTime::now_utc();
+            for (index, object) in deleted.iter().enumerate() {
+                f.seed_delete_activity_from(
+                    object,
+                    &origin,
+                    now - time::Duration::seconds(i64::try_from(index).unwrap()),
+                )
+                .await;
+            }
+            origin
+        }
+
+        fn notes_user(f: &Fixture) -> String {
+            f.token("user", "core:read notes:read", "/api", f.home)
+        }
+
+        fn note(uuid: uuid::Uuid) -> GlobalId {
+            GlobalId::from_parts("notes", "note", uuid).unwrap()
+        }
+
+        fn assert_id_only_tombstones(items: &Value, expected: &[GlobalId]) {
+            let items = items.as_array().unwrap();
+            assert_eq!(items.len(), expected.len(), "{items:?}");
+            for (item, id) in items.iter().zip(expected) {
+                assert_eq!(item, &json!({"type": "Tombstone", "id": id.to_string()}));
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_samples_are_id_only_tombstones() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(uuid::Uuid::now_v7())];
+            let origin = delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            let entry = &response.body["orderedItems"][0];
+            assert_eq!(entry["object"]["type"], "Collection");
+            assert_eq!(entry["object"]["totalItems"], 2);
+            assert_id_only_tombstones(
+                &entry["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            assert_eq!(entry["origin"]["id"], origin.to_string());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_id_only_tombstones(
+                &response.body["orderedItems"][0]["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_single_delete_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["orderedItems"][0]["object"],
+                json!({"type": "Tombstone", "id": deleted[0].to_string()})
+            );
             f.stop().await;
         }
 

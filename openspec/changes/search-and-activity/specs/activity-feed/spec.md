@@ -155,6 +155,16 @@ The feed SHALL contain only visible activities, only of modules for which the to
 
 The continuation's presence indicates that additional candidates exist, even if the current page contains no visible activities.
 
+#### Scenario: Burst spanning the scan boundary
+
+- **WHEN** a burst's visible activities fall on both sides of the 20,000-candidate scan boundary and each is within the aggregation windows of its neighbour
+- **THEN** no page shows the burst partially: the first page withholds it, the continuation rescans and reauthorizes its activities, and a later page shows one aggregate
+
+#### Scenario: Timeline gap closes a trailing group
+
+- **WHEN** the next candidate beyond the scan boundary is more than 10 minutes older than the last visible activity of the trailing group, or the group already has 1,000 activities
+- **THEN** the group is shown on the current page without waiting for older candidates
+
 ### Requirement: Per-object feed
 
 `GET /api/v1/activity?object=<global ID>` SHALL return the visible activities whose `object`, `target` or `origin` is that global ID. If the caller may not view the object, the response SHALL be 404, the same as for an object that does not exist.
@@ -187,6 +197,11 @@ Consecutive visible activities SHALL merge into one entry when they share actor,
 
 - **WHEN** Bob may view only 10 of the 40 photos
 - **THEN** Bob's aggregate shows `totalItems` 10
+
+#### Scenario: Delete burst
+
+- **WHEN** Alice deletes several files from a folder within 5 minutes and Bob may view the folder
+- **THEN** Bob sees one `Delete` entry whose object is a `Collection` with `totalItems` and up to 10 `items`, each a `Tombstone` with only `type` and `id`; the deleted objects are never resolved, so an unreadable or unavailable deleted object cannot change or fail the entry
 
 #### Scenario: Gap splits burst
 
