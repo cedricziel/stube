@@ -817,7 +817,7 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn invalid_music_sort_is_a_validation_problem() {
             let f = Fixture::with_modules(vec![
-                Box::new(stube_files::Files),
+                Box::new(stube_files::Files::default()),
                 Box::new(stube_music::Music),
             ])
             .await;
@@ -841,7 +841,10 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;
@@ -867,7 +870,10 @@ mod http {
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_retry_reauthorizes_after_manage_revocation() {
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;
@@ -960,7 +966,10 @@ mod http {
             use sha2::{Digest, Sha256};
 
             let f = Fixture::with_modules_and_env(
-                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                vec![
+                    Box::new(stube_files::Files::default()),
+                    Box::new(stube_music::Music),
+                ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
             .await;
