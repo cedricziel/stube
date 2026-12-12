@@ -46,6 +46,41 @@ describe("selection", () => {
     expect(prune(toggle(empty, "a1").selection, new Set()).anchor).toBeNull();
   });
 
+  it("prune_removing_anchor_rebases_on_survivors", () => {
+    // x was selected, then a range a..t from the anchor a: the base is what was selected before it.
+    const x = add(empty, ["x"]).selection;
+    const range = extend(add(x, ["a"]).selection, ["a", "b", "c", "t"], "t");
+    expect([...range.selection.ids].sort()).toEqual(["a", "b", "c", "t", "x"]);
+
+    const pruned = prune(range.selection, new Set(["b", "c", "t", "x", "z"]));
+
+    expect(pruned.anchor).toBeNull();
+    expect([...pruned.ids].sort()).toEqual(["b", "c", "t", "x"]);
+    // The next range starts from everything that is still selected.
+    const next = extend(pruned, ["b", "c", "t", "x", "z"], "z");
+    expect([...next.selection.ids].sort()).toEqual(["b", "c", "t", "x", "z"]);
+    // A surviving anchor keeps the range it began.
+    const kept = prune(range.selection, new Set(["a", "b", "c", "t"]));
+    expect(kept.anchor).toBe("a");
+    expect([...kept.base]).toEqual(["a"]);
+  });
+
+  it("prune_never_restores_removed_ids", () => {
+    const x = add(empty, ["x"]).selection;
+    const range = extend(add(x, ["a"]).selection, ["a", "b", "t"], "t").selection;
+
+    const pruned = prune(range, new Set(["b", "t", "z"]));
+
+    expect([...pruned.ids].sort()).toEqual(["b", "t"]);
+    expect([...pruned.base].sort()).toEqual(["b", "t"]);
+    const next = extend(pruned, ["b", "t", "z"], "z").selection;
+    expect(has(next, "a")).toBe(false);
+    expect(has(next, "x")).toBe(false);
+    // The same holds for a range that began at an anchor that stayed, once its base lost an id.
+    const stayed = prune(range, new Set(["a", "b", "t", "z"]));
+    expect(has(extend(stayed, ["a", "b", "t", "z"], "z").selection, "x")).toBe(false);
+  });
+
   it("cap_at_500_refuses_whole_change", () => {
     const full = add(empty, ids(SELECTION_CAP));
     expect(full.refused).toBe(false);

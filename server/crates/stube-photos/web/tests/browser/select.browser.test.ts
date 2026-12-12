@@ -75,7 +75,7 @@ const boxOf = (month: string): HTMLElement => {
   if (!found) throw new Error(`no box for ${month}`);
   return found;
 };
-const MONTH_BUTTON = /^(Select|Deselect) [A-Z][a-z]+ 20\d\d$/;
+const MONTH_BUTTON = /^Select [A-Z][a-z]+ 20\d\d$/;
 const monthButton = () => screen.getByRole("button", { name: MONTH_BUTTON });
 
 describe("Photos selection in a real browser", () => {
@@ -166,7 +166,7 @@ describe("Photos selection in a real browser", () => {
       expect(box("2026-06")?.getAttribute("data-coverage")).toBe("all");
     });
     expect(monthButton().getAttribute("aria-pressed")).toBe("true");
-    expect(monthButton().textContent.trim()).toBe("Deselect June 2026");
+    expect(monthButton().textContent.trim()).toBe("Select June 2026");
     // Nothing inside the grid takes a Tab stop.
     expect(listbox.querySelectorAll("button:not([tabindex='-1']), input, a[href]")).toHaveLength(0);
     expect(document.activeElement).toBe(listbox);
@@ -194,7 +194,7 @@ describe("Photos selection in a real browser", () => {
     });
     expect(document.activeElement).toBe(monthButton());
     expect(monthButton().getAttribute("aria-pressed")).toBe("true");
-    expect(monthButton().textContent.trim()).toBe("Deselect July 2026");
+    expect(monthButton().textContent.trim()).toBe("Select July 2026");
     expect(box("2026-07")?.getAttribute("data-coverage")).toBe("all");
     expect(box("2026-06")?.getAttribute("data-coverage")).toBe("none");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -261,5 +261,27 @@ describe("Photos selection in a real browser", () => {
       expect(pageStatus().textContent).toBe("Some months couldn't be loaded; nothing was selected");
     });
     expect(box("2026-05")?.getAttribute("data-coverage")).toBe("none");
+  });
+
+  it("pointer_month_box_keeps_grid_keyboard", async () => {
+    start([tile(1), tile(2), tile(3, "2026-06"), tile(4, "2026-06")]);
+    await waitFor(() => {
+      expect(options()).toHaveLength(4);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Select" }));
+    const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
+    listbox.focus();
+    const before = listbox.getAttribute("aria-activedescendant");
+
+    await userEvent.click(boxOf("2026-06"));
+
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("2 selected");
+    });
+    expect(boxOf("2026-06").getAttribute("data-coverage")).toBe("all");
+    expect(document.activeElement).toBe(listbox);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(listbox);
+    expect(listbox.getAttribute("aria-activedescendant")).not.toBe(before);
   });
 });
