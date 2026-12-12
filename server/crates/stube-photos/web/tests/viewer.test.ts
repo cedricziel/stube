@@ -61,6 +61,7 @@ function open(
       ? items.filter((item) => item["favourite"] === true)
       : items;
   let month: (() => Response | Promise<Response>) | undefined;
+  let list: (() => Response | Promise<Response>) | undefined;
   const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
@@ -101,6 +102,11 @@ function open(
     }
     if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
       return Promise.resolve(original(init));
+    if (pathname === "/api/photos/v1/timeline/buckets" && list) {
+      const answer = list;
+      list = undefined;
+      return Promise.resolve(answer());
+    }
     if (pathname === "/api/photos/v1/timeline/buckets") {
       const shown = listed(url);
       const keys = [...new Set(shown.map(monthOf))].sort().reverse();
@@ -148,6 +154,15 @@ function open(
     replaceItems(next: readonly Record<string, unknown>[]) {
       items = next;
       this.emit();
+    },
+    /** Holds the next bucket list request until the returned function answers it. */
+    holdList() {
+      let answer!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      list = () => held;
+      return answer;
     },
     /** Holds the next month request until the returned function answers it. */
     hold() {
@@ -1282,6 +1297,119 @@ describe("Photos preview viewer", () => {
       expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
       expect(app.ctx.calls.api).toContain("GET /api/photos/v1/timeline/buckets?view=favourites");
       expect(monthReads(app)).toContain("GET /api/photos/v1/timeline/buckets/2026-07?view=favourites");
+    });
+
+    const labelled = () =>
+      [...document.querySelectorAll("section[data-month-key]")].map((section) =>
+        section.getAttribute("aria-label"),
+      );
+
+    it("switching_to_favourites_ignores_stale_timeline_list", async () => {
+      const app = open(mine());
+      await tiles();
+      // A list read of All photos is running when the member switches.
+      const release = app.holdList();
+      app.emit();
+      await waitFor(() => {
+        expect(app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?")).length).toBeGreaterThan(1);
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(labelled()).toEqual(["July 2026 (2 items)"]);
+      });
+      release(
+        json({ buckets: [{ key: "2026-07", count: 3, etag: '"late"' }] }, '"late-list"'),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(labelled()).toEqual(["July 2026 (2 items)"]);
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
+    });
+
+    it("switching_to_favourites_ignores_pending_same_month_load", async () => {
+      const app = open(mine());
+      await tiles();
+      // A read of July for All photos is in flight when the member switches.
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(monthReads(app).length).toBeGreaterThan(1);
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(monthReads(app)).toContain(
+          "GET /api/photos/v1/timeline/buckets/2026-07?view=favourites",
+        );
+      });
+      release(json({ items: mine() }, '"late-month"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect([...document.querySelectorAll('[role="option"]')].map((option) => option.id)).toEqual(
+        [`asset-${assetId(1)}`, `asset-${assetId(3)}`],
+      );
+    });
+
+    it("genuine_removal_still_advances_in_favourites", async () => {
+      open(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3, { favourite: true })],
+        gone,
+        { kind: "user" },
+        "/?view=favourites",
+      );
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      const dialog = await screen.findByRole("dialog");
+
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("1 of 2 loaded");
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(2));
+    });
+
+    it("unfavourite_after_arrowing_across_months_removes_item_in_favourites", async () => {
+      const months = ["2026-07", "2026-06", "2026-05", "2026-04"];
+      open(
+        months.map((key, n) =>
+          asset(n + 1, { taken_local: `${key}-12T10:00:01`, favourite: true }),
+        ),
+        gone,
+        { kind: "user" },
+        "/?view=favourites",
+      );
+      await tiles();
+      const jump = async (to: number) => {
+        await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+          target: { value: String(to) },
+        });
+        await waitFor(() => {
+          expect(
+            document
+              .querySelector(`[data-month-key="${months[to] ?? ""}"]`)
+              ?.getAttribute("data-loaded"),
+          ).toBe("true");
+        });
+      };
+      await jump(3);
+      await jump(0);
+      await fireEvent.click(present(document.querySelector<HTMLElement>('[role="option"]')));
+      const dialog = await screen.findByRole("dialog");
+      for (let step = 0; step < 3; step++)
+        await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+      expect(dialog.textContent).toContain("4 of 4 loaded");
+
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+
+      // The last asset left the view, so the previous one is shown.
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("3 of 3 loaded");
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(3));
     });
 
     it("no_view_switch_for_link_sessions", async () => {
