@@ -1864,6 +1864,16 @@ pub(crate) mod tests {
     }
 
     fn gateway_app_with(db: &Db, principal: Principal, offline: bool) -> Router {
+        gateway_app_idempotent(db, principal, offline, Arc::new(NoIdempotency))
+    }
+
+    /// The gateway over Photos' routes, answering replays from `idempotency`.
+    pub(crate) fn gateway_app_idempotent(
+        db: &Db,
+        principal: Principal,
+        offline: bool,
+        idempotency: Arc<dyn Idempotency>,
+    ) -> Router {
         let manifest = crate::Photos::default().manifest();
         let mut registry = Registry::default();
         for capability in manifest.capabilities {
@@ -1905,7 +1915,6 @@ pub(crate) mod tests {
                 )
             }),
         );
-        let idempotency: Arc<dyn Idempotency> = Arc::new(NoIdempotency);
         stube_gateway::with_error_rendering(table.router(
             &|_| context_with(db, offline),
             &verifiers,
