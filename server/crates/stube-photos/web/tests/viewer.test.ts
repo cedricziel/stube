@@ -946,7 +946,9 @@ describe("Photos preview viewer", () => {
       expect(app.videos()).toHaveLength(0);
       expect(app.dialog.querySelector("img.preview")).not.toBeNull();
       expect(app.button()).toBeNull();
-      expect(app.dialog.contains(document.activeElement)).toBe(true);
+      await waitFor(() => {
+        expect(app.dialog.contains(document.activeElement)).toBe(true);
+      });
       expect(document.activeElement).not.toBe(document.body);
       expect(play).toHaveBeenCalledTimes(1);
       await next();

@@ -152,7 +152,9 @@ describe("Photos Live Photo playback in a real browser", () => {
     expect(video()).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Play Live Photo" })).toBeNull();
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
     expect(document.activeElement).not.toBe(document.body);
     expect(location.href).toBe(before);
   });
