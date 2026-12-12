@@ -124,7 +124,7 @@ fn operation(route: &Documented, mut op: Map<String, Value>) -> Value {
                 "name": "Idempotency-Key",
                 "in": "header",
                 "required": false,
-                "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+                "description": idempotency_key_description(route.meta.idempotency),
                 "schema": { "type": "string" },
             }));
         }
@@ -148,6 +148,18 @@ fn operation(route: &Documented, mut op: Map<String, Value>) -> Value {
         op.insert("deprecated".to_owned(), Value::Bool(true));
     }
     Value::Object(op)
+}
+
+/// The `Idempotency-Key` header's description for a route in `mode`.
+const fn idempotency_key_description(mode: IdempotencyMode) -> &'static str {
+    match mode {
+        IdempotencyMode::ReplayAuthorized => {
+            "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response."
+        }
+        _ => {
+            "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters)."
+        }
+    }
 }
 
 /// An error response with a problem document.

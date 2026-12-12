@@ -3,7 +3,7 @@ use http::Method;
 use serde_json::{Value, json};
 use stube_sdk::openapi::openapi::Components;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
-use stube_sdk::{Deprecation, ProtocolSpec, RouteMeta, RouteSpec};
+use stube_sdk::{Deprecation, IdempotencyMode, ProtocolSpec, RouteMeta, RouteSpec};
 use time::macros::datetime;
 
 use super::compose;
@@ -145,6 +145,42 @@ fn post_operation_has_idempotency_key_scopes_and_problem_responses() {
     let op = &doc["paths"]["/api/files/v1/folders"]["get"];
     assert_eq!(op["parameters"], Value::Null);
     assert_eq!(op["responses"]["422"], Value::Null);
+}
+
+/// The description of the `Idempotency-Key` header on the one POST route of `doc`.
+fn key_description(doc: &Value, path: &str) -> String {
+    doc["paths"][path]["post"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Idempotency-Key")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn replay_authorized_key_description_names_the_authorization_recheck() {
+    let doc = document(vec![module("files", || {
+        vec![
+            route(Method::POST, "/folders", "createFolder"),
+            route(Method::POST, "/rescan", "rescan").with_meta(
+                RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
+            ),
+        ]
+    })]);
+
+    assert_eq!(
+        key_description(&doc, "/api/files/v1/folders"),
+        "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters)."
+    );
+    let authorized = key_description(&doc, "/api/files/v1/rescan");
+    assert!(
+        authorized.contains("only while the caller is still authorized")
+            && authorized.contains("403"),
+        "{authorized}"
+    );
 }
 
 #[test]
