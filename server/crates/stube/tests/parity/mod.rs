@@ -584,6 +584,8 @@ pub struct Reply {
     pub body: Value,
     /// The body as text.
     pub text: String,
+    /// The `Content-Type` header, empty when absent.
+    pub content_type: String,
     /// Whether the gateway marked the response as an idempotency replay.
     pub idempotency_replayed: bool,
 }
@@ -690,11 +692,18 @@ fn split_response(raw: &[u8]) -> Reply {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|status| status.parse().ok())
         .unwrap();
-    let idempotency_replayed = lines.any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.eq_ignore_ascii_case("Idempotency-Replayed") && value.trim() == "true"
-        })
-    });
+    let headers: Vec<(&str, &str)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name, value.trim()))
+        .collect();
+    let header = |wanted: &str| {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| *value)
+    };
+    let idempotency_replayed = header("Idempotency-Replayed") == Some("true");
+    let content_type = header("Content-Type").unwrap_or_default().to_owned();
     let body = raw[end + 4..].to_vec();
     let text = String::from_utf8_lossy(&body).into_owned();
     let body = if text.is_empty() {
@@ -706,6 +715,7 @@ fn split_response(raw: &[u8]) -> Reply {
         status,
         body,
         text,
+        content_type,
         idempotency_replayed,
     }
 }

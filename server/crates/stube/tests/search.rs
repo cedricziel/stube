@@ -155,6 +155,30 @@ mod http {
 
         #[cfg(all(feature = "files", feature = "music"))]
         #[tokio::test(flavor = "multi_thread")]
+        async fn invalid_music_sort_is_a_validation_problem() {
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files),
+                Box::new(stube_music::Music),
+            ])
+            .await;
+            let token = f.token("user", "core:read music:read", "/api", f.home);
+
+            for path in [
+                "/api/music/v1/tracks?sort=loudness",
+                "/api/music/v1/albums?sort=loudness",
+            ] {
+                let response = f.rest(&token, "GET", path, None);
+
+                assert_eq!(response.status, 400, "{path}: {}", response.text);
+                assert_eq!(response.content_type, "application/problem+json");
+                assert_eq!(response.problem(), "urn:stube:problem:validation");
+                assert_eq!(response.body["errors"][0]["pointer"], "/sort");
+            }
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
             let f = Fixture::with_modules_and_env(
                 vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
