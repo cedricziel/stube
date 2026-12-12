@@ -704,13 +704,14 @@
         }}
       >Select</Button>
       {#if selecting && activeBucket}
-        {@const covered = coverage(selection, monthIdsOf(activeBucket))}
+        {@const current = activeBucket}
+        {@const covered = coverage(selection, monthIdsOf(current))}
         <Button
           aria-pressed={covered === "all" ? "true" : covered === "some" ? "mixed" : "false"}
           onclick={() => {
-            if (activeBucket) void selectMonth(activeBucket);
+            void selectMonth(current);
           }}
-        >{covered === "all" ? "Deselect" : "Select"} {monthLabel(activeBucket.key)}</Button>
+        >{covered === "all" ? "Deselect" : "Select"} {monthLabel(current.key)}</Button>
       {/if}
     {/if}
     {#if buckets.length > 0}
