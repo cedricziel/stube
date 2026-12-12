@@ -190,6 +190,27 @@ struct AlbumCursor {
 /// `COALESCE(a.year,32767::smallint)` must use the same value.
 const UNKNOWN_YEAR_KEY: i16 = i16::MAX;
 
+/// Album page ordered by title; `$1`/`$2` are the cursor's title key and id,
+/// `$3` the batch size.
+const ALBUMS_BY_TITLE_SQL: &str = "SELECT a.id, a.title, a.title_key, a.year, a.compilation \
+     FROM m_music.albums a \
+     WHERE a.household_id=core.current_household() \
+       AND ($1::text IS NULL OR (a.title_key, a.id) > ($1,$2)) \
+       AND EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id \
+         AND t.album_id=a.id AND t.state='indexed' AND t.trashed_at IS NULL) \
+     ORDER BY a.title_key, a.id LIMIT $3";
+
+/// Album page ordered by year (undated last), then title; `$4` is the
+/// cursor's year key, the rest as in [`ALBUMS_BY_TITLE_SQL`].
+const ALBUMS_BY_YEAR_SQL: &str = "SELECT a.id, a.title, a.title_key, a.year, a.compilation \
+     FROM m_music.albums a \
+     WHERE a.household_id=core.current_household() \
+       AND ($1::text IS NULL OR (COALESCE(a.year,32767::smallint), a.title_key, a.id) \
+         > ($4::smallint,$1,$2)) \
+       AND EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id \
+         AND t.album_id=a.id AND t.state='indexed' AND t.trashed_at IS NULL) \
+     ORDER BY COALESCE(a.year,32767::smallint), a.title_key, a.id LIMIT $3";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AlbumSort {
     Title,
@@ -1839,25 +1860,13 @@ pub async fn list_in(
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let mut visible = Vec::with_capacity(limit.saturating_add(1));
     let mut scan_after = after;
-    let (key_columns, after_columns) = match sort {
-        AlbumSort::Title => ("a.title_key, a.id", "($1,$2)"),
-        AlbumSort::Year => (
-            "COALESCE(a.year,32767::smallint), a.title_key, a.id",
-            "($4::smallint,$1,$2)",
-        ),
+    let albums_sql = match sort {
+        AlbumSort::Title => ALBUMS_BY_TITLE_SQL,
+        AlbumSort::Year => ALBUMS_BY_YEAR_SQL,
     };
-    let albums_sql = format!(
-        "SELECT a.id, a.title, a.title_key, a.year, a.compilation \
-         FROM m_music.albums a \
-         WHERE a.household_id=core.current_household() \
-           AND ($1::text IS NULL OR ({key_columns}) > {after_columns}) \
-           AND EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id \
-             AND t.album_id=a.id AND t.state='indexed' AND t.trashed_at IS NULL) \
-         ORDER BY {key_columns} LIMIT $3"
-    );
     while visible.len() <= limit {
         let mut batch_query =
-            sqlx::query_as::<_, (Uuid, String, String, Option<i16>, bool)>(&albums_sql)
+            sqlx::query_as::<_, (Uuid, String, String, Option<i16>, bool)>(albums_sql)
                 .bind(scan_after.as_ref().map(|key| key.title_key.as_str()))
                 .bind(scan_after.as_ref().map_or(Uuid::nil(), |key| key.id))
                 .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX));
