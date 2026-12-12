@@ -22,8 +22,8 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::route::{RouteMeta, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::search::{
-    DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, SearchHit, SearchQuery,
-    SearchSource,
+    DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, Search, SearchHit, SearchPage,
+    SearchQuery, SearchSource,
 };
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
@@ -178,43 +178,20 @@ async fn search_route(
         tx.commit().await?;
     }
 
-    let search = ctx.search().map_err(|error| Problem::internal(&error))?;
-    let mut cursor = request.cursor;
-    let mut scanned = 0;
-    let mut hits = Vec::new();
-    let mut next_cursor = None;
-    let mut truncated = false;
-    loop {
-        let mut query = SearchQuery::new(request.q.clone());
-        query.types = vec!["files/file".to_owned(), "files/folder".to_owned()];
-        query.limit = Some(u32::from(PAGE_SIZE));
-        query.cursor = cursor.take();
-        if let Some(media) = &request.media {
-            query.facet_filters = vec![FacetFilter::new("media", [media.clone()])];
-        }
-        let page = search.query(&principal, query).await?;
-        scanned += page.items.len();
-        let page_cursor = page.next_cursor;
-        let candidates = if let Some(folder) = &folder {
-            descendants(&ctx, &scope, folder.uuid(), page.items).await?
-        } else {
-            page.items
-        };
-        hits.extend(candidates);
-        if folder.is_none() {
-            next_cursor = page_cursor;
-            break;
-        }
-        if scanned >= MAX_FOLDER_SCAN {
-            next_cursor = page_cursor;
-            truncated = true;
-            break;
-        }
-        if page_cursor.is_none() {
-            break;
-        }
-        cursor = page_cursor;
-    }
+    let source = CoreScan {
+        ctx: &ctx,
+        scope: &scope,
+        principal: &principal,
+        search: ctx.search().map_err(|error| Problem::internal(&error))?,
+        text: &request.q,
+        media: request.media.as_deref(),
+        folder: folder.as_ref().map(GlobalId::uuid),
+    };
+    let Scan {
+        hits,
+        next_cursor,
+        truncated,
+    } = scan_core(&source, request.cursor).await?;
     let summaries = resolve_hits(&ctx, &scope, &hits).await?;
     let by_id: std::collections::BTreeMap<_, _> = summaries
         .into_iter()
@@ -230,6 +207,114 @@ async fn search_route(
         next_cursor,
         truncated,
     }))
+}
+
+/// What a search request reads from the core and keeps of it.
+trait ScanSource: Sync {
+    /// Whether the hits are restricted to one folder's descendants.
+    fn scoped(&self) -> bool;
+
+    /// One core page of at most `limit` hits.
+    fn fetch(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<SearchPage, Problem>>;
+
+    /// The hits of a fetched page that belong in the response.
+    fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>>;
+}
+
+/// The hits a scan kept and how it ended.
+#[derive(Debug)]
+struct Scan {
+    hits: Vec<SearchHit>,
+    next_cursor: Option<String>,
+    truncated: bool,
+}
+
+/// Reads core pages from `cursor`. An unscoped request is one page. A scoped one keeps
+/// paging while it has budget: it never requests more than the `MAX_FOLDER_SCAN` core hits
+/// in total, however short the pages the core returns are, and reports `truncated` with the
+/// core's cursor once the budget is spent.
+async fn scan_core(source: &impl ScanSource, mut cursor: Option<String>) -> Result<Scan, Problem> {
+    if !source.scoped() {
+        let page = source.fetch(cursor, u32::from(PAGE_SIZE)).await?;
+        return Ok(Scan {
+            hits: source.keep(page.items).await?,
+            next_cursor: page.next_cursor,
+            truncated: false,
+        });
+    }
+    let mut hits = Vec::new();
+    let mut scanned = 0;
+    loop {
+        let remaining = MAX_FOLDER_SCAN.saturating_sub(scanned);
+        let limit = remaining.min(usize::from(PAGE_SIZE));
+        let page = source
+            .fetch(cursor.take(), u32::try_from(limit).unwrap_or(u32::MAX))
+            .await?;
+        scanned = scanned.saturating_add(page.items.len());
+        let empty_page = page.items.is_empty();
+        hits.extend(source.keep(page.items).await?);
+        if scanned >= MAX_FOLDER_SCAN {
+            return Ok(Scan {
+                hits,
+                next_cursor: page.next_cursor,
+                truncated: true,
+            });
+        }
+        // An empty page with a cursor would never spend the budget.
+        if empty_page || page.next_cursor.is_none() {
+            return Ok(Scan {
+                hits,
+                next_cursor: page.next_cursor,
+                truncated: false,
+            });
+        }
+        cursor = page.next_cursor;
+    }
+}
+
+/// The core search of one request and the folder filter over its pages.
+struct CoreScan<'a> {
+    ctx: &'a ModuleCtx,
+    scope: &'a TxScope,
+    principal: &'a Principal,
+    search: &'a dyn Search,
+    text: &'a str,
+    media: Option<&'a str>,
+    folder: Option<Uuid>,
+}
+
+impl ScanSource for CoreScan<'_> {
+    fn scoped(&self) -> bool {
+        self.folder.is_some()
+    }
+
+    fn fetch(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<SearchPage, Problem>> {
+        let mut query = SearchQuery::new(self.text);
+        query.types = vec!["files/file".to_owned(), "files/folder".to_owned()];
+        query.limit = Some(limit);
+        query.cursor = cursor;
+        if let Some(media) = self.media {
+            query.facet_filters = vec![FacetFilter::new("media", [media.to_owned()])];
+        }
+        self.search.query(self.principal, query)
+    }
+
+    fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>> {
+        Box::pin(async move {
+            match self.folder {
+                Some(folder) => descendants(self.ctx, self.scope, folder, hits).await,
+                None => Ok(hits),
+            }
+        })
+    }
 }
 
 fn parse_folder_id(raw: &str) -> Result<GlobalId, Problem> {
@@ -692,5 +777,165 @@ mod tests {
     fn invalid_utf8_bytes_are_dropped_without_replacing_valid_text() {
         assert_eq!(drop_invalid_utf8(b"one\xfftwo\xe2\x82"), "onetwo");
         assert_eq!(drop_invalid_utf8("ok💿".as_bytes()), "ok💿");
+    }
+
+    /// A core that serves `available` hits in pages of at most `page_len`, whatever limit
+    /// it is asked for, and records every request as `(hits served before it, limit)`.
+    struct FakeCore {
+        scoped: bool,
+        available: usize,
+        page_len: usize,
+        keep_hits: bool,
+        endless_empty_pages: bool,
+        requests: std::sync::Mutex<Vec<(usize, u32)>>,
+    }
+
+    impl FakeCore {
+        fn new(available: usize, page_len: usize) -> Self {
+            Self {
+                scoped: true,
+                available,
+                page_len,
+                keep_hits: true,
+                endless_empty_pages: false,
+                requests: std::sync::Mutex::default(),
+            }
+        }
+
+        fn requests(&self) -> Vec<(usize, u32)> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl ScanSource for FakeCore {
+        fn scoped(&self) -> bool {
+            self.scoped
+        }
+
+        fn fetch(
+            &self,
+            cursor: Option<String>,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<SearchPage, Problem>> {
+            Box::pin(async move {
+                let start = cursor.map_or(0, |cursor| cursor.parse().unwrap());
+                self.requests.lock().unwrap().push((start, limit));
+                if self.endless_empty_pages {
+                    return Ok(SearchPage::new(
+                        Vec::new(),
+                        Some("again".to_owned()),
+                        vec![],
+                        true,
+                    ));
+                }
+                let served = usize::try_from(limit)
+                    .unwrap()
+                    .min(self.page_len)
+                    .min(self.available - start);
+                let items = (start..start + served)
+                    .map(|n| {
+                        SearchHit::new(
+                            GlobalId::from_parts(
+                                "files",
+                                "file",
+                                Uuid::from_u128(u128::try_from(n).unwrap()),
+                            )
+                            .unwrap(),
+                            "",
+                            0.0,
+                            OffsetDateTime::UNIX_EPOCH,
+                        )
+                    })
+                    .collect();
+                let next = (start + served < self.available).then(|| (start + served).to_string());
+                Ok(SearchPage::new(items, next, vec![], true))
+            })
+        }
+
+        fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>> {
+            Box::pin(async move { Ok(if self.keep_hits { hits } else { Vec::new() }) })
+        }
+    }
+
+    fn assert_budget_respected(requests: &[(usize, u32)]) {
+        for &(served, limit) in requests {
+            assert!(
+                served + usize::try_from(limit).unwrap() <= MAX_FOLDER_SCAN,
+                "asked for {limit} hits after {served}: past the {MAX_FOLDER_SCAN} budget"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn short_core_pages_with_a_cursor_never_fetch_past_the_budget() {
+        let core = FakeCore::new(1_000, 7);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert_eq!(scan.next_cursor, Some(MAX_FOLDER_SCAN.to_string()));
+        assert_eq!(core.requests().last(), Some(&(196, 4)));
+    }
+
+    #[tokio::test]
+    async fn full_core_pages_stop_at_the_budget() {
+        let core = FakeCore::new(1_000, usize::MAX);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests(), [(0, 100), (100, 100)]);
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert!(scan.next_cursor.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_budget_counts_hits_the_folder_filter_drops() {
+        let mut core = FakeCore::new(1_000, 7);
+        core.keep_hits = false;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert!(scan.hits.is_empty());
+        assert!(scan.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_scan_that_exhausts_the_core_below_the_budget_is_not_truncated() {
+        let core = FakeCore::new(120, 50);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(scan.hits.len(), 120);
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn an_empty_core_page_with_a_cursor_ends_the_scan() {
+        let mut core = FakeCore::new(0, 50);
+        core.endless_empty_pages = true;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests().len(), 1);
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor.as_deref(), Some("again"));
+    }
+
+    #[tokio::test]
+    async fn an_unscoped_query_is_one_core_page_with_its_cursor() {
+        let mut core = FakeCore::new(1_000, usize::MAX);
+        core.scoped = false;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests(), [(0, u32::from(PAGE_SIZE))]);
+        assert_eq!(scan.hits.len(), usize::from(PAGE_SIZE));
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor, Some(PAGE_SIZE.to_string()));
     }
 }
