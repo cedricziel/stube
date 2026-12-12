@@ -2173,12 +2173,11 @@ mod tests {
     use stube_sdk::{HouseholdId, Principal, Problem};
     use uuid::Uuid;
 
-    use stube_sdk::query_fingerprint;
-
     use super::{
         ALBUMS_OP, AlbumCursor, AlbumRow, AlbumSort, AlbumsQuery, ArtistsQuery, GenresQuery,
         TracksQuery, UNKNOWN_YEAR_KEY, album_sort, albums_fingerprint, detail_artist_in, detail_in,
         detail_track_in, get_lyrics_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
+        query_fingerprint,
     };
     use crate::music_test_common as common;
 
