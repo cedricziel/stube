@@ -186,9 +186,10 @@ async fn plan_capped_guarded(
         }
     }
 
+    let stale = stale_partners(&touching, seeds);
     let mut closure: HashMap<Uuid, Row> = touching
         .into_iter()
-        .filter(Row::is_candidate)
+        .filter(|row| Row::is_candidate(row) && !stale.contains(&row.id))
         .map(|row| (row.id, row))
         .collect();
     let mut overflow = closure.len() > cap;
@@ -202,15 +203,20 @@ async fn plan_capped_guarded(
         closure.extend(added.into_iter().map(|row| (row.id, row)));
     }
 
-    // Only non-candidate clips: they never enter the closure yet still hold their still. A
-    // candidate clip outside it cannot exist without overflow, and with overflow no pair is
-    // set, so it conflicts with nothing and must keep its pair.
+    // Clips that never enter the closure yet still hold a closure still: non-candidates, and
+    // clips in another space or folder than their still. The latter can never be eligible, so
+    // clearing them is safe even on overflow, and it frees the still for a new pair. A
+    // candidate clip of the still's own space and folder outside the closure cannot exist
+    // without overflow, and with overflow no pair is set, so it conflicts with nothing and
+    // must keep its pair.
     let ids: Vec<Uuid> = closure.keys().copied().collect();
     let outside: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM m_photos.assets \
-         WHERE household_id = $1 AND motion_of = ANY($2) AND NOT id = ANY($2) \
-           AND (state <> 'ready' OR trashed_at IS NOT NULL OR space_id IS NULL \
-                OR file_etag IS NULL OR kind <> 'video')",
+        "SELECT v.id FROM m_photos.assets v \
+         JOIN m_photos.assets p ON p.household_id = v.household_id AND p.id = v.motion_of \
+         WHERE v.household_id = $1 AND v.motion_of = ANY($2) AND NOT v.id = ANY($2) \
+           AND (v.state <> 'ready' OR v.trashed_at IS NOT NULL OR v.space_id IS NULL \
+                OR v.file_etag IS NULL OR v.kind <> 'video' \
+                OR v.space_id IS DISTINCT FROM p.space_id OR v.folder_path <> p.folder_path)",
     )
     .bind(household)
     .bind(&ids)
@@ -250,6 +256,28 @@ async fn plan_capped_guarded(
         overflow: false,
     };
     Ok((plan, guards))
+}
+
+/// The rows that are only the stale, cross-space or cross-folder partner of a seed: they
+/// stay out of the closure, so they cannot pull in a group of another space or folder, and
+/// the clear step releases the pair. A seed itself always stays.
+fn stale_partners(touching: &[Row], seeds: &[Uuid]) -> HashSet<Uuid> {
+    let by_id: HashMap<Uuid, &Row> = touching.iter().map(|row| (row.id, row)).collect();
+    let mut stale = HashSet::new();
+    for video in touching {
+        let Some(photo) = video.motion_of.and_then(|photo| by_id.get(&photo)) else {
+            continue;
+        };
+        if video.space_id == photo.space_id && video.folder_path == photo.folder_path {
+            continue;
+        }
+        stale.extend(
+            [video.id, photo.id]
+                .into_iter()
+                .filter(|id| !seeds.contains(id)),
+        );
+    }
+    stale
 }
 
 fn guards_for(set: &[(Uuid, Uuid)], closure: &HashMap<Uuid, Row>) -> Guards {
@@ -342,8 +370,9 @@ impl<'a> Editors<'a> {
 }
 
 /// The candidates one step away from `closure`: those sharing a space and identifier, or a
-/// space, folder and lower-cased stem, with a member, or stored as a member's pair. Members
-/// are left out, and at most `limit` rows are read.
+/// space, folder and lower-cased stem, with a member, or stored as the pair of a member in
+/// the same space and folder. A stored pair across spaces or folders is stale and never
+/// widens the group. Members are left out, and at most `limit` rows are read.
 async fn expand(
     tx: &mut HouseholdTx,
     closure: &HashMap<Uuid, Row>,
@@ -387,10 +416,12 @@ async fn expand(
         "NOT a.id = ANY($2) AND a.state = 'ready' AND a.trashed_at IS NULL \
          AND a.space_id IS NOT NULL \
          AND (a.kind = 'photo' OR (a.kind = 'video' AND a.file_etag IS NOT NULL)) \
-         AND (a.motion_of = ANY($2) \
-              OR a.id IN (SELECT s.motion_of FROM m_photos.assets s \
-                          WHERE s.household_id = $1 AND s.id = ANY($2) \
-                            AND s.motion_of IS NOT NULL) \
+         AND (EXISTS (SELECT 1 FROM m_photos.assets s \
+                      WHERE s.household_id = $1 AND s.id = ANY($2) AND s.id = a.motion_of \
+                        AND s.space_id = a.space_id AND s.folder_path = a.folder_path) \
+              OR EXISTS (SELECT 1 FROM m_photos.assets s \
+                         WHERE s.household_id = $1 AND s.id = ANY($2) AND s.motion_of = a.id \
+                           AND s.space_id = a.space_id AND s.folder_path = a.folder_path) \
               OR (a.space_id, a.folder_path, a.content_identifier) IN \
                  (SELECT * FROM unnest($3::uuid[], $4::text[], $5::text[])) \
               OR (a.space_id, a.folder_path, lower(regexp_replace(a.file_name, '\\.[^.]*$', ''))) \
@@ -1422,5 +1453,183 @@ pub(crate) mod tests {
             assert_eq!(motion_of(&mut tx, video).await, Some(still));
             assert_eq!(motion_of(&mut tx, rival).await, None);
         }
+    }
+
+    #[tokio::test]
+    async fn plan_does_not_widen_the_group_across_spaces_through_a_stale_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let (space, elsewhere) = (Uuid::now_v7(), Uuid::now_v7());
+        let with_x = |name| Spec {
+            identifier: Some("X"),
+            ..photo(name, space)
+        };
+        let seed = insert(&mut tx, &with_x("P2.HEIC")).await;
+        let own_clip = insert(&mut tx, &clip("P2.MOV", space)).await;
+        let stale_still = insert(&mut tx, &with_x("P.HEIC")).await;
+        let stale_clip = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("B-ID"),
+                ..clip("V.MOV", elsewhere)
+            },
+        )
+        .await;
+        pair(&mut tx, stale_still, stale_clip).await;
+        for _ in 0..6 {
+            insert(
+                &mut tx,
+                &Spec {
+                    identifier: Some("B-ID"),
+                    ..photo("L.HEIC", elsewhere)
+                },
+            )
+            .await;
+        }
+
+        let (plan, guards) = plan_capped_guarded(&mut tx, &engine(), &[seed], 6)
+            .await
+            .unwrap();
+        crate::pairing_apply::apply(&mut tx, &plan, &guards)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![(seed, own_clip)],
+                clear: vec![stale_clip],
+                overflow: false
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_clears_a_cross_space_stored_clip_before_pairing_its_still_again() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let (space, elsewhere) = (Uuid::now_v7(), Uuid::now_v7());
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let stale = insert(&mut tx, &clip("OLD.MOV", elsewhere)).await;
+        pair(&mut tx, still, stale).await;
+        let new = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![(still, new)],
+                clear: vec![stale],
+                overflow: false
+            }
+        );
+        assert_eq!(motion_of(&mut tx, stale).await, None);
+        assert_eq!(motion_of(&mut tx, new).await, Some(still));
+    }
+
+    #[tokio::test]
+    async fn plan_clears_a_cross_folder_stored_clip_of_a_non_seed_still() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let stale = insert(
+            &mut tx,
+            &Spec {
+                folder: "Elsewhere",
+                ..clip("OLD.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, stale).await;
+        let new = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+
+        let plan = plan_for(&mut tx, &[new]).await;
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![(still, new)],
+                clear: vec![stale],
+                overflow: false
+            }
+        );
+        assert_eq!(motion_of(&mut tx, stale).await, None);
+        assert_eq!(motion_of(&mut tx, new).await, Some(still));
+    }
+
+    #[tokio::test]
+    async fn plan_overflow_still_clears_a_cross_space_stored_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let (space, elsewhere) = (Uuid::now_v7(), Uuid::now_v7());
+        let with_x = |name| Spec {
+            identifier: Some("X"),
+            ..photo(name, space)
+        };
+        let seed = insert(&mut tx, &with_x("S.HEIC")).await;
+        let still = insert(&mut tx, &with_x("P.HEIC")).await;
+        insert(&mut tx, &with_x("L1.HEIC")).await;
+        insert(&mut tx, &with_x("L2.HEIC")).await;
+        let stale = insert(&mut tx, &clip("V.MOV", elsewhere)).await;
+        pair(&mut tx, still, stale).await;
+
+        let (plan, guards) = plan_capped_guarded(&mut tx, &engine(), &[seed], 3)
+            .await
+            .unwrap();
+        crate::pairing_apply::apply(&mut tx, &plan, &guards)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![],
+                clear: vec![stale],
+                overflow: true
+            }
+        );
+        assert_eq!(motion_of(&mut tx, stale).await, None);
+    }
+
+    #[tokio::test]
+    async fn plan_keeps_a_valid_same_folder_pair_it_reached_through_its_partner() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let seed = insert(&mut tx, &photo("S.HEIC", space)).await;
+        let still = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("Y"),
+                ..photo("S.HEIC", space)
+            },
+        )
+        .await;
+        let partner = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("Y"),
+                ..clip("ZZ.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, partner).await;
+
+        let plan = plan_for(&mut tx, &[seed]).await;
+
+        assert_eq!(plan, Plan::default());
+        assert_eq!(motion_of(&mut tx, partner).await, Some(still));
     }
 }
