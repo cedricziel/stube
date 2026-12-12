@@ -335,7 +335,7 @@ async fn extract(
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
          altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
          camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
-         iso = $22, focal_mm = $23, rating = $24, revision = revision + 1, updated_at = now() \
+         iso = $22, focal_mm = $23, rating = $24, content_identifier = $28, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $25 \
            AND state = 'pending' AND trashed_at IS NULL \
            AND (SELECT effective.file_id FROM (", effective_sidecar!(), ") AS effective) \
@@ -419,6 +419,16 @@ async fn extract(
     .bind(expected_version)
     .bind(observed.map(|(file, _)| file))
     .bind(observed.map(|(_, version)| version))
+    .bind(
+        parsed
+            .as_ref()
+            .and_then(|meta| meta.content_identifier.as_deref())
+            .or_else(|| {
+                video
+                    .as_ref()
+                    .and_then(|meta| meta.content_identifier.as_deref())
+            }),
+    )
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
@@ -2250,6 +2260,79 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(description.as_deref(), Some("Full filename sidecar"));
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn content_identifier_is_stored_and_cleared_on_reextraction() {
+        use stube_testkit::media::{Movie, TiffValue, jpeg_with_exif, movie, tag, tiff};
+
+        let identifier = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";
+        let mut note = b"Apple iOS\0\0\x01MM\0\x01\0\x11\0\x02".to_vec();
+        note.extend_from_slice(&37_u32.to_be_bytes());
+        note.extend_from_slice(&28_u32.to_be_bytes());
+        note.extend_from_slice(identifier.as_bytes());
+        note.push(0);
+        let live_photo = jpeg_with_exif(&tiff(
+            vec![],
+            vec![(tag::MAKER_NOTE, TiffValue::Undefined(note))],
+            vec![],
+        ));
+        let mut spec = Movie::default();
+        spec.brand = "qt  ";
+        spec.content_identifier = Some(identifier);
+        let live_video = movie(&spec);
+        let plain_video = movie(&Movie::default());
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for (media_type, name, live, plain) in [
+            ("image/jpeg", "IMG_1.jpg", live_photo, exif_jpeg()),
+            ("video/quicktime", "IMG_1.mov", live_video, plain_video),
+        ] {
+            let (asset, _) = insert_asset(
+                db,
+                home,
+                None,
+                media_type,
+                name,
+                live.len().max(plain.len()),
+            )
+            .await;
+            for (bytes, expected) in [(live, Some(identifier)), (plain, None)] {
+                let content = FixtureContent {
+                    bytes,
+                    etag: "etag-live".to_owned(),
+                    media_type: media_type.to_owned(),
+                    offline: false,
+                    sidecars: Vec::new(),
+                };
+                let outcome =
+                    run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
+                assert!(matches!(outcome, JobOutcome::Done), "{name}");
+                let mut tx = crate::test_support::begin(db, home).await;
+                let stored: Option<String> = sqlx::query_scalar(
+                    "SELECT content_identifier FROM m_photos.assets \
+                     WHERE household_id = $1 AND id = $2",
+                )
+                .bind(home)
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "UPDATE m_photos.assets SET state = 'pending' \
+                     WHERE household_id = $1 AND id = $2",
+                )
+                .bind(home)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                assert_eq!(stored.as_deref(), expected, "{name}");
+            }
+        }
     }
 
     #[tokio::test]

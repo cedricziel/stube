@@ -18,6 +18,8 @@ pub enum TiffValue {
     Rationals(Vec<(u32, u32)>),
     /// Raw bytes.
     Bytes(Vec<u8>),
+    /// An `UNDEFINED` field, the type `MakerNote`s use.
+    Undefined(Vec<u8>),
     /// A sub-IFD, written after this IFD's own data.
     Sub(Vec<(u16, TiffValue)>),
 }
@@ -72,6 +74,8 @@ pub mod tag {
     pub const GPS_DATE_STAMP: u16 = 0x001d;
     /// `GPSTimeStamp`.
     pub const GPS_TIME_STAMP: u16 = 0x0007;
+    /// `MakerNote`.
+    pub const MAKER_NOTE: u16 = 0x927c;
     /// The Exif sub-IFD offset.
     pub const EXIF_IFD: u16 = 0x8769;
     /// The GPS sub-IFD offset.
@@ -155,6 +159,19 @@ fn write_ifd(blob: &mut Vec<u8>, mut entries: Vec<(u16, TiffValue)>) -> u32 {
             TiffValue::Bytes(bytes) => {
                 let count = u32::try_from(bytes.len()).unwrap_or(0);
                 field_type(blob, 1, count);
+                if bytes.len() <= 4 {
+                    let mut padded = bytes;
+                    padded.resize(4, 0);
+                    blob.extend_from_slice(&padded);
+                } else {
+                    let offset = data_base + data.len();
+                    blob.extend_from_slice(&u32::try_from(offset).unwrap_or(0).to_le_bytes());
+                    data.extend_from_slice(&bytes);
+                }
+            }
+            TiffValue::Undefined(bytes) => {
+                let count = u32::try_from(bytes.len()).unwrap_or(0);
+                field_type(blob, 7, count);
                 if bytes.len() <= 4 {
                     let mut padded = bytes;
                     padded.resize(4, 0);
@@ -277,6 +294,8 @@ pub struct Movie<'a> {
     pub timescale: u32,
     /// An ISO 6709 location for `udta/©xyz`.
     pub location: Option<&'a str>,
+    /// The `com.apple.quicktime.content.identifier` value of `moov/meta`.
+    pub content_identifier: Option<&'a str>,
     /// The bytes of filler `mdat`, which stands where video data would be.
     pub filler: usize,
     /// Whether `moov` follows the filler, as cameras write it.
@@ -291,10 +310,32 @@ impl Default for Movie<'_> {
             duration: 0,
             timescale: 1000,
             location: None,
+            content_identifier: None,
             filler: 0,
             moov_at_end: true,
         }
     }
+}
+
+/// The `QuickTime` `meta` box that keys one value as the content identifier.
+fn quicktime_meta(identifier: &str) -> Vec<u8> {
+    let mut hdlr = vec![0_u8; 8];
+    hdlr.extend_from_slice(b"mdta");
+    hdlr.extend_from_slice(&[0_u8; 13]);
+    let name = b"com.apple.quicktime.content.identifier";
+    let mut keys = vec![0_u8; 4];
+    keys.extend_from_slice(&1_u32.to_be_bytes());
+    keys.extend_from_slice(&u32::try_from(8 + name.len()).unwrap_or(0).to_be_bytes());
+    keys.extend_from_slice(b"mdta");
+    keys.extend_from_slice(name);
+    let mut data = 1_u32.to_be_bytes().to_vec();
+    data.extend_from_slice(&[0_u8; 4]);
+    data.extend_from_slice(identifier.as_bytes());
+    let item = bbox(1_u32.to_be_bytes(), &bbox(*b"data", &data));
+    let mut meta = bbox(*b"hdlr", &hdlr);
+    meta.extend_from_slice(&bbox(*b"keys", &keys));
+    meta.extend_from_slice(&bbox(*b"ilst", &item));
+    bbox(*b"meta", &meta)
 }
 
 /// The movie as bytes.
@@ -328,6 +369,9 @@ pub fn movie(spec: &Movie<'_>) -> Vec<u8> {
         let mut xyz = vec![0_u8; 4];
         xyz.extend_from_slice(location.as_bytes());
         moov_body.extend_from_slice(&bbox(*b"udta", &bbox([0xa9, b'x', b'y', b'z'], &xyz)));
+    }
+    if let Some(identifier) = spec.content_identifier {
+        moov_body.extend_from_slice(&quicktime_meta(identifier));
     }
     let moov = bbox(*b"moov", &moov_body);
 
