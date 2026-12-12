@@ -515,7 +515,8 @@ async fn created(
         id,
         &[],
     )
-    .await
+    .await?;
+    crate::activity::record_created(ctx, tx, principal, Kind::Folder, id).await
 }
 
 /// Inserts an empty managed folder `name` below `parent` and writes its `parent` tuple.
