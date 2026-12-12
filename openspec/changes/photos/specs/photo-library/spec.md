@@ -408,6 +408,26 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** a share-link principal requests the original of an asset in an album with `link_allow_download` false
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
+#### Scenario: Paired clip original is not served
+
+- **WHEN** a member requests the original of a Live Photo clip, which is a paired part of its still and not a library item
+- **THEN** the response is the same 404 as for an unknown asset; its bytes are reachable only through the still's `/motion`
+
+#### Scenario: Hidden original needs the flag and recent sign-in
+
+- **WHEN** a member requests the original of an asset they hid
+- **THEN** the response is 404 without `include_hidden=true`, and with it 401 `urn:stube:problem:step-up-required` unless the sign-in is recent
+
+#### Scenario: Unsafe media types download
+
+- **WHEN** a member requests the original of an asset whose file is served as `image/svg+xml`, HTML, XML, HEIC or an unknown type
+- **THEN** `Content-Disposition` is `attachment`, only JPEG, PNG, GIF, WebP, AVIF, video and audio are `inline`, and every streamed file carries `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` and the sandbox `Content-Security-Policy` that Files sets, because the shell shares the origin
+
+#### Scenario: Links wait for the link model
+
+- **WHEN** a share-link principal requests any original before task 13.3 defines which links may download
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, stricter than the album and single-asset rules above, never wider
+
 #### Scenario: Mount offline
 
 - **WHEN** the external mount holding the original is unavailable
