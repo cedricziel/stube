@@ -243,6 +243,26 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a member chooses "Show in Files"
 - **THEN** the shell opens the file's global id in the Files app
 
+#### Scenario: Show in Files is offered with library access only
+
+- **WHEN** the info panel shows an asset read that returns `source` (library access through the source file)
+- **THEN** a "Show in Files" button follows the details, and it is absent while the read loads or failed, for album or viewer access, for share links, and after a refresh whose read has no `source`, with no reason shown
+
+#### Scenario: Show in Files opens the file's global id
+
+- **WHEN** a member presses it
+- **THEN** the viewer calls the shell's object opening once with the `source.file` id of the current read and no MIME override, so the shell picks the handler from the file's own type, and the viewer stays open
+
+#### Scenario: Show in Files follows navigation
+
+- **WHEN** a member navigates to another asset, or a late read for the previous asset arrives
+- **THEN** the button uses only the id from the shown asset's own read and never opens an earlier one
+
+#### Scenario: Show in Files fails
+
+- **WHEN** the shell's opening rejects
+- **THEN** the panel shows the status "Files couldn't open this file", focus stays on the button, no retry runs, and navigating clears the status; a file the shell cannot find is reported by the shell itself
+
 ### Requirement: Albums, map, people and search views
 
 The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, merge with confirmation, "Not this person"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.

@@ -1089,7 +1089,7 @@ describe("Photos preview viewer", () => {
       const FAILED = "Files couldn't open this file";
 
       function spyOpen(app: ReturnType<typeof open>, result: () => Promise<void> = () => Promise.resolve()) {
-        const spy = vi.fn((_id: string, ..._rest: unknown[]) => result());
+        const spy = vi.fn<(id: string) => Promise<void>>(() => result());
         app.ctx.objects.open = spy;
         return spy;
       }
