@@ -4,6 +4,7 @@ import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import { pageStatus, viewerStatus, viewerStatusText } from "./status.ts";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -415,7 +416,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(dialog.textContent).toContain("This video can't be played here");
       });
-      expect(screen.getByRole("status").textContent).toBe("This video can't be played here");
+      expect(viewerStatus().textContent).toBe("This video can't be played here");
       expect(dialog.querySelector("video")).toBeNull();
       expect(
         present(dialog.querySelector("img.preview")).getAttribute("src"),
@@ -508,7 +509,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.error(present(originals(dialog)[0]));
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toContain("The original can't be shown here");
+        expect(viewerStatus().textContent).toContain("The original can't be shown here");
       });
       expect(originals(dialog)).toHaveLength(0);
       expect(dialog.querySelector("img.preview")).not.toBeNull();
@@ -528,7 +529,7 @@ describe("Photos preview viewer", () => {
 
       expect(dialog.textContent).toContain("2 of 3 loaded");
       expect(originals(dialog)).toHaveLength(0);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(dialog.querySelector("img.preview")).not.toBeNull();
       expect(zoom().getAttribute("aria-pressed")).toBe("false");
     });
@@ -651,7 +652,7 @@ describe("Photos preview viewer", () => {
       const second = present(originals(dialog)[0]);
       expect(second).not.toBe(first);
       expect(second.hasAttribute("hidden")).toBe(true);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       await fireEvent.load(second);
       present(decodes[1]).resolve();
       await waitFor(() => {
@@ -674,7 +675,7 @@ describe("Photos preview viewer", () => {
 
       const fresh = present(originals(dialog)[0]);
       expect(fresh.hasAttribute("hidden")).toBe(true);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(dialog.querySelector("img.preview")).not.toBeNull();
     });
 
@@ -740,12 +741,12 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(zoom());
       await fireEvent.error(present(originals(dialog)[0]));
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toContain("The original can't be shown here");
+        expect(viewerStatus().textContent).toContain("The original can't be shown here");
       });
 
       await revalidate(app);
       expect(originals(dialog)).toHaveLength(0);
-      expect(screen.getByRole("status").textContent).toContain(
+      expect(viewerStatus().textContent).toContain(
         "The original can't be shown here",
       );
 
@@ -754,7 +755,7 @@ describe("Photos preview viewer", () => {
 
       expect(originals(dialog)).toHaveLength(0);
       expect(dialog.querySelector('img[src*="/original"]')).toBeNull();
-      expect(screen.getByRole("status").textContent).toContain(
+      expect(viewerStatus().textContent).toContain(
         "The original can't be shown here",
       );
       expect(present(dialog.querySelector("img.preview"))).not.toBeNull();
@@ -816,7 +817,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.error(present(originals(dialog)[0]));
 
       await waitFor(() => {
-        expect(screen.getByRole("status")).not.toBeNull();
+        expect(viewerStatus()).not.toBeNull();
       });
       expect(dialog.querySelector(".canvas.actual")).toBeNull();
       expect(dialog.querySelector(".canvas")?.hasAttribute("tabindex")).toBe(
@@ -1050,7 +1051,7 @@ describe("Photos preview viewer", () => {
       released(player);
       expect(dialog.querySelector("img.preview")).not.toBeNull();
       expect(present(button()).getAttribute("aria-pressed")).toBe("false");
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
 
       await press(button());
       expect(videos()).toHaveLength(1);
@@ -1063,7 +1064,7 @@ describe("Photos preview viewer", () => {
       app: { button: () => HTMLElement | null; videos: () => HTMLVideoElement[]; dialog: HTMLElement },
     ) {
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+        expect(viewerStatus().textContent).toBe(NOTICE);
       });
       expect(app.videos()).toHaveLength(0);
       expect(app.dialog.querySelector("img.preview")).not.toBeNull();
@@ -1116,7 +1117,7 @@ describe("Photos preview viewer", () => {
       });
       const player = present(videos()[0]);
       expect(player.muted).toBe(true);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(dialog.querySelector("video")).toBe(player);
       expect(present(button()).getAttribute("aria-pressed")).toBe("true");
     });
@@ -1129,7 +1130,7 @@ describe("Photos preview viewer", () => {
       await press(button());
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+        expect(viewerStatus().textContent).toBe(NOTICE);
       });
       expect(play).toHaveBeenCalledTimes(2);
       expect(videos()).toHaveLength(0);
@@ -1145,7 +1146,7 @@ describe("Photos preview viewer", () => {
       await press(button());
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+        expect(viewerStatus().textContent).toBe(NOTICE);
       });
       expect(play).toHaveBeenCalledTimes(1);
       expect(videos()).toHaveLength(0);
@@ -1170,7 +1171,7 @@ describe("Photos preview viewer", () => {
       await previous();
 
       expect(dialog.textContent).toContain("1 of 3 loaded");
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(present(button()).getAttribute("aria-pressed")).toBe("false");
       expect(videos()).toHaveLength(0);
     });
@@ -1801,14 +1802,14 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(archive()));
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe("The photo couldn't be archived");
+        expect(viewerStatus().textContent).toBe("The photo couldn't be archived");
       });
       expect(present(archive()).getAttribute("aria-pressed")).toBeNull();
       expect(document.activeElement).toBe(archive());
       expect(present(archive()).hasAttribute("aria-busy")).toBe(false);
       // Moving on forgets the failure.
       await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     describe("archive_failure_status_text", () => {
@@ -1833,14 +1834,14 @@ describe("Photos preview viewer", () => {
             app.answerState((init) => answer((JSON.parse(bodyOf(init)) as { assets: string[] }).assets[0] ?? ""));
             await openAt(0);
             // The region is there before anything happens, with nothing in it.
-            expect(screen.getByRole("status").textContent).toBe("");
+            expect(viewerStatus().textContent).toBe("");
 
             await fireEvent.click(screen.getByRole("button", { name: label }));
 
             await waitFor(() => {
-              expect(screen.getByRole("status").textContent).toBe(`The photo couldn't be ${verb}`);
+              expect(viewerStatus().textContent).toBe(`The photo couldn't be ${verb}`);
             });
-            expect(screen.getAllByRole("status")).toHaveLength(1);
+            expect(within(screen.getByRole("dialog")).getAllByRole("status")).toHaveLength(1);
             expect(screen.getByRole("button", { name: label })).not.toBeNull();
           });
     });
@@ -1849,14 +1850,14 @@ describe("Photos preview viewer", () => {
       const app = open(unarchived(1, 2), gone, { kind: "user" }, FAVOURITES);
       failing(app);
       await openAt(0);
-      const region = screen.getByRole("status");
+      const region = viewerStatus();
 
       await fireEvent.click(heart());
 
       await waitFor(() => {
         expect(region.textContent).toBe("The favourite couldn't be saved");
       });
-      expect(screen.getByRole("status")).toBe(region);
+      expect(viewerStatus()).toBe(region);
     });
 
     it("archive_uses_item_archived_in_favourites", async () => {
@@ -1889,7 +1890,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(unarchive()));
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe("The photo couldn't be unarchived");
+        expect(viewerStatus().textContent).toBe("The photo couldn't be unarchived");
       });
       expect(unarchive()).not.toBeNull();
     });
@@ -1907,15 +1908,15 @@ describe("Photos preview viewer", () => {
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(dialog.textContent).toContain("2 of 2 loaded");
       // The message stays in the viewer, which moved on to the next photo.
-      expect(screen.getByRole("status").textContent).toBe("Archived");
-      expect(dialog.contains(screen.getByRole("status"))).toBe(true);
+      expect(viewerStatus().textContent).toBe("Archived");
+      expect(dialog.contains(viewerStatus())).toBe(true);
       await waitFor(() => {
         expect(dialog.contains(document.activeElement)).toBe(true);
       });
       expect(app.writes[0]?.body).toEqual({ assets: [asset(2).id], archived: true });
       // The next press moves on and the message goes with the member's own navigation.
       await fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     it("archive_last_item_closes_with_status", async () => {
@@ -1928,12 +1929,115 @@ describe("Photos preview viewer", () => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
       // The viewer is gone, so the message is announced outside it, and focus is not lost.
-      expect(screen.getByRole("status").textContent).toBe("Archived");
-      expect(document.querySelector(".announcement")?.textContent).toBe("Archived");
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Archived");
+      });
       await waitFor(() => {
         expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
       });
       expect(screen.getByText("No photos yet")).not.toBeNull();
+    });
+
+    it("viewer_status_node_survives_archive_advance", async () => {
+      open(three());
+      const dialog = await openAt(1);
+      const region = viewerStatus();
+      expect(region.textContent).toBe("");
+      present(archive()).focus();
+
+      await fireEvent.click(present(archive()));
+
+      await waitFor(() => {
+        expect(shown(dialog)).toContain(assetId(3));
+      });
+      await waitFor(() => {
+        expect(viewerStatus().textContent).toBe("Archived");
+      });
+      // The same node that was there before the change carries the message.
+      expect(viewerStatus()).toBe(region);
+      expect(region.isConnected).toBe(true);
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
+    });
+
+    it("root_status_node_is_present_before_last_item_close", async () => {
+      open([asset(1)]);
+      const region = pageStatus();
+      expect(region.textContent).toBe("");
+      await openAt(0);
+
+      await fireEvent.click(present(archive()));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Archived");
+      });
+      expect(pageStatus()).toBe(region);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
+      });
+    });
+
+    it("repeated_announcement_changes_text", async () => {
+      const app = open([asset(1)]);
+      const region = pageStatus();
+      const seen: string[] = [];
+      const watch = new MutationObserver(() => {
+        seen.push(region.textContent);
+      });
+      watch.observe(region, { childList: true, characterData: true, subtree: true });
+
+      // Two photos in a row are each the last one in the view and each say "Archived".
+      await fireEvent.click(present((await tiles()).options[0]));
+      await screen.findByRole("dialog");
+      await fireEvent.click(present(archive()));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Archived");
+      });
+      app.replaceItems([asset(2)]);
+      await waitFor(() => {
+        expect(document.getElementById(`asset-${assetId(2)}`)).not.toBeNull();
+      });
+      await fireEvent.click(present((await tiles()).options[0]));
+      await screen.findByRole("dialog");
+      await fireEvent.click(present(archive()));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Archived");
+      });
+      await wait(20);
+      watch.disconnect();
+
+      // Each message arrived as an empty region that then got its text.
+      const arrivals = seen.reduce(
+        (count, text, n) => (text === "Archived" && seen[n - 1] !== "Archived" ? count + 1 : count),
+        0,
+      );
+      expect(arrivals).toBe(2);
+      expect(seen).toContain("");
+      expect(pageStatus()).toBe(region);
+    });
+
+    it("failure_status_uses_stable_region", async () => {
+      const app = open(three());
+      failing(app);
+      const dialog = await openAt(1);
+      const region = viewerStatus();
+      present(archive()).focus();
+
+      await fireEvent.click(present(archive()));
+
+      await waitFor(() => {
+        expect(viewerStatus().textContent).toBe("The photo couldn't be archived");
+      });
+      expect(viewerStatus()).toBe(region);
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(document.activeElement).toBe(archive());
     });
 
     it("archive_in_favourites_view_keeps_item", async () => {
@@ -1948,7 +2052,7 @@ describe("Photos preview viewer", () => {
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(dialog.textContent).toContain("1 of 2 loaded");
       expect(shown(dialog)).toContain(assetId(1));
-      expect(screen.getByRole("status").textContent).toBe("Archived");
+      expect(viewerStatus().textContent).toBe("Archived");
       expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
     });
 
@@ -2060,7 +2164,7 @@ describe("Photos preview viewer", () => {
 
       // Nothing about the first asset's write shows on the second.
       expect(archive()).not.toBeNull();
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
 
       await fireEvent.click(present(archive()));
       await waitFor(() => {
@@ -2073,10 +2177,10 @@ describe("Photos preview viewer", () => {
       expect(requests[1]?.signal?.aborted).toBe(true);
       requests[1]?.reject(new DOMException("aborted", "AbortError"));
       await wait(30);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       await openAt(1);
       expect(archive()).not.toBeNull();
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     // Two months, so other assets stay loaded when the shown one goes.
@@ -2272,7 +2376,7 @@ describe("Photos preview viewer", () => {
         expect(dialog.textContent).toContain("2 of 2 loaded");
       });
       expect(screen.getByRole("dialog")).toBe(dialog);
-      expect(screen.getByRole("status").textContent).toBe("Unarchived");
+      expect(viewerStatus().textContent).toBe("Unarchived");
       await waitFor(() => {
         expect(dialog.contains(document.activeElement)).toBe(true);
       });
@@ -2290,7 +2394,9 @@ describe("Photos preview viewer", () => {
         expect(document.activeElement).toBe(radio("Archive"));
       });
       expect(screen.getByText("Nothing archived")).not.toBeNull();
-      expect(document.querySelector(".announcement")?.textContent).toBe("Unarchived");
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Unarchived");
+      });
     });
 
     it("unfavourite_in_archive_view_keeps_item", async () => {
@@ -2482,14 +2588,14 @@ describe("Photos preview viewer", () => {
         await fireEvent.click(present(button()));
 
         await waitFor(() => {
-          expect(screen.getByRole("status").textContent).toBe(FAILED);
+          expect(viewerStatus().textContent).toBe(FAILED);
         });
         expect(present(button()).getAttribute("aria-pressed")).toBe("false");
         expect(document.activeElement).toBe(button());
         expect(present(button()).hasAttribute("aria-busy")).toBe(false);
       }
       await next();
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     it("late_favourite_response_ignored_after_navigation", async () => {
@@ -2507,7 +2613,7 @@ describe("Photos preview viewer", () => {
       // Nothing about the first asset's write shows on the second.
       expect(present(button()).getAttribute("aria-pressed")).toBe("false");
       expect(present(button()).hasAttribute("aria-busy")).toBe(false);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(requests[0]?.signal?.aborted).toBe(false);
       // The write did happen, so the timeline is read again, without touching this asset.
       expect(timelineReads(app).length).toBeGreaterThan(reads);
@@ -2529,7 +2635,7 @@ describe("Photos preview viewer", () => {
       await wait(30);
       await openFirst();
 
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(present(button()).hasAttribute("aria-busy")).toBe(false);
       expect(present(button()).getAttribute("aria-pressed")).toBe("false");
       expect(timelineReads(app)).toHaveLength(reads);
@@ -2910,7 +3016,7 @@ describe("Photos preview viewer", () => {
         await fireEvent.click(present(button()));
 
         await waitFor(() => {
-          expect(screen.getByRole("status").textContent).toBe("The original couldn't be downloaded");
+          expect(viewerStatus().textContent).toBe("The original couldn't be downloaded");
         });
         expect(document.activeElement).toBe(button());
         expect(saves).toEqual([]);
@@ -2920,7 +3026,7 @@ describe("Photos preview viewer", () => {
         });
       }
       await next();
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     it("download_original_survives_navigation_and_aborts_on_unmount", async () => {
@@ -2946,7 +3052,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(saves.map((save) => save.name)).toEqual(["one.jpg"]);
       });
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(signals[0]?.aborted).toBe(false);
 
       app.answerOriginal((init) => {
@@ -3014,7 +3120,7 @@ describe("Photos preview viewer", () => {
       await wait(30);
       await openFirst();
 
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
       expect(button()?.hasAttribute("aria-busy")).toBe(false);
     });
 
@@ -3047,7 +3153,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(present(button()).hasAttribute("aria-busy")).toBe(false);
       });
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     it("navigation_keeps_download_running", async () => {
@@ -3065,7 +3171,7 @@ describe("Photos preview viewer", () => {
         expect(saves.map((save) => save.name)).toEqual(["one.jpg"]);
       });
       expect(button()?.hasAttribute("aria-busy")).toBe(false);
-      expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+      expect(viewerStatusText()).toBe("");
     });
 
     it("download_original_absent_for_link_sessions", async () => {
@@ -3126,7 +3232,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.error(present(dialog.querySelector("img.original")));
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toBe(
+        expect(viewerStatus().textContent).toBe(
           "The original can't be shown here; showing the preview",
         );
       });

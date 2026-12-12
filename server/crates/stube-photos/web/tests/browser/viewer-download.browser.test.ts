@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { viewerStatusText } from "../status.ts";
 
 const id = "00000000-0000-7000-8000-000000000001";
 const tile = {
@@ -176,7 +177,7 @@ describe("Photos Download original in a real browser", () => {
     listbox.focus();
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("dialog");
-    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+    expect(viewerStatusText()).toBe("");
     expect(screen.getByRole("button", { name: "Download original" }).hasAttribute("aria-busy")).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { pageStatus, viewerStatus } from "../status.ts";
 
 interface Tile {
   id: string;
@@ -110,6 +111,8 @@ describe("Photos Archive in a real browser", () => {
       expect(dialog.textContent).toContain("2 of 3 loaded");
     });
     await tabTo(screen.getByRole("button", { name: "Archive" }));
+    const region = viewerStatus();
+    expect(region.textContent).toBe("");
 
     await userEvent.keyboard(" ");
 
@@ -119,8 +122,10 @@ describe("Photos Archive in a real browser", () => {
     });
     expect(screen.queryByRole("dialog")).toBe(dialog);
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe("Archived");
+      expect(viewerStatus().textContent).toBe("Archived");
     });
+    // The region that was there before the change is the one that says it.
+    expect(viewerStatus()).toBe(region);
     await waitFor(() => {
       expect(dialog.contains(document.activeElement)).toBe(true);
     });
@@ -136,6 +141,8 @@ describe("Photos Archive in a real browser", () => {
     await userEvent.keyboard("{ArrowRight}{Enter}");
     await screen.findByRole("dialog");
     await tabTo(screen.getByRole("button", { name: "Archive" }));
+    const region = pageStatus();
+    expect(region.textContent).toBe("");
 
     await userEvent.keyboard(" ");
 
@@ -146,8 +153,9 @@ describe("Photos Archive in a real browser", () => {
       expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
     });
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe("Archived");
+      expect(pageStatus().textContent).toBe("Archived");
     });
+    expect(pageStatus()).toBe(region);
     expect(screen.getByText("No photos yet")).not.toBeNull();
   });
 });

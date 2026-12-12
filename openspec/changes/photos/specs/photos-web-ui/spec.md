@@ -365,6 +365,11 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a state write fails for any reason, whether a problem answer with any or no title, a network failure or a result that is not `updated`
 - **THEN** the viewer's one status region reads "The photo couldn't be archived", "The photo couldn't be unarchived" or "The favourite couldn't be saved", never empty and never the server's title, the label and the focus stay where they were, and the region exists, empty, while nothing is to be said
 
+#### Scenario: Status regions exist before their message and keep their node
+
+- **WHEN** a confirmed archive or unarchive, or a failed state write, is said while the viewer advances to a neighbour or closes
+- **THEN** the viewer's status region and the page's status region already exist, empty, before the message, and each keeps its node across the advance and the close, so that only its text changes; an identical message said twice arrives as an emptied region that then gets its text again (the tests check that the live-region nodes persist and that their text changes; they are not a screen-reader test)
+
 #### Scenario: Read-only viewer
 
 - **WHEN** a member sees the asset only through a shared album

@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { viewerStatus } from "../status.ts";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const photos = (w: number, h: number) =>
@@ -163,7 +164,7 @@ describe("Photos zoom in a real browser", () => {
     await userEvent.click(zoom());
 
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toContain("The original can't be shown here");
+      expect(viewerStatus().textContent).toContain("The original can't be shown here");
     });
     expect(dialog.querySelector("img.original")).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();

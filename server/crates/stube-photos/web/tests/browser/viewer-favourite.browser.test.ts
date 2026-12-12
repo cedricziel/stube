@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { viewerStatusText } from "../status.ts";
 
 const id = "00000000-0000-7000-8000-000000000001";
 const global = `stube:photos:asset:${id}`;
@@ -97,6 +98,6 @@ describe("Photos Favourite in a real browser", () => {
     ]);
     expect(document.activeElement).toBe(button);
     expect(screen.queryByRole("dialog")).toBe(dialog);
-    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
+    expect(viewerStatusText()).toBe("");
   });
 });

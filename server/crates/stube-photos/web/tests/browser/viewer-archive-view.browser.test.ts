@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/svelte";
 import { userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
+import { pageStatus } from "../status.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
@@ -125,6 +126,8 @@ describe("Photos Archive view in a real browser", () => {
       expect(dialog.textContent).toContain("1 of 1 loaded");
     });
     await tabTo(screen.getByRole("button", { name: "Unarchive" }));
+    const region = pageStatus();
+    expect(region.textContent).toBe("");
 
     await userEvent.keyboard(" ");
 
@@ -135,8 +138,9 @@ describe("Photos Archive view in a real browser", () => {
       expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Archive" }));
     });
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe("Unarchived");
+      expect(pageStatus().textContent).toBe("Unarchived");
     });
+    expect(pageStatus()).toBe(region);
     expect(screen.getByText("Nothing archived")).not.toBeNull();
   });
 });
