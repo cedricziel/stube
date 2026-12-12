@@ -1311,6 +1311,16 @@ pub(crate) mod tests {
         jobs: Arc<JobsRecorder>,
         blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
+        context_with_config(serde_json::Value::Null, enabled, events, jobs, blobs)
+    }
+
+    fn context_with_config(
+        config: serde_json::Value,
+        enabled: bool,
+        events: Arc<dyn Events>,
+        jobs: Arc<JobsRecorder>,
+        blobs: Option<Arc<dyn Blobs>>,
+    ) -> ModuleCtx {
         let capabilities: &'static [Capability] = if blobs.is_some() {
             &[
                 Capability::Events,
@@ -1328,7 +1338,7 @@ pub(crate) mod tests {
             "photos",
         ));
         let jobs_service: Arc<dyn Jobs> = jobs;
-        let mut builder = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let mut builder = ModuleCtxBuilder::new(&manifest, config, metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events)
             .service(Capability::Jobs, jobs_service);
@@ -4455,5 +4465,288 @@ pub(crate) mod tests {
                 assert!(identify.iter().any(|(id, _)| *id == asset), "{why}");
             }
         }
+    }
+    fn gated_handler(gate: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        handler_from_context(context_with_config(
+            json!({"live_photos_pairing": gate}),
+            true,
+            Arc::new(EventRecorder::default()),
+            jobs,
+            Some(Arc::new(ReferenceSet::default())),
+        ))
+    }
+
+    fn pair_seeds(jobs: &JobsRecorder) -> Vec<Vec<Uuid>> {
+        jobs.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.kind == "photos.pair")
+            .map(|request| {
+                let payload: serde_json::Value = serde_json::from_str(&request.payload).unwrap();
+                serde_json::from_value(payload["seeds"].clone()).unwrap()
+            })
+            .collect()
+    }
+
+    struct LivePair {
+        still_file: GlobalId,
+        still: Uuid,
+        clip_file: GlobalId,
+        clip: Uuid,
+    }
+
+    async fn seed_live_pair(db: &stube_db::Db, home: stube_sdk::HouseholdId) -> LivePair {
+        let (still_file, clip_file) = (new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let still = seed_asset(
+            &mut tx,
+            home,
+            still_file.uuid(),
+            ("Camera", "IMG_1.HEIC"),
+            None,
+        )
+        .await;
+        let clip = seed_asset(
+            &mut tx,
+            home,
+            clip_file.uuid(),
+            ("Camera", "IMG_1.MOV"),
+            None,
+        )
+        .await;
+        sqlx::query("UPDATE m_photos.assets SET motion_of = $2, file_etag = 'e' WHERE id = $1")
+            .bind(clip)
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        LivePair {
+            still_file,
+            still,
+            clip_file,
+            clip,
+        }
+    }
+
+    fn renamed(
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        event_type: &str,
+        name: &str,
+        changed: serde_json::Value,
+    ) -> EventEnvelope {
+        let mut event = file_event(home, file, "video/quicktime", "managed", event_type);
+        event.data["name"] = json!(name);
+        event.data["path"] = json!(format!("Camera/{name}"));
+        event.data["changed"] = changed;
+        event
+    }
+
+    #[tokio::test]
+    async fn file_rename_enqueues_pairing_for_the_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = renamed(
+            home,
+            &pair.clip_file,
+            FILE_UPDATED,
+            "OTHER.MOV",
+            json!(["name"]),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), vec![vec![pair.clip]]);
+    }
+
+    #[tokio::test]
+    async fn file_move_across_spaces_enqueues_pairing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let mut event = renamed(home, &pair.clip_file, FILE_MOVED, "IMG_1.MOV", json!([]));
+        event.data["space"] = json!(Uuid::now_v7());
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), vec![vec![pair.clip]]);
+    }
+
+    #[tokio::test]
+    async fn file_content_change_enqueues_pairing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let mut event = renamed(
+            home,
+            &pair.clip_file,
+            FILE_UPDATED,
+            "IMG_1.MOV",
+            json!(["content"]),
+        );
+        event.data["content_version"] = json!(2);
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), vec![vec![pair.clip]]);
+    }
+
+    #[tokio::test]
+    async fn file_trash_and_restore_enqueue_pairing_for_every_changed_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        for event_type in [FILE_TRASHED, FILE_RESTORED] {
+            let event = renamed(home, &pair.still_file, event_type, "IMG_1.HEIC", json!([]));
+            deliver(db, handler.as_ref(), &event).await;
+        }
+
+        assert_eq!(pair_seeds(&jobs), vec![vec![pair.still], vec![pair.still]]);
+    }
+
+    #[tokio::test]
+    async fn file_delete_enqueues_pairing_for_the_surviving_partner() {
+        for delete_still in [true, false] {
+            let test_db = migrated().await;
+            let db = test_db.db();
+            let home = household(db, "Photos").await;
+            let pair = seed_live_pair(db, home).await;
+            let jobs = Arc::new(JobsRecorder::default());
+            let handler = gated_handler(true, jobs.clone());
+            let (file, survivor) = if delete_still {
+                (&pair.still_file, pair.clip)
+            } else {
+                (&pair.clip_file, pair.still)
+            };
+
+            let event = file_event(home, file, "image/heic", "managed", FILE_DELETED);
+            deliver(db, handler.as_ref(), &event).await;
+
+            assert_eq!(
+                pair_seeds(&jobs),
+                vec![vec![survivor]],
+                "delete_still={delete_still}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn file_events_enqueue_no_pairing_while_the_gate_is_off() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(false, jobs.clone());
+
+        let rename = renamed(
+            home,
+            &pair.clip_file,
+            FILE_UPDATED,
+            "OTHER.MOV",
+            json!(["name"]),
+        );
+        let trash = renamed(
+            home,
+            &pair.still_file,
+            FILE_TRASHED,
+            "IMG_1.HEIC",
+            json!([]),
+        );
+        let delete = file_event(
+            home,
+            &pair.clip_file,
+            "video/quicktime",
+            "managed",
+            FILE_DELETED,
+        );
+        for event in [rename, trash, delete] {
+            deliver(db, handler.as_ref(), &event).await;
+        }
+
+        assert_eq!(pair_seeds(&jobs), Vec::<Vec<Uuid>>::new());
+    }
+
+    #[tokio::test]
+    async fn file_update_without_content_or_name_change_enqueues_no_pairing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = renamed(
+            home,
+            &pair.clip_file,
+            FILE_UPDATED,
+            "IMG_1.MOV",
+            json!(["tags"]),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), Vec::<Vec<Uuid>>::new());
+    }
+
+    #[tokio::test]
+    async fn renaming_a_clip_out_of_its_stem_group_clears_the_stored_pair_end_to_end() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+        let event = renamed(
+            home,
+            &pair.clip_file,
+            FILE_UPDATED,
+            "OTHER.MOV",
+            json!(["name"]),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        let payload = jobs
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|request| request.kind == "photos.pair")
+            .map(|request| request.payload.clone())
+            .expect("a pair job is recorded");
+        let cell = crate::pairing_job::tests::context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(crate::extract::tests::JobsRecorder::default()),
+        );
+        use stube_sdk::jobs::JobHandler as _;
+        let outcome = crate::pairing_job::PairJob::new(cell)
+            .run(crate::pairing_job::tests::job(home), payload)
+            .await;
+
+        assert!(matches!(outcome, stube_sdk::jobs::JobOutcome::Done));
+        let mut tx = begin(db, home).await;
+        let stored: Option<Uuid> =
+            sqlx::query_scalar("SELECT motion_of FROM m_photos.assets WHERE id = $1")
+                .bind(pair.clip)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(stored, None);
     }
 }
