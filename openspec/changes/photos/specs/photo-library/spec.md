@@ -81,7 +81,7 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 
 ### Requirement: Live Photo videos pair with their still
 
-A video SHALL become the motion partner of a photo when both are in the same folder with the same stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or when the video's Apple content identifier equals the photo's. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo.
+A video SHALL become the motion partner of a photo when both are in one Files space (an unknown space never pairs) and either share a folder and stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.
 
 #### Scenario: Live Photo pair
 
@@ -92,6 +92,21 @@ A video SHALL become the motion partner of a photo when both are in the same fol
 
 - **WHEN** a 40-second `IMG_0042.MOV` sits next to `IMG_0042.HEIC`
 - **THEN** both appear as separate assets
+
+#### Scenario: Same names in another space stay unpaired
+
+- **WHEN** `IMG_0042.HEIC` and a 2.8-second `IMG_0042.MOV` taken 0.4 seconds apart sit in the same folder path of two different Files spaces
+- **THEN** each space keeps both as separate assets, and no video is paired across the spaces, even when their content identifiers are equal
+
+#### Scenario: Two stills, one clip
+
+- **WHEN** `IMG_0042.HEIC` and `IMG_0042.JPG` share one eligible `IMG_0042.MOV`, in any arrival order
+- **THEN** the video pairs with the same still every time, the one whose capture time is closer and, on a tie, whose lower-cased file name sorts first (`IMG_0042.HEIC`), and the other still stays unpaired
+
+#### Scenario: A crowded group skips only itself
+
+- **WHEN** more than 16 photos share one content identifier, or one folder and stem, with a video
+- **THEN** that group yields no pair, and a photo in it may still pair with the video through its other group (the identifier or the folder and stem)
 
 #### Scenario: Motion denied
 
