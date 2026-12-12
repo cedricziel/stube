@@ -638,7 +638,7 @@ mod http {
             let outside = create_folder(&f, &token, root, "outside");
             let inside_file = create_markdown(&f, &token, &inside, "inside.md", "tax form");
             create_markdown(&f, &token, &outside, "outside.md", "tax form");
-            wait_for_document(&f, "files/file", inside_file, true).await;
+            wait_for_document(&f, "files/file", inside_file, true, "created").await;
 
             let response = f.rest(
                 &token,
@@ -709,7 +709,7 @@ mod http {
             let outer = create_folder(&f, &token, root, "outer");
             let inner = create_folder(&f, &token, &outer, "inner");
             let file = create_markdown(&f, &token, &inner, "kept.md", "archived tax form");
-            wait_for_document(&f, "files/file", file, true).await;
+            wait_for_document(&f, "files/file", file, true, "created").await;
             let outer_uuid = outer.rsplit(':').next().unwrap();
             let inner_uuid = uuid::Uuid::parse_str(inner.rsplit(':').next().unwrap()).unwrap();
 
@@ -765,7 +765,7 @@ mod http {
             let trips = create_folder(&f, &token, root, "Trips");
             let shared = create_folder(&f, &token, &trips, "2026");
             let file = create_markdown(&f, &token, &shared, "receipt.md", "quarterly receipt");
-            wait_for_document(&f, "files/file", file, true).await;
+            wait_for_document(&f, "files/file", file, true, "created").await;
             let trips_uuid = trips.rsplit(':').next().unwrap();
             let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
             let mut tx = f.db().instance_tx().await.unwrap();
