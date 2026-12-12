@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "identifier-version",
         sql: include_str!("../migrations/0007_identifier_version.sql"),
     },
+    Migration {
+        version: 8,
+        name: "motion-invariants",
+        sql: include_str!("../migrations/0008_motion_invariants.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -202,26 +207,113 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn motion_partner_lookup_has_its_index() {
+    async fn motion_partner_lookup_has_one_unique_index() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
         let mut tx = begin(db, home).await;
 
-        let definition: Option<String> = sqlx::query_scalar(
-            "SELECT indexdef FROM pg_indexes \
-             WHERE schemaname = 'm_photos' AND indexname = 'assets_motion_of'",
+        let definitions: Vec<String> = sqlx::query_scalar(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'm_photos' \
+             AND indexname IN ('assets_motion_of', 'assets_motion_of_unique')",
         )
-        .fetch_optional(tx.conn())
+        .fetch_all(tx.conn())
         .await
         .unwrap();
 
-        let definition = definition.expect("assets_motion_of exists");
+        assert_eq!(definitions.len(), 1, "{definitions:?}");
+        let definition = &definitions[0];
+        assert!(
+            definition.contains("assets_motion_of_unique"),
+            "{definition}"
+        );
+        assert!(definition.contains("UNIQUE"), "{definition}");
         assert!(
             definition.contains("(household_id, motion_of)"),
             "{definition}"
         );
         assert!(definition.contains("motion_of IS NOT NULL"), "{definition}");
-        assert!(!definition.contains("UNIQUE"), "{definition}");
+    }
+
+    /// Inserts a video whose `motion_of` is `still`.
+    async fn insert_clip(
+        tx: &mut stube_sdk::HouseholdTx,
+        still: Uuid,
+    ) -> Result<Uuid, sqlx::Error> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+             kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
+             taken_source, motion_of) VALUES (core.current_household(), $1, $2, 1, 'managed', \
+             'video', 'video/quicktime', 4, 'a.mov', 'Photos', 'ready', now(), now(), 'mtime', $3)",
+        )
+        .bind(id)
+        .bind(Uuid::now_v7())
+        .bind(still)
+        .execute(tx.conn())
+        .await
+        .map(|_| id)
+    }
+
+    #[tokio::test]
+    async fn motion_of_is_unique_per_still() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let still = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        insert_clip(&mut tx, still).await.unwrap();
+
+        let error = insert_clip(&mut tx, still).await.unwrap_err();
+
+        let constraint = error
+            .as_database_error()
+            .and_then(|e| e.constraint())
+            .unwrap_or_default();
+        assert_eq!(constraint, "assets_motion_of_unique");
+    }
+
+    #[tokio::test]
+    async fn deleting_the_still_clears_motion_of() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let still = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        let clip = insert_clip(&mut tx, still).await.unwrap();
+
+        sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let (motion_of, household_id): (Option<Uuid>, Uuid) =
+            sqlx::query_as("SELECT motion_of, household_id FROM m_photos.assets WHERE id = $1")
+                .bind(clip)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(motion_of, None, "the clip's pairing ends with the still");
+        assert_eq!(household_id, home.uuid(), "only motion_of is cleared");
+    }
+
+    #[tokio::test]
+    async fn motion_of_cannot_name_another_households_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (a, b) = (household(db, "A").await, household(db, "B").await);
+        let mut tx = begin(db, a).await;
+        let still = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = begin(db, b).await;
+
+        let error = insert_clip(&mut tx, still).await.unwrap_err();
+
+        let constraint = error
+            .as_database_error()
+            .and_then(|e| e.constraint())
+            .unwrap_or_default();
+        assert_eq!(constraint, "assets_motion_of_fk");
     }
 }
