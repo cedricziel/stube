@@ -130,6 +130,30 @@ The selection SHALL hold at most 500 assets, refuse a change that would pass tha
 - **WHEN** a read shows that a selected asset is no longer listed, or a month answers 403 or 404
 - **THEN** its ids leave the selection; a month whose read failed with a network error, 5xx, 408 or 429 keeps its selected ids
 
+### Requirement: Ranges and whole months
+
+In select mode `Shift`-click and `Shift`+arrow SHALL select the tiles from the anchor to the one reached, in grid order and across months, and each month's heading SHALL offer a "Select month" checkbox, mixed while the month is partly selected. A range or a month SHALL first read every month it covers that is not loaded, with the grid marked busy, and apply nothing if one cannot be read or the view changed meanwhile.
+
+#### Scenario: Shift-click selects a range
+
+- **WHEN** a member in select mode selects a tile and `Shift`-clicks another
+- **THEN** every tile between them in grid order is selected and the status says how many are selected, and the viewer does not open
+
+#### Scenario: A range reads the months it covers
+
+- **WHEN** a range covers a month that is not loaded
+- **THEN** the grid is `aria-busy` while that month is read, nothing is selected until it is, and a range that also crosses the 500 cap is refused whole
+
+#### Scenario: A month that cannot be read selects nothing
+
+- **WHEN** a range or a month covers a month whose read fails
+- **THEN** the selection stays as it was and the status says "Some months couldn't be loaded; nothing was selected"
+
+#### Scenario: Select a whole month
+
+- **WHEN** a member ticks a month's checkbox in select mode
+- **THEN** the month is read if need be and all its tiles are selected, ticking it again clears them, and the box is mixed while only some are selected
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
