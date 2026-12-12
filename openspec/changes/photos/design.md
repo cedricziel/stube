@@ -113,7 +113,7 @@ Extracted per asset (`meta/`):
 - **Pixels.** Width, height and EXIF orientation (1–8); dimensions are stored as displayed (after orientation). Video: width, height, rotation matrix, duration, codec, frame rate.
 - **Camera.** Make, model, lens, f-number, exposure, ISO, focal length (35 mm equivalent when present).
 - **Description.** Override > sidecar `dc:description` > embedded XMP `dc:description` > EXIF `ImageDescription` (ignoring known camera junk strings such as `"OLYMPUS DIGITAL CAMERA"`).
-- **Faces from sidecars.** Named MWG `mwg-rs:Regions` of type `Face` are parsed and handed to the hook (`imported_regions`, D13); photo-intelligence decides how to store them. Photos stores no faces.
+- **Faces from sidecars.** Only named MWG `mwg-rs:Regions` of type `Face` are kept, taken from the sidecar file when it has any and otherwise from the embedded XMP, and handed to the hook (`imported_regions`, D13); photo-intelligence decides how to store them. Regions without a name, regions of other types and regions whose area is not finite, outside 0–1 for the centre or outside (0, 1] for the size are dropped, each source before the choice between them. Photos stores no faces.
 - **Rating.** `xmp:Rating` is kept as `rating` (0–5) for display and export; it sets no one's favourite (Files event data names no owner, reconciliation F30).
 
 Limits: header parse ≤ 4 MiB (configurable), XMP packet ≤ 1 MiB, nested containers ≤ 8 levels; anything larger is truncated and logged, never an error. Strings are NFC-normalised, control characters stripped, capped at 2 KiB.

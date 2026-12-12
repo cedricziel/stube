@@ -2562,6 +2562,40 @@ pub(crate) mod tests {
         assert_eq!(regions[0].name.as_deref(), Some("Alice"));
     }
 
+    #[test]
+    fn embedded_only_resolution_keeps_named_faces() {
+        let packet = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF
+          xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
+            xmlns:stDim="http://ns.adobe.com/xmp/sType/Dimensions#"
+            xmlns:stArea="http://ns.adobe.com/xmp/sType/Area#">
+            <mwg-rs:Regions rdf:parseType="Resource">
+              <mwg-rs:AppliedToDimensions stDim:w="100" stDim:h="100" stDim:unit="pixel"/>
+              <mwg-rs:RegionList><rdf:Bag>
+                <rdf:li rdf:parseType="Resource">
+                  <mwg-rs:Type>Face</mwg-rs:Type><mwg-rs:Name>Alice</mwg-rs:Name>
+                  <mwg-rs:Area stArea:x="0.5" stArea:y="0.4" stArea:w="0.1" stArea:h="0.12" stArea:unit="normalized"/>
+                </rdf:li>
+                <rdf:li rdf:parseType="Resource">
+                  <mwg-rs:Type>Face</mwg-rs:Type>
+                  <mwg-rs:Area stArea:x="0.2" stArea:y="0.2" stArea:w="0.1" stArea:h="0.1" stArea:unit="normalized"/>
+                </rdf:li>
+              </rdf:Bag></mwg-rs:RegionList>
+            </mwg-rs:Regions>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let embedded = embedded_xmp(packet).unwrap();
+        assert_eq!(embedded.regions.len(), 2);
+
+        let resolved = crate::meta::precedence::resolve(&crate::meta::precedence::Sources {
+            embedded: Some(&embedded),
+            ..crate::meta::precedence::Sources::default()
+        });
+
+        assert_eq!(resolved.named_regions.len(), 1);
+        assert_eq!(resolved.named_regions[0].name, "Alice");
+        assert_eq!(resolved.named_regions[0].area.x, 0.5);
+    }
+
     /// A sidecar with `space_id = NULL` (unknown legacy scope) must never be loaded,
     /// even when it is paired with the asset and all other conditions match.
     #[tokio::test]
