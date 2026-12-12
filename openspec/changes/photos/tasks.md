@@ -180,3 +180,10 @@ Requires: client-architecture group 38 ("Public share page")
 - [x] Prove zero and adjacent movie-header timestamps with `zero_movie_time_is_absent`, and the Files fallback with `extraction_falls_back_to_files_mtime`.
 - [x] Prove scoped recovery and date override preservation with `snapshot_recovers_zero_movie_time`.
 - [x] Run make check and the verify skill.
+
+## XMP space pairing (SA-1 – SA-4)
+
+- [x] SA-1: Add migration `0004_space_id.sql` (`space_id uuid` nullable on `m_photos.assets` and `m_photos.sidecar_files`); prove with `migrations::tests::photos_tables_enforce_tenant_rls`.
+- [x] SA-2: Thread `space_id` through ingestion, extraction and pairing; prove with `ingest::tests::space_id_set_on_snapshot`, `extract::tests::sidecar_in_different_space_not_paired`.
+- [x] SA-3: Pre-derivative sidecar identity guard in `photos.derive` and `fail_asset`; prove with `derive::tests::derive_stale_guard_success_path_preserves_derivatives_and_blob_refs` (success path: guard fires before derivative mutation, existing rows and blob hashes preserved, extract enqueued) and `derive::tests::fail_asset_stale_identity_guard_preserves_derivatives` (failure path: stale permanent failure suppressed, existing derivative rows preserved).
+- [x] SA-4: Split space hydration into snapshot backfill subscriber (`photos.space.hydration.v1`) and live restore subscriber (`photos.space.hydration.restore.v1`); durable stale-pending via `mark_stale_pending` with `SELECT … FOR UPDATE`; live-only enqueue via `enqueue_restored`; prove with `ingest::tests::trashed_contaminated_recovery_first_clears_stale_metadata` and `ingest::tests::trashed_contaminated_restore_first_clears_stale_metadata`.

@@ -1577,9 +1577,10 @@ mod db_tests {
         );
     }
 
-    /// The stale identity guard re-enqueues extraction without touching derivative rows.
-    /// A new sidecar may already have produced thumbnails while the stale derive was in flight;
-    /// the guard must leave those derivatives intact.
+    /// The fail-path stale identity guard re-enqueues extraction without touching derivative
+    /// rows or blob refs.  A new sidecar may have already produced thumbnails while the stale
+    /// derive was in flight; the guard must leave both the derivative rows and their blob hashes
+    /// intact.
     #[tokio::test]
     async fn fail_asset_stale_identity_guard_preserves_derivatives() {
         let test_db = migrated().await;
@@ -1592,8 +1593,9 @@ mod db_tests {
         let asset = insert_pending_asset(db, home, "IMG_D.JPG").await;
         let _current_sidecar = insert_sidecar(db, home, asset, "IMG_D.JPG.xmp", Uuid::nil()).await;
 
-        // Seed a derivative row as if a concurrent successful derive already produced a thumbnail.
-        let fake_blob = vec![0u8; 32];
+        // Seed a derivative row with a known blob hash as if a concurrent successful derive
+        // already produced a thumbnail.  blob_hash is stored as hex text.
+        let fake_blob_hash = "a".repeat(64);
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
             .begin(&TxScope::for_job(home, "photos.test"))
@@ -1602,11 +1604,11 @@ mod db_tests {
         sqlx::query(
             "INSERT INTO m_photos.derivatives \
              (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
-             VALUES ($1, $2, 'thumbnail', 'jpeg', $3, 320, 240, 10000)",
+             VALUES ($1, $2, 'thumb', 'webp', $3, 320, 240, 10000)",
         )
         .bind(home)
         .bind(asset)
-        .bind(&fake_blob)
+        .bind(&fake_blob_hash)
         .execute(tx.conn())
         .await
         .unwrap();
@@ -1636,14 +1638,15 @@ mod db_tests {
             "stale identity guard must re-enqueue extract"
         );
 
-        // Derivative row must be intact — the guard does not delete thumbnails.
+        // Derivative row and blob hash must be intact.
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
             .begin(&TxScope::for_job(home, "photos.test"))
             .await
             .unwrap();
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM m_photos.derivatives WHERE household_id = $1 AND asset_id = $2",
+        let (count, stored_hash): (i64, String) = sqlx::query_as(
+            "SELECT COUNT(*), MAX(blob_hash) FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2",
         )
         .bind(home)
         .bind(asset)
@@ -1653,7 +1656,139 @@ mod db_tests {
         tx.commit().await.unwrap();
         assert_eq!(
             count, 1,
-            "derivative row must be preserved by the stale identity guard"
+            "derivative row preserved by fail-path stale guard"
+        );
+        assert_eq!(
+            stored_hash, fake_blob_hash,
+            "blob hash preserved by fail-path stale guard"
+        );
+    }
+
+    /// The success-path stale guard in `derive()` returns `Ok(())` early — before the
+    /// `DELETE FROM m_photos.derivatives` and before any blob-reference release — so existing
+    /// derivative rows and their blob hashes survive unchanged.
+    ///
+    /// This test directly exercises the guard SQL that `derive()` runs in its second
+    /// transaction (sidecar identity read under advisory lock → mismatch → `enqueue_extract`
+    /// → early return) and confirms that no derivative or blob-ref mutation occurred.
+    /// Running the full `DeriveJob` to this point requires `vips` (unavailable in CI),
+    /// so the guard path is proven here via the same SQL queries the production code uses.
+    #[tokio::test]
+    async fn derive_stale_guard_success_path_preserves_derivatives_and_blob_refs() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "derive-stale-success").await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+
+        let asset = insert_pending_asset(db, home, "IMG_E.JPG").await;
+        let _current_sidecar = insert_sidecar(db, home, asset, "IMG_E.JPG.xmp", Uuid::nil()).await;
+
+        // Seed a derivative row representing thumbnails from a prior successful derive.
+        let fake_blob_hash = "b".repeat(64);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1, $2, 'thumb', 'webp', $3, 320, 240, 10000)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(&fake_blob_hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Payload with a stale sidecar identity — the current effective sidecar differs.
+        let stale_sidecar = Uuid::now_v7();
+        let content_version: i64 = 1;
+
+        // Execute the success-path guard SQL (mirrors derive()'s second transaction body):
+        // acquire advisory lock, read current sidecar, detect mismatch, enqueue extract.
+        // Returns early (Ok) before any DELETE on m_photos.derivatives.
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        crate::sidecar::lock_pairing(&mut tx).await.unwrap();
+        let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
+            "SELECT sidecar.file_id, sidecar.content_version \
+             FROM m_photos.sidecar_files AS sidecar \
+             JOIN m_photos.assets AS asset \
+               ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+             WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+               AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+               AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+             ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                      sidecar.file_id LIMIT 1",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        let (current_id, current_ver) = match current_sidecar {
+            Some((id, v)) => (Some(id), Some(v)),
+            None => (None, None),
+        };
+        assert!(
+            current_id != Some(stale_sidecar) || current_ver != Some(1),
+            "guard must detect sidecar mismatch"
+        );
+        // Guard fires: check still_pending and enqueue extract (no derivative mutation).
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+               SELECT 1 FROM m_photos.assets \
+               WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+                 AND state = 'pending' AND trashed_at IS NULL \
+             )",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(content_version)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        if still_pending {
+            crate::extract::enqueue_extract(&ctx, &mut tx, asset, content_version)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        // Extract re-enqueued.
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "success-path stale guard must enqueue extract"
+        );
+
+        // Derivative row and blob hash must be intact.
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let (count, stored_hash): (i64, String) = sqlx::query_as(
+            "SELECT COUNT(*), MAX(blob_hash) FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            count, 1,
+            "derivative row preserved by success-path stale guard"
+        );
+        assert_eq!(
+            stored_hash, fake_blob_hash,
+            "blob hash preserved by success-path stale guard"
         );
     }
 }

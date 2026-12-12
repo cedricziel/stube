@@ -3748,29 +3748,19 @@ pub(crate) mod tests {
         );
     }
 
-    /// Regression for the critical cross-space contamination + trash + restore cycle.
-    ///
-    /// Setup: photo in `space_a`, trashed, state=`ready`, `space_id` already set, holds
-    /// a sidecar from `space_b` that left stale description/location/rating/capture-source.
-    ///
-    /// Recovery-first ordering: `PairingRecovery` processes the sidecar snapshot,
-    /// detaches it (no `space_a` replacement), marks the asset pending even while trashed.
-    /// The live restore then finds state=`pending` and enqueues extraction.
-    /// Actual extraction without the sidecar clears all stale metadata.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "three-step integration scenario with inline SQL seeds and full metadata assertions"
-    )]
-    #[tokio::test]
-    async fn trashed_contaminated_recovery_first_clears_stale_metadata() {
-        let test_db = migrated().await;
-        let db = test_db.db();
-        let home = household(db, "contam-recovery-first").await;
-        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
-        let space_a = Uuid::now_v7();
-        let space_b = Uuid::now_v7();
-
-        // Seed: trashed ready asset in space_a with stale XMP metadata.
+    /// Inserts a trashed ready asset in `space_a` with stale XMP metadata and a cross-space
+    /// sidecar from `space_b` attributed to it.  Returns the asset UUID.
+    async fn seed_contaminated_trashed_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        photo_file: Uuid,
+        sidecar_file: Uuid,
+        space_a: Uuid,
+        space_b: Uuid,
+        file_name: &str,
+    ) -> Uuid {
+        let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+        let full_xmp_name = format!("{file_name}.xmp");
         let mut tx = begin(db, home).await;
         let asset: Uuid = sqlx::query_scalar(
             "INSERT INTO m_photos.assets \
@@ -3778,7 +3768,7 @@ pub(crate) mod tests {
               file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source, \
               description, latitude, longitude, rating, space_id) \
              VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_X.JPG', 'Camera', 'ready', now(), \
+                     $6, 'Camera', 'ready', now(), \
                      '2020-06-15', '2020-06-15T10:00:00Z', 'exif', \
                      'stale from cross-space sidecar', 48.85, 2.35, 4, $4) \
              RETURNING id",
@@ -3787,78 +3777,37 @@ pub(crate) mod tests {
         .bind(Uuid::now_v7())
         .bind(photo_file)
         .bind(space_a)
+        .bind(space_b)
+        .bind(file_name)
         .fetch_one(tx.conn())
         .await
         .unwrap();
-        // Sidecar from space_b, currently attributed to asset (cross-space contamination).
         sqlx::query(
             "INSERT INTO m_photos.sidecar_files \
              (household_id, file_id, content_version, folder_path, stem, full_name, \
               asset_id, space_id, pairing_revision) \
-             VALUES ($1, $2, 1, 'Camera', 'IMG_X', 'IMG_X.JPG.xmp', $3, $4, 0)",
+             VALUES ($1, $2, 1, 'Camera', $3, $4, $5, $6, 0)",
         )
         .bind(home)
         .bind(sidecar_file)
+        .bind(stem)
+        .bind(&full_xmp_name)
         .bind(asset)
         .bind(space_b)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        asset
+    }
 
-        // Step 1: PairingRecovery with sidecar in space_b.  Detaches from asset (space_a),
-        // marks asset pending even though it is still trashed.
-        let recovery_jobs = Arc::new(JobsRecorder::default());
-        let recovery = pairing_recovery(true, Arc::clone(&recovery_jobs));
-        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
-        let mut rev_ev = snapshot(xmp_event(home, &sf, "Camera", "IMG_X.JPG.xmp"), 1);
-        rev_ev.data["space"] = json!(space_b);
-        deliver(db, recovery.as_ref(), &rev_ev).await;
-
-        // Sidecar must be detached; asset must be pending while still trashed.
-        let (sidecar_owner, _) = sidecar_state(db, home, sidecar_file).await;
-        assert_eq!(
-            sidecar_owner, None,
-            "sidecar detached from cross-space holder"
-        );
-        assert_eq!(state_of(db, home, asset).await, "pending");
-        let mut tx = begin(db, home).await;
-        let still_trashed: bool = sqlx::query_scalar(
-            "SELECT trashed_at IS NOT NULL FROM m_photos.assets WHERE household_id = $1 AND id = $2",
-        )
-        .bind(home)
-        .bind(asset)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        assert!(
-            still_trashed,
-            "asset remains trashed after recovery-only step"
-        );
-        assert!(
-            extract_jobs_since(&recovery_jobs, 0).is_empty(),
-            "recovery must not enqueue extract for a trashed asset"
-        );
-
-        // Step 2: live handler restores the file.  Sees state='pending', enqueues extract.
-        let restore_jobs = Arc::new(JobsRecorder::default());
-        let live = handler_with_jobs(
-            true,
-            Arc::new(EventRecorder::default()),
-            Arc::clone(&restore_jobs),
-        );
-        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
-        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
-        restore_ev.data["space"] = json!(space_a);
-        deliver(db, live.as_ref(), &restore_ev).await;
-
-        assert!(
-            extract_jobs_since(&restore_jobs, 0).contains(&asset),
-            "restore must enqueue extract for the pending asset"
-        );
-
-        // Step 3: actual extraction without the sidecar clears stale metadata.
+    /// Runs extraction on `asset` without any sidecar and asserts that all stale cross-space
+    /// metadata fields are cleared.
+    async fn assert_stale_metadata_cleared(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
         let cleared = crate::extract::tests::extract_ingest_asset_with_content(
             db,
             home,
@@ -3872,7 +3821,6 @@ pub(crate) mod tests {
             matches!(cleared, stube_sdk::jobs::JobOutcome::Done),
             "{cleared:?}"
         );
-
         let mut tx = begin(db, home).await;
         let (description, latitude, longitude, rating, taken_source): (
             Option<String>,
@@ -3890,74 +3838,121 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(
-            description, None,
-            "stale cross-space description must be cleared"
-        );
-        assert_eq!(latitude, None, "stale GPS latitude must be cleared");
-        assert_eq!(longitude, None, "stale GPS longitude must be cleared");
-        assert_eq!(rating, None, "stale XMP rating must be cleared");
+        assert_eq!(description, None, "stale cross-space description cleared");
+        assert_eq!(latitude, None, "stale GPS latitude cleared");
+        assert_eq!(longitude, None, "stale GPS longitude cleared");
+        assert_eq!(rating, None, "stale XMP rating cleared");
         assert_eq!(
             taken_source, "file-time",
-            "taken_source must reflect absence of EXIF/sidecar"
+            "taken_source cleared to file-time"
         );
+    }
+
+    /// Regression for the critical cross-space contamination + trash + restore cycle.
+    ///
+    /// Setup: photo in `space_a`, trashed, state=`ready`, `space_id` already set, holds
+    /// a sidecar from `space_b` that left stale description/location/rating/capture-source.
+    ///
+    /// Recovery-first ordering: `PairingRecovery` detaches it (no `space_a` replacement),
+    /// marks the asset pending even while trashed.  The live restore then finds
+    /// state=`pending` and enqueues extraction.  Actual extraction clears all stale metadata.
+    #[tokio::test]
+    async fn trashed_contaminated_recovery_first_clears_stale_metadata() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "contam-recovery-first").await;
+        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let (space_a, space_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let asset = seed_contaminated_trashed_asset(
+            db,
+            home,
+            photo_file,
+            sidecar_file,
+            space_a,
+            space_b,
+            "IMG_X.JPG",
+        )
+        .await;
+
+        // Step 1: PairingRecovery with sidecar in space_b → detaches, marks pending.
+        let recovery_jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&recovery_jobs));
+        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
+        let mut rev_ev = snapshot(xmp_event(home, &sf, "Camera", "IMG_X.JPG.xmp"), 1);
+        rev_ev.data["space"] = json!(space_b);
+        deliver(db, recovery.as_ref(), &rev_ev).await;
+
+        let (sidecar_owner, _) = sidecar_state(db, home, sidecar_file).await;
+        assert_eq!(
+            sidecar_owner, None,
+            "sidecar detached from cross-space holder"
+        );
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        let mut tx = begin(db, home).await;
+        let still_trashed: bool = sqlx::query_scalar(
+            "SELECT trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(
+            still_trashed,
+            "asset remains trashed after recovery-only step"
+        );
+        assert!(
+            extract_jobs_since(&recovery_jobs, 0).is_empty(),
+            "recovery must not enqueue extract for a trashed asset"
+        );
+
+        // Step 2: live restore → sees pending → enqueues extract.
+        let restore_jobs = Arc::new(JobsRecorder::default());
+        let live = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&restore_jobs),
+        );
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+        deliver(db, live.as_ref(), &restore_ev).await;
+        assert!(
+            extract_jobs_since(&restore_jobs, 0).contains(&asset),
+            "restore must enqueue extract for the pending asset"
+        );
+
+        // Step 3: actual extraction without the sidecar clears stale metadata.
+        assert_stale_metadata_cleared(db, home, asset).await;
     }
 
     /// Restore-first ordering for the contaminated/trashed case.
     ///
     /// The live restore comes first (asset untrashed, state remains `ready`, no enqueue),
     /// then `PairingRecovery` arrives on the now-live asset: it detaches the cross-space
-    /// sidecar and calls `mark_stale_pending`, which sees `is_live=true`, marks pending,
-    /// and enqueues extraction immediately.  Actual extraction clears all stale metadata.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "three-step integration scenario with inline SQL seeds and full metadata assertions"
-    )]
+    /// sidecar, calls `mark_stale_pending`, marks pending and enqueues immediately.
+    /// Actual extraction clears all stale metadata.
     #[tokio::test]
     async fn trashed_contaminated_restore_first_clears_stale_metadata() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "contam-restore-first").await;
         let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
-        let space_a = Uuid::now_v7();
-        let space_b = Uuid::now_v7();
-
-        // Seed: trashed ready asset in space_a with stale XMP metadata.
-        let mut tx = begin(db, home).await;
-        let asset: Uuid = sqlx::query_scalar(
-            "INSERT INTO m_photos.assets \
-             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
-              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source, \
-              description, latitude, longitude, rating, space_id) \
-             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_Y.JPG', 'Camera', 'ready', now(), \
-                     '2020-06-15', '2020-06-15T10:00:00Z', 'exif', \
-                     'stale from cross-space sidecar', 48.85, 2.35, 4, $4) \
-             RETURNING id",
+        let (space_a, space_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let asset = seed_contaminated_trashed_asset(
+            db,
+            home,
+            photo_file,
+            sidecar_file,
+            space_a,
+            space_b,
+            "IMG_Y.JPG",
         )
-        .bind(home)
-        .bind(Uuid::now_v7())
-        .bind(photo_file)
-        .bind(space_a)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO m_photos.sidecar_files \
-             (household_id, file_id, content_version, folder_path, stem, full_name, \
-              asset_id, space_id, pairing_revision) \
-             VALUES ($1, $2, 1, 'Camera', 'IMG_Y', 'IMG_Y.JPG.xmp', $3, $4, 0)",
-        )
-        .bind(home)
-        .bind(sidecar_file)
-        .bind(asset)
-        .bind(space_b)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        .await;
 
-        // Step 1: live restore comes first.  Asset was 'ready' so enqueue_restored does
+        // Step 1: live restore arrives first.  Asset was 'ready' so enqueue_restored does
         // NOT enqueue.  Asset is now live, state='ready'.
         let restore_jobs = Arc::new(JobsRecorder::default());
         let live = handler_with_jobs(
@@ -3969,14 +3964,13 @@ pub(crate) mod tests {
         let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
         restore_ev.data["space"] = json!(space_a);
         deliver(db, live.as_ref(), &restore_ev).await;
-
         assert!(
             extract_jobs_since(&restore_jobs, 0).is_empty(),
             "healthy ready restore must not enqueue extraction"
         );
         assert_eq!(state_of(db, home, asset).await, "ready");
 
-        // Step 2: PairingRecovery arrives on the now-live asset.
+        // Step 2: PairingRecovery on the now-live asset.
         // mark_stale_pending sees is_live=true → marks pending AND enqueues.
         let recovery_jobs = Arc::new(JobsRecorder::default());
         let recovery = pairing_recovery(true, Arc::clone(&recovery_jobs));
@@ -3997,47 +3991,6 @@ pub(crate) mod tests {
         );
 
         // Step 3: actual extraction without the sidecar clears stale metadata.
-        let cleared = crate::extract::tests::extract_ingest_asset_with_content(
-            db,
-            home,
-            asset,
-            crate::extract::tests::test_png_bytes(),
-            "image/jpeg",
-            vec![],
-        )
-        .await;
-        assert!(
-            matches!(cleared, stube_sdk::jobs::JobOutcome::Done),
-            "{cleared:?}"
-        );
-
-        let mut tx = begin(db, home).await;
-        let (description, latitude, longitude, rating, taken_source): (
-            Option<String>,
-            Option<f64>,
-            Option<f64>,
-            Option<i16>,
-            String,
-        ) = sqlx::query_as(
-            "SELECT description, latitude, longitude, rating, taken_source \
-             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
-        )
-        .bind(home)
-        .bind(asset)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        assert_eq!(
-            description, None,
-            "stale cross-space description must be cleared"
-        );
-        assert_eq!(latitude, None, "stale GPS latitude must be cleared");
-        assert_eq!(longitude, None, "stale GPS longitude must be cleared");
-        assert_eq!(rating, None, "stale XMP rating must be cleared");
-        assert_eq!(
-            taken_source, "file-time",
-            "taken_source must reflect absence of EXIF/sidecar"
-        );
+        assert_stale_metadata_cleared(db, home, asset).await;
     }
 }
