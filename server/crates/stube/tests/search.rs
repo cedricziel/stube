@@ -220,6 +220,18 @@ mod http {
             second.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn empty_text_file_is_searchable_by_title() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+
+            let id = create_markdown(&f, &token, &root, "quokka notes.md", "");
+
+            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_hit(&f, &token, "quokka", "quokka notes.md").await;
+            f.stop().await;
+        }
+
         /// A token that reads and writes Files, and the root of the first space.
         fn files_session(f: &Fixture) -> (String, String) {
             let token = f.token(
