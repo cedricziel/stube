@@ -57,7 +57,7 @@ mod http {
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             assert_eq!(spaces.status, 200, "{}", spaces.text);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe").await;
+            create_markdown(&f, &token, root, "recipes.md", "Grandma's lasagne recipe");
 
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
             let indexed = loop {
@@ -105,7 +105,7 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let id = create_markdown(&f, &token, root, "private.md", "secret phrase").await;
+            let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
             wait_for_index(&f, id).await;
 
             let mut tx = f.db().instance_tx().await.unwrap();
@@ -155,7 +155,7 @@ mod http {
             assert_eq!(folder.status, 201, "{}", folder.text);
             let folder_id = folder.body["id"].as_str().unwrap();
             let folder_uuid = folder_id.rsplit(':').next().unwrap();
-            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase").await;
+            let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
             wait_for_index(&f, id).await;
 
             let trashed = f.rest(
@@ -199,10 +199,10 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let inside = create_folder(&f, &token, root, "inside").await;
-            let outside = create_folder(&f, &token, root, "outside").await;
-            let inside_file = create_markdown(&f, &token, &inside, "inside.md", "tax form").await;
-            create_markdown(&f, &token, &outside, "outside.md", "tax form").await;
+            let inside = create_folder(&f, &token, root, "inside");
+            let outside = create_folder(&f, &token, root, "outside");
+            let inside_file = create_markdown(&f, &token, &inside, "inside.md", "tax form");
+            create_markdown(&f, &token, &outside, "outside.md", "tax form");
             wait_for_index(&f, inside_file).await;
 
             let response = f.rest(
@@ -232,7 +232,7 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let folder = create_folder(&f, &token, root, "private").await;
+            let folder = create_folder(&f, &token, root, "private");
             let folder_id = folder.rsplit(':').next().unwrap();
             let visible_search = f.rest(&token, "GET", "/api/files/v1/search?q=secret", None);
             assert_eq!(visible_search.status, 200, "{}", visible_search.text);
@@ -271,10 +271,9 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let trips = create_folder(&f, &token, root, "Trips").await;
-            let shared = create_folder(&f, &token, &trips, "2026").await;
-            let file =
-                create_markdown(&f, &token, &shared, "receipt.md", "quarterly receipt").await;
+            let trips = create_folder(&f, &token, root, "Trips");
+            let shared = create_folder(&f, &token, &trips, "2026");
+            let file = create_markdown(&f, &token, &shared, "receipt.md", "quarterly receipt");
             wait_for_index(&f, file).await;
             let trips_uuid = trips.rsplit(':').next().unwrap();
             let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
@@ -327,7 +326,7 @@ mod http {
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
             let space_id =
                 uuid::Uuid::parse_str(spaces.body["items"][0]["id"].as_str().unwrap()).unwrap();
-            let folder = create_folder(&f, &token, root, "scope").await;
+            let folder = create_folder(&f, &token, root, "scope");
             let root_uuid = uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
             let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
             let node_ids: Vec<_> = (0..hits).map(|_| uuid::Uuid::now_v7()).collect();
@@ -428,7 +427,7 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let file = create_markdown(&f, &token, root, "shared.txt", "viewable text").await;
+            let file = create_markdown(&f, &token, root, "shared.txt", "viewable text");
             let viewer = uuid::Uuid::now_v7();
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
@@ -496,9 +495,9 @@ mod http {
             );
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
-            let source = create_folder(&f, &token, root, "source").await;
-            let target = create_folder(&f, &token, root, "target").await;
-            let file = create_markdown(&f, &token, &source, "move.txt", "move me").await;
+            let source = create_folder(&f, &token, root, "source");
+            let target = create_folder(&f, &token, root, "target");
+            let file = create_markdown(&f, &token, &source, "move.txt", "move me");
             let response = f.rest_with_headers(
                 &token,
                 "PATCH",
@@ -528,7 +527,7 @@ mod http {
             f.stop().await;
         }
 
-        async fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
+        fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
             let folder = f.rest(
                 token,
                 "POST",
@@ -539,7 +538,7 @@ mod http {
             folder.body["id"].as_str().unwrap().to_owned()
         }
 
-        async fn create_markdown(
+        fn create_markdown(
             f: &Fixture,
             token: &str,
             parent: &str,

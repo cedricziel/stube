@@ -288,6 +288,7 @@ mod tests {
             [
                 Capability::Db,
                 Capability::Authz,
+                Capability::Activity,
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
