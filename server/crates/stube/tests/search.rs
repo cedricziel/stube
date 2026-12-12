@@ -178,6 +178,60 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_retry_replays_same_job() {
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files),
+                Box::new(stube_music::Music),
+            ])
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let body = json!({});
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body.clone()),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(first.status, 202, "{}", first.text);
+            let first_job = first.body["job"].as_str().unwrap().to_owned();
+            let job_id = first_job.parse::<stube_sdk::GlobalId>().unwrap().uuid();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let moved = sqlx::query(
+                "UPDATE core.jobs SET state = 'succeeded', finished_at = now() \
+                 WHERE household_id = $1 AND id = $2 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .bind(job_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(moved.rows_affected(), 1, "the first job must leave pending");
+            tx.commit().await.unwrap();
+
+            let second = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(second.status, 202, "{}", second.text);
+            assert_eq!(second.body["job"], first_job);
+            assert_eq!(music_rescan_count(&f).await, 1);
+            f.stop().await;
+        }
+
         async fn music_rescan_count(f: &Fixture) -> i64 {
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),
