@@ -54,6 +54,7 @@ async function png(width: number, height: number, colour: string): Promise<strin
 async function openPhoto(
   original: string,
   size: [number, number] = [1600, 1200],
+  fetched: string[] = [],
 ) {
   const items = photos(...size);
   const preview = await png(80, 60, "#c33");
@@ -61,9 +62,28 @@ async function openPhoto(
   element.style.height = "100vh";
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
-  ctx.api.mediaUrl = (path) => (path.endsWith("/original") ? original : preview);
+  ctx.api.mediaUrl = (path) =>
+    new URL(path, location.origin).pathname.endsWith("/original") ? original : preview;
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
+    fetched.push(pathname);
+    if (pathname.startsWith("/api/photos/v1/assets/"))
+      return Promise.resolve(
+        json(
+          {
+            id: `stube:photos:asset:${pathname.split("/").pop() ?? ""}`,
+            kind: "photo",
+            file_name: "IMG_1.jpg",
+            taken_local: "2026-07-12 10:00:01.0",
+            tz_offset_min: 0,
+            camera: {},
+            width: size[0],
+            height: size[1],
+            duration_ms: null,
+          },
+          '"d"',
+        ),
+      );
     return Promise.resolve(
       pathname === "/api/photos/v1/timeline/buckets"
         ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
@@ -220,31 +240,65 @@ describe("Photos zoom keyboard and revalidation in a real browser", () => {
   });
 
   it("refresh_does_not_refetch_original", async () => {
-    const { dialog, region } = await openZoomed();
-    const shown = present(
-      region.querySelector<HTMLImageElement>("img.original"),
-    );
-    const added: Node[] = [];
-    const watch = new MutationObserver((records) => {
-      for (const record of records) added.push(...record.addedNodes);
+    const fetched: string[] = [];
+    const { dialog } = await openPhoto(await png(4000, 3000, "#36c"), [4000, 3000], fetched);
+    await userEvent.click(screen.getByRole("button", { name: "Info" }));
+    const detailsReads = () =>
+      fetched.filter((path) => path === `/api/photos/v1/assets/${assetId(1)}`);
+    await waitFor(() => {
+      expect(detailsReads()).toHaveLength(1);
     });
-    watch.observe(dialog, { childList: true, subtree: true });
+    let loads = 0;
+    dialog.addEventListener(
+      "load",
+      (event) => {
+        if (event.target instanceof Element && event.target.matches("img.original")) loads += 1;
+      },
+      true,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Zoom" }));
+    const shown = await waitFor(() => {
+      const image = present(dialog.querySelector<HTMLImageElement>("img.original"));
+      expect(image.hidden).toBe(false);
+      return image;
+    });
+    const buckets = () =>
+      fetched.filter((path) => path === "/api/photos/v1/timeline/buckets").length;
+    const before = { buckets: buckets(), details: detailsReads().length };
 
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
+    await waitFor(() => {
+      expect(buckets()).toBeGreaterThan(before.buckets);
+      expect(detailsReads().length).toBeGreaterThan(before.details);
+    });
     await new Promise((resolve) => setTimeout(resolve, 200));
-    watch.disconnect();
 
+    expect(loads).toBe(1);
     expect(dialog.querySelectorAll("img.original")).toHaveLength(1);
     expect(dialog.querySelector("img.original")).toBe(shown);
     expect(shown.hidden).toBe(false);
-    expect(shown.complete).toBe(true);
-    expect(
-      added.filter(
-        (node) => node instanceof Element && node.matches("img.original"),
-      ),
-    ).toHaveLength(0);
     expect(dialog.querySelector("img.preview")).toBeNull();
+  });
+
+  it("repeated_plus_keeps_original_and_panning", async () => {
+    const { dialog, region } = await openZoomed();
+    const shown = present(region.querySelector<HTMLImageElement>("img.original"));
+
+    await userEvent.keyboard("+=");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(dialog.querySelector("img.original")).toBe(shown);
+    expect(shown.hidden).toBe(false);
+    expect(shown.naturalWidth).toBe(4000);
+    expect(dialog.querySelector(".canvas.actual")).toBe(region);
+    await tabTo(region);
+    await userEvent.keyboard("{ArrowRight}{ArrowDown}");
+    await waitFor(() => {
+      expect(region.scrollLeft).toBeGreaterThan(0);
+      expect(region.scrollTop).toBeGreaterThan(0);
+    });
+    expect(dialog.textContent).toContain("1 of 2 loaded");
   });
 });
 
