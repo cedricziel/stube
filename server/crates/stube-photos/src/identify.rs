@@ -224,7 +224,11 @@ async fn identify(
     };
 
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    record(&mut tx, payload, identifier.as_deref(), Some(&etag)).await?;
+    if record(&mut tx, payload, identifier.as_deref(), Some(&etag)).await? {
+        crate::pairing_job::enqueue_pair(ctx, &mut tx, &[payload.asset])
+            .await
+            .map_err(|_| retry("pair-enqueue"))?;
+    }
     finish(job, tx).await
 }
 
@@ -285,30 +289,33 @@ async fn load(
 /// Stores `identifier` and marks `payload`'s version as read, and stores `etag` where none
 /// is stored, unless the asset moved on: no revision bump, no state change, no other
 /// column. A version already read keeps its identifier, and a stored etag is never replaced.
+/// Returns whether a row was updated and the asset is `ready`, i.e. whether its pairing key
+/// or clip validator may have changed for a candidate.
 async fn record(
     tx: &mut stube_sdk::HouseholdTx,
     payload: IdentifyPayload,
     identifier: Option<&str>,
     etag: Option<&str>,
-) -> Result<(), JobOutcome> {
-    sqlx::query(
+) -> Result<bool, JobOutcome> {
+    let ready: Option<bool> = sqlx::query_scalar(
         "UPDATE m_photos.assets SET \
              content_identifier = CASE WHEN identifier_version IS NULL OR identifier_version < $4 \
                                        THEN $3 ELSE content_identifier END, \
              identifier_version = $4, file_etag = COALESCE(file_etag, $5) \
          WHERE household_id = $1 AND id = $2 AND content_version = $4 \
            AND trashed_at IS NULL \
-           AND (identifier_version IS NULL OR identifier_version < $4 OR file_etag IS NULL)",
+           AND (identifier_version IS NULL OR identifier_version < $4 OR file_etag IS NULL) \
+         RETURNING state = 'ready'",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(identifier)
     .bind(payload.content_version)
     .bind(etag)
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
-    Ok(())
+    Ok(ready == Some(true))
 }
 
 async fn finish(job: &JobCtx, mut tx: stube_sdk::HouseholdTx) -> Result<(), JobOutcome> {
@@ -316,4 +323,63 @@ async fn finish(job: &JobCtx, mut tx: stube_sdk::HouseholdTx) -> Result<(), JobO
         .await
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::db::sqlx;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::pairing_plan::tests::{Spec, clip, insert, photo};
+    use crate::test_support::{begin, household, migrated};
+
+    const PAYLOAD: fn(Uuid) -> IdentifyPayload = |asset| IdentifyPayload {
+        asset,
+        content_version: 1,
+    };
+
+    #[tokio::test]
+    async fn identify_does_not_enqueue_pairing_for_a_pending_asset_or_when_nothing_changed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let pending = insert(
+            &mut tx,
+            &Spec {
+                state: "pending",
+                ..photo("A.HEIC", space)
+            },
+        )
+        .await;
+        let ready = insert(&mut tx, &photo("B.HEIC", space)).await;
+        let done = insert(&mut tx, &clip("C.MOV", space)).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET identifier_version = 1, file_etag = 'e' WHERE id = $1",
+        )
+        .bind(done)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        // The pending row is updated but is no candidate yet; the identified clip with an
+        // etag is not touched at all; the ready photo is the one that should trigger.
+        assert!(
+            !record(&mut tx, PAYLOAD(pending), Some("ID"), Some("e"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !record(&mut tx, PAYLOAD(done), Some("ID"), Some("e"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            record(&mut tx, PAYLOAD(ready), Some("ID"), Some("e"))
+                .await
+                .unwrap()
+        );
+    }
 }
