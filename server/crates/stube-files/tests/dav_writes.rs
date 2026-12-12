@@ -663,11 +663,9 @@ async fn denied_copy_records_no_activity() {
     assert_eq!(world.create_activities().await, before);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
-    // More than one copy batch (500), under the 10000-node WebDAV limit.
-    const DESCENDANTS: i32 = 600;
-    let world = World::new(None).await;
+/// Seeds the owner's `large` folder with `descendants` subfolders, each with its parent tuple
+/// written as the owner, and returns its id.
+async fn seed_large_folder(world: &World, descendants: i32) -> Uuid {
     let (space, _) = common::home(&world.ctx, &world.owner).await;
     let mut tx = common::begin(world.db.db(), world.household).await;
     let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
@@ -678,7 +676,7 @@ async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
          FROM m_files.nodes, generate_series(1, $2) n WHERE id = $1 RETURNING id",
     )
     .bind(source)
-    .bind(DESCENDANTS)
+    .bind(descendants)
     .fetch_all(tx.conn())
     .await
     .unwrap();
@@ -698,6 +696,15 @@ async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
     )
     .await;
     tx.commit().await.unwrap();
+    source
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
+    // More than one copy batch (500), under the 10000-node WebDAV limit.
+    const DESCENDANTS: i32 = 600;
+    let world = World::new(None).await;
+    seed_large_folder(&world, DESCENDANTS).await;
     let before = world.activities().await;
 
     let (status, _, response) = common::send(
@@ -744,6 +751,61 @@ async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
             copied,
         )]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batched_dav_copy_carries_uploaded_file_content() {
+    const DESCENDANTS: i32 = 600;
+    let world = World::new(None).await;
+    seed_large_folder(&world, DESCENDANTS).await;
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/large/notes.txt",
+        OWNER,
+        &[],
+        Some(b"kept across the batches"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/large/",
+        OWNER,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copied/"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let copied = world.child_id(world.root, "copied").await;
+    assert_eq!(world.child_count(copied).await, i64::from(DESCENDANTS) + 1);
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/copied/notes.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"kept across the batches");
 }
 
 #[tokio::test(flavor = "multi_thread")]
