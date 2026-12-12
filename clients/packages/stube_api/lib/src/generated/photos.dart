@@ -81,4 +81,14 @@ class PhotosApi {
     body: body.toJson(),
     decode: (json) => PhotosLookupResult.fromJson(json as Map<String, dynamic>),
   );
+
+  /// setAssetsState
+  Future<PhotosSetStateResult> setAssetsState({
+    required PhotosSetStateRequest body,
+  }) => _client.post<PhotosSetStateResult>(
+    '/api/photos/v1/assets/state',
+    body: body.toJson(),
+    decode: (json) =>
+        PhotosSetStateResult.fromJson(json as Map<String, dynamic>),
+  );
 }

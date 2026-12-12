@@ -2283,6 +2283,76 @@
         ],
         "type": "object"
       },
+      "PhotosSetStateRequest": {
+        "description": "The flags to set on a list of assets, for the caller's account.",
+        "properties": {
+          "archived": {
+            "description": "Whether the caller archives the assets; left alone when absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "assets": {
+            "description": "1 to 500 global asset ids (`stube:photos:asset:<uuid>`); repeats count once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "favourite": {
+            "description": "Whether the caller favourites the assets; left alone when absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "assets"
+        ],
+        "type": "object"
+      },
+      "PhotosSetStateResult": {
+        "description": "The answers, one per distinct id, in the order the ids first appeared.",
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/PhotosStateResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "PhotosStateResult": {
+        "description": "The answer for one asset.",
+        "properties": {
+          "id": {
+            "description": "The global asset id as asked.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PhotosStateStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "PhotosStateStatus": {
+        "description": "What became of one id.",
+        "enum": [
+          "updated",
+          "not-found"
+        ],
+        "type": "string"
+      },
       "PhotosTimelineBucket": {
         "properties": {
           "count": {
@@ -6126,6 +6196,90 @@
           {
             "oidc": [
               "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/assets/state": {
+      "post": {
+        "operationId": "setAssetsState",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosSetStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosSetStateResult"
+                }
+              }
+            },
+            "description": "Whether each asset took the change; assets the caller cannot change are not-found"
+          },
+          "400": {
+            "description": "No or more than 500 ids, an id that is not a global asset id, no flag, `hidden` or another unknown field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Share links and principals without an account cannot keep state"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
             ]
           }
         ],
