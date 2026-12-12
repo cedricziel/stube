@@ -21,7 +21,7 @@ use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, Response as ApiResponse,
 };
 use stube_sdk::{
-    BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
+    Actor, BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
     Principal, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
@@ -933,29 +933,36 @@ async fn copy_node_scoped(
         "parent",
         SubjectRef::new("files/folder", parent),
     ));
-    ctx.authz()?
-        .write_scoped(tx, batch.scope, &[tuple], &[])
-        .await?;
-    if let Some(hash) = hash {
-        let source_gid = GlobalId::from_parts("files", "file", source.id)
-            .map_err(|error| Problem::internal(&error))?;
-        let owner =
-            GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))?;
-        let blobs = ctx.blobs().map_err(|error| {
-            tracing::error!(%error, "the blob store is unavailable");
-            Problem::core(CoreProblem::Internal)
-        })?;
-        blobs
-            .reference_from_scoped(
-                tx,
-                batch.scope,
-                &hash,
-                &source_gid,
-                &owner,
-                Some(name.as_str()),
-            )
-            .await?;
+    let authz = ctx.authz()?;
+    match batch.scope.actor() {
+        Actor::Principal(principal) => authz.write(tx, principal, &[tuple], &[]).await?,
+        _ => authz.write_scoped(tx, batch.scope, &[tuple], &[]).await?,
     }
+    let Some(hash) = hash else {
+        return Ok(id);
+    };
+    if let Actor::Principal(principal) = batch.scope.actor() {
+        reference_copy(ctx, tx, principal, source.id, id, hash, name).await?;
+        return Ok(id);
+    }
+    let source_gid = GlobalId::from_parts("files", "file", source.id)
+        .map_err(|error| Problem::internal(&error))?;
+    let owner =
+        GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))?;
+    let blobs = ctx.blobs().map_err(|error| {
+        tracing::error!(%error, "the blob store is unavailable");
+        Problem::core(CoreProblem::Internal)
+    })?;
+    blobs
+        .reference_from_scoped(
+            tx,
+            batch.scope,
+            &hash,
+            &source_gid,
+            &owner,
+            Some(name.as_str()),
+        )
+        .await?;
     Ok(id)
 }
 
