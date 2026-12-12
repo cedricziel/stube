@@ -5469,6 +5469,55 @@ describe("Photos preview viewer", () => {
       expect(fewest).toBeGreaterThan(0);
     });
 
+    describe("archive_during_held_refresh", () => {
+      /** Selects these tiles, starts a refresh of July that is held, and archives them meanwhile. */
+      async function archiveWhileRefreshing(pick: readonly number[]) {
+        const app = open([asset(1), asset(2), asset(3), asset(4), asset(5)]);
+        await tiles();
+        await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+        for (const n of pick) await fireEvent.click(present(tile(n)));
+        const release = app.hold();
+        app.emit();
+        await waitFor(() => {
+          expect(month().getAttribute("aria-busy")).toBe("true");
+        });
+        expect(options()).toHaveLength(5);
+
+        await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        release(answer([asset(1), asset(4), asset(5)].filter((item) => !pick.some((n) => asset(n).id === item.id))));
+        await waitFor(() => {
+          expect(tile(pick[0] ?? 0)).toBeNull();
+        });
+        return app;
+      }
+      const active = () => grid().getAttribute("aria-activedescendant");
+
+      it("archive_during_held_refresh_moves_to_next_neighbour", async () => {
+        await archiveWhileRefreshing([2, 3]);
+
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(4)}`);
+        });
+        await waitFor(() => {
+          expect(document.activeElement).toBe(grid());
+        });
+      });
+
+      it("archive_during_held_refresh_falls_back_to_previous_neighbour", async () => {
+        await archiveWhileRefreshing([4, 5]);
+
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(3)}`);
+        });
+        await waitFor(() => {
+          expect(document.activeElement).toBe(grid());
+        });
+      });
+    });
+
     it("failed_month_retry_shows_spinner_not_hidden_items", async () => {
       const app = open(three());
       await tiles();
