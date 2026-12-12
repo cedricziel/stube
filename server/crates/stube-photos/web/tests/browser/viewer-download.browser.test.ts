@@ -115,4 +115,68 @@ describe("Photos Download original in a real browser", () => {
     expect(document.activeElement).toBe(button);
     expect(dialog.textContent).toContain("1 of 1 loaded");
   });
+
+  it("close_during_download_saves_nothing", async () => {
+    const element = document.createElement("div");
+    element.style.height = "100vh";
+    document.body.append(element);
+    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    let release: (() => void) | undefined;
+    let signal: AbortSignal | undefined;
+    ctx.api.fetch = (path, init) => {
+      const { pathname } = new URL(path, location.origin);
+      if (pathname === `/api/photos/v1/assets/${id}/original`) {
+        signal = init?.signal ?? undefined;
+        return new Promise<Response>((resolve) => {
+          release = () => {
+            resolve(
+              new Response(payload, {
+                headers: { "content-disposition": 'attachment; filename="late.heic"' },
+              }),
+            );
+          };
+        });
+      }
+      return Promise.resolve(
+        pathname === "/api/photos/v1/timeline/buckets"
+          ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, '"list"')
+          : json({ items: [tile] }, '"c"'),
+      );
+    };
+    const created = vi.spyOn(URL, "createObjectURL");
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const handle = mount(element, ctx);
+    mounted.push(() => {
+      void handle.unmount();
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    await waitFor(() => {
+      expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
+    });
+    listbox.focus();
+    await userEvent.keyboard("{ArrowRight}{Enter}");
+    await screen.findByRole("dialog");
+    const button = screen.getByRole("button", { name: "Download original" });
+    while (document.activeElement !== button) await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(button.getAttribute("aria-busy")).toBe("true");
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(signal?.aborted).toBe(true);
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(created).not.toHaveBeenCalled();
+    expect(clicked).not.toHaveBeenCalled();
+    listbox.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download original" }).hasAttribute("aria-busy")).toBe(false);
+  });
 });

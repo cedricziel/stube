@@ -1206,11 +1206,14 @@ describe("Photos preview viewer", () => {
 
     /** Records what the page hands the browser as a download. */
     const saves: { name: string; blob: Blob }[] = [];
+    let created = 0;
     beforeEach(() => {
       let last: Blob | undefined;
+      created = 0;
       Object.defineProperty(URL, "createObjectURL", {
         configurable: true,
         value: (blob: Blob) => {
+          created++;
           last = blob;
           return "blob:test";
         },
@@ -1361,6 +1364,112 @@ describe("Photos preview viewer", () => {
         expect(signals[1]?.aborted).toBe(true);
       });
       expect(saves).toHaveLength(1);
+    });
+
+    /** Holds each `/original` request open until the test settles it. */
+    function hold(app: ReturnType<typeof open>) {
+      const requests: {
+        signal: AbortSignal | undefined;
+        resolve: (response: Response) => void;
+        reject: (error: unknown) => void;
+      }[] = [];
+      app.answerOriginal(
+        (init) =>
+          new Promise<Response>((resolve, reject) => {
+            requests.push({ signal: init?.signal ?? undefined, resolve, reject });
+          }),
+      );
+      return requests;
+    }
+    const named = (name: string) =>
+      new Response("late", { headers: { "content-disposition": `attachment; filename="${name}"` } });
+    const closeWith = async (how: string) => {
+      if (how === "Escape") await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      else await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    };
+
+    it.each(["Escape", "Close"])("close_cancels_download_without_unmount (%s)", async (how) => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      expect(requests[0]?.signal?.aborted).toBe(false);
+
+      await closeWith(how);
+
+      expect(requests[0]?.signal?.aborted).toBe(true);
+      requests[0]?.resolve(named("late.jpg"));
+      await wait(30);
+      expect(created).toBe(0);
+      expect(saves).toEqual([]);
+    });
+
+    it("late_rejection_after_close_leaves_no_error_on_reopen", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await closeWith("Escape");
+
+      requests[0]?.reject(new TypeError("offline"));
+      await wait(30);
+      await openFirst();
+
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+    });
+
+    it("reopen_same_asset_new_download_keeps_its_busy_state", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await closeWith("Escape");
+      await openFirst();
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(2);
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+
+      requests[0]?.resolve(named("first.jpg"));
+      await wait(30);
+
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+      expect(saves).toEqual([]);
+      // A repeat press while the second download runs is still ignored.
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(2);
+
+      requests[1]?.resolve(named("second.jpg"));
+
+      await waitFor(() => {
+        expect(saves.map((save) => save.name)).toEqual(["second.jpg"]);
+      });
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("navigation_keeps_download_running", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+
+      await next();
+
+      expect(requests[0]?.signal?.aborted).toBe(false);
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      requests[0]?.resolve(named("one.jpg"));
+      await waitFor(() => {
+        expect(saves.map((save) => save.name)).toEqual(["one.jpg"]);
+      });
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      expect(screen.queryByRole("status")).toBeNull();
     });
 
     it("download_original_absent_for_link_sessions", async () => {
