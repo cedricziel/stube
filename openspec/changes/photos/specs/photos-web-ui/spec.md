@@ -49,6 +49,20 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 - **WHEN** a tile's thumbnail fails to load, with or without a ThumbHash
 - **THEN** the tile keeps its size and shows a neutral "Preview unavailable" tile with no retry control, and a later refresh that delivers a new thumbnail version shows the thumbnail
 
+### Requirement: Favourites view of the timeline
+
+A member session SHALL offer a "Show" choice between "All photos" and "Favourites" that sets `?view=favourites` on the route (and removes `view` for all photos), so the timeline lists only the caller's favourites through the same bucket requests with `view=favourites`; a link session SHALL not offer it.
+
+#### Scenario: Switch to favourites
+
+- **WHEN** a member chooses "Favourites"
+- **THEN** the route becomes `?view=favourites`, the buckets and months are requested with `view=favourites`, and only the favourites are listed, with "No favourites yet" when there are none
+
+#### Scenario: Unfavourite in the favourites view
+
+- **WHEN** a member unfavourites the asset shown in the viewer while the favourites view is open
+- **THEN** once the timeline is read again the viewer shows the next favourite, else the previous one, else closes, and focus stays in the dialog or, with nothing left to show, moves to the view choice
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
