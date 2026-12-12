@@ -146,12 +146,16 @@
 
   /** One stop of the timeline's walk: an asset, or a month that had not been read. */
   type Stop = { readonly id: string } | { readonly month: string };
-  /** The timeline in order as it stands, taken before a write that may take tiles out of the view. */
+  /**
+   * The timeline in order as it stands, taken before a write that may take tiles out of the view: the
+   * assets of every month whose tiles are shown (a month read again included, see `showsTiles`) and
+   * one marker for each month that shows none, a first read or one that failed.
+   */
   function walkOfTimeline(): Stop[] {
     return buckets.flatMap((bucket): Stop[] => {
       const month = contents[bucket.key];
-      return month?.status === "ready"
-        ? month.items.map((asset) => ({ id: asset.id }))
+      return showsTiles(month)
+        ? (month?.items ?? []).map((asset) => ({ id: asset.id }))
         : [{ month: bucket.key }];
     });
   }

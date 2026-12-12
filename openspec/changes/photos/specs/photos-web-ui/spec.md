@@ -42,7 +42,7 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 #### Scenario: A refresh keeps tiles visible
 
 - **WHEN** a loaded month is read again, for example after a write or an event
-- **THEN** its tiles stay visible and the active tile and `aria-activedescendant` stay valid while the month section is `aria-busy`, and the answer replaces the items; a month whose read failed shows its problem and, on retry, its spinner, not the items it kept for the viewer
+- **THEN** its tiles stay visible and the active tile and `aria-activedescendant` stay valid while the month section is `aria-busy`, and the answer replaces the items; a month whose read failed shows its problem and, on retry, its spinner, not the items it kept for the viewer; a bulk write started from those tiles moves the active tile to its nearest unselected neighbour
 
 #### Scenario: Photo removed from access
 

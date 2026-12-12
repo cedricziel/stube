@@ -5487,7 +5487,10 @@ describe("Photos preview viewer", () => {
         await waitFor(() => {
           expect(app.writes).toHaveLength(1);
         });
-        release(answer([asset(1), asset(4), asset(5)].filter((item) => !pick.some((n) => asset(n).id === item.id))));
+        const remaining = [asset(1), asset(4), asset(5)].filter(
+          (item) => !pick.some((n) => asset(n).id === item.id),
+        );
+        release(answer(remaining));
         await waitFor(() => {
           expect(tile(pick[0] ?? 0)).toBeNull();
         });
