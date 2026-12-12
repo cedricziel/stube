@@ -15,3 +15,7 @@ This tooling change affects neither core nor modules. It adds no product capabil
 ## Impact
 
 Only CI scheduling and its regression tests change. Local checks, publishing, branch rules and compatibility layers are outside scope.
+
+## Spec amendments
+
+The active distribution change owns the release-pipeline and smoke-test specs. Align their PR triggers with image inputs, including embedded web assets. Client-only PRs skip both.

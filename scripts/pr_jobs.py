@@ -1,0 +1,123 @@
+"""Select CI jobs from NUL-delimited paths, including both sides of moves."""
+
+import json
+import os
+import re
+import subprocess
+
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+SERVER = {"rust", "architecture", "api", "image"}
+WEB = {"web", "architecture", "image"}
+
+
+def affected(path: str) -> set[str]:
+    if path.startswith("openspec/") or path == "scripts/check-requires.py":
+        return {"specs"}
+    if path == "docs/design/tokens.json":
+        return {"web"}
+    if path == "docs/design/stube-mark.svg":
+        return {"web", "image"}
+    if path.startswith("design/"):
+        return {"web", "dart"}
+    if path == "clients/tools/stube_api_gen/test/fixtures/utoipa.json":
+        return {"dart", "api", "rust"}
+    if path in {
+        "clients/packages/stube_tokens/lib/src/icons.g.dart",
+        "clients/packages/stube_tokens/lib/src/tokens.g.dart",
+    }:
+        return {"dart", "architecture", "web"}
+    if path == ".claude/skills/verify/SKILL.md":
+        return {"architecture"}
+    if path.endswith(".md") and not path.startswith(("web/", "server/")):
+        return set()
+    if path.startswith("clients/"):
+        if "/test/" in path or "/tests/" in path:
+            return {"dart"}
+        jobs = {"architecture"}
+        if not path.startswith(("clients/fastlane/", "clients/Gemfile", "clients/.ruby-version")):
+            jobs.add("dart")
+        if path.startswith(("clients/tools/stube_api_gen/", "clients/packages/stube_api/")) or path in {
+            "clients/pubspec.yaml",
+            "clients/pubspec.lock",
+            "clients/.fvmrc",
+        }:
+            jobs.add("api")
+        return jobs
+    if path in {".prettierrc.json", ".prettierignore", "eslint.config.js", "vitest.config.ts"}:
+        return {"web"}
+    if path in {
+        "web/packages/sdk/src/index.ts",
+        "web/packages/sdk/shared-specifiers.json",
+        "web/packages/tokens/dist/tokens.css",
+    }:
+        return WEB | SERVER
+    if path.startswith("web/") or re.match(r"server/crates/[^/]+/web/", path):
+        if "/test/" in path or "/tests/" in path or path.endswith(".md"):
+            return {"web"}
+        return WEB
+    if path in {
+        ".nvmrc",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "tsconfig.base.json",
+        "tsconfig.json",
+    }:
+        return WEB
+    if path == "server/openapi.json":
+        return {"api"}
+    if path in {"clippy.toml", "rustfmt.toml"}:
+        return {"rust"}
+    if path == "deny.toml":
+        return {"deny"}
+    if path == "scripts/sdk-semver.sh":
+        return {"semver"}
+    if path in {"Cargo.lock", "rust-toolchain.toml"}:
+        return SERVER | {"deny", "semver"}
+    if path == "Cargo.toml" or path.endswith("/Cargo.toml"):
+        return SERVER | {"deny", "semver", "machete"}
+    if re.match(r"server/crates/[^/]+/(tests|benches|examples)/", path):
+        return {"rust", "machete"}
+    if path.startswith("server/crates/"):
+        jobs = SERVER | {"machete"}
+        if path.startswith("server/crates/stube-sdk/"):
+            jobs.add("semver")
+        if path == "server/crates/stube-sdk/src/icons.rs":
+            jobs.add("web")
+        return jobs
+    if path.startswith(("deploy/", "scripts/check-deploy.py")) or path == ".github/workflows/images.yml":
+        return {"image", "architecture"}
+    if path in {"server/Dockerfile", ".dockerignore", ".hadolint.yaml", "LICENSE"}:
+        return {"image"}
+    if path in {".github/workflows/ci.yml", "scripts/pr_jobs.py", "Makefile"}:
+        return ALL
+    if path.startswith(("scripts/", "tools/ml-export/", ".github/workflows/")):
+        return {"architecture"}
+    if path in {
+        ".github/dependabot.yml",
+        "release-please-config.json",
+        ".release-please-manifest.json",
+        "t3.json",
+    }:
+        return set()
+    if path.startswith(("docs/", ".agents/", ".claude/", "assets/")):
+        return set()
+    return ALL
+
+
+def selected_jobs(filter_pr: bool) -> set[str]:
+    if not filter_pr:
+        return ALL
+    # The first parent of GitHub's test merge is the PR base. Treat a move
+    # as a deletion and addition so both workspaces get checked.
+    diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"])
+    jobs = set()
+    for path in diff.split(b"\0"):
+        if path:
+            jobs.update(affected(os.fsdecode(path)))
+    return jobs
+
+
+if __name__ == "__main__":
+    jobs = selected_jobs(os.environ["FILTER_PR"] == "true")
+    print("jobs=" + json.dumps(sorted(jobs)))
