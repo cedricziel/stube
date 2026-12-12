@@ -280,6 +280,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn apply_skips_a_pair_whose_folder_changed_after_planning() {
+        let space = Uuid::now_v7();
+        for moved in ["clip", "still"] {
+            let test_db = migrated().await;
+            let db = test_db.db();
+            let home = household(db, "A").await;
+            let mut tx = begin(db, home).await;
+            let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+            let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+            let (plan, guards) = planned(&mut tx, &[still]).await;
+            assert_eq!(plan.set, vec![(still, video)]);
+            let target = if moved == "clip" { video } else { still };
+            sqlx::query("UPDATE m_photos.assets SET folder_path = 'Moved' WHERE id = $1")
+                .bind(target)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+
+            let outcome = apply(&mut tx, &plan, &guards).await.unwrap();
+
+            assert_eq!(outcome.skipped, vec![(still, video)], "{moved}");
+            assert_eq!(motion_of(&mut tx, video).await, None, "{moved}");
+        }
+    }
+
+    #[tokio::test]
     async fn apply_clears_even_when_the_clip_changed() {
         let test_db = migrated().await;
         let db = test_db.db();

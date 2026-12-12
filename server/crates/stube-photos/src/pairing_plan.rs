@@ -555,12 +555,11 @@ pub(crate) mod tests {
             },
         )
         .await;
-        // Same identifier as the seed, different folder: reached by identifier.
+        // Same identifier and folder as the seed: reached by identifier.
         let clip_a = insert(
             &mut tx,
             &Spec {
                 identifier: Some("ID-1"),
-                folder: "Elsewhere",
                 ..clip("X.MOV", space)
             },
         )
@@ -569,7 +568,6 @@ pub(crate) mod tests {
         let still_b = insert(
             &mut tx,
             &Spec {
-                folder: "Elsewhere",
                 ..photo("X.HEIC", space)
             },
         )
@@ -577,7 +575,6 @@ pub(crate) mod tests {
         let clip_b = insert(
             &mut tx,
             &Spec {
-                folder: "Elsewhere",
                 ..clip("x.mov", space)
             },
         )
@@ -592,6 +589,113 @@ pub(crate) mod tests {
             Plan {
                 set: expected,
                 clear: vec![],
+                overflow: false
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_does_not_pair_a_copied_identifier_from_another_folder() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let attacker = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "A",
+                ..photo("COPY.HEIC", space)
+            },
+        )
+        .await;
+        insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "B",
+                ..clip("VICTIM.MOV", space)
+            },
+        )
+        .await;
+
+        assert_eq!(plan_for(&mut tx, &[attacker]).await, Plan::default());
+    }
+
+    #[tokio::test]
+    async fn plan_does_not_let_a_copied_identifier_steal_an_existing_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(
+            &mut tx,
+            &Spec {
+                folder: "B",
+                ..photo("IMG_1.HEIC", space)
+            },
+        )
+        .await;
+        let victim = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "B",
+                ..clip("IMG_1.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, victim).await;
+        let attacker = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "A",
+                ..photo("COPY.HEIC", space)
+            },
+        )
+        .await;
+
+        assert_eq!(plan_for(&mut tx, &[attacker]).await, Plan::default());
+        assert_eq!(motion_of(&mut tx, victim).await, Some(still));
+    }
+
+    #[tokio::test]
+    async fn plan_clears_an_existing_cross_folder_identifier_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "A",
+                ..photo("COPY.HEIC", space)
+            },
+        )
+        .await;
+        let video = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "B",
+                ..clip("VICTIM.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, video).await;
+
+        let plan = plan_for(&mut tx, &[still]).await;
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![],
+                clear: vec![video],
                 overflow: false
             }
         );

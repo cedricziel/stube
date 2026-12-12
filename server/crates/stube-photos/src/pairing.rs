@@ -259,13 +259,33 @@ mod tests {
     #[test]
     fn pair_by_content_identifier() {
         let mut clip = with_id(video(2, "clip.mov"), "ID-1");
-        clip.folder = "Elsewhere".to_owned();
         clip.duration_ms = Some(60_000);
         let candidates = [
             with_id(photo(1, "IMG_0042.HEIC"), "ID-1"),
             at(clip, 3_600_000),
         ];
         assert_eq!(match_motion(&candidates), [pair(1, 2)]);
+    }
+
+    #[test]
+    fn identifier_match_needs_the_same_folder() {
+        let mut clip = with_id(video(2, "clip.mov"), "ID-1");
+        clip.folder = "Elsewhere".to_owned();
+        let still = with_id(photo(1, "IMG_1.HEIC"), "ID-1");
+
+        assert!(!eligible(&still, &clip));
+        assert_unpaired(&[still, clip]);
+    }
+
+    #[test]
+    fn identifier_match_in_one_folder_still_ignores_clip_limits() {
+        let mut clip = with_id(video(2, "other.mov"), "ID-1");
+        clip.duration_ms = Some(10_000);
+        let still = with_id(photo(1, "IMG_1.HEIC"), "ID-1");
+        let clip = at(clip, 60_000);
+
+        assert!(eligible(&still, &clip));
+        assert_eq!(match_motion(&[still, clip]), [pair(1, 2)]);
     }
 
     #[test]
@@ -504,8 +524,9 @@ mod tests {
         let mut unknown_length = video(2, "IMG_1.MOV");
         unknown_length.duration_ms = None;
         let mut same_identifier = with_id(video(2, "other.mov"), "ID-1");
-        same_identifier.folder = "Elsewhere".to_owned();
         same_identifier.duration_ms = Some(60_000);
+        let mut identifier_other_folder = same_identifier.clone();
+        identifier_other_folder.folder = "Elsewhere".to_owned();
         let mut identifier_other_space = same_identifier.clone();
         identifier_other_space.space_id = Some(OTHER_SPACE);
         let clips = [
@@ -519,6 +540,7 @@ mod tests {
             long,
             unknown_length,
             same_identifier,
+            identifier_other_folder,
             identifier_other_space,
             video(2, "IMG_1.HEIC"),
         ];
