@@ -651,6 +651,193 @@ mod tests {
         assert_eq!(row(db.db(), home, &bob, id).await, None);
     }
 
+    /// The July month of `view` as the caller reads it, with `If-None-Match` when given.
+    async fn month(app: &axum::Router, view: &str, if_none_match: Option<&str>) -> Reply {
+        get_with_auth(
+            app,
+            &format!("/api/photos/v1/timeline/buckets/2026-07?view={view}"),
+            if_none_match,
+            Some("timeline-test"),
+        )
+        .await
+    }
+
+    /// `(id, archived)` of each item of `body`, in the order listed.
+    fn archived_flags(body: &serde_json::Value) -> Vec<(String, bool)> {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap().to_owned(),
+                    item["archived"]
+                        .as_bool()
+                        .unwrap_or_else(|| panic!("an item without `archived`: {item}")),
+                )
+            })
+            .collect()
+    }
+
+    /// The etag the bucket list gives July.
+    async fn july_etag(app: &axum::Router, view: &str) -> String {
+        let (status, _, body) = get_with_auth(
+            app,
+            &format!("/api/photos/v1/timeline/buckets?view={view}"),
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::OK, "{view}: {body}");
+        body["buckets"][0]["etag"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn bucket_items_carry_callers_archived() {
+        let db = migrated().await;
+        let home = household(db.db(), "State archived items").await;
+        let alice = member(db.db(), home, "owner").await;
+        let plain = mine(db.db(), home, &alice).await;
+        let both = mine(db.db(), home, &alice).await;
+        let favourite_only = mine(db.db(), home, &alice).await;
+        let archived_only = mine(db.db(), home, &alice).await;
+        let app = gateway_app(db.db(), alice.clone());
+        post(
+            &app,
+            serde_json::json!({"assets": [global(both), global(favourite_only)], "favourite": true}),
+        )
+        .await;
+        post(
+            &app,
+            serde_json::json!({"assets": [global(both), global(archived_only)], "archived": true}),
+        )
+        .await;
+        let flags = |body: &serde_json::Value| {
+            let mut flags = archived_flags(body);
+            flags.sort();
+            flags
+        };
+        let sorted = |mut list: Vec<(String, bool)>| {
+            list.sort();
+            list
+        };
+
+        let timeline = month(&app, "timeline", None).await;
+        let archive = month(&app, "archive", None).await;
+        let favourites = month(&app, "favourites", None).await;
+
+        assert_eq!(
+            flags(&timeline.2),
+            sorted(vec![
+                (global(plain), false),
+                (global(favourite_only), false)
+            ])
+        );
+        assert_eq!(
+            flags(&archive.2),
+            sorted(vec![(global(both), true), (global(archived_only), true)])
+        );
+        assert_eq!(
+            flags(&favourites.2),
+            sorted(vec![(global(both), true), (global(favourite_only), false)])
+        );
+    }
+
+    #[tokio::test]
+    async fn archived_flag_is_per_account() {
+        let db = migrated().await;
+        let home = household(db.db(), "State archived per account").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let id = mine(db.db(), home, &alice).await;
+        share_file(
+            db.db(),
+            home,
+            &alice,
+            file_of(db.db(), home, id).await,
+            &bob,
+        )
+        .await;
+        let (a, b) = (
+            gateway_app(db.db(), alice.clone()),
+            gateway_app(db.db(), bob.clone()),
+        );
+        let before = july_etag(&b, "timeline").await;
+        assert_eq!(
+            archived_flags(&month(&b, "timeline", None).await.2),
+            [(global(id), false)]
+        );
+
+        let (status, _, body) = post(
+            &a,
+            serde_json::json!({"assets": [global(id)], "archived": true}),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            archived_flags(&month(&a, "archive", None).await.2),
+            [(global(id), true)]
+        );
+        // For the member who did not archive it, the asset is neither archived nor changed.
+        assert_eq!(
+            archived_flags(&month(&b, "timeline", None).await.2),
+            [(global(id), false)]
+        );
+        assert_eq!(
+            month(&b, "archive", None).await.2["items"],
+            serde_json::json!([])
+        );
+        assert_eq!(july_etag(&b, "timeline").await, before);
+    }
+
+    #[tokio::test]
+    async fn cached_bucket_response_reflects_archive_change() {
+        let db = migrated().await;
+        let home = household(db.db(), "State archived cache").await;
+        let alice = member(db.db(), home, "owner").await;
+        let id = mine(db.db(), home, &alice).await;
+        let app = gateway_app(db.db(), alice.clone());
+        post(
+            &app,
+            serde_json::json!({"assets": [global(id)], "favourite": true}),
+        )
+        .await;
+        // Both the list and the month are read, so each is cached with its etag.
+        let list_before = july_etag(&app, "favourites").await;
+        let (status, headers, body) = month(&app, "favourites", None).await;
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(archived_flags(&body), [(global(id), false)]);
+        let old = headers[http::header::ETAG].to_str().unwrap().to_owned();
+        assert_eq!(
+            month(&app, "favourites", Some(&old)).await.0,
+            http::StatusCode::NOT_MODIFIED
+        );
+
+        let (status, _, written) = post(
+            &app,
+            serde_json::json!({"assets": [global(id)], "archived": true}),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{written}");
+        assert_ne!(july_etag(&app, "favourites").await, list_before);
+        let (status, headers, body) = month(&app, "favourites", Some(&old)).await;
+        assert_eq!(
+            status,
+            http::StatusCode::OK,
+            "the old etag no longer matches: {body}"
+        );
+        assert_eq!(archived_flags(&body), [(global(id), true)]);
+        let new = headers[http::header::ETAG].to_str().unwrap().to_owned();
+        assert_ne!(new, old);
+        // Nothing changed since, so the new etag is still current.
+        assert_eq!(
+            month(&app, "favourites", Some(&new)).await.0,
+            http::StatusCode::NOT_MODIFIED
+        );
+    }
+
     async fn file_of(db: &stube_db::Db, home: HouseholdId, id: Uuid) -> Uuid {
         let mut tx = begin(db, home).await;
         let file = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
