@@ -97,9 +97,18 @@ macro_rules! rows {
     };
 }
 
-/// The space and file etag a planned clip had when the plan read it, by video id. The apply
-/// step writes a pair only while the clip still has both.
-pub(crate) type Guards = HashMap<Uuid, (Uuid, String)>;
+/// The space, folder and file etag a planned clip had when the plan read it. The apply step
+/// writes a pair only while the clip still has all three and the still is in that space
+/// and folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Guard {
+    pub space: Uuid,
+    pub folder: String,
+    pub etag: String,
+}
+
+/// The [`Guard`] of each video in `set`, by video id.
+pub(crate) type Guards = HashMap<Uuid, Guard>;
 
 /// The plan for `seeds` and everything connected to them, with the [`Guards`] of the
 /// videos in `set`. The caller must hold `sidecar::lock_pairing` for the transaction.
@@ -204,7 +213,14 @@ async fn plan_capped_guarded(
         .iter()
         .filter_map(|&(_, video)| {
             let row = &closure[&video];
-            Some((video, (row.space_id?, row.file_etag.clone()?)))
+            Some((
+                video,
+                Guard {
+                    space: row.space_id?,
+                    folder: row.folder_path.clone(),
+                    etag: row.file_etag.clone()?,
+                },
+            ))
         })
         .collect();
     let plan = Plan {
@@ -223,14 +239,14 @@ async fn expand(
     closure: &HashMap<Uuid, Row>,
     limit: usize,
 ) -> Result<Vec<Row>, sqlx::Error> {
-    let mut identifiers: BTreeSet<(Uuid, &str)> = BTreeSet::new();
+    let mut identifiers: BTreeSet<(Uuid, &str, &str)> = BTreeSet::new();
     let mut stems: BTreeSet<(Uuid, &str, String)> = BTreeSet::new();
     for row in closure.values() {
         let Some(space) = row.space_id else {
             continue;
         };
         if let Some(identifier) = row.content_identifier.as_deref() {
-            identifiers.insert((space, identifier));
+            identifiers.insert((space, row.folder_path.as_str(), identifier));
         }
         let lower = row.file_name.to_lowercase();
         let stem = lower
@@ -239,7 +255,15 @@ async fn expand(
         stems.insert((space, row.folder_path.as_str(), stem.to_owned()));
     }
     let ids: Vec<Uuid> = closure.keys().copied().collect();
-    let (id_spaces, id_values): (Vec<Uuid>, Vec<&str>) = identifiers.into_iter().unzip();
+    let (id_spaces, id_folders, id_values) = identifiers.into_iter().fold(
+        (Vec::new(), Vec::new(), Vec::new()),
+        |(mut spaces, mut folders, mut values), (space, folder, identifier)| {
+            spaces.push(space);
+            folders.push(folder);
+            values.push(identifier);
+            (spaces, folders, values)
+        },
+    );
     let (stem_spaces, stem_folders, stem_values) = stems.into_iter().fold(
         (Vec::new(), Vec::new(), Vec::new()),
         |(mut spaces, mut folders, mut values), (space, folder, stem)| {
@@ -257,15 +281,16 @@ async fn expand(
               OR a.id IN (SELECT s.motion_of FROM m_photos.assets s \
                           WHERE s.household_id = $1 AND s.id = ANY($2) \
                             AND s.motion_of IS NOT NULL) \
-              OR (a.space_id, a.content_identifier) IN \
-                 (SELECT * FROM unnest($3::uuid[], $4::text[])) \
+              OR (a.space_id, a.folder_path, a.content_identifier) IN \
+                 (SELECT * FROM unnest($3::uuid[], $4::text[], $5::text[])) \
               OR (a.space_id, a.folder_path, lower(regexp_replace(a.file_name, '\\.[^.]*$', ''))) \
-                 IN (SELECT * FROM unnest($5::uuid[], $6::text[], $7::text[]))) \
-         LIMIT $8"
+                 IN (SELECT * FROM unnest($6::uuid[], $7::text[], $8::text[]))) \
+         LIMIT $9"
     ))
     .bind(tx.household())
     .bind(&ids)
     .bind(&id_spaces)
+    .bind(&id_folders)
     .bind(&id_values)
     .bind(&stem_spaces)
     .bind(&stem_folders)
