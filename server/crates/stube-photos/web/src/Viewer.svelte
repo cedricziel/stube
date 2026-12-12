@@ -6,13 +6,14 @@
 </script>
 
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
+    motionUrl,
     originalUrl,
     PREVIEW_UNAVAILABLE,
     previewUrl,
@@ -80,9 +81,67 @@
     if (zoomedId !== asset?.id) zoomedId = null;
   });
 
+  /** One clip per content version: the asset and what its derivatives were made from. */
+  const motionKey = $derived(asset ? `${asset.id}:${asset.thumb_v}` : "");
+  /** Clips that could not be played, not asked for again while this viewer lives. */
+  const motionFailed = new SvelteSet<string>();
+  /** The key whose clip the member asked to play. */
+  let motionOn = $state<string | null>(null);
+  const liveShown = $derived(
+    canZoom && !zoomed && asset?.has_motion === true && !motionFailed.has(motionKey),
+  );
+  const motionPlaying = $derived(liveShown && motionOn === motionKey);
+
+  // A press belongs to the key it was made on; once the clip is not shown, it is forgotten.
+  $effect(() => {
+    if (motionOn !== null && !motionPlaying) motionOn = null;
+  });
+
   function zoomTo(on: boolean): void {
     if (!canZoom || !asset || on === zoomed) return;
+    if (on) motionOn = null;
     zoomedId = on ? asset.id : null;
+  }
+
+  /** The clip on screen now; a result for any other element belongs to one already released. */
+  let playerNow: HTMLVideoElement | null = null;
+
+  function motionEnded(video: Element, key: string, failure: boolean): void {
+    if (video !== playerNow || key !== motionKey) return;
+    if (failure) motionFailed.add(key);
+    motionOn = null;
+  }
+
+  /** Plays the clip once; a blocked start is retried muted, once. Anything else is a failure. */
+  async function start(video: HTMLVideoElement, key: string): Promise<void> {
+    try {
+      await video.play();
+      return;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "NotAllowedError")) {
+        motionEnded(video, key, true);
+        return;
+      }
+    }
+    if (video !== playerNow) return;
+    video.muted = true;
+    try {
+      await video.play();
+    } catch {
+      motionEnded(video, key, true);
+    }
+  }
+
+  /** Plays the clip as it mounts, and releases it when it goes. */
+  function motion(video: HTMLVideoElement): () => void {
+    playerNow = video;
+    const key = untrack(() => motionKey);
+    void start(video, key);
+    const stop = release(video);
+    return () => {
+      if (playerNow === video) playerNow = null;
+      stop();
+    };
   }
 
   /** The original on screen now; a result for any other image belongs to a request that ended. */
@@ -146,7 +205,7 @@
    * region when zoom ends. Focus then falls to the page, so it goes back to the dialog.
    */
   $effect(() => {
-    const shape = `${shownId ?? ""}|${String(canZoom)}|${originalStatus}`;
+    const shape = `${shownId ?? ""}|${String(canZoom)}|${originalStatus}|${String(liveShown)}`;
     if (!open || !root) {
       lastShape = undefined;
       return;
@@ -333,6 +392,25 @@
               {/if}
             {/if}
           </div>
+          {#if motionPlaying}
+            {#key motionKey}
+              {@const key = motionKey}
+              <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video
+                playsinline
+                preload="auto"
+                src={motionUrl(api, asset)}
+                aria-label={`${assetLabel(asset)}, Live Photo`}
+                onended={(event) => { motionEnded(event.currentTarget, key, false); }}
+                onerror={(event) => { motionEnded(event.currentTarget, key, true); }}
+                {@attach motion}
+              ></video>
+            {/key}
+          {/if}
+          {#if liveShown}
+            <span class="badge">LIVE</span>
+          {/if}
           {#if asset.kind === "video"}
             <span class="badge">
               Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
@@ -342,6 +420,8 @@
             <p class="notice" role="status">This video can't be played here</p>
           {:else if originalStatus === "failed"}
             <p class="notice" role="status">The original can't be shown here; showing the preview</p>
+          {:else if asset.kind === "photo" && motionFailed.has(motionKey)}
+            <p class="notice" role="status">The Live Photo can't be played here</p>
           {/if}
         {/if}
       </div>
@@ -370,6 +450,14 @@
       aria-controls={panelId}
       onclick={() => (infoOpen = !infoOpen)}
     />
+    {#if liveShown}
+      <IconButton
+        label="Play Live Photo"
+        icon={motionPlaying ? "pause" : "play"}
+        aria-pressed={motionPlaying}
+        onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
+      />
+    {/if}
     {#if canZoom}
       <IconButton
         label="Zoom"

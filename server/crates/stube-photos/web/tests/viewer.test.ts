@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
@@ -797,6 +797,383 @@ describe("Photos preview viewer", () => {
 
       expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
       expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+    });
+  });
+
+  describe("Live Photo playback", () => {
+    const live = (n: number, extra: Record<string, unknown> = {}) =>
+      asset(n, { has_motion: true, ...extra });
+    const trio = () => [live(1), live(2), live(3)];
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const LABEL = "Play Live Photo";
+    const NOTICE = "The Live Photo can't be played here";
+
+    let play: MockInstance<() => Promise<void>>;
+    let pause: MockInstance<() => void>;
+    let load: MockInstance<() => void>;
+
+    beforeEach(() => {
+      play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      play.mockRestore();
+      pause.mockRestore();
+      load.mockRestore();
+    });
+
+    async function openLive(n = 1) {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[n - 1]));
+      const dialog = await screen.findByRole("dialog");
+      return {
+        dialog,
+        button: () => screen.queryByRole("button", { name: LABEL }),
+        videos: () => [...dialog.querySelectorAll<HTMLVideoElement>("video")],
+      };
+    }
+    const press = (button: HTMLElement | null) => fireEvent.click(present(button));
+    const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    const previous = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+    const released = (video: HTMLVideoElement) => {
+      expect(pause.mock.contexts).toContain(video);
+      expect(video.hasAttribute("src")).toBe(false);
+    };
+
+    it("live_control_only_for_photos_with_motion", async () => {
+      open([
+        live(1),
+        asset(2),
+        asset(3, { has_motion: false }),
+        asset(4, { kind: "video", duration_ms: 5_000, has_motion: false }),
+        asset(5, { kind: "video", duration_ms: 5_000, has_motion: true }),
+      ]);
+      const { dialog, button, videos } = await openLive();
+
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(present(dialog.querySelector(".badge")).textContent).toBe("LIVE");
+      await fireEvent.click(screen.getByRole("button", { name: "Zoom" }));
+      expect(button()).toBeNull();
+      expect(dialog.querySelector(".badge")).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Zoom" }));
+      expect(button()).not.toBeNull();
+
+      for (const label of ["2", "3"]) {
+        await next();
+        expect(dialog.textContent).toContain(`${label} of 5 loaded`);
+        expect(button()).toBeNull();
+        expect(dialog.querySelector(".badge")).toBeNull();
+      }
+      await next();
+      expect(dialog.textContent).toContain("4 of 5 loaded");
+      expect(button()).toBeNull();
+      expect(present(videos()[0]).getAttribute("src")).toContain(`/assets/${assetId(4)}/original`);
+      await next();
+      expect(button()).toBeNull();
+      expect(videos()).toHaveLength(1);
+      expect(present(videos()[0]).getAttribute("src")).toContain(`/assets/${assetId(5)}/original`);
+      expect(document.body.innerHTML).not.toContain("/motion");
+
+      for (let step = 0; step < 4; step++) await previous();
+      await fireEvent.error(present(dialog.querySelector("img.preview")));
+      await waitFor(() => {
+        expect(button()).toBeNull();
+      });
+      expect(dialog.querySelector(".badge")).toBeNull();
+    });
+
+    it("motion_requested_only_on_user_action", async () => {
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+
+      await fireEvent.mouseOver(present(button()));
+      await fireEvent.focus(present(button()));
+      await next();
+      await previous();
+      expect(document.body.innerHTML).not.toContain("/motion");
+      expect(videos()).toHaveLength(0);
+      expect(play).not.toHaveBeenCalled();
+
+      await press(button());
+
+      expect(videos()).toHaveLength(1);
+      expect(present(videos()[0]).getAttribute("src")).toContain(`/assets/${assetId(1)}/motion`);
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      expect(dialog.querySelectorAll('[src*="/motion"]')).toHaveLength(1);
+    });
+
+    it("motion_plays_once_and_returns_to_still", async () => {
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+
+      await press(button());
+
+      const player = present(videos()[0]);
+      expect(player.hasAttribute("tabindex")).toBe(false);
+      expect(player.hasAttribute("controls")).toBe(false);
+      expect(player.hasAttribute("loop")).toBe(false);
+      expect(player.hasAttribute("autoplay")).toBe(false);
+      expect(player.hasAttribute("playsinline")).toBe(true);
+      expect(player.getAttribute("preload")).toBe("auto");
+      expect(player.getAttribute("aria-label")).toBe(
+        "photo from 2026-07-12T10:00:01, Live Photo",
+      );
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+
+      await fireEvent.ended(player);
+
+      expect(videos()).toHaveLength(0);
+      released(player);
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(screen.queryByRole("status")).toBeNull();
+
+      await press(button());
+      expect(videos()).toHaveLength(1);
+      await press(button());
+      expect(videos()).toHaveLength(0);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+    });
+
+    async function expectFallback(
+      app: { button: () => HTMLElement | null; videos: () => HTMLVideoElement[]; dialog: HTMLElement },
+    ) {
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+      });
+      expect(app.videos()).toHaveLength(0);
+      expect(app.dialog.querySelector("img.preview")).not.toBeNull();
+      expect(app.button()).toBeNull();
+      await waitFor(() => {
+        expect(app.dialog.contains(document.activeElement)).toBe(true);
+      });
+      expect(document.activeElement).not.toBe(document.body);
+      expect(play).toHaveBeenCalledTimes(1);
+      await next();
+      await previous();
+      expect(app.button()).toBeNull();
+      expect(app.videos()).toHaveLength(0);
+      expect(play).toHaveBeenCalledTimes(1);
+    }
+
+    it("motion_failure_keeps_still_with_status", async () => {
+      open(trio());
+      const app = await openLive();
+      present(app.button()).focus();
+      await press(app.button());
+
+      await fireEvent.error(present(app.videos()[0]));
+
+      await expectFallback(app);
+    });
+
+    it("motion_failure_keeps_still_with_status_on_rejected_play", async () => {
+      play.mockRejectedValue(new DOMException("no codec", "NotSupportedError"));
+      open(trio());
+      const app = await openLive();
+      present(app.button()).focus();
+
+      await press(app.button());
+
+      await expectFallback(app);
+    });
+
+    it("not_allowed_retries_muted_once", async () => {
+      play
+        .mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"))
+        .mockResolvedValue(undefined);
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+
+      await press(button());
+
+      await waitFor(() => {
+        expect(play).toHaveBeenCalledTimes(2);
+      });
+      const player = present(videos()[0]);
+      expect(player.muted).toBe(true);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(dialog.querySelector("video")).toBe(player);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("not_allowed_twice_is_a_failure", async () => {
+      play.mockRejectedValue(new DOMException("blocked", "NotAllowedError"));
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+
+      await press(button());
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+      });
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(videos()).toHaveLength(0);
+      expect(button()).toBeNull();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    it("other_rejection_is_a_failure_without_retry", async () => {
+      play.mockRejectedValue(new DOMException("interrupted", "AbortError"));
+      open(trio());
+      const { button, videos } = await openLive();
+
+      await press(button());
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe(NOTICE);
+      });
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(videos()).toHaveLength(0);
+    });
+
+    it("late_motion_error_after_release_is_ignored", async () => {
+      let reject!: (error: Error) => void;
+      play.mockReturnValue(
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+      );
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+      await press(button());
+      const old = present(videos()[0]);
+
+      await next();
+      await fireEvent.error(old);
+      reject(new DOMException("aborted", "AbortError"));
+      await wait(20);
+      await previous();
+
+      expect(dialog.textContent).toContain("1 of 3 loaded");
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(videos()).toHaveLength(0);
+    });
+
+    it("navigation_close_and_refresh_release_motion", async () => {
+      const app = open(trio());
+      const { dialog, button, videos } = await openLive();
+
+      await press(button());
+      const first = present(videos()[0]);
+      await next();
+      released(first);
+      expect(load).toHaveBeenCalled();
+      expect(videos()).toHaveLength(0);
+
+      await press(button());
+      const second = present(videos()[0]);
+      app.replaceItems([live(1), live(2, { favourite: true }), live(3)]);
+      await wait(50);
+      expect(videos()).toEqual([second]);
+      expect(second.getAttribute("src")).toContain(`/assets/${assetId(2)}/motion`);
+      expect(play).toHaveBeenCalledTimes(2);
+
+      app.replaceItems([live(1), asset(2), live(3)]);
+      await waitFor(() => {
+        expect(videos()).toHaveLength(0);
+      });
+      released(second);
+      expect(button()).toBeNull();
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+
+      await next();
+      await press(button());
+      const third = present(videos()[0]);
+      await fireEvent.keyDown(dialog, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      released(third);
+      expect(document.querySelector("video")).toBeNull();
+    });
+
+    it("zoom_stops_motion_and_hides_live", async () => {
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+      const triggers: [string, () => Promise<unknown>][] = [
+        ["button", () => fireEvent.click(screen.getByRole("button", { name: "Zoom" }))],
+        ["plus", () => fireEvent.keyDown(dialog, { key: "+" })],
+        ["equals", () => fireEvent.keyDown(dialog, { key: "=" })],
+      ];
+
+      for (const [, trigger] of triggers) {
+        await press(button());
+        const player = present(videos()[0]);
+
+        await trigger();
+
+        released(player);
+        expect(videos()).toHaveLength(0);
+        expect(button()).toBeNull();
+        expect(dialog.querySelector(".badge")).toBeNull();
+        expect(dialog.querySelectorAll("img.original")).toHaveLength(1);
+
+        await fireEvent.keyDown(dialog, { key: "-" });
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+        expect(videos()).toHaveLength(0);
+      }
+    });
+
+    it("arrows_navigate_while_motion_plays", async () => {
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+      await press(button());
+      const player = present(videos()[0]);
+      present(button()).focus();
+
+      await fireEvent.keyDown(present(button()), { key: "ArrowRight" });
+
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      released(player);
+      expect(videos()).toHaveLength(0);
+    });
+
+    it("focus_returns_to_dialog_when_live_control_disappears", async () => {
+      open([live(1), asset(2), live(3)]);
+      const { dialog, button } = await openLive();
+
+      present(button()).focus();
+      await fireEvent.keyDown(present(button()), { key: "ArrowRight" });
+      await waitFor(() => {
+        expect(button()).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(dialog);
+      });
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      present(button()).focus();
+      await fireEvent.keyDown(present(button()), { key: "+" });
+      await waitFor(() => {
+        expect(button()).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(dialog);
+      });
+    });
+
+    it("motion_is_never_offered_as_link_or_download", async () => {
+      open(trio());
+      const { dialog, button, videos } = await openLive();
+      const offered = () =>
+        document.querySelector('a[href*="/motion"], [download], a[href*="/original"]');
+
+      expect(offered()).toBeNull();
+      await press(button());
+      expect(offered()).toBeNull();
+      await fireEvent.ended(present(videos()[0]));
+      expect(offered()).toBeNull();
+      await press(button());
+      await fireEvent.error(present(videos()[0]));
+      await waitFor(() => {
+        expect(dialog.textContent).toContain(NOTICE);
+      });
+      expect(offered()).toBeNull();
+      expect(dialog.querySelector("a")).toBeNull();
     });
   });
 
