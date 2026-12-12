@@ -440,6 +440,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         .bind(&blob_hash)
         .bind(media_type)
         .bind(account.uuid())
+        .bind(i64::try_from(content.len()).unwrap())
         .execute(&mut admin)
         .await
         .unwrap();
