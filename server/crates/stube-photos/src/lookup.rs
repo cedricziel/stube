@@ -444,6 +444,241 @@ mod tests {
         assert_eq!(body, serde_json::json!({ "found": {} }));
     }
 
+    /// A Live Photo pair made by `maker`: the still and the clip, each with its own file and
+    /// hash, and no access for anyone else yet.
+    struct Pair {
+        still: Uuid,
+        still_file: Uuid,
+        clip: Uuid,
+        clip_file: Uuid,
+    }
+
+    async fn pair(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        maker: &Principal,
+        still_hash: &str,
+        clip_hash: &str,
+    ) -> Pair {
+        let (still_file, clip_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let still = asset(&mut tx, maker, still_file, "2026-07-12 10:00:00").await;
+        let clip = asset(&mut tx, maker, clip_file, "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+        sql(
+            db,
+            home,
+            clip,
+            "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime' \
+             WHERE id = $1",
+        )
+        .await;
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1")
+            .bind(clip)
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        set_hash(db, home, still, still_hash).await;
+        set_hash(db, home, clip, clip_hash).await;
+        Pair {
+            still,
+            still_file,
+            clip,
+            clip_file,
+        }
+    }
+
+    /// Lets `friend` view `file` in Files, which is `library` on the asset made from it.
+    async fn share_file(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        maker: &Principal,
+        file: Uuid,
+        friend: &Principal,
+    ) {
+        grant(
+            db,
+            home,
+            maker,
+            vec![(
+                ObjectRef::new("files/file", file),
+                "viewer",
+                account(friend),
+            )],
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_only_viewer_finds_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup clip only").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x10), &hash(0x11)).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x10), hash(0x11)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x11): global(live.clip) } })
+        );
+        assert!(!body.to_string().contains(&live.still.to_string()));
+    }
+
+    #[tokio::test]
+    async fn lookup_viewer_of_both_omits_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup both").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x20), &hash(0x21)).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x20), hash(0x21)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x20): global(live.still) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_withheld_when_still_viewable_without_library() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup still by share").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x30), &hash(0x31)).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        grant(
+            db.db(),
+            home,
+            &admin,
+            vec![(
+                ObjectRef::new("photos/asset", live.still),
+                "viewer",
+                account(&friend),
+            )],
+        )
+        .await;
+        let mut tx = begin(db.db(), home).await;
+        let still = ObjectRef::new("photos/asset", live.still);
+        assert!(
+            engine()
+                .check(&mut tx, &friend, "view", &still)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine()
+                .check(&mut tx, &friend, "library", &still)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x30), hash(0x31)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_of_trashed_still_is_found() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup trashed still").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x40), &hash(0x41)).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        sql(
+            db.db(),
+            home,
+            live.still,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+        )
+        .await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x40), hash(0x41)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x41): global(live.clip) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_privacy() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup clip privacy").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        // Another member's private pair: nothing of it is the friend's.
+        pair(db.db(), home, &admin, &hash(0x50), &hash(0x51)).await;
+        // A clip the friend hid, and one only someone else hid.
+        let mine = pair(db.db(), home, &admin, &hash(0x52), &hash(0x53)).await;
+        let theirs = pair(db.db(), home, &admin, &hash(0x54), &hash(0x55)).await;
+        for live in [&mine, &theirs] {
+            share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        }
+        let mut tx = begin(db.db(), home).await;
+        for (id, who) in [(mine.clip, &friend), (theirs.clip, &admin)] {
+            sqlx::query(
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 hidden) VALUES (core.current_household(), $1, $2, true)",
+            )
+            .bind(id)
+            .bind(who.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &(0x50..=0x55).map(hash).collect::<Vec<_>>()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x55): global(theirs.clip) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_lowest_eligible_id_with_withheld_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup withheld duplicate").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let same = hash(0x60);
+        let live = pair(db.db(), home, &admin, &hash(0x61), &same).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let ordinary = hashed(db.db(), home, &friend, &same).await;
+        assert!(live.clip < ordinary);
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, std::slice::from_ref(&same)).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["found"][&same], global(ordinary));
+    }
+
     #[tokio::test]
     async fn lookup_omits_trashed_clip_and_hidden() {
         let db = migrated().await;
