@@ -123,32 +123,47 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 
 ### Requirement: Photo zoom in the viewer
 
-The viewer SHALL offer a "Zoom" toggle for a photo whose preview shows, and `+`, `=` and `-` SHALL zoom in and out. Zooming SHALL request the original once, from `GET /api/photos/v1/assets/{id}/original`, and show it at actual size, scrolled within the viewer, only after it has loaded. Until then, and if it cannot be shown, the preview stays with a status message and focus unchanged. Navigating SHALL reset zoom and release the original, and a late result for another request SHALL be ignored.
+The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original` once per content version, keep the fitted preview until the original has loaded, and then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. A failure SHALL be remembered and not retried for that content, and a revalidation SHALL leave the original alone unless the content changed.
 
 #### Scenario: Original is requested on demand
 
 - **WHEN** a member opens a photo and later zooms
-- **THEN** no original is requested before the zoom, the preview stays visible while it loads, and once loaded the original replaces it at its pixel size inside a scrolling stage
+- **THEN** no original is requested before the zoom, the preview stays fitted while it loads, and once loaded the original replaces it at its pixel size
+
+#### Scenario: Revalidation keeps the original
+
+- **WHEN** the timeline revalidates while the original is loading or shown and the asset's content is unchanged
+- **THEN** no new request is made, the same image keeps loading or stays shown, and the preview does not return
+
+#### Scenario: Changed content
+
+- **WHEN** a revalidation gives the shown asset a new content version
+- **THEN** the old original is dropped at once, the new preview shows, and a zoomed viewer requests the new original with the preview kept until it loads
+
+#### Scenario: Removal or access loss
+
+- **WHEN** a revalidation no longer lists the shown asset
+- **THEN** the viewer closes and the original's source is released
 
 #### Scenario: Original cannot be shown
 
 - **WHEN** the original fails to load or decode, such as a HEIC in a browser that cannot display it
-- **THEN** the viewer keeps the preview, shows "The original can't be shown here; showing the preview" as a status, keeps focus where it was, does not retry, and offers no download or link
+- **THEN** the fitted preview stays with the status "The original can't be shown here; showing the preview", with no download or link, and neither a revalidation nor zooming again requests it for that content
 
-#### Scenario: Navigation and refresh
+#### Scenario: Keyboard panning
 
-- **WHEN** the member moves to another asset, or the timeline revalidates while zoomed
-- **THEN** navigation returns to the fitted preview and drops the original, and a revalidation requests the original again under a new request while the loaded one stays shown until the new one loads
+- **WHEN** the original is shown and a member tabs to the zoomed region and presses an arrow or page key
+- **THEN** the region scrolls and the asset stays, while the arrows navigate when focus is elsewhere, `Esc` closes, and `Tab` leaves the region
 
-#### Scenario: Arrows and Escape still work
+#### Scenario: Focus stays in the dialog
 
-- **WHEN** a member presses `→` or `Esc` while zoomed
-- **THEN** the viewer moves to the next asset at fit size, or closes and returns focus to the timeline
+- **WHEN** the focused control or region disappears, such as `-` on the zoomed region, or `→` from Zoom onto a video
+- **THEN** focus moves to the dialog and not to the page
 
-#### Scenario: Videos have no zoom
+#### Scenario: Navigation and videos
 
-- **WHEN** the asset is a video, or its preview could not be shown
-- **THEN** no zoom control is offered and `+` and `-` do nothing
+- **WHEN** a member navigates, or the asset is a video or has no preview
+- **THEN** navigation returns to the fitted preview and releases the original, and videos and failed previews offer no zoom
 
 ### Requirement: Viewer info panel
 
