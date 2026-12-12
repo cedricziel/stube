@@ -55,6 +55,7 @@ function open(
 ) {
   let items = initial;
   let month: (() => Response | Promise<Response>) | undefined;
+  let monthKey = "2026-07";
   const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
@@ -107,7 +108,7 @@ function open(
     const monthPath = /^\/api\/photos\/v1\/timeline\/buckets\/(\d{4}-\d{2})$/.exec(pathname);
     if (monthPath?.[1]) {
       const own = items.filter((item) => monthOf(item) === monthPath[1]);
-      const answer = monthPath[1] === "2026-07" ? month?.() : undefined;
+      const answer = monthPath[1] === monthKey ? month?.() : undefined;
       return Promise.resolve(answer ?? json({ items: own }, `"c${String(JSON.stringify(own).length)}"`));
     }
     const detail = /^\/api\/photos\/v1\/assets\/([^/]+)$/.exec(pathname);
@@ -117,7 +118,8 @@ function open(
   mounted.push(() => {
     void handle.unmount();
   });
-  const answerOnce = (answer: () => Response | Promise<Response>) => {
+  const answerOnce = (answer: () => Response | Promise<Response>, key = "2026-07") => {
+    monthKey = key;
     month = () => {
       month = undefined;
       return answer();
@@ -143,22 +145,38 @@ function open(
       this.emit();
     },
     /** Holds the next month request until the returned function answers it. */
-    hold() {
+    hold(key = "2026-07") {
       let answer!: (response: Response) => void;
       const held = new Promise<Response>((resolve) => {
         answer = resolve;
       });
-      answerOnce(() => held);
+      answerOnce(() => held, key);
       return answer;
     },
-    failNext(status: number) {
+    failNext(status: number, key = "2026-07") {
       const problem = { type: "about:blank", title: "Gone", status };
-      answerOnce(() =>
+      answerOnce(
+        () =>
+          new Response(JSON.stringify(problem), {
+            status,
+            headers: { "content-type": "application/problem+json" },
+          }),
+        key,
+      );
+    },
+    /** Fails every request for the month from now on, as a server that stays down. */
+    failAlways(status: number, key: string) {
+      const problem = { type: "about:blank", title: "Gone", status };
+      monthKey = key;
+      month = () =>
         new Response(JSON.stringify(problem), {
           status,
           headers: { "content-type": "application/problem+json" },
-        }),
-      );
+        });
+    },
+    /** Answers the next month request with a network failure instead of a response. */
+    rejectNext(key = "2026-07") {
+      answerOnce(() => Promise.reject(new TypeError("Failed to fetch")), key);
     },
   };
 }
@@ -1532,6 +1550,49 @@ describe("Photos preview viewer", () => {
       expect(app.writes).toHaveLength(1);
     });
 
+    it("newer_confirmation_survives_older_refresh", async () => {
+      const app = open(three());
+      await openFirst();
+      // The read that follows the first write is held, as is the one after the second.
+      const releaseFirst = app.hold();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app)).toHaveLength(1);
+      });
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      const releaseSecond = app.hold();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(2);
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(1).id], favourite: false });
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      });
+
+      // The first read answers with the state before the second write.
+      releaseFirst(json({ items: [asset(1, { favourite: true }), asset(2), asset(3)] }, '"r1"'));
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app)).toHaveLength(2);
+      });
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      releaseSecond(json({ items: three() }, '"r2"'));
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      await wait(0);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(3);
+      });
+      expect(app.writes[2]?.body).toEqual({ assets: [asset(1).id], favourite: true });
+    });
+
     it("favourite_triggers_revalidation", async () => {
       const app = open(three());
       await openFirst();
@@ -2025,20 +2086,94 @@ describe("Photos preview viewer", () => {
     expect(listbox.getAttribute("aria-activedescendant")).not.toBe(`asset-${assetId(2)}`);
   });
 
-  it("viewer_stays_when_month_refresh_fails", async () => {
-    const app = open(three());
-    const { options } = await tiles();
-    await fireEvent.click(present(options[1]));
-    const dialog = await screen.findByRole("dialog");
-    app.failNext(404);
-    app.emit();
+  for (const status of [404, 403]) {
+    it(`viewer_closes_when_month_refresh_${String(status)}s`, async () => {
+      const app = open(three());
+      const { listbox, options } = await tiles();
+      await fireEvent.click(present(options[1]));
+      await screen.findByRole("dialog");
+      app.failNext(status);
+      app.emit();
 
-    await waitFor(() => {
+      // The month is gone or no longer allowed: its items go, and with them the shown asset.
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
       expect(document.querySelector('[data-month-key="2026-07"]')?.textContent).toContain("Gone");
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+      expect(document.activeElement).toBe(listbox);
     });
-    // A failed read removes nothing: the asset stays, and so does the viewer.
-    expect(screen.queryByRole("dialog")).toBe(dialog);
-    expect(dialog.textContent).toContain("2 of 3 loaded");
+  }
+
+  describe("viewer_stays_when_month_refresh_fails", () => {
+    const cases: [string, (app: ReturnType<typeof open>) => void, string][] = [
+      ["500", (app) => { app.failNext(500); }, "Gone"],
+      ["network_rejection", (app) => { app.rejectNext(); }, "The month could not be loaded"],
+    ];
+    for (const [name, fail, title] of cases) {
+      it(name, async () => {
+        const app = open(three());
+        const { options } = await tiles();
+        await fireEvent.click(present(options[1]));
+        const dialog = await screen.findByRole("dialog");
+        fail(app);
+        app.emit();
+
+        await waitFor(() => {
+          expect(document.querySelector('[data-month-key="2026-07"]')?.textContent).toContain(title);
+        });
+        // A failure that may pass removes nothing: the asset stays, and so does the viewer.
+        expect(screen.queryByRole("dialog")).toBe(dialog);
+        expect(dialog.textContent).toContain("2 of 3 loaded");
+      });
+    }
+  });
+
+  it("grid_navigation_skips_error_month_items", async () => {
+    const months = ["2026-07", "2026-06", "2026-05"];
+    const app = open([
+      asset(1, { taken_local: "2026-07-12T10:00:01" }),
+      asset(2, { taken_local: "2026-06-12T10:00:01" }),
+      asset(3, { taken_local: "2026-06-12T10:00:02" }),
+      asset(4, { taken_local: "2026-05-12T10:00:01" }),
+    ]);
+    await tiles();
+    await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+      target: { value: "1" },
+    });
+    await waitFor(() => {
+      for (const key of months)
+        expect(document.querySelector(`[data-month-key="${key}"]`)?.getAttribute("data-loaded")).toBe("true");
+    });
+    const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
+    await fireEvent.click(present(document.getElementById(`asset-${assetId(1)}`)));
+    await screen.findByRole("dialog");
+    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    // June now fails to load again but keeps the two assets it had.
+    app.failAlways(500, "2026-06");
+    app.emit();
+    await waitFor(() => {
+      expect(document.querySelector('[data-month-key="2026-06"]')?.textContent).toContain("Gone");
+    });
+    const hidden = [`asset-${assetId(2)}`, `asset-${assetId(3)}`];
+
+    for (const [key, expected] of [
+      ["ArrowRight", 4],
+      ["ArrowLeft", 1],
+      ["ArrowDown", 4],
+      ["ArrowUp", 1],
+    ] as const) {
+      await fireEvent.keyDown(listbox, { key });
+      expect([key, listbox.getAttribute("aria-activedescendant")]).toEqual([key, `asset-${assetId(expected)}`]);
+      expect(hidden).not.toContain(listbox.getAttribute("aria-activedescendant"));
+    }
+    await fireEvent.keyDown(listbox, { key: "ArrowRight" });
+    await fireEvent.keyDown(listbox, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(4));
   });
 
   describe("info panel", () => {
