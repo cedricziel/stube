@@ -8,7 +8,7 @@
     )
 )]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -35,108 +35,135 @@ pub(crate) struct Candidate {
 /// The longest video that is a Live Photo's motion, in milliseconds.
 const MAX_VIDEO_MS: u32 = 5000;
 /// The widest gap between the capture times of a still and its clip, in milliseconds.
-const MAX_GAP_MS: i128 = 2000;
+const MAX_GAP_MS: i64 = 2000;
+/// The most photos, and the most videos, one group may hold before it pairs nothing.
+const MAX_GROUP_SIDE: usize = 16;
 
-/// How a still and a clip are ordered when several pairings compete: an identifier match,
-/// then the closer capture time, then the names and ids of the still and of the clip.
-type EdgeKey<'a> = (bool, i128, String, &'a str, Uuid, String, &'a str, Uuid);
+/// One eligible pairing, as indices into the candidates.
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    photo: u32,
+    video: u32,
+    by_identifier: bool,
+    gap_ms: i64,
+}
 
-fn stem(file_name: &str) -> String {
+/// The candidates that may pair with each other: those sharing a space and an identifier,
+/// or a space, a folder and a lower-cased stem.
+#[derive(Debug, Default)]
+struct Group {
+    photos: Vec<u32>,
+    videos: Vec<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum GroupKey<'a> {
+    Identifier(Uuid, &'a str),
+    Stem(Uuid, &'a str, &'a str),
+}
+
+fn stem(file_name: &str) -> &str {
     file_name
         .rsplit_once('.')
         .map_or(file_name, |(stem, _)| stem)
-        .to_lowercase()
-}
-
-/// The ordering key of the pairing of `photo` and `video`, when they may pair at all.
-fn edge<'a>(photo: &'a Candidate, video: &'a Candidate) -> Option<EdgeKey<'a>> {
-    if photo.kind != Kind::Photo || video.kind != Kind::Video {
-        return None;
-    }
-    if photo.space_id.is_none() || photo.space_id != video.space_id {
-        return None;
-    }
-    let gap = (photo.taken_at - video.taken_at).whole_milliseconds().abs();
-    let by_identifier = photo
-        .content_identifier
-        .as_ref()
-        .is_some_and(|identifier| video.content_identifier.as_ref() == Some(identifier));
-    let by_stem = photo.folder == video.folder
-        && stem(&photo.file_name) == stem(&video.file_name)
-        && video.duration_ms.is_some_and(|ms| ms <= MAX_VIDEO_MS)
-        && gap <= MAX_GAP_MS;
-    (by_identifier || by_stem).then(|| {
-        (
-            !by_identifier,
-            gap,
-            photo.file_name.to_lowercase(),
-            photo.file_name.as_str(),
-            photo.id,
-            video.file_name.to_lowercase(),
-            video.file_name.as_str(),
-            video.id,
-        )
-    })
 }
 
 /// The `(photo, video)` pairs of `candidates`, sorted by photo id.
 ///
-/// A still and a clip pair when they share a Files space (an unknown space never pairs)
-/// and either carry the same content identifier or sit in the same folder with the same
-/// stem, the clip lasting at most 5 s and taken at most 2 s from the still. Each still and
-/// each clip is used once; competing pairings are taken in `EdgeKey` order, so the result
-/// does not depend on the order of `candidates`.
+/// A still and a clip pair when they share a known Files space (an unknown space never
+/// pairs) and either carry the same content identifier or sit in the same folder with the
+/// same stem, the clip lasting at most 5 s and taken at most 2 s from the still; both
+/// rules apply only within one space. Pairings are taken greedily in priority order:
+/// identifier match, closer capture time, then the still's and the clip's lower-cased
+/// name, byte-order name and id. This is not a maximum matching: a clip whose best still
+/// went to a higher-priority pairing may pair with its next eligible still or stay
+/// unpaired. The order is deterministic, so the result does not depend on the order of
+/// `candidates`.
+///
+/// To keep the work linear, a group of candidates sharing an identifier, or a stem in one
+/// folder, with more than [`MAX_GROUP_SIDE`] photos or more than that many videos pairs
+/// nothing. Its assets stay unpaired, hence visible; whoever can write to the space can
+/// make look-alikes stay unpaired this way, never hidden.
 pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
-    let mut by_identifier: HashMap<(Uuid, &str), Vec<&Candidate>> = HashMap::new();
-    let mut by_stem: HashMap<(Uuid, &str, String), Vec<&Candidate>> = HashMap::new();
-    for video in candidates.iter().filter(|video| video.kind == Kind::Video) {
-        let Some(space) = video.space_id else {
-            continue;
-        };
-        if let Some(identifier) = &video.content_identifier {
-            by_identifier
-                .entry((space, identifier))
-                .or_default()
-                .push(video);
-        }
-        by_stem
-            .entry((space, &video.folder, stem(&video.file_name)))
-            .or_default()
-            .push(video);
-    }
-    let mut edges: Vec<EdgeKey<'_>> = Vec::new();
-    for photo in candidates.iter().filter(|photo| photo.kind == Kind::Photo) {
-        let Some(space) = photo.space_id else {
-            continue;
-        };
-        let same_identifier = photo
-            .content_identifier
-            .as_deref()
-            .and_then(|identifier| by_identifier.get(&(space, identifier)));
-        let same_stem = by_stem.get(&(space, photo.folder.as_str(), stem(&photo.file_name)));
-        let mut videos: Vec<&Candidate> = same_identifier
-            .into_iter()
-            .chain(same_stem)
-            .flatten()
-            .copied()
-            .collect();
-        videos.sort_by_key(|video| video.id);
-        videos.dedup_by_key(|video| video.id);
-        edges.extend(videos.into_iter().filter_map(|video| edge(photo, video)));
-    }
-    edges.sort();
-    let mut taken = BTreeSet::new();
-    let mut pairs: Vec<(Uuid, Uuid)> = edges
-        .into_iter()
-        .filter_map(|key| {
-            let (photo, video) = (key.4, key.7);
-            (!taken.contains(&photo) && !taken.contains(&video)).then(|| {
-                taken.insert(photo);
-                taken.insert(video);
-                (photo, video)
-            })
-        })
+    let lower_names: Vec<String> = candidates
+        .iter()
+        .map(|c| c.file_name.to_lowercase())
         .collect();
+    let stems: Vec<&str> = lower_names.iter().map(|name| stem(name)).collect();
+    let mut groups: HashMap<GroupKey<'_>, Group> = HashMap::new();
+    for (at, candidate) in candidates.iter().enumerate() {
+        let Some(space) = candidate.space_id else {
+            continue;
+        };
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
+        let keys = [
+            candidate
+                .content_identifier
+                .as_deref()
+                .map(|identifier| GroupKey::Identifier(space, identifier)),
+            Some(GroupKey::Stem(space, &candidate.folder, stems[at as usize])),
+        ];
+        for key in keys.into_iter().flatten() {
+            let group = groups.entry(key).or_default();
+            match candidate.kind {
+                Kind::Photo => group.photos.push(at),
+                Kind::Video => group.videos.push(at),
+            }
+        }
+    }
+
+    let mut edges = Vec::new();
+    for (key, group) in &groups {
+        if group.photos.len() > MAX_GROUP_SIDE || group.videos.len() > MAX_GROUP_SIDE {
+            continue;
+        }
+        let by_identifier = matches!(key, GroupKey::Identifier(..));
+        for &photo in &group.photos {
+            for &video in &group.videos {
+                let (still, clip) = (&candidates[photo as usize], &candidates[video as usize]);
+                let gap_ms = (still.taken_at - clip.taken_at).whole_milliseconds().abs();
+                let gap_ms = i64::try_from(gap_ms).unwrap_or(i64::MAX);
+                let eligible = by_identifier
+                    || (clip.duration_ms.is_some_and(|ms| ms <= MAX_VIDEO_MS)
+                        && gap_ms <= MAX_GAP_MS);
+                if eligible {
+                    edges.push(Edge {
+                        photo,
+                        video,
+                        by_identifier,
+                        gap_ms,
+                    });
+                }
+            }
+        }
+    }
+    edges.sort_by_key(|edge| (edge.photo, edge.video, !edge.by_identifier));
+    edges.dedup_by_key(|edge| (edge.photo, edge.video));
+    let priority = |edge: &Edge| {
+        let (still, clip) = (edge.photo as usize, edge.video as usize);
+        (
+            !edge.by_identifier,
+            edge.gap_ms,
+            &lower_names[still],
+            &candidates[still].file_name,
+            candidates[still].id,
+            &lower_names[clip],
+            &candidates[clip].file_name,
+            candidates[clip].id,
+        )
+    };
+    edges.sort_by(|left, right| priority(left).cmp(&priority(right)));
+
+    let mut taken = vec![false; candidates.len()];
+    let mut pairs = Vec::new();
+    for edge in edges {
+        let (photo, video) = (edge.photo as usize, edge.video as usize);
+        if !taken[photo] && !taken[video] {
+            taken[photo] = true;
+            taken[video] = true;
+            pairs.push((candidates[photo].id, candidates[video].id));
+        }
+    }
     pairs.sort();
     pairs
 }
@@ -322,6 +349,82 @@ mod tests {
             let ordered: Vec<Candidate> = order.iter().map(|at| candidates[*at].clone()).collect();
             assert_eq!(match_motion(&ordered), [pair(1, 3)], "{order:?}");
         }
+    }
+
+    fn crowd(photos: u128, videos: u128, same: impl Fn(Candidate) -> Candidate) -> Vec<Candidate> {
+        let stills = (0..photos).map(|n| same(photo(n, &format!("p{n}.HEIC"))));
+        let clips = (0..videos).map(|n| same(video(1000 + n, &format!("v{n}.MOV"))));
+        stills.chain(clips).collect()
+    }
+
+    fn one_identifier(candidate: Candidate) -> Candidate {
+        with_id(candidate, "ID-1")
+    }
+
+    fn one_stem(mut candidate: Candidate) -> Candidate {
+        candidate.file_name = format!("IMG_1.{}", candidate.file_name.rsplit('.').next().unwrap());
+        candidate
+    }
+
+    #[test]
+    fn repeated_identifier_beyond_the_cap_pairs_nothing() {
+        assert_unpaired(&crowd(17, 17, one_identifier));
+        assert_unpaired(&crowd(17, 1, one_identifier));
+        assert_unpaired(&crowd(1, 17, one_identifier));
+    }
+
+    #[test]
+    fn repeated_stem_beyond_the_cap_pairs_nothing() {
+        assert_unpaired(&crowd(17, 17, one_stem));
+        assert_unpaired(&crowd(17, 1, one_stem));
+        assert_unpaired(&crowd(1, 17, one_stem));
+    }
+
+    #[test]
+    fn groups_at_the_cap_still_pair() {
+        let rules: [fn(Candidate) -> Candidate; 2] = [one_identifier, one_stem];
+        for same in rules {
+            let candidates = crowd(16, 16, same);
+            let expected: Vec<(Uuid, Uuid)> = (0..16).map(|n| pair(n, 1000 + n)).collect();
+            assert_eq!(match_motion(&candidates), expected);
+        }
+    }
+
+    #[test]
+    fn huge_repeated_identifier_stays_linear() {
+        assert_unpaired(&crowd(20_000, 20_000, one_identifier));
+    }
+
+    #[test]
+    fn name_then_id_tie_break() {
+        let candidates = [
+            photo(1, "IMG_1.HEIC"),
+            photo(2, "img_1.HEIC"),
+            photo(4, "img_1.HEIC"),
+            video(9, "IMG_1.MOV"),
+        ];
+        for order in permutations(candidates.len()) {
+            let ordered: Vec<Candidate> = order.iter().map(|at| candidates[*at].clone()).collect();
+            assert_eq!(match_motion(&ordered), [pair(1, 9)], "{order:?}");
+        }
+        let same_name = [
+            photo(7, "IMG_1.HEIC"),
+            photo(3, "IMG_1.HEIC"),
+            video(9, "IMG_1.MOV"),
+        ];
+        for order in permutations(same_name.len()) {
+            let ordered: Vec<Candidate> = order.iter().map(|at| same_name[*at].clone()).collect();
+            assert_eq!(match_motion(&ordered), [pair(3, 9)], "{order:?}");
+        }
+    }
+
+    #[test]
+    fn a_clip_in_both_groups_counts_once() {
+        let candidates = [
+            with_id(photo(1, "IMG_1.HEIC"), "ID-1"),
+            with_id(video(2, "IMG_1.MOV"), "ID-1"),
+        ];
+        assert_eq!(match_motion(&candidates), [pair(1, 2)]);
     }
 
     fn permutations(len: usize) -> Vec<Vec<usize>> {
