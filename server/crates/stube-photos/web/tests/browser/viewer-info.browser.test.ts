@@ -44,8 +44,14 @@ afterEach(() => {
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 
-async function openInfo() {
+async function openInfo(count = 1) {
   const opened: unknown[][] = [];
+  const reads = { source: true };
+  const tiles = Array.from({ length: count }, (_, index) => ({
+    ...tile,
+    id: `stube:photos:asset:00000000-0000-7000-8000-${String(index + 1).padStart(12, "0")}`,
+    taken_local: `2026-07-12T10:00:0${String(index + 1)}`,
+  }));
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
@@ -58,9 +64,13 @@ async function openInfo() {
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     if (pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }));
-    if (pathname.endsWith(`/assets/${id}`)) return Promise.resolve(json(details));
-    return Promise.resolve(json({ items: [tile] }));
+      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: tiles.length, etag: '"b"' }] }));
+    const read = /\/assets\/([^/]+)$/.exec(pathname);
+    if (read) {
+      const { source, ...rest } = details;
+      return Promise.resolve(json({ ...(reads.source ? details : rest), id: `stube:photos:asset:${read[1] ?? ""}` }));
+    }
+    return Promise.resolve(json({ items: tiles }));
   };
   const handle = mount(element, ctx);
   mounted.push(() => {
@@ -68,13 +78,13 @@ async function openInfo() {
   });
   const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
   await waitFor(() => {
-    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
+    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(count);
   });
   listbox.focus();
   await userEvent.keyboard("{ArrowRight}{Enter}");
   const dialog = await screen.findByRole("dialog");
   const toggle = screen.getByRole("button", { name: "Info" });
-  return { dialog, toggle, opened, stage: present(dialog.querySelector(".stage")) };
+  return { listbox, dialog, toggle, opened, reads, stage: present(dialog.querySelector(".stage")) };
 }
 
 describe("Photos viewer info panel browser behavior", () => {
@@ -120,6 +130,43 @@ describe("Photos viewer info panel browser behavior", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await userEvent.keyboard("{Tab}");
     expect(present(toggle.closest("dialog")).contains(document.activeElement)).toBe(true);
+  });
+
+  it("show_in_files_vanishing_keeps_keyboard_navigation", async () => {
+    await page.viewport(1280, 800);
+    const { listbox, dialog, toggle, reads } = await openInfo(2);
+    const reach = async (control: HTMLElement) => {
+      let tabs = 0;
+      while (document.activeElement !== control && tabs < 10) {
+        await userEvent.tab();
+        tabs++;
+      }
+      expect(document.activeElement).toBe(control);
+    };
+    await reach(toggle);
+    await userEvent.keyboard("{Enter}");
+    const files = await screen.findByRole("button", { name: "Show in Files" });
+    await reach(files);
+
+    // The next read of the same asset no longer carries `source`.
+    reads.source = false;
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Show in Files" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(document.body);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(dialog.textContent).toContain("2 of 2 loaded");
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(listbox);
   });
 
   it("show_in_files_from_info_panel", async () => {

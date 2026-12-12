@@ -1595,6 +1595,60 @@ describe("Photos preview viewer", () => {
         expect(panel.textContent).not.toContain(FAILED);
       });
 
+      /** Focuses "Show in Files", then makes the next read of the same asset `next`. */
+      async function vanishWith(
+        next: () => Response | Promise<Response>,
+        failing = false,
+      ) {
+        const answers: Record<string, () => Response | Promise<Response>> = {
+          [uuid(1)]: ok(withSource(1)),
+          [uuid(2)]: ok(withSource(2)),
+        };
+        const app = open(three(), byId(answers));
+        spyOpen(app, failing ? () => Promise.reject(new Error("offline")) : undefined);
+        const { dialog, panel } = await openInfo();
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        present(button()).focus();
+        if (failing) {
+          await fireEvent.click(present(button()));
+          await waitFor(() => {
+            expect(within(panel).getByRole("status").textContent).toBe(FAILED);
+          });
+        }
+        answers[uuid(1)] = next;
+
+        await revalidateUnchanged(app);
+
+        await waitFor(() => {
+          expect(button()).toBeNull();
+        });
+        await waitFor(() => {
+          expect(document.activeElement).toBe(dialog);
+        });
+        expect(document.activeElement).not.toBe(document.body);
+        await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        expect(dialog.textContent).toContain("2 of 3 loaded");
+        return { dialog, panel };
+      }
+
+      it("show_in_files_disappearing_on_refresh_returns_focus_to_dialog", async () => {
+        await vanishWith(ok(detail(1)));
+      });
+
+      it("show_in_files_disappearing_on_404_returns_focus_to_dialog", async () => {
+        const { panel } = await vanishWith(gone);
+        await waitFor(() => {
+          expect(panel.textContent).toContain("Details are no longer available");
+        });
+      });
+
+      it("show_in_files_disappearing_with_failure_status_returns_focus_to_dialog", async () => {
+        const { panel } = await vanishWith(ok(detail(1)), true);
+        expect(within(panel).queryByRole("status")).toBeNull();
+      });
+
       it("show_in_files_is_keyboard_operable", async () => {
         const app = open(three(), byId({ [uuid(1)]: ok(withSource(1)) }));
         const spy = spyOpen(app);
