@@ -70,7 +70,7 @@ The grid SHALL support selecting assets by click in selection mode, by `Shift`-c
 
 ### Requirement: Preview viewer from the timeline
 
-A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active tile, into a full-screen modal viewer that shows the asset's preview and its position among the loaded assets. The viewer SHALL move between loaded assets with `←` and `→` or labelled buttons, close with `Esc` or a button, and return focus to the timeline with the last shown asset active. A preview that cannot be shown SHALL say so, and a video SHALL show only its poster.
+A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active tile, into a full-screen modal viewer showing the asset's preview and its position among the loaded assets. The viewer SHALL move between loaded assets with `←` and `→` or labelled buttons, close with `Esc` or a button, and return focus to the timeline with the last shown asset active. A preview that cannot be shown SHALL say so, and a video SHALL show its poster until played (see "Video playback in the viewer").
 
 #### Scenario: Open by pointer
 
@@ -87,10 +87,34 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** the preview of the shown asset fails to load
 - **THEN** the viewer shows "Preview unavailable" in place of the image, and the next and previous controls still move between assets
 
-#### Scenario: Video poster
+#### Scenario: Video poster before playing
 
 - **WHEN** a member opens a video
-- **THEN** the viewer shows its preview image, a "Video" label and the duration, and nothing plays
+- **THEN** the viewer shows its player with the preview image as the poster, and nothing plays until the member starts it
+
+### Requirement: Video playback in the viewer
+
+The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/original` in a native `<video>` with controls and an accessible name, without autoplay or loop. While the player has focus, the arrow keys SHALL seek instead of moving between assets. Navigating to another asset and closing the viewer SHALL stop playback and release the source, and a video that cannot be played SHALL fall back to its poster with a message and no download link.
+
+#### Scenario: Plays from the original
+
+- **WHEN** a member opens a video
+- **THEN** the player has controls, `preload="metadata"`, the preview as its poster and the asset's original as its source, and does not autoplay
+
+#### Scenario: Arrow keys seek while the player has focus
+
+- **WHEN** the player has focus and the member presses `→` or `←`
+- **THEN** the viewer stays on the same asset, and with focus elsewhere in the viewer the same keys move to the next or previous asset
+
+#### Scenario: Navigation and close stop playback
+
+- **WHEN** the member moves to another asset or closes the viewer while a video is loaded or playing
+- **THEN** the player is paused and its source removed, so no audio plays and no download continues
+
+#### Scenario: Unplayable video
+
+- **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
+- **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here", with no download link, and the next and previous controls still work
 
 ### Requirement: Viewer info panel
 
