@@ -13,6 +13,15 @@ class PhotosApi {
 
   final StubeClient _client;
 
+  /// getAssetMotion
+  Future<Stream<List<int>>> getAssetMotion({
+    required String id,
+    bool? includeHidden,
+  }) => _client.getStream(
+    '/api/photos/v1/assets/${id}/motion',
+    query: {'include_hidden': includeHidden?.toString()},
+  );
+
   /// getAssetThumbnail
   Future<Stream<List<int>>> getAssetThumbnail({
     required String id,

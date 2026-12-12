@@ -8,6 +8,8 @@ use axum::routing::get;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use stube_sdk::ModuleCtx;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::blobs::ByteRange;
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
@@ -25,6 +27,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::config::PhotosConfig;
+use crate::pairing::{self, Candidate, Kind};
 use crate::timeline::{self, AssetKind, BucketList, TimelineView};
 
 #[derive(Debug, Default, Deserialize)]
@@ -36,6 +39,12 @@ struct TimelineQuery {
 #[derive(Debug, Default, Deserialize)]
 struct ThumbnailQuery {
     v: Option<String>,
+    #[serde(default)]
+    include_hidden: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct MotionQuery {
     #[serde(default)]
     include_hidden: bool,
 }
@@ -114,6 +123,18 @@ pub fn routes() -> Vec<RouteSpec> {
             thumbnail_operation(),
         )
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/assets/{id}/motion",
+            get(motion_route),
+            motion_operation(),
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::GET)
+                .with_scope(ScopeLevel::Read)
+                .streaming(),
+        ),
     ]
 }
 
@@ -148,6 +169,49 @@ fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "404",
             ApiResponse::new("The asset is not visible or its derivative is unavailable"),
         )
+        .build()
+}
+
+fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos asset UUID of the still".to_owned());
+    id.schema = Some(string_schema());
+    let binary = || -> RefOr<Schema> {
+        Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("binary".to_owned())))
+                .build(),
+        )
+        .into()
+    };
+    let clip = |description: &str| {
+        ApiResponse::builder()
+            .description(description)
+            .content("video/quicktime", Content::new(Some(binary())))
+            .content("video/mp4", Content::new(Some(binary())))
+            .build()
+    };
+    OperationBuilder::new()
+        .operation_id(Some("getAssetMotion"))
+        .tag("photos")
+        .parameter(id)
+        .parameter(boolean_query_parameter(
+            "include_hidden",
+            "Allow a hidden still or clip after recent authentication; defaults to false",
+        ))
+        .response("200", clip("The motion clip paired with the still"))
+        .response("206", clip("The requested byte range of the motion clip"))
+        .response("401", ApiResponse::new("Recent authentication is required"))
+        .response(
+            "404",
+            ApiResponse::new(
+                "The still has no motion clip, or the caller cannot see the still or its clip",
+            ),
+        )
+        .response("416", ApiResponse::new("The range lies outside the clip"))
         .build()
 }
 
@@ -222,12 +286,7 @@ async fn thumbnail_route(
     }
     let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
     let blob = blobs
-        .read(
-            &scope,
-            &owner,
-            &selected.hash,
-            stube_sdk::blobs::ByteRange::Full,
-        )
+        .read(&scope, &owner, &selected.hash, ByteRange::Full)
         .await
         .map_err(|_| derivative_unavailable())?;
     let media_type = media_type(&selected.format);
@@ -258,6 +317,212 @@ async fn thumbnail_route(
     Ok(response)
 }
 
+/// `GET /assets/{id}/motion`: the clip paired with a Live Photo still.
+///
+/// The bytes are read with the clip's own asset as `via`, so the caller needs `view` on the
+/// clip as well as on the still. Every refusal is the same `404`.
+async fn motion_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(query): Query<MotionQuery>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    let clip = paired_clip(&ctx, &scope, &principal, id, query.include_hidden).await?;
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map_or(ByteRange::Full, parse_range);
+    let ranged = !matches!(range, ByteRange::Full);
+    let asset = global_asset_id(clip.id)?;
+    let file = stube_sdk::GlobalId::from_parts("files", "file", clip.file_id)
+        .map_err(|error| Problem::internal(&error))?;
+    let read = ctx
+        .content()
+        .map_err(|error| Problem::internal(&error))?
+        .read_for(&scope, &file, &asset, range)
+        .await?;
+    let (size, bytes) = (read.meta.size, read.range.clone());
+    let mut response = Response::new(axum::body::Body::from_stream(read.body));
+    *response.status_mut() = if ranged {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let target = response.headers_mut();
+    target.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    target.insert(
+        header::CONTENT_TYPE,
+        read.meta
+            .media_type
+            .as_deref()
+            .and_then(|media_type| HeaderValue::from_str(media_type).ok())
+            .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream")),
+    );
+    target.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from(bytes.end.saturating_sub(bytes.start)),
+    );
+    if ranged {
+        target.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_str(&format!(
+                "bytes {}-{}/{size}",
+                bytes.start,
+                bytes.end.saturating_sub(1)
+            ))
+            .map_err(|error| Problem::internal(&error))?,
+        );
+    }
+    target.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(response)
+}
+
+struct PairedClip {
+    id: Uuid,
+    file_id: Uuid,
+}
+
+#[derive(sqlx::FromRow)]
+struct PairingRow {
+    id: Uuid,
+    file_id: Uuid,
+    kind: String,
+    space_id: Option<Uuid>,
+    folder_path: String,
+    file_name: String,
+    taken_at: OffsetDateTime,
+    duration_ms: Option<i32>,
+    content_identifier: Option<String>,
+    hidden: bool,
+}
+
+impl PairingRow {
+    fn candidate(&self) -> Candidate {
+        Candidate {
+            id: self.id,
+            kind: if self.kind == "video" {
+                Kind::Video
+            } else {
+                Kind::Photo
+            },
+            space_id: self.space_id,
+            folder: self.folder_path.clone(),
+            file_name: self.file_name.clone(),
+            taken_at: self.taken_at,
+            duration_ms: self.duration_ms.and_then(|ms| u32::try_from(ms).ok()),
+            content_identifier: self.content_identifier.clone(),
+        }
+    }
+}
+
+macro_rules! pairing_select {
+    ($filter:literal) => {
+        concat!(
+            "SELECT a.id, a.file_id, a.kind, a.space_id, a.folder_path, a.file_name, a.taken_at, \
+             a.duration_ms, a.content_identifier, COALESCE(s.hidden, false) AS hidden \
+             FROM m_photos.assets a LEFT JOIN m_photos.asset_account_state s \
+               ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+             WHERE a.household_id = $1 AND a.trashed_at IS NULL AND ",
+            $filter
+        )
+    };
+}
+
+/// The clip paired with still `still_id` that the caller may see, revalidated now: the
+/// recorded `motion_of` alone never serves a clip.
+async fn paired_clip(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    still_id: Uuid,
+    include_hidden: bool,
+) -> Result<PairedClip, Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let config = config(ctx)?;
+    let authz = ctx.authz()?;
+    let mut tx = ctx.begin(scope).await?;
+    let view = |id| ObjectRef::new("photos/asset", id);
+    if !authz
+        .check(&mut tx, principal, "view", &view(still_id))
+        .await?
+    {
+        return Err(not_found());
+    }
+    let account = principal.account_id().map(|account| account.uuid());
+    let still = sqlx::query_as::<_, PairingRow>(pairing_select!("a.id = $2"))
+        .bind(tx.household())
+        .bind(still_id)
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?
+        .ok_or_else(not_found)?;
+    check_hidden_access(
+        principal,
+        still.hidden,
+        include_hidden,
+        config.hidden_reauth,
+    )?;
+    let clip = sqlx::query_as::<_, PairingRow>(pairing_select!(
+        "a.motion_of = $2 AND a.kind = 'video' \
+         AND a.space_id IS NOT NULL AND a.space_id = $4 ORDER BY a.id LIMIT 1"
+    ))
+    .bind(tx.household())
+    .bind(still_id)
+    .bind(account)
+    .bind(still.space_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(not_found)?;
+    if !pairing::eligible(&still.candidate(), &clip.candidate()) {
+        return Err(not_found());
+    }
+    if !authz
+        .check(&mut tx, principal, "view", &view(clip.id))
+        .await?
+    {
+        return Err(not_found());
+    }
+    check_hidden_access(principal, clip.hidden, include_hidden, config.hidden_reauth)?;
+    tx.rollback().await?;
+    Ok(PairedClip {
+        id: clip.id,
+        file_id: clip.file_id,
+    })
+}
+
+fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
+    stube_sdk::GlobalId::from_parts("photos", "asset", id)
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// One byte range of RFC 9110 (`bytes=1000-1999`, `bytes=1000-`, `bytes=-500`); several
+/// ranges, or anything malformed, select the whole clip.
+fn parse_range(value: &str) -> ByteRange {
+    let Some((first, last)) = value
+        .strip_prefix("bytes=")
+        .filter(|spec| !spec.contains(','))
+        .and_then(|spec| spec.trim().split_once('-'))
+    else {
+        return ByteRange::Full;
+    };
+    let parse = |text: &str| text.trim().parse::<u64>().ok();
+    match (first.trim(), last.trim()) {
+        ("", suffix) => parse(suffix).map_or(ByteRange::Full, ByteRange::Suffix),
+        (first, "") => parse(first).map_or(ByteRange::Full, ByteRange::StartingAt),
+        (first, last) => match (parse(first), parse(last)) {
+            (Some(first), Some(last)) if first <= last => ByteRange::Bounded { first, last },
+            _ => ByteRange::Full,
+        },
+    }
+}
+
 struct SelectedDerivative {
     format: String,
     hash: stube_sdk::blobs::BlobHash,
@@ -275,7 +540,7 @@ async fn select_authorized_derivative(
     let config = config(ctx)?;
     let authz = ctx.authz()?;
     let mut tx = ctx.begin(scope).await?;
-    let object = stube_sdk::authz::ObjectRef::new("photos/asset", asset_id);
+    let object = ObjectRef::new("photos/asset", asset_id);
     if !authz.check(&mut tx, principal, "view", &object).await? {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -785,7 +1050,7 @@ mod tests {
     use stube_sdk::blobs::{
         BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
     };
-    use stube_sdk::content::{Content, ContentRead};
+    use stube_sdk::content::{Content, ContentMeta, ContentRead};
     use stube_sdk::contributions::{
         AllContributions, ContributionError, ContributionValidator, collect,
     };
@@ -794,7 +1059,7 @@ mod tests {
     use stube_sdk::principal::{AppPasswordVerifier, TokenVerifier};
     use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
     use stube_sdk::problem::{CoreProblem, Problem};
-    use stube_sdk::scope::HouseholdTx;
+    use stube_sdk::scope::{Actor, HouseholdTx, TxSource as _};
     use stube_sdk::{
         BoxFuture, Capability, Manifest, Module, ModulesConfig, Principal, Registry, Validators,
     };
@@ -858,7 +1123,7 @@ mod tests {
         .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
         .service::<dyn Authz>(Capability::Authz, authz)
         .service::<dyn Blobs>(Capability::Blobs, Arc::new(TestBlobs))
-        .content(Arc::new(NoContent))
+        .content(Arc::new(ClipContent(db.clone())))
         .sealer(Arc::new(stube_testkit::fakes::NoSealer))
         .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
         .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -926,9 +1191,13 @@ mod tests {
         }
     }
 
-    struct NoContent;
+    const CLIP_BYTES: &[u8] = b"motion clip bytes";
 
-    impl Content for NoContent {
+    /// What `Content::read_for` guarantees a module: the principal views `via`, which
+    /// holds a direct relation to `object`.
+    struct ClipContent(Db);
+
+    impl Content for ClipContent {
         fn read<'a>(
             &'a self,
             _: &'a stube_sdk::scope::TxScope,
@@ -940,12 +1209,48 @@ mod tests {
 
         fn read_for<'a>(
             &'a self,
-            _: &'a stube_sdk::scope::TxScope,
-            _: &'a stube_sdk::GlobalId,
-            _: &'a stube_sdk::GlobalId,
-            _: ByteRange,
+            scope: &'a stube_sdk::scope::TxScope,
+            object: &'a stube_sdk::GlobalId,
+            via: &'a stube_sdk::GlobalId,
+            range: ByteRange,
         ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-            Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+            Box::pin(async move {
+                let Actor::Principal(principal) = scope.actor() else {
+                    return Err(Problem::core(CoreProblem::Forbidden));
+                };
+                let via = ObjectRef::from(via);
+                let mut tx = ModuleTxSource::new(self.0.clone(), "photos")
+                    .unwrap()
+                    .begin(scope)
+                    .await?;
+                let engine = engine();
+                let related = engine.check(&mut tx, principal, "view", &via).await?
+                    && engine
+                        .has_direct_subject(&mut tx, &via, &ObjectRef::from(object))
+                        .await?;
+                tx.rollback().await?;
+                if !related {
+                    return Err(Problem::core(CoreProblem::NotFound));
+                }
+                let size = u64::try_from(CLIP_BYTES.len()).unwrap();
+                let bytes = range
+                    .resolve(size)
+                    .ok_or_else(|| Problem::from(BlobError::RangeNotSatisfiable { size }))?;
+                let (start, end) = (
+                    usize::try_from(bytes.start).unwrap(),
+                    usize::try_from(bytes.end).unwrap(),
+                );
+                let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(
+                    Bytes::from_static(&CLIP_BYTES[start..end]),
+                )]));
+                let meta = ContentMeta::new(
+                    size,
+                    Some("video/quicktime".to_owned()),
+                    "\"clip\"".to_owned(),
+                    time::OffsetDateTime::UNIX_EPOCH,
+                );
+                Ok(ContentRead::new(meta, bytes, body))
+            })
         }
     }
 
@@ -1571,6 +1876,348 @@ mod tests {
         );
     }
 
+    const SPACE: Uuid = Uuid::from_u128(0xa);
+
+    async fn live_still(tx: &mut HouseholdTx, owner: &Principal) -> (Uuid, Uuid) {
+        let file = Uuid::now_v7();
+        let id = asset(tx, owner, file, "2026-07-12 10:00:00").await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $2 WHERE id = $1")
+            .bind(id)
+            .bind(SPACE)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        (id, file)
+    }
+
+    /// A ready clip of `still`, in its space, folder and stem, readable by `viewer`.
+    async fn clip_of(tx: &mut HouseholdTx, viewer: &Principal, still: Uuid) -> (Uuid, Uuid) {
+        let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
+        sqlx::query(
+            "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+             kind, media_type, size, file_name, folder_path, state, duration_ms, taken_local, \
+             taken_at, taken_source, space_id, motion_of) \
+             SELECT household_id, $1, $2, 1, 'managed', 'video', 'video/quicktime', 17, 'a.mov', \
+             folder_path, 'ready', 2800, taken_local, taken_at, 'mtime', space_id, id \
+             FROM m_photos.assets WHERE id = $3",
+        )
+        .bind(id)
+        .bind(file)
+        .bind(still)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        let add = [
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", id),
+                "source",
+                SubjectRef::new("files/file", file),
+            )),
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", file),
+                "viewer",
+                account(viewer),
+            )),
+        ];
+        engine().write(tx, viewer, &add, &[]).await.unwrap();
+        (id, file)
+    }
+
+    async fn live_photo(
+        db: &Db,
+        home: stube_sdk::HouseholdId,
+        owner: &Principal,
+    ) -> (Uuid, Uuid, Uuid) {
+        let mut tx = begin(db, home).await;
+        let (still, still_file) = live_still(&mut tx, owner).await;
+        let (clip, _) = clip_of(&mut tx, owner, still).await;
+        tx.commit().await.unwrap();
+        (still, clip, still_file)
+    }
+
+    async fn execute(db: &Db, home: stube_sdk::HouseholdId, sql: &'static str, id: Uuid) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(sql).bind(id).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn motion(
+        app: &Router,
+        still: Uuid,
+        query: &str,
+        range: Option<&str>,
+    ) -> (http::StatusCode, http::HeaderMap, Bytes) {
+        let mut request = http::Request::builder()
+            .method(http::Method::GET)
+            .uri(format!("/api/photos/v1/assets/{still}/motion{query}"))
+            .header(http::header::AUTHORIZATION, "Bearer timeline-test");
+        if let Some(range) = range {
+            request = request.header(http::header::RANGE, range);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, headers, body)
+    }
+
+    fn not_found_problem(response: &(http::StatusCode, http::HeaderMap, Bytes), why: &str) {
+        let body: serde_json::Value = serde_json::from_slice(&response.2).unwrap_or_default();
+        assert_eq!(response.0, http::StatusCode::NOT_FOUND, "{why}");
+        assert_eq!(body["type"], "urn:stube:problem:not-found", "{why}");
+    }
+
+    #[tokio::test]
+    async fn motion_streams_the_paired_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, body) = motion(&app, still, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(&body[..], CLIP_BYTES);
+        assert_eq!(headers[http::header::CONTENT_TYPE], "video/quicktime");
+        assert_eq!(headers[http::header::ACCEPT_RANGES], "bytes");
+        assert_eq!(headers[http::header::CONTENT_LENGTH], "17");
+    }
+
+    #[tokio::test]
+    async fn motion_range_returns_partial_content() {
+        let db = migrated().await;
+        let home = household(db.db(), "Motion range").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, body) = motion(&app, still, "", Some("bytes=7-10")).await;
+        assert_eq!(status, http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&body[..], b"clip");
+        assert_eq!(headers[http::header::CONTENT_RANGE], "bytes 7-10/17");
+        assert_eq!(headers[http::header::CONTENT_LENGTH], "4");
+
+        let (status, headers, body) = motion(&app, still, "", Some("bytes=-5")).await;
+        assert_eq!(status, http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&body[..], b"bytes");
+        assert_eq!(headers[http::header::CONTENT_RANGE], "bytes 12-16/17");
+
+        let (status, headers, body) = motion(&app, still, "", Some("bytes=99-")).await;
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, http::StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            problem["type"],
+            "urn:stube:problem:blobs:range-not-satisfiable"
+        );
+        assert_eq!(headers[http::header::CONTENT_RANGE], "bytes */17");
+    }
+
+    #[tokio::test]
+    async fn motion_denied_is_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Motion denied").await;
+        let owner = member(db.db(), home, "owner").await;
+        let stranger = member(db.db(), home, "member").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), stranger);
+
+        not_found_problem(&motion(&app, still, "", None).await, "no view on the still");
+    }
+
+    #[tokio::test]
+    async fn private_clip_of_a_shared_still_is_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Private clip").await;
+        let owner = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let (still, _, still_file) = live_photo(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        let share = [TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", still_file),
+            "viewer",
+            account(&friend),
+        ))];
+        engine().write(&mut tx, &owner, &share, &[]).await.unwrap();
+        let still_ref = ObjectRef::new("photos/asset", still);
+        assert!(
+            engine()
+                .check(&mut tx, &friend, "view", &still_ref)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), friend);
+
+        not_found_problem(&motion(&app, still, "", None).await, "no view on the clip");
+    }
+
+    #[tokio::test]
+    async fn album_viewer_of_the_still_only_is_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Album viewer").await;
+        let owner = member(db.db(), home, "owner").await;
+        let guest = member(db.db(), home, "member").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let album = Uuid::now_v7();
+        let mut tx = begin(db.db(), home).await;
+        let add = [
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/album", album),
+                "owner",
+                account(&owner),
+            )),
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/album", album),
+                "viewer",
+                account(&guest),
+            )),
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", still),
+                "in_album",
+                SubjectRef::new("photos/album", album),
+            )),
+        ];
+        engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
+        assert!(
+            engine()
+                .check(
+                    &mut tx,
+                    &guest,
+                    "view",
+                    &ObjectRef::new("photos/asset", still)
+                )
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), guest);
+
+        not_found_problem(
+            &motion(&app, still, "", None).await,
+            "album viewer of the still",
+        );
+    }
+
+    #[tokio::test]
+    async fn unpaired_or_stale_pairing_is_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Stale pairing").await;
+        let owner = member(db.db(), home, "owner").await;
+        let app = gateway_app(db.db(), owner.clone());
+        let stale = [
+            (
+                "no partner",
+                "UPDATE m_photos.assets SET motion_of = NULL WHERE id = $1",
+                true,
+            ),
+            (
+                "other space",
+                "UPDATE m_photos.assets SET space_id = gen_random_uuid() WHERE id = $1",
+                true,
+            ),
+            (
+                "clip without a space",
+                "UPDATE m_photos.assets SET space_id = NULL WHERE id = $1",
+                true,
+            ),
+            (
+                "still without a space",
+                "UPDATE m_photos.assets SET space_id = NULL WHERE id = $1",
+                false,
+            ),
+            (
+                "trashed clip",
+                "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+                true,
+            ),
+            (
+                "trashed still",
+                "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+                false,
+            ),
+            (
+                "40 s clip",
+                "UPDATE m_photos.assets SET duration_ms = 40000 WHERE id = $1",
+                true,
+            ),
+            (
+                "different stem",
+                "UPDATE m_photos.assets SET file_name = 'b.mov' WHERE id = $1",
+                true,
+            ),
+            (
+                "clip is a photo",
+                "UPDATE m_photos.assets SET kind = 'photo' WHERE id = $1",
+                true,
+            ),
+        ];
+
+        for (why, sql, on_clip) in stale {
+            let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+            let before = motion(&app, still, "", None).await;
+            assert_eq!(before.0, http::StatusCode::OK, "{why}: fresh pair");
+            execute(db.db(), home, sql, if on_clip { clip } else { still }).await;
+
+            not_found_problem(&motion(&app, still, "", None).await, why);
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_still_needs_step_up_for_motion() {
+        let db = migrated().await;
+        let home = household(db.db(), "Hidden motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let app = gateway_app(db.db(), owner.clone());
+
+        for hide_clip in [false, true] {
+            let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+            let mut tx = begin(db.db(), home).await;
+            sqlx::query(
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 hidden) VALUES (core.current_household(), $1, $2, true)",
+            )
+            .bind(if hide_clip { clip } else { still })
+            .bind(owner.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            not_found_problem(
+                &motion(&app, still, "", None).await,
+                "hidden without the flag",
+            );
+            let (status, headers, body) = motion(&app, still, "?include_hidden=true", None).await;
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(status, http::StatusCode::UNAUTHORIZED);
+            assert_eq!(problem["type"], "urn:stube:problem:step-up-required");
+            assert!(headers.contains_key(http::header::WWW_AUTHENTICATE));
+        }
+    }
+
+    #[test]
+    fn motion_route_is_registered_as_a_documented_binary_stream() {
+        let routes = super::routes();
+        let route = routes
+            .iter()
+            .find(|route| route.path == "/assets/{id}/motion")
+            .unwrap();
+        assert_eq!(route.method, http::Method::GET);
+        let operation = serde_json::to_value(super::motion_operation()).unwrap();
+        assert_eq!(
+            operation["responses"]["200"]["content"]["video/quicktime"]["schema"]["format"],
+            "binary"
+        );
+        assert!(operation["responses"]["206"].is_object());
+        assert!(operation["responses"]["416"].is_object());
+    }
+
     #[test]
     fn photos_route_shapes_match_the_client_contract() {
         let routes = super::routes();
@@ -1581,7 +2228,8 @@ mod tests {
             [
                 "/timeline/buckets",
                 "/timeline/buckets/{key}",
-                "/assets/{id}/thumbnail/{variant}"
+                "/assets/{id}/thumbnail/{variant}",
+                "/assets/{id}/motion"
             ]
         );
     }
