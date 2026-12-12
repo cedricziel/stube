@@ -168,7 +168,7 @@ describe("Photos zoom in a real browser", () => {
     expect(dialog.querySelector("img.original")).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();
     expect(location.href).toBe(page);
-    expect(document.querySelector('[download]:not([aria-label="Download original"])')).toBeNull();
+    expect(document.querySelector("[download]")).toBeNull();
     expect(screen.getByRole("dialog")).toBe(dialog);
   });
 
