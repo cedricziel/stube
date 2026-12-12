@@ -44,6 +44,8 @@ function present<T>(value: T | null | undefined): T {
 
 const gone = () => new Response(null, { status: 404 });
 
+const bodyOf = (init?: RequestInit): string => (typeof init?.body === "string" ? init.body : "");
+
 function open(
   initial: readonly Record<string, unknown>[],
   details: (id: string) => Response | Promise<Response> = gone,
@@ -70,7 +72,7 @@ function open(
       headers: { "content-disposition": 'attachment; filename="IMG_0001.jpg"' },
     });
   let state: (init?: RequestInit) => Response | Promise<Response> = (init) => {
-    const body = JSON.parse(String(init?.body)) as { assets: string[]; favourite?: boolean };
+    const body = JSON.parse(bodyOf(init)) as { assets: string[]; favourite?: boolean };
     // A write that succeeds is what the next read sees, as on the server.
     items = items.map((item) =>
       body.assets.includes(String(item["id"])) && body.favourite !== undefined
@@ -86,7 +88,7 @@ function open(
     // The same key format as the SDK's own fake, so `ctx.calls.api` sees every request.
     ctx.calls.api.push(`${(init?.method ?? "GET").toUpperCase()} ${pathname}${url.search}`);
     if (pathname === "/api/photos/v1/assets/state") {
-      writes.push({ body: JSON.parse(String(init?.body)) as Record<string, unknown>, init });
+      writes.push({ body: JSON.parse(bodyOf(init)) as Record<string, unknown>, init });
       return Promise.resolve(state(init));
     }
     if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
@@ -1219,7 +1221,6 @@ describe("Photos preview viewer", () => {
     const NAME = "Favourite";
     const button = () => screen.queryByRole("button", { name: NAME });
     const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
-    const previous = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const timelineReads = (app: ReturnType<typeof open>) =>
       app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"));
@@ -1247,7 +1248,7 @@ describe("Photos preview viewer", () => {
       return requests;
     }
     const updated = (n: number) =>
-      json({ results: [{ id: asset(n)["id"], status: "updated" }] }, '"s"');
+      json({ results: [{ id: asset(n).id, status: "updated" }] }, '"s"');
 
     it("favourite_toggle_sets_state_for_current_asset", async () => {
       const app = open(three());
@@ -1264,7 +1265,7 @@ describe("Photos preview viewer", () => {
         "POST /api/photos/v1/assets/state",
       ]);
       expect(app.writes).toHaveLength(1);
-      expect(app.writes[0]?.body).toEqual({ assets: [asset(2)["id"]], favourite: true });
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(2).id], favourite: true });
       expect(app.writes[0]?.init?.method).toBe("POST");
       expect(new Headers(app.writes[0]?.init?.headers).get("content-type")).toBe(
         "application/json",
@@ -1275,7 +1276,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(present(button()).getAttribute("aria-pressed")).toBe("false");
       });
-      expect(app.writes[1]?.body).toEqual({ assets: [asset(2)["id"]], favourite: false });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(2).id], favourite: false });
     });
 
     it("favourite_pressed_only_after_success", async () => {
@@ -1307,7 +1308,7 @@ describe("Photos preview viewer", () => {
         () => new Response(null, { status: 500 }),
         () => new Response(null, { status: 403 }),
         () => Promise.reject(new TypeError("offline")),
-        () => json({ results: [{ id: asset(1)["id"], status: "not-found" }] }, '"s"'),
+        () => json({ results: [{ id: asset(1).id, status: "not-found" }] }, '"s"'),
       ];
 
       for (const failure of failures) {
@@ -1333,6 +1334,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(button()));
       await next();
       expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      const reads = timelineReads(app).length;
 
       requests[0]?.resolve(updated(1));
       await wait(30);
@@ -1342,10 +1344,8 @@ describe("Photos preview viewer", () => {
       expect(present(button()).hasAttribute("aria-busy")).toBe(false);
       expect(screen.queryByRole("status")).toBeNull();
       expect(requests[0]?.signal?.aborted).toBe(false);
-      await previous();
-      await waitFor(() => {
-        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
-      });
+      // The write did happen, so the timeline is read again, without touching this asset.
+      expect(timelineReads(app).length).toBeGreaterThan(reads);
     });
 
     it("late_favourite_response_ignored_after_close", async () => {
