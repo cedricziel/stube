@@ -100,6 +100,28 @@ impl World {
             .clone()
     }
 
+    /// The nodes directly below `parent`.
+    async fn child_count(&self, parent: Uuid) -> i64 {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND parent_id = $1",
+        )
+        .bind(parent)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
+
+    /// The id of the owner's child `name` of `parent`.
+    async fn child_id(&self, parent: Uuid, name: &str) -> Uuid {
+        let children = self.children(parent).await;
+        let child = children.iter().find(|item| item["name"] == name).unwrap();
+        Uuid::parse_str(child["id"].as_str().unwrap().rsplit(':').next().unwrap()).unwrap()
+    }
+
     async fn share_viewer_folder(&self, name: &str) -> Uuid {
         let (space, root) = common::home(&self.ctx, &self.viewer).await;
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -482,36 +504,7 @@ async fn foreign_destination_is_502() {
 #[tokio::test(flavor = "multi_thread")]
 async fn copy_over_10000_nodes_is_refused_before_copying() {
     let world = World::new(None).await;
-    let (space, _) = common::home(&world.ctx, &world.owner).await;
-    let household = world.household;
-    let mut tx = common::begin(world.db.db(), household).await;
-    let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
-    let children: Vec<(Uuid,)> = sqlx::query_as(
-        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key, origin) \
-         SELECT gen_random_uuid(), core.current_household(), 'folder', space_id, $1, \
-                'child-' || n::text, 'child-' || n::text, 'managed' \
-         FROM m_files.nodes, generate_series(1, 10001) n WHERE id = $1 RETURNING id",
-    )
-    .bind(source)
-    .fetch_all(tx.conn())
-    .await
-    .unwrap();
-    common::grant(
-        &mut tx,
-        &world.owner,
-        children
-            .into_iter()
-            .map(|(id,)| {
-                (
-                    ObjectRef::new("files/folder", id),
-                    "parent",
-                    SubjectRef::new("files/folder", source),
-                )
-            })
-            .collect(),
-    )
-    .await;
-    tx.commit().await.unwrap();
+    seed_large_folder(&world, 10001).await;
 
     let (status, _, response) = common::send(
         world.app(),
@@ -638,4 +631,95 @@ async fn repeated_put_with_idempotency_key_header_is_ignored() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_ref(), b"second");
+}
+
+/// Seeds the owner's `large` folder with `descendants` subfolders, each with its parent tuple
+/// written as the owner, and returns its id.
+async fn seed_large_folder(world: &World, descendants: i32) -> Uuid {
+    let (space, _) = common::home(&world.ctx, &world.owner).await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
+    let children: Vec<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key, origin) \
+         SELECT gen_random_uuid(), core.current_household(), 'folder', space_id, $1, \
+                'child-' || n::text, 'child-' || n::text, 'managed' \
+         FROM m_files.nodes, generate_series(1, $2) n WHERE id = $1 RETURNING id",
+    )
+    .bind(source)
+    .bind(descendants)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    common::grant(
+        &mut tx,
+        &world.owner,
+        children
+            .into_iter()
+            .map(|(id,)| {
+                (
+                    ObjectRef::new("files/folder", id),
+                    "parent",
+                    SubjectRef::new("files/folder", source),
+                )
+            })
+            .collect(),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    source
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batched_dav_copy_carries_uploaded_file_content() {
+    const DESCENDANTS: i32 = 600;
+    let world = World::new(None).await;
+    seed_large_folder(&world, DESCENDANTS).await;
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/large/notes.txt",
+        OWNER,
+        &[],
+        Some(b"kept across the batches"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/large/",
+        OWNER,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copied/"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let copied = world.child_id(world.root, "copied").await;
+    assert_eq!(world.child_count(copied).await, i64::from(DESCENDANTS) + 1);
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/copied/notes.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"kept across the batches");
 }
