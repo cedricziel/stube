@@ -90,6 +90,8 @@ struct PhotosTimelineBucketItem {
     kind: String,
     duration_ms: Option<i32>,
     favourite: bool,
+    /// Whether the caller archived the asset; the caller's own state, as `favourite` is.
+    archived: bool,
     thumbhash: Option<String>,
     thumb_v: String,
     /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
@@ -105,6 +107,7 @@ struct PhotosTimelineBucketItemRow {
     kind: String,
     duration_ms: Option<i32>,
     favourite: bool,
+    archived: bool,
     thumbhash: Option<Vec<u8>>,
     thumb_v: String,
 }
@@ -1461,7 +1464,8 @@ async fn bucket_items(
     let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(concat!(
         "SELECT a.id, a.taken_local, \
            a.width, a.height, \
-           a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, a.thumbhash, \
+           a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, \
+           COALESCE(s.archived, false) AS archived, a.thumbhash, \
             COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
                        AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v \
@@ -1502,6 +1506,7 @@ async fn bucket_items(
                 kind: row.kind,
                 duration_ms: row.duration_ms,
                 favourite: row.favourite,
+                archived: row.archived,
                 thumbhash: row
                     .thumbhash
                     .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
