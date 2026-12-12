@@ -2,16 +2,21 @@
 //! transactions and the authorization engine over the core built-ins, `files/file` and
 //! Photos' own types.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use stube_authz::engine::Engine;
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::blobs::{
+    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
+};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
-use stube_sdk::{AccountId, CORE_ID, HouseholdId, Principal};
+use stube_sdk::{
+    AccountId, BoxFuture, CORE_ID, Content, ContentRead, GlobalId, HouseholdId, Principal, Problem,
+};
 
 /// A database with the core's, the identity's, the authorization's and Photos'
 /// migrations applied.
@@ -112,4 +117,84 @@ pub(crate) async fn member(db: &Db, household: HouseholdId, role: &str) -> Princ
             "guest" => Role::Guest,
             _ => Role::Member,
         })
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ReferenceSet(pub(crate) Mutex<Vec<GlobalId>>);
+
+impl ReferenceSet {
+    pub(crate) fn contains(&self, owner: &GlobalId) -> bool {
+        self.0.lock().unwrap().contains(owner)
+    }
+}
+
+impl Blobs for ReferenceSet {
+    fn put<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: ByteStream,
+        _: Option<BlobHash>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a BlobHash,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    fn reference<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a Principal,
+        _: &'a BlobHash,
+        _: &'a GlobalId,
+        _: Grant<'a>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        owner: &'a GlobalId,
+        _: Option<&'a BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, BlobError>> {
+        Box::pin(async move {
+            let mut refs = self.0.lock().unwrap();
+            let before = refs.len();
+            refs.retain(|referenced| referenced != owner);
+            Ok(u64::try_from(before - refs.len()).unwrap_or_default())
+        })
+    }
+}
+
+pub(crate) struct NoContent;
+
+impl Content for NoContent {
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
+
+    fn read_for<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a GlobalId,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
 }
