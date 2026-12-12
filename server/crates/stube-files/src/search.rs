@@ -167,7 +167,12 @@ async fn search_route(
             .authz()?
             .check(&mut tx, &principal, "view", &ObjectRef::from(folder))
             .await?;
-        if !visible {
+        // Trashing keeps a node's tuples, so visibility alone does not rule out the trash.
+        if !visible
+            || !Chain::load(&mut tx, folder.uuid())
+                .await?
+                .is_some_and(|chain| chain.is_live())
+        {
             return Err(Problem::core(CoreProblem::NotFound));
         }
         tx.commit().await?;
