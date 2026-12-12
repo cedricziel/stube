@@ -51,6 +51,52 @@
   const asset = $derived(items[index]);
   const playing = $derived(asset?.kind === "video" && unplayable !== asset.id);
 
+  const previewSrc = $derived(asset ? previewUrl(api, asset) : undefined);
+  /** The photo shown at actual size, by asset id; navigating to another asset resets it. */
+  let zoomedId = $state<string | null>(null);
+  const canZoom = $derived(
+    asset?.kind === "photo" && previewSrc !== undefined && !failed.has(previewSrc),
+  );
+  const zoomed = $derived(canZoom && zoomedId === asset?.id);
+  /** One request for the original: an asset, and the timeline revalidation it was asked under. */
+  const zoomKey = $derived(asset ? `${asset.id}:${String(refresh)}` : undefined);
+  /** How the original of one `key` ended; absent while it loads. */
+  let original = $state<{ key: string; status: "ready" | "failed" } | null>(null);
+  const originalStatus = $derived(
+    zoomed && original !== null && original.key === zoomKey ? original.status : "loading",
+  );
+
+  $effect(() => {
+    if (zoomedId !== asset?.id) zoomedId = null;
+  });
+
+  $effect(() => {
+    if (!zoomed) original = null;
+  });
+
+  function zoomTo(on: boolean): void {
+    if (canZoom && asset) zoomedId = on ? asset.id : null;
+  }
+
+  /** Records how the original of `key` ended, unless another request has replaced it. */
+  async function settled(image: Element, key: string, loaded: boolean): Promise<void> {
+    let status: "ready" | "failed" = loaded ? "ready" : "failed";
+    // Decode before the swap, so the preview is not removed ahead of the pixels.
+    if (loaded && image instanceof HTMLImageElement && "decode" in image) {
+      await image.decode().catch(() => {
+        status = "failed";
+      });
+    }
+    if (key === zoomKey) original = { key, status };
+  }
+
+  /** Drops the original's source when its element goes, so nothing keeps downloading. */
+  function drop(image: HTMLImageElement): () => void {
+    return () => {
+      image.removeAttribute("src");
+    };
+  }
+
   $effect(() => {
     if (unplayable !== asset?.id) unplayable = null;
   });
@@ -135,6 +181,8 @@
     if (event.target instanceof Element && event.target.closest("video")) return;
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
+    else if ((event.key === "+" || event.key === "=") && canZoom) zoomTo(true);
+    else if (event.key === "-" && canZoom) zoomTo(false);
     else return;
     event.preventDefault();
   }
@@ -151,6 +199,7 @@
 >
   {#if asset}
     {@const src = previewUrl(api, asset)}
+    {@const key = zoomKey ?? ""}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
     <div class="viewer" class:withInfo={infoOpen}>
       <div class="stage">
@@ -174,22 +223,44 @@
             ></video>
           {/key}
         {:else}
-          {#if failed.has(src)}
-            <div class="unavailable">
-              <Icon name="photos" size="lg" />
-              <span>{PREVIEW_UNAVAILABLE}</span>
-            </div>
-          {:else}
-            {#if placeholder}
-              <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+          <div
+            class="canvas"
+            class:zoomed
+            style:--zoom-w={asset.w}
+            style:--zoom-h={asset.h}
+          >
+            {#if failed.has(src)}
+              <div class="unavailable">
+                <Icon name="photos" size="lg" />
+                <span>{PREVIEW_UNAVAILABLE}</span>
+              </div>
+            {:else}
+              {#if placeholder}
+                <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+              {/if}
+              {#if originalStatus !== "ready"}
+                <img
+                  class="preview"
+                  {src}
+                  alt={assetLabel(asset)}
+                  onerror={() => failed.add(src)}
+                />
+              {/if}
+              {#if zoomed && originalStatus !== "failed"}
+                {#key key}
+                  <img
+                    class="original"
+                    hidden={originalStatus !== "ready"}
+                    src={originalUrl(api, asset)}
+                    alt={assetLabel(asset)}
+                    onload={(event) => void settled(event.currentTarget, key, true)}
+                    onerror={(event) => void settled(event.currentTarget, key, false)}
+                    {@attach drop}
+                  />
+                {/key}
+              {/if}
             {/if}
-            <img
-              class="preview"
-              {src}
-              alt={assetLabel(asset)}
-              onerror={() => failed.add(src)}
-            />
-          {/if}
+          </div>
           {#if asset.kind === "video"}
             <span class="badge">
               Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
@@ -197,6 +268,8 @@
           {/if}
           {#if unplayable === asset.id}
             <p class="notice" role="status">This video can't be played here</p>
+          {:else if zoomed && originalStatus === "failed"}
+            <p class="notice" role="status">The original can't be shown here; showing the preview</p>
           {/if}
         {/if}
       </div>
@@ -225,6 +298,14 @@
       aria-controls={panelId}
       onclick={() => (infoOpen = !infoOpen)}
     />
+    {#if canZoom}
+      <IconButton
+        label="Zoom"
+        icon={zoomed ? "minimize" : "maximize"}
+        aria-pressed={zoomed}
+        onclick={() => { zoomTo(!zoomed); }}
+      />
+    {/if}
     <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
     <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
     <IconButton label="Close" icon="close" onclick={() => (open = false)} />
@@ -303,6 +384,25 @@
   }
   .placeholder {
     filter: blur(var(--space-2));
+  }
+  /* Actual size: the image at its own pixels, scrolled inside the stage. */
+  .canvas.zoomed {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: auto;
+  }
+  .canvas.zoomed img {
+    position: static;
+    flex: none;
+    margin: auto;
+    width: calc(var(--zoom-w) * 1px);
+    height: calc(var(--zoom-h) * 1px);
+    max-width: none;
+    object-fit: fill;
+  }
+  .canvas.zoomed .placeholder {
+    display: none;
   }
   .notice {
     position: absolute;
