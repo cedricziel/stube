@@ -107,6 +107,25 @@ A member session SHALL offer "Archive" as a third choice of the "Show" control t
 - **WHEN** a member favourites or unfavourites the asset shown in the viewer while the Archive view is open
 - **THEN** the viewer keeps the asset
 
+### Requirement: Media type filter
+
+A member session SHALL offer a "Media type" choice of "All", "Photos" and "Videos" beside the "Show" control that sets or removes `?kind=photo` or `?kind=video` on the route, keeping its other query values, and works with every view; a link session SHALL not offer it. A change is a route change: it resets like a view change and an empty view names what is missing.
+
+#### Scenario: Choose a media type
+
+- **WHEN** a member chooses "Videos" in the Favourites view, then "All"
+- **THEN** the route becomes `?kind=video&view=favourites`, the buckets and months are requested with `kind=video`, and choosing "All" removes `kind` and keeps `view`
+
+#### Scenario: A change resets the timeline
+
+- **WHEN** the media type changes while a viewer is open, assets are selected or a response for the previous choice is late
+- **THEN** the viewer closes, the selection clears and select mode ends with "0 selected" said once, the list starts at the top, and the late response is ignored
+
+#### Scenario: Nothing of that type
+
+- **WHEN** a view has no asset of the chosen type
+- **THEN** it says "No videos yet", "No photos in Favourites" or "No videos in the Archive" as the view and type give, and "All" keeps the view's own text
+
 ### Requirement: Select mode in the timeline
 
 A member session SHALL offer a "Select" toggle next to the view choice, and a link session SHALL offer none. In select mode the grid is a multi-select listbox where a click or `Space` on a tile toggles it and `Enter` opens the viewer; outside select mode a click, `Enter` and `Space` open it. `Esc` ends select mode when the viewer is not open.
