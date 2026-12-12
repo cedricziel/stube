@@ -457,7 +457,6 @@
                   aria-selected="false"
                   tabindex="-1"
                   aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
-
                   style:top="{Math.floor(index / columns) * targetRowHeight}px"
                   style:left="{((index % columns) * 100) / columns}%"
                   style:width="{100 / columns}%"

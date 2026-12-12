@@ -42,6 +42,10 @@
     if (next) assetId = next.id;
   }
 
+  $effect(() => {
+    if (open && !asset) open = false;
+  });
+
   function onkeydown(event: KeyboardEvent): void {
     if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "ArrowLeft") move(-1);
@@ -88,8 +92,8 @@
     </div>
   {/if}
   {#snippet actions()}
-    <IconButton label="Previous photo" icon="chevron-left" disabled={index <= 0} onclick={() => { move(-1); }} />
-    <IconButton label="Next photo" icon="chevron-right" disabled={index >= items.length - 1} onclick={() => { move(1); }} />
+    <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
+    <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
     <IconButton label="Close" icon="close" onclick={() => (open = false)} />
   {/snippet}
 </Dialog>
@@ -122,6 +126,10 @@
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  :global(.nav[aria-disabled="true"]) {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
   }
   .badge {
     position: absolute;

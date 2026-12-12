@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/svelte";
+import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
@@ -41,7 +42,9 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-function open(items: readonly Record<string, unknown>[]) {
+function open(initial: readonly Record<string, unknown>[]) {
+  let items = initial;
+  const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
       configurable: true,
@@ -51,6 +54,10 @@ function open(items: readonly Record<string, unknown>[]) {
   const element = document.createElement("div");
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  ctx.events.subscribe = (_collections, listener) => {
+    listeners.push(listener);
+    return () => undefined;
+  };
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, "http://stube.test");
     if (pathname === "/api/photos/v1/timeline/buckets")
@@ -65,6 +72,12 @@ function open(items: readonly Record<string, unknown>[]) {
   mounted.push(() => {
     void handle.unmount();
   });
+  return {
+    replaceItems(next: readonly Record<string, unknown>[]) {
+      items = next;
+      listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+    },
+  };
 }
 
 async function tiles() {
@@ -114,12 +127,12 @@ describe("Photos preview viewer", () => {
     await fireEvent.keyDown(listbox, { key: "ArrowRight" });
     await fireEvent.keyDown(listbox, { key: "Enter" });
     const dialog = await screen.findByRole("dialog");
-    expect(screen.getByRole("button", { name: "Previous photo" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Previous photo" }).getAttribute("aria-disabled")).toBe("true");
 
     await fireEvent.keyDown(dialog, { key: "ArrowRight" });
     await fireEvent.keyDown(dialog, { key: "ArrowRight" });
     expect(dialog.textContent).toContain("3 of 3 loaded");
-    expect(screen.getByRole("button", { name: "Next photo" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Next photo" }).getAttribute("aria-disabled")).toBe("true");
     await fireEvent.keyDown(dialog, { key: "Escape" });
 
     await waitFor(() => {
@@ -161,5 +174,34 @@ describe("Photos preview viewer", () => {
       present(dialog.querySelector("img.preview")).getAttribute("src"),
     ).toContain("/thumbnail/preview");
     expect(dialog.querySelector("video, audio, source")).toBeNull();
+  });
+
+  it("end_button_keeps_focus_at_last_photo", async () => {
+    open(three());
+    const { options } = await tiles();
+    await fireEvent.click(present(options[1]));
+    const next = screen.getByRole("button", { name: "Next photo" });
+    next.focus();
+
+    await fireEvent.click(next);
+    await fireEvent.click(next);
+
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(next.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("viewer_closes_when_shown_asset_disappears", async () => {
+    const app = open(three());
+    const { listbox, options } = await tiles();
+    await fireEvent.click(present(options[1]));
+    await screen.findByRole("dialog");
+
+    app.replaceItems([asset(1), asset(3)]);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(listbox);
   });
 });
