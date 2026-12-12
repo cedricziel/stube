@@ -195,7 +195,12 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 #### Scenario: An extraction that read a replaced sidecar writes nothing
 
 - **WHEN** an extraction read `IMG_1.xmp`, and before it writes, the asset's effective sidecar becomes `IMG_1.JPG.xmp` or a newer version of `IMG_1.xmp`, appears where there was none, or disappears
-- **THEN** that extraction completes without changing the asset or enqueuing `photos.derive`, and the extraction the change enqueued writes the values of the sidecar as it is then
+- **THEN** that extraction completes without changing the asset or enqueuing `photos.derive`, and enqueues a fresh extraction of the same content version, so the asset never stays pending; the extractions run until one writes the values of the sidecar as it is then
+
+#### Scenario: An extraction that no longer matches its asset enqueues nothing
+
+- **WHEN** an extraction drops its write and the asset has a newer content version, is trashed, or is no longer pending
+- **THEN** it completes without enqueuing another extraction
 
 #### Scenario: No metadata at all
 
