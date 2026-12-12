@@ -2746,6 +2746,200 @@ describe("Photos preview viewer", () => {
       });
     }, 30000);
 
+    const MONTHS = ["07", "06", "05", "04", "03"];
+    /** Two photos in each of five months, newest first: 1 and 2 in July, 3 and 4 in June, and so on. */
+    const fiveMonths = () =>
+      MONTHS.flatMap((month, m) =>
+        [1, 2].map((k) => asset(m * 2 + k, { taken_local: `2026-${month}-12T10:00:0${String(k)}` })),
+      );
+    const monthRead = (app: ReturnType<typeof open>, month: string) =>
+      app.ctx.calls.api.some((call) => call.startsWith(`GET /api/photos/v1/timeline/buckets/2026-${month}`));
+    const MAY = (): Record<string, unknown>[] => [5, 6].map((n, k) => asset(n, { taken_local: `2026-05-12T10:00:0${String(k + 1)}` }));
+    const ticked = () => document.querySelectorAll('[role="option"][aria-selected="true"]').length;
+    /** Selects photo 1 in select mode, then walks to the last month so that March's tiles show. */
+    async function anchorThenEnd(app: ReturnType<typeof open>) {
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.keyDown(grid(), { key: "End" });
+      await waitFor(() => {
+        expect(tile(9)).not.toBeNull();
+      });
+      // May was never read: the grid loads the months around the one it shows.
+      expect(monthRead(app, "05")).toBe(false);
+    }
+
+    it("shift_click_selects_range", async () => {
+      await start([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await fireEvent.click(present(tile(2)));
+
+      await fireEvent.click(present(tile(4)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      expect([2, 3, 4].map(picked)).toEqual(["true", "true", "true"]);
+      expect([1, 5].map(picked)).toEqual(["false", "false"]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("shift_arrow_extends_range", async () => {
+      await start([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await activate(1);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+      await fireEvent.keyDown(grid(), { key: "ArrowRight", shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("3 selected");
+      });
+      expect([1, 2, 3].map(picked)).toEqual(["true", "true", "true"]);
+      expect(picked(4)).toBe("false");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("range_loads_unloaded_months_first", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+
+      // While May is read the grid is busy and nothing is applied.
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+      expect(count()).toBe("1 selected");
+      release(json({ items: MAY() }, '"may"'));
+      await waitFor(() => {
+        expect(count()).toBe("9 selected");
+      });
+      expect(monthRead(app, "05")).toBe(true);
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+    });
+
+    it("range_with_failed_month_selects_nothing", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      app.failNext(500, "2026-05");
+
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("Some months couldn't be loaded; nothing was selected");
+      });
+      expect(picked(9)).toBe("false");
+      expect(grid().getAttribute("aria-busy")).not.toBe("true");
+      // Nothing was added: back at the top, the one tile is still the only one selected.
+      await fireEvent.keyDown(grid(), { key: "Home" });
+      await waitFor(() => {
+        expect(picked(1)).toBe("true");
+      });
+      expect(ticked()).toBe(1);
+    });
+
+    it("range_result_ignored_after_view_change", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(ticked()).toBe(0);
+      expect(count()).toBe("0 selected");
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("select_month_checkbox_mixed_state", async () => {
+      await start(fiveMonths());
+      const july = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Select July 2026" });
+      expect(july().checked).toBe(false);
+      expect(july().indeterminate).toBe(false);
+
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(july().indeterminate).toBe(true);
+      });
+
+      await fireEvent.click(july());
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect(july().checked).toBe(true);
+      expect(july().indeterminate).toBe(false);
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+
+      await fireEvent.click(july());
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(july().checked).toBe(false);
+    });
+
+    it("select_month_checkbox_only_in_select_mode", async () => {
+      open(fiveMonths());
+      await tiles();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+
+      await fireEvent.click(selectButton());
+
+      expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+    });
+
+    it("select_month_loads_month_first", async () => {
+      const app = await start(fiveMonths());
+      expect(monthRead(app, "05")).toBe(false);
+
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Select May 2026" }));
+
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      expect(monthRead(app, "05")).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Select May 2026" }).checked).toBe(true);
+      });
+      expect(ticked()).toBe(2);
+    });
+
+    it("range_over_cap_refused", async () => {
+      const many = Array.from({ length: 501 }, (_, n) => asset(n + 1));
+      await start(many);
+      await fireEvent.click(present(tile(1)));
+      let top = 0;
+      Object.defineProperty(grid(), "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      top = 19000;
+      await fireEvent.scroll(grid());
+      await waitFor(() => {
+        expect(tile(501)).not.toBeNull();
+      });
+
+      await fireEvent.click(present(tile(501)), { shiftKey: true });
+
+      await waitFor(() => {
+        expect(count()).toBe("You can select up to 500 photos");
+      });
+      expect(picked(501)).toBe("false");
+      top = 0;
+      await fireEvent.scroll(grid());
+      await waitFor(() => {
+        expect(picked(1)).toBe("true");
+      });
+    });
+
     it("no_select_for_link_sessions", async () => {
       open(three(), gone, { kind: "link" });
       await tiles();
