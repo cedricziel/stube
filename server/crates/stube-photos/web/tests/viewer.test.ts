@@ -1598,7 +1598,7 @@ describe("Photos preview viewer", () => {
       /** Focuses "Show in Files", then makes the next read of the same asset `next`. */
       async function vanishWith(
         next: () => Response | Promise<Response>,
-        failing = false,
+        { failing = false, unavailable = false } = {},
       ) {
         const answers: Record<string, () => Response | Promise<Response>> = {
           [uuid(1)]: ok(withSource(1)),
@@ -1628,6 +1628,7 @@ describe("Photos preview viewer", () => {
           expect(document.activeElement).toBe(dialog);
         });
         expect(document.activeElement).not.toBe(document.body);
+        if (unavailable) expect(panel.textContent).toContain("Details are no longer available");
         await fireEvent.keyDown(dialog, { key: "ArrowRight" });
         expect(dialog.textContent).toContain("2 of 3 loaded");
         return { dialog, panel };
@@ -1638,14 +1639,11 @@ describe("Photos preview viewer", () => {
       });
 
       it("show_in_files_disappearing_on_404_returns_focus_to_dialog", async () => {
-        const { panel } = await vanishWith(gone);
-        await waitFor(() => {
-          expect(panel.textContent).toContain("Details are no longer available");
-        });
+        await vanishWith(gone, { unavailable: true });
       });
 
       it("show_in_files_disappearing_with_failure_status_returns_focus_to_dialog", async () => {
-        const { panel } = await vanishWith(ok(detail(1)), true);
+        const { panel } = await vanishWith(ok(detail(1)), { failing: true });
         expect(within(panel).queryByRole("status")).toBeNull();
       });
 

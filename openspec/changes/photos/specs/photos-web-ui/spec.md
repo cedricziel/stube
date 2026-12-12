@@ -297,6 +297,11 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a member navigates to another asset, or a late read for the previous asset arrives
 - **THEN** the button uses only the id from the shown asset's own read and never opens an earlier one
 
+#### Scenario: Show in Files disappears under focus
+
+- **WHEN** the button has focus and a refresh drops `source` or the read fails
+- **THEN** focus moves to the dialog and not to the page, and `←` and `→` keep navigating
+
 #### Scenario: Show in Files fails
 
 - **WHEN** the shell's opening rejects

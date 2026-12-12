@@ -205,10 +205,17 @@
   let lastShape: string | undefined;
   /**
    * A control or region the member was on can disappear: Zoom with a video next, the zoomed
-   * region when zoom ends. Focus then falls to the page, so it goes back to the dialog.
+   * region when zoom ends, the Live or Show in Files button when a read drops what offered it.
+   * Focus then falls to the page, so it goes back to the dialog.
    */
   $effect(() => {
-    const shape = `${shownId ?? ""}|${String(canZoom)}|${originalStatus}|${String(liveShown)}`;
+    const shape = [
+      shownId ?? "",
+      String(canZoom),
+      originalStatus,
+      String(liveShown),
+      String(sourceFile !== undefined),
+    ].join("|");
     if (!open || !root) {
       lastShape = undefined;
       return;
