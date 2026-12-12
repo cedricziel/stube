@@ -805,7 +805,7 @@ async fn seed_video_held_household(
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, taken_source, description) \
-             VALUES ($1, $2, $3, 7, 'managed', $4, $5, 128, $6, 'Home', 'ready', \
+             VALUES ($1, $2, $3, 7, 'managed', $4, $5, 128, $6, '', 'ready', \
                      '2026-01-15T12:00:00', '2026-01-15T12:00:00Z', 'mtime', $7)",
         )
         .bind(household)
@@ -822,7 +822,7 @@ async fn seed_video_held_household(
     sqlx::query(
         "INSERT INTO m_photos.sidecar_files \
          (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-         VALUES ($1, $2, 7, 'Home', 'IMG_1', 'IMG_1.xmp', $3)",
+         VALUES ($1, $2, 7, '', 'IMG_1', 'IMG_1.xmp', $3)",
     )
     .bind(household)
     .bind(sidecar_file)
