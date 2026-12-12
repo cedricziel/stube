@@ -1,0 +1,774 @@
+//! Reading one asset (photos design D7, D8): the service `GET /assets/{id}` calls, and
+//! that `photos_get_asset` will call, so both surfaces share one authorization path.
+
+use base64::Engine as _;
+use serde::Serialize;
+use stube_sdk::ModuleCtx;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::principal::{Principal, PrincipalKind};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
+use stube_sdk::scope::TxScope;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::http::{check_hidden_access, config};
+
+/// One asset as its reader may see it. Fields a caller may not see are absent, not null.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAsset {
+    /// The global asset id, `stube:photos:asset:<uuid>`.
+    id: String,
+    /// `photo` or `video`.
+    kind: String,
+    media_type: String,
+    size: i64,
+    /// The file's name; shown to every reader, as the shared object's name.
+    file_name: String,
+    /// `pending`, `ready` or `failed`.
+    state: String,
+    /// Pixel size as displayed, after orientation.
+    width: Option<i32>,
+    height: Option<i32>,
+    duration_ms: Option<i32>,
+    /// The wall clock of the capture; the timeline orders by it.
+    taken_local: String,
+    /// The capture instant as RFC 3339; with an unknown offset the wall clock counts as UTC.
+    taken_at: String,
+    tz_offset_min: Option<i16>,
+    camera: PhotosAssetCamera,
+    description: Option<String>,
+    rating: Option<i16>,
+    /// Counts every change to the asset's own metadata.
+    revision: i64,
+    /// A base64 `ThumbHash` for a blurred placeholder.
+    thumbhash: Option<String>,
+    sources: PhotosAssetSources,
+    /// The caller's own flags; all false for a caller without an account.
+    account_state: PhotosAssetAccountState,
+    /// Absent for share-link principals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<PhotosAssetLocation>,
+    /// Absent for share-link principals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<PhotosAssetPlace>,
+    /// Files identity of the bytes; only for callers who hold `library` on the asset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<PhotosAssetSource>,
+    /// Only for callers who hold `library` on the asset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_path: Option<String>,
+    /// Only for callers who hold `library` on the asset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetCamera {
+    make: Option<String>,
+    model: Option<String>,
+    lens: Option<String>,
+    f_number: Option<f32>,
+    exposure_s: Option<f32>,
+    iso: Option<i32>,
+    focal_mm: Option<f32>,
+}
+
+/// Where each value comes from.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetSources {
+    /// What decided the capture time, such as `exif`, `filename` or `override`.
+    taken: String,
+    /// `override` when a member set the description; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    /// `override` when a member set or cleared the location; absent otherwise or for
+    /// share-link principals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetAccountState {
+    favourite: bool,
+    archived: bool,
+    hidden: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetLocation {
+    latitude: f64,
+    longitude: f64,
+    altitude: Option<f32>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetPlace {
+    city: Option<String>,
+    region: Option<String>,
+    country: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosAssetSource {
+    /// The global id of the Files file, `stube:files:file:<uuid>`.
+    file: String,
+}
+
+/// The `OpenAPI` components `PhotosAsset` and its parts need, for the route's schema.
+pub(crate) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosAsset", PhotosAsset::schema()),
+        ("PhotosAssetCamera", PhotosAssetCamera::schema()),
+        ("PhotosAssetSources", PhotosAssetSources::schema()),
+        ("PhotosAssetAccountState", PhotosAssetAccountState::schema()),
+        ("PhotosAssetLocation", PhotosAssetLocation::schema()),
+        ("PhotosAssetPlace", PhotosAssetPlace::schema()),
+        ("PhotosAssetSource", PhotosAssetSource::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// `photos_get_asset`: the same read as `GET /assets/{id}`, over the same service.
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "get_asset",
+        "Get asset",
+        "Reads one photo or video's metadata as the caller may see it: capture time, camera, \
+         location, the caller's own flags and, for callers who may open the file in Files, its \
+         path. Share-link callers never get location or Files data.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The global asset id, `stube:photos:asset:<uuid>`."},
+            "include_hidden": {
+                "type": "boolean",
+                "description": "Allow a hidden asset after recent authentication; defaults to false.",
+            },
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+    }))
+    .output_schema(output_schema())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/assets/{id}")
+    .build()
+}
+
+/// The schema of [`PhotosAsset`] as one document, its parts under `$defs`.
+fn output_schema() -> serde_json::Value {
+    fn local(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(reference)) = map.get_mut("$ref")
+                    && let Some(name) = reference.strip_prefix("#/components/schemas/")
+                {
+                    *reference = format!("#/$defs/{name}");
+                }
+                map.values_mut().for_each(local);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(local),
+            _ => {}
+        }
+    }
+    let mut root = serde_json::to_value(PhotosAsset::schema()).unwrap_or_default();
+    let mut defs = serde_json::to_value(components().schemas).unwrap_or_default();
+    if let Some(defs) = defs.as_object_mut() {
+        defs.remove("PhotosAsset");
+    }
+    if let Some(root) = root.as_object_mut() {
+        root.insert("$defs".to_owned(), defs);
+    }
+    local(&mut root);
+    root
+}
+
+/// Serves the module's tools: `get_asset`, else `not-found`.
+pub(crate) async fn call_tool(
+    ctx: &ModuleCtx,
+    tool: &dyn ToolCallCtx,
+    action: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, Problem> {
+    if action != "get_asset" {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let invalid = || Problem::validation([FieldError::new("/id", "not a photos asset id")]);
+    let id = args
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| id.parse::<stube_sdk::GlobalId>().ok())
+        .filter(|id| id.module() == "photos" && id.type_name() == "asset")
+        .ok_or_else(invalid)?;
+    let include_hidden = args
+        .get("include_hidden")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let asset = get_asset(
+        ctx,
+        tool.scope(),
+        tool.principal(),
+        id.uuid(),
+        include_hidden,
+    )
+    .await?;
+    serde_json::to_value(asset).map_err(|error| Problem::internal(&error))
+}
+
+#[derive(sqlx::FromRow)]
+struct AssetRow {
+    file_id: Uuid,
+    kind: String,
+    media_type: String,
+    size: i64,
+    file_name: String,
+    folder_path: String,
+    state: String,
+    width: Option<i32>,
+    height: Option<i32>,
+    duration_ms: Option<i32>,
+    taken_local: time::PrimitiveDateTime,
+    taken_at: OffsetDateTime,
+    tz_offset_min: Option<i16>,
+    taken_source: String,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    altitude: Option<f32>,
+    place_city: Option<String>,
+    place_region: Option<String>,
+    place_country: Option<String>,
+    camera_make: Option<String>,
+    camera_model: Option<String>,
+    lens: Option<String>,
+    f_number: Option<f32>,
+    exposure_s: Option<f32>,
+    iso: Option<i32>,
+    focal_mm: Option<f32>,
+    description: Option<String>,
+    rating: Option<i16>,
+    revision: i64,
+    thumbhash: Option<Vec<u8>>,
+    favourite: bool,
+    archived: bool,
+    hidden: bool,
+    description_source: Option<String>,
+    location_source: Option<String>,
+}
+
+/// The asset `id` as the caller may see it; every refusal that could reveal the asset's
+/// existence is the same `404`. A paired Live Photo clip is not a library item: only
+/// `/motion` reaches it.
+pub(crate) async fn get_asset(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    include_hidden: bool,
+) -> Result<PhotosAsset, Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let config = config(ctx)?;
+    let authz = ctx.authz()?;
+    let mut tx = ctx.begin(scope).await?;
+    let object = ObjectRef::new("photos/asset", id);
+    if !authz.check(&mut tx, principal, "view", &object).await? {
+        return Err(not_found());
+    }
+    let row = sqlx::query_as::<_, AssetRow>(
+        "SELECT a.file_id, a.kind, a.media_type, a.size, a.file_name, a.folder_path, a.state, \
+           a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
+           a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
+           a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
+           a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, \
+           COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
+           COALESCE(s.hidden, false) AS hidden, \
+           CASE WHEN o.description IS NOT NULL THEN 'override' END AS description_source, \
+           CASE WHEN o.latitude IS NOT NULL OR o.location_cleared THEN 'override' END AS location_source \
+         FROM m_photos.assets a \
+         LEFT JOIN m_photos.asset_account_state s \
+           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         LEFT JOIN m_photos.asset_overrides o \
+           ON o.household_id = a.household_id AND o.asset_id = a.id \
+         WHERE a.household_id = $1 AND a.id = $2 \
+           AND a.trashed_at IS NULL AND a.motion_of IS NULL",
+    )
+    .bind(tx.household())
+    .bind(id)
+    .bind(principal.account_id().map(|account| account.uuid()))
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(not_found)?;
+    check_hidden_access(principal, row.hidden, include_hidden, config.hidden_reauth)?;
+    // Links see no location until an album can allow it (task 13, `link_show_location`).
+    let is_link = principal.kind() == PrincipalKind::Link;
+    let library = !is_link && authz.check(&mut tx, principal, "library", &object).await?;
+    tx.commit().await?;
+    view(id, row, is_link, library)
+}
+
+fn view(id: Uuid, row: AssetRow, is_link: bool, library: bool) -> Result<PhotosAsset, Problem> {
+    let global = |module, kind, id| {
+        stube_sdk::GlobalId::from_parts(module, kind, id)
+            .map(|global| global.to_string())
+            .map_err(|error| Problem::internal(&error))
+    };
+    let location = match (row.latitude, row.longitude) {
+        (Some(latitude), Some(longitude)) if !is_link => Some(PhotosAssetLocation {
+            latitude,
+            longitude,
+            altitude: row.altitude,
+        }),
+        _ => None,
+    };
+    let place = (!is_link
+        && (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some()))
+    .then_some(PhotosAssetPlace {
+        city: row.place_city,
+        region: row.place_region,
+        country: row.place_country,
+    });
+    let file_path = library.then(|| {
+        if row.folder_path.is_empty() {
+            row.file_name.clone()
+        } else {
+            format!("{}/{}", row.folder_path, row.file_name)
+        }
+    });
+    let source = if library {
+        Some(PhotosAssetSource {
+            file: global("files", "file", row.file_id)?,
+        })
+    } else {
+        None
+    };
+    Ok(PhotosAsset {
+        id: global("photos", "asset", id)?,
+        kind: row.kind,
+        media_type: row.media_type,
+        size: row.size,
+        file_name: row.file_name,
+        state: row.state,
+        width: row.width,
+        height: row.height,
+        duration_ms: row.duration_ms,
+        taken_local: row.taken_local.to_string(),
+        taken_at: row
+            .taken_at
+            .format(&Rfc3339)
+            .map_err(|error| Problem::internal(&error))?,
+        tz_offset_min: row.tz_offset_min,
+        camera: PhotosAssetCamera {
+            make: row.camera_make,
+            model: row.camera_model,
+            lens: row.lens,
+            f_number: row.f_number,
+            exposure_s: row.exposure_s,
+            iso: row.iso,
+            focal_mm: row.focal_mm,
+        },
+        description: row.description,
+        rating: row.rating,
+        revision: row.revision,
+        thumbhash: row
+            .thumbhash
+            .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
+        sources: PhotosAssetSources {
+            taken: row.taken_source,
+            description: row.description_source,
+            location: row.location_source.filter(|_| !is_link),
+        },
+        account_state: PhotosAssetAccountState {
+            favourite: row.favourite,
+            archived: row.archived,
+            hidden: row.hidden,
+        },
+        location,
+        place,
+        file_path,
+        folder_path: library.then_some(row.folder_path),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::principal::Jti;
+    use stube_sdk::{HouseholdId, Principal};
+    use uuid::Uuid;
+
+    use crate::http::tests::{
+        account, assert_problem, asset, gateway_app, get_with_auth, live_photo,
+    };
+    use crate::test_support::{begin, engine, household, member, migrated};
+
+    type Response = (http::StatusCode, http::HeaderMap, serde_json::Value);
+
+    async fn read(app: &axum::Router, id: impl std::fmt::Display, query: &str) -> Response {
+        get_with_auth(
+            app,
+            &format!("/api/photos/v1/assets/{id}{query}"),
+            None,
+            Some("timeline-test"),
+        )
+        .await
+    }
+
+    fn assert_not_found(response: &Response, why: &str) {
+        assert_eq!(
+            response.0,
+            http::StatusCode::NOT_FOUND,
+            "{why}: {}",
+            response.2
+        );
+        assert_eq!(response.2["type"], "urn:stube:problem:not-found", "{why}");
+    }
+
+    fn assert_absent(body: &serde_json::Value, fields: &[&str]) {
+        for field in fields {
+            assert!(body.get(field).is_none(), "{field} must be absent: {body}");
+        }
+    }
+
+    const FILES_FIELDS: [&str; 3] = ["source", "file_path", "folder_path"];
+    const PLACE_FIELDS: [&str; 2] = ["location", "place"];
+
+    /// An asset of `owner`'s with a location, a camera and a place.
+    async fn located_asset(db: &stube_db::Db, home: HouseholdId, owner: &Principal) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let id = asset(&mut tx, owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET latitude = 48.1, longitude = 11.5, altitude = 520, \
+             place_city = 'Munich', place_country = 'DE', camera_make = 'Pixel', \
+             camera_model = '8', f_number = 1.8, iso = 100, tz_offset_min = 120, \
+             description = 'Marienplatz', rating = 4, content_identifier = 'secret-id', \
+             content_blake3 = decode(repeat('ab', 32), 'hex'), file_etag = '\"etag\"' \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.asset_overrides (household_id, asset_id, description, \
+             latitude, longitude, updated_by) \
+             VALUES (core.current_household(), $1, 'Marienplatz', 48.1, 11.5, $1)",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// A viewer link for `asset`, and the principal redeeming it.
+    async fn link_to(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        owner: &Principal,
+        asset: Uuid,
+    ) -> Principal {
+        let link = Uuid::now_v7();
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(asset)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = begin(db, home).await;
+        let grant = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", asset),
+            "viewer",
+            SubjectRef::new("core/link", link),
+        ));
+        engine().write(&mut tx, owner, &[grant], &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        Principal::mint_link(
+            stube_sdk::GlobalId::from_parts("core", "link", link).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read"].into_iter().collect(),
+        )
+    }
+
+    async fn hide(db: &stube_db::Db, home: HouseholdId, owner: &Principal, id: Uuid) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+             hidden) VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(id)
+        .bind(owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn owner_reads_asset() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset read").await;
+        let owner = member(db.db(), home, "owner").await;
+        let other = member(db.db(), home, "member").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        for (account, sql) in [
+            (
+                &owner,
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 favourite) VALUES (core.current_household(), $1, $2, true)",
+            ),
+            (
+                &other,
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 archived) VALUES (core.current_household(), $1, $2, true)",
+            ),
+        ] {
+            sqlx::query(sql)
+                .bind(id)
+                .bind(account.account_id().unwrap().uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), owner);
+
+        let (status, _, body) = read(&app, id, "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["id"], format!("stube:photos:asset:{id}"));
+        assert_eq!(body["kind"], "photo");
+        assert_eq!(body["state"], "ready");
+        assert_eq!(body["file_name"], "a.jpg");
+        assert_eq!(body["taken_local"], "2026-07-12 10:00:00.0");
+        assert_eq!(body["taken_at"], "2026-07-12T10:00:00Z");
+        assert_eq!(body["tz_offset_min"], 120);
+        assert_eq!(body["camera"]["make"], "Pixel");
+        assert_eq!(body["camera"]["f_number"], 1.8);
+        assert_eq!(body["camera"]["lens"], serde_json::Value::Null);
+        assert_eq!(body["location"]["latitude"], 48.1);
+        assert_eq!(body["location"]["altitude"], 520.0);
+        assert_eq!(body["place"]["city"], "Munich");
+        assert_eq!(body["description"], "Marienplatz");
+        assert_eq!(body["thumbhash"], "AQID");
+        assert_eq!(body["sources"]["taken"], "mtime");
+        assert_eq!(body["sources"]["description"], "override");
+        assert_eq!(body["sources"]["location"], "override");
+        assert!(
+            body["source"]["file"]
+                .as_str()
+                .unwrap()
+                .starts_with("stube:files:file:")
+        );
+        assert_eq!(body["file_path"], "Photos/a.jpg");
+        assert_eq!(body["folder_path"], "Photos");
+        assert_eq!(body["account_state"]["favourite"], true);
+        assert_eq!(
+            body["account_state"]["archived"], false,
+            "another account's flag"
+        );
+        assert_absent(
+            &body,
+            &[
+                "content_identifier",
+                "content_blake3",
+                "file_etag",
+                "content_version",
+                "space_id",
+                "motion_of",
+                "error_code",
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn invisible_asset_is_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset invisible").await;
+        let owner = member(db.db(), home, "owner").await;
+        let stranger = member(db.db(), home, "member").await;
+        let id = located_asset(db.db(), home, &owner).await;
+
+        assert_not_found(
+            &read(&gateway_app(db.db(), stranger), id, "").await,
+            "member without access",
+        );
+    }
+
+    #[tokio::test]
+    async fn denied_reads_are_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset denied").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let trashed = located_asset(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let elsewhere = household(db.db(), "Asset elsewhere").await;
+        let outsider = member(db.db(), elsewhere, "owner").await;
+        let own = gateway_app(db.db(), owner);
+
+        assert_eq!(read(&own, id, "").await.0, http::StatusCode::OK);
+        assert_eq!(read(&own, still, "").await.0, http::StatusCode::OK);
+        assert_not_found(
+            &read(&gateway_app(db.db(), outsider), id, "").await,
+            "other household",
+        );
+        assert_not_found(&read(&own, Uuid::now_v7(), "").await, "unknown asset");
+        assert_not_found(&read(&own, trashed, "").await, "trashed asset");
+        assert_not_found(&read(&own, clip, "").await, "paired Live Photo clip");
+    }
+
+    #[tokio::test]
+    async fn hidden_asset_is_404_without_flag() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset hidden").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        hide(db.db(), home, &owner, id).await;
+
+        assert_not_found(
+            &read(&gateway_app(db.db(), owner), id, "").await,
+            "hidden without the flag",
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_asset_with_flag_needs_step_up() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset step-up").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        hide(db.db(), home, &owner, id).await;
+        let stale = owner.with_auth_time(time::OffsetDateTime::now_utc() - time::Duration::days(1));
+
+        let response = read(&gateway_app(db.db(), stale), id, "?include_hidden=true").await;
+
+        assert_problem(
+            &response,
+            http::StatusCode::UNAUTHORIZED,
+            "urn:stube:problem:step-up-required",
+        );
+        assert!(response.1.contains_key(http::header::WWW_AUTHENTICATE));
+    }
+
+    #[tokio::test]
+    async fn hidden_asset_with_flag_and_recent_auth_reads() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset recent").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        hide(db.db(), home, &owner, id).await;
+        let fresh = owner.with_auth_time(time::OffsetDateTime::now_utc());
+
+        let (status, _, body) =
+            read(&gateway_app(db.db(), fresh), id, "?include_hidden=true").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["account_state"]["hidden"], true);
+    }
+
+    #[tokio::test]
+    async fn link_principal_gets_no_location_or_files_metadata() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset link").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let link = link_to(db.db(), home, &owner, id).await;
+
+        let (status, _, body) = read(&gateway_app(db.db(), link), id, "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_absent(&body, &PLACE_FIELDS);
+        assert_absent(&body["sources"], &["location"]);
+        assert_absent(&body, &FILES_FIELDS);
+        assert_eq!(body["camera"]["make"], "Pixel");
+        assert_eq!(body["file_name"], "a.jpg");
+    }
+
+    #[tokio::test]
+    async fn link_principal_other_asset_is_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset link other").await;
+        let owner = member(db.db(), home, "owner").await;
+        let shared = located_asset(db.db(), home, &owner).await;
+        let other = located_asset(db.db(), home, &owner).await;
+        let link = link_to(db.db(), home, &owner, shared).await;
+
+        assert_not_found(
+            &read(&gateway_app(db.db(), link), other, "").await,
+            "another asset through a single-asset link",
+        );
+    }
+
+    #[tokio::test]
+    async fn asset_viewer_share_gets_no_source_file_or_path() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset share").await;
+        let owner = member(db.db(), home, "owner").await;
+        let sharee = member(db.db(), home, "member").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        let grant = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", id),
+            "viewer",
+            account(&sharee),
+        ));
+        engine()
+            .write(&mut tx, &owner, &[grant], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let (status, _, body) = read(&gateway_app(db.db(), sharee), id, "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_absent(&body, &FILES_FIELDS);
+        assert_eq!(body["file_name"], "a.jpg");
+        assert_eq!(
+            body["location"]["latitude"], 48.1,
+            "a member keeps the location"
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_id_is_validation_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset bad id").await;
+        let owner = member(db.db(), home, "owner").await;
+
+        let response = read(&gateway_app(db.db(), owner), "not-a-uuid", "").await;
+
+        assert_problem(
+            &response,
+            http::StatusCode::BAD_REQUEST,
+            "urn:stube:problem:validation",
+        );
+    }
+}

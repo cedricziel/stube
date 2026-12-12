@@ -293,6 +293,26 @@ impl Fixture {
 
     /// Creates a second household member and returns a user token for it.
     pub async fn other_member_token(&self, scopes: &str, audience: &str) -> String {
+        let account = self.new_member().await;
+        self.token_for(account, "user", scopes, audience)
+    }
+
+    /// A token of `kind` for `account`, which may be a member from [`Self::new_member`].
+    pub fn token_for(
+        &self,
+        account: AccountId,
+        kind: &str,
+        scopes: &str,
+        audience: &str,
+    ) -> String {
+        token(
+            &self.key, &self.addr, account, self.home, scopes, kind, audience,
+        )
+    }
+
+    /// Adds a member to the household. Approve it with [`Self::approve_account`] before
+    /// it calls `/mcp`.
+    pub async fn new_member(&self) -> AccountId {
         let account = AccountId::new();
         let mut tx = self.db.db().instance_tx().await.unwrap();
         sqlx::query(
@@ -314,9 +334,7 @@ impl Fixture {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        token(
-            &self.key, &self.addr, account, self.home, scopes, "user", audience,
-        )
+        account
     }
 
     /// Creates an approved agent account for MCP authorization tests.
@@ -372,7 +390,7 @@ impl Fixture {
         self.approve_account(self.account).await;
     }
 
-    async fn approve_account(&self, account: AccountId) {
+    pub async fn approve_account(&self, account: AccountId) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
             .begin(&TxScope::for_job(self.home, "parity"))
@@ -394,8 +412,14 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "photos:read".to_owned(),
         ])
-        .bind(tool_names())
+        .bind(
+            tool_names()
+                .into_iter()
+                .chain(["photos_get_asset".to_owned()])
+                .collect::<Vec<_>>(),
+        )
         .execute(tx.conn())
         .await
         .unwrap();
@@ -450,6 +474,11 @@ impl Fixture {
 
     /// A signed access token for a persisted share-link fixture.
     pub fn link_token(&self, id: &GlobalId) -> String {
+        self.link_token_with_scope(id, "notes:read")
+    }
+
+    /// A signed access token for a persisted share-link fixture, carrying `scope`.
+    pub fn link_token_with_scope(&self, id: &GlobalId, scope: &str) -> String {
         use stube_identity::tokens::jwt;
 
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -461,7 +490,7 @@ impl Fixture {
             "iat": now,
             "jti": Uuid::now_v7(),
             "client_id": "share-link",
-            "scope": "notes:read",
+            "scope": scope,
             "kind": "link",
             "sid": Uuid::now_v7(),
             "hh": self.home.to_string(),

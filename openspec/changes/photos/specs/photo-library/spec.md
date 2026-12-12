@@ -81,7 +81,7 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 
 ### Requirement: Live Photo videos pair with their still
 
-A video SHALL become the motion partner of a photo when both are in one Files space (an unknown space never pairs) and either share a folder and stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.
+A video SHALL become the motion partner of a photo when both are in one Files space and folder (an unknown space never pairs) and either share a stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.
 
 #### Scenario: Live Photo pair
 
@@ -97,6 +97,11 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 
 - **WHEN** `IMG_0042.HEIC` and a 2.8-second `IMG_0042.MOV` taken 0.4 seconds apart sit in the same folder path of two different Files spaces
 - **THEN** each space keeps both as separate assets, and no video is paired across the spaces, even when their content identifiers are equal
+
+#### Scenario: A copied identifier in another folder pairs nothing
+
+- **WHEN** a photo in a folder a member can edit carries the content identifier of a video in another folder of the same space that the member can only view
+- **THEN** the two are not paired, and an existing pair of that video keeps its photo, because a pairing never reaches a file outside the folder whose editor caused it
 
 #### Scenario: Two stills, one clip
 
@@ -347,7 +352,7 @@ After a change to an asset's description, capture time, location or (as reported
 #### Scenario: Owner reads an asset
 
 - **WHEN** a member with `view` on the file requests the asset
-- **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `state.favourite`
+- **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `account_state.favourite`
 
 #### Scenario: Not visible
 
@@ -358,6 +363,11 @@ After a change to an asset's description, capture time, location or (as reported
 
 - **WHEN** a member of household B requests an asset id of household A
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Paired clip is not a library item
+
+- **WHEN** a member with `view` on a Live Photo's clip requests the clip's own asset id
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, and the clip stays reachable only through `/assets/{id}/motion` of its still
 
 #### Scenario: Cursor of another user
 
