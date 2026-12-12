@@ -135,7 +135,7 @@ pub async fn status(
     let last_indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
         "SELECT max(indexed_at) FROM m_music.tracks \
          WHERE household_id=core.current_household() AND id = ANY($1) \
-           AND state='indexed' AND trashed_at IS NULL",
+           AND trashed_at IS NULL",
     )
     .bind(&ids)
     .fetch_one(tx.conn())
@@ -562,6 +562,7 @@ mod tests {
                 count: 1,
             }]
         );
+        assert_eq!(status.last_indexed_at, None);
         assert_eq!(seed.visible.len(), 3);
         assert_ne!(seed.hidden.0, seed.visible[0].0);
     }
@@ -608,6 +609,42 @@ mod tests {
             response["last_indexed_at"],
             serde_json::json!("2023-11-14T22:13:20Z")
         );
+    }
+
+    #[tokio::test]
+    async fn failed_reindex_preserves_latest_visible_index_time() {
+        let fixture = fixture().await;
+        let owner = common::member(fixture.db.db(), fixture.household, "owner").await;
+        let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
+        let seed = seed(&fixture, &owner, &viewer).await;
+        let indexed_at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET state='indexed', error_code=NULL, \
+             indexed_at=$2, updated_at=$2 WHERE id=$1",
+        )
+        .bind(seed.visible[0].0)
+        .bind(indexed_at)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET state='failed', error_code='tags-unreadable', \
+             updated_at=$2 WHERE id=$1",
+        )
+        .bind(seed.visible[0].0)
+        .bind(indexed_at)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let response = serde_json::to_value(status(&fixture, &viewer).await).unwrap();
+
+        assert_eq!(response["last_indexed_at"], "2023-11-14T22:13:20Z");
     }
 
     #[tokio::test]
