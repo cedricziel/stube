@@ -181,7 +181,7 @@ mod http {
 
         #[cfg(all(feature = "files", feature = "music"))]
         #[tokio::test(flavor = "multi_thread")]
-        async fn rescan_retry_replays_same_job() {
+        async fn rescan_retry_reauthorizes_after_manage_revocation() {
             let f = Fixture::with_modules_and_env(
                 vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
@@ -200,6 +200,7 @@ mod http {
             );
 
             assert_eq!(first.status, 202, "{}", first.text);
+            assert!(!first.idempotency_replayed);
             let first_job = first.body["job"].as_str().unwrap().to_owned();
             mark_music_rescan_succeeded(&f, &first_job).await;
 
@@ -213,6 +214,56 @@ mod http {
 
             assert_eq!(second.status, 202, "{}", second.text);
             assert_eq!(second.body["job"], first_job);
+            assert!(second.idempotency_replayed);
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let manager = stube_sdk::AccountId::new();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, 'person', $2, 'Manager', now())",
+            )
+            .bind(manager)
+            .bind(format!("manager-{}", manager.uuid().simple()))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'owner', now())",
+            )
+            .bind(f.home)
+            .bind(manager)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            stube_identity::Accounts::new(f.db().clone())
+                .change_role(f.home, manager, f.account, stube_sdk::Role::Member)
+                .await
+                .unwrap();
+            let role: String = sqlx::query_scalar(
+                "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .fetch_one(f.db().pool())
+            .await
+            .unwrap();
+            assert_eq!(role, "member", "the membership change must be live");
+
+            let denied_replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(denied_replay.status, 403, "{}", denied_replay.text);
+            assert_eq!(denied_replay.problem(), "urn:stube:problem:forbidden");
+            assert!(!denied_replay.idempotency_replayed);
+            assert!(!denied_replay.text.contains(&first_job));
             assert_eq!(music_rescan_count(&f).await, 1);
             f.stop().await;
         }

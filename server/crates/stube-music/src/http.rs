@@ -3,8 +3,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Extension, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http::Method;
 use serde::{Deserialize, Serialize};
@@ -421,7 +423,10 @@ pub fn routes() -> Vec<RouteSpec> {
                 .build(),
         )
         .with_components(rescan_components())
-        .with_meta(RouteMeta::rest(&Method::POST)),
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized),
+        ),
         RouteSpec::new(
             1,
             Method::GET,
@@ -604,12 +609,32 @@ async fn library_rescan_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     completion: Option<Extension<IdempotencyCompletion>>,
-) -> Result<(StatusCode, Json<RescanJob>), Problem> {
+    replay: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
     let household = principal.household_id();
     let scope = TxScope::from_principal(&principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let household_object = ObjectRef::new("core/household", household.uuid());
     require_household_manage(&ctx, &mut tx, &principal, &household_object).await?;
+    if let Some(Extension(stored)) = replay {
+        tx.commit().await?;
+        let status =
+            StatusCode::from_u16(stored.status).map_err(|error| Problem::internal(&error))?;
+        let mut response = Response::builder()
+            .status(status)
+            .body(Body::from(stored.body.clone()))
+            .map_err(|error| Problem::internal(&error))?;
+        for (name, value) in &stored.headers {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::try_from(name.as_str()),
+                HeaderValue::try_from(value.as_str()),
+            ) {
+                response.headers_mut().insert(name, value);
+            }
+        }
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
     let job = crate::library::enqueue(&ctx, &mut tx)
         .await
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
@@ -630,7 +655,7 @@ async fn library_rescan_route(
             .await?;
     }
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, Json(response)))
+    Ok((StatusCode::ACCEPTED, Json(response)).into_response())
 }
 
 async fn require_household_manage(
@@ -2098,7 +2123,7 @@ mod tests {
         assert_eq!(route.meta.scope, stube_sdk::route::ScopeLevel::Write);
         assert_eq!(
             route.meta.idempotency,
-            stube_sdk::route::IdempotencyMode::Replay
+            stube_sdk::route::IdempotencyMode::ReplayAuthorized
         );
         assert!(route.op.responses.responses.contains_key("202"));
     }

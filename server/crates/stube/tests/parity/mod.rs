@@ -584,6 +584,8 @@ pub struct Reply {
     pub body: Value,
     /// The body as text.
     pub text: String,
+    /// Whether the gateway marked the response as an idempotency replay.
+    pub idempotency_replayed: bool,
 }
 
 impl Reply {
@@ -688,6 +690,11 @@ fn split_response(raw: &[u8]) -> Reply {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|status| status.parse().ok())
         .unwrap();
+    let idempotency_replayed = lines.any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("Idempotency-Replayed") && value.trim() == "true"
+        })
+    });
     let body = raw[end + 4..].to_vec();
     let text = String::from_utf8_lossy(&body).into_owned();
     let body = if text.is_empty() {
@@ -695,7 +702,12 @@ fn split_response(raw: &[u8]) -> Reply {
     } else {
         serde_json::from_str(&text).unwrap_or(Value::Null)
     };
-    Reply { status, body, text }
+    Reply {
+        status,
+        body,
+        text,
+        idempotency_replayed,
+    }
 }
 
 /// The contributions of the compiled-in modules, for the coverage tests.

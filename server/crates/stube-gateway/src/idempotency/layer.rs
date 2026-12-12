@@ -75,7 +75,9 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
     if !unsafe_method
         || !matches!(
             mode,
-            IdempotencyMode::Replay | IdempotencyMode::ReplaySealed
+            IdempotencyMode::Replay
+                | IdempotencyMode::ReplaySealed
+                | IdempotencyMode::ReplayAuthorized
         )
         || !has_idempotency_scope
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
@@ -110,6 +112,11 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         .await;
     let ticket = match begun {
         Ok(IdemBegin::Execute(ticket)) => ticket,
+        Ok(IdemBegin::Replay(stored)) if mode == IdempotencyMode::ReplayAuthorized => {
+            let mut request = Request::from_parts(parts, Body::from(body));
+            request.extensions_mut().insert(stored);
+            return mark_authorized_replay(next.run(request).await);
+        }
         Ok(IdemBegin::Replay(stored)) => return replay(stored),
         Ok(_) => {
             tracing::error!("unknown idempotency outcome");
@@ -132,6 +139,16 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
             rejection(Problem::core(CoreProblem::Internal))
         }
     }
+}
+
+fn mark_authorized_replay(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    if parts.extensions.remove::<StoredResponse>().is_some() {
+        parts
+            .headers
+            .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
+    }
+    Response::from_parts(parts, body)
 }
 
 /// Runs the request and completes or abandons its ticket: 5xx (timeouts included),
