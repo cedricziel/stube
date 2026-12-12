@@ -1225,9 +1225,7 @@ pub(crate) mod tests {
         BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
     };
     use stube_sdk::content::{Content, ContentMeta, ContentRead};
-    use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, collect,
-    };
+    use stube_sdk::contributions::collect;
     use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
     use stube_sdk::principal::{AppPasswordVerifier, TokenVerifier};
@@ -1240,7 +1238,7 @@ pub(crate) mod tests {
     use tower::ServiceExt as _;
     use uuid::Uuid;
 
-    use crate::test_support::{begin, engine, household, member, migrated};
+    use crate::test_support::{Unchecked, begin, engine, household, member, migrated};
 
     pub(crate) fn account(principal: &Principal) -> SubjectRef {
         SubjectRef::new("core/account", principal.account_id().unwrap().uuid())
@@ -1524,15 +1522,6 @@ pub(crate) mod tests {
         let selected = super::select_derivative(&rows, Some(&accept), "thumb");
 
         assert_eq!(selected.map(|row| row.0.as_str()), Some("webp"));
-    }
-
-    /// Accepts every contribution of a kind the gateway tests do not exercise.
-    struct Unchecked;
-
-    impl ContributionValidator for Unchecked {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
     }
 
     struct FixtureVerifier(Principal);

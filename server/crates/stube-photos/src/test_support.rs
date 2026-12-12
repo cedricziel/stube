@@ -12,11 +12,41 @@ use stube_db::{Db, ModuleTxSource};
 use stube_sdk::blobs::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
 };
+use stube_sdk::contributions::{AllContributions, ContributionError, ContributionValidator};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{
     AccountId, BoxFuture, CORE_ID, Content, ContentRead, GlobalId, HouseholdId, Principal, Problem,
+    RouteSpec, Validators,
 };
+
+/// Accepts every contribution of a kind a test does not exercise.
+pub(crate) struct Unchecked;
+
+impl ContributionValidator for Unchecked {
+    fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        Ok(())
+    }
+}
+
+/// Validators that accept every kind Photos contributes, for tests that only need the
+/// module's contributions collected.
+pub(crate) fn unchecked_validators() -> Validators {
+    let mut validators = Validators::new();
+    validators
+        .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(Unchecked))
+        .unwrap();
+    validators
+        .register::<RouteSpec>(Box::new(Unchecked))
+        .unwrap();
+    validators
+        .register::<stube_sdk::web::WebBundle>(Box::new(Unchecked))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(Unchecked))
+        .unwrap();
+    validators
+}
 
 /// A database with the core's, the identity's, the authorization's and Photos'
 /// migrations applied.
