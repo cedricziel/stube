@@ -159,19 +159,24 @@ In select mode `Shift`-click and `Shift`+arrow SHALL select the tiles from the a
 - **WHEN** a member extends with `Shift`+arrow, from the anchor or from the tile the key began on when there was none, and a covered month cannot be read, is replaced or would pass the cap
 - **THEN** nothing is selected, and moving back with `Shift`+arrow shrinks the range as the grid component's does
 
+#### Scenario: Losing the anchor keeps the surviving selection
+
+- **WHEN** a refresh or a 403 removes the anchor of a range, and the member then `Shift`-clicks another tile
+- **THEN** what is still selected stays selected as the base of the new range, and nothing that was removed comes back
+
 ### Requirement: Whole months in select mode
 
-In select mode a toolbar button for the month in view SHALL select or deselect it whole, reading it first if need be, and the month headings SHALL carry a box that shows the month's state for the pointer only. Nothing inside the grid but its tiles SHALL take a Tab stop.
+In select mode a toolbar button for the month in view SHALL select or deselect it whole, reading it first if need be, and the month headings SHALL carry a box that shows the month's state for the pointer only. The button keeps its label "Select <month>" and `aria-pressed` says none, some or all. The selection's own controls are not tab stops inside the grid; a failed month's Retry is the grid's one other control and stays reachable by keyboard.
 
 #### Scenario: Select a whole month
 
 - **WHEN** a member presses the toolbar's "Select <month>" button for the month in view, or clicks that month's heading box, in select mode
-- **THEN** the month is read if need be and all its tiles are selected, the button then reads "Deselect <month>" and pressing it again clears them, and its `aria-pressed` and the heading box say none, some or all as the selection stands, whatever a read did
+- **THEN** the month is read if need be and all its tiles are selected, pressing the button again clears them, and its `aria-pressed` (false, mixed, true) and the heading box say none, some or all as the selection stands, whatever a read did; a click on the box leaves the focus and the keys with the grid
 
 #### Scenario: The grid holds nothing but its tiles
 
 - **WHEN** select mode is on
-- **THEN** the grid has no control to Tab to besides itself, the heading boxes are not focusable, and `Esc` from the toolbar's month button leaves select mode and puts the focus on the grid at the tile that was active
+- **THEN** the grid has no control to Tab to besides itself and a failed month's Retry, the heading boxes are not focusable, and `Esc` from the toolbar's month button leaves select mode and puts the focus on the grid at the tile that was active
 
 ### Requirement: A newer action wins over a slow range
 
