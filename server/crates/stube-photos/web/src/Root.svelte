@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
-  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
   import {
     assetLabel,
@@ -46,6 +46,37 @@
 
   const view = $derived(route.query.get("view") ?? "timeline");
   const kind = $derived(route.query.get("kind"));
+  const favourites = $derived(view === "favourites");
+  /** The view filter lists the caller's own favourites, which a share link has none of. */
+  const members = $derived(ctx.session.kind !== "link");
+  let views: HTMLElement | undefined = $state();
+
+  function showView(next: string): void {
+    const query = new SvelteURLSearchParams(route.query);
+    if (next === "favourites") query.set("view", "favourites");
+    else query.delete("view");
+    const text = query.toString();
+    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+  }
+
+  let hadBuckets = false;
+  // With nothing left to show there is no viewer and the grid is gone, so a focus the page just
+  // lost goes to the view filter instead of the document.
+  $effect(() => {
+    const some = buckets.length > 0;
+    if (some) {
+      hadBuckets = true;
+      return;
+    }
+    if (!hadBuckets) return;
+    hadBuckets = false;
+    viewerOpen = false;
+    void tick().then(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body)
+        views?.querySelector<HTMLElement>("input:checked")?.focus();
+    });
+  });
   const activeBucket = $derived(buckets[activeIndex]);
   const columns = $derived(Math.max(1, Math.floor(viewportWidth / targetRowHeight)));
   const headerHeight = $derived(targetRowHeight / 3);
@@ -381,6 +412,20 @@
 <main class="photos" aria-label="Photos" data-route={route.path}>
   <header class="topbar">
     <h1>Photos</h1>
+    {#if members}
+      <div class="views" bind:this={views}>
+        <RadioGroup
+          legend="Show"
+          options={[
+            { value: "timeline", label: "All photos" },
+            { value: "favourites", label: "Favourites" },
+          ]}
+          value={favourites ? "favourites" : "timeline"}
+          name="photos-view"
+          onchange={showView}
+        />
+      </div>
+    {/if}
     {#if buckets.length > 0}
       <label class="scrubber">
         <span>Jump to month</span>
@@ -411,7 +456,11 @@
       void initialize();
     }} /></div>
   {:else if buckets.length === 0}
-    <div class="state"><EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." /></div>
+    <div class="state">{#if favourites}
+        <EmptyState icon="photos" title="No favourites yet" description="Favourite a photo and it will appear here." />
+      {:else}
+        <EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." />
+      {/if}</div>
   {:else}
     <div
       bind:this={viewport}
@@ -529,6 +578,16 @@
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6);
     border-bottom: 1px solid var(--line);
+  }
+  .views :global(.group) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .views :global(legend) {
+    float: inline-start;
+    margin: 0 var(--space-3) 0 0;
   }
   h1 {
     margin: 0;

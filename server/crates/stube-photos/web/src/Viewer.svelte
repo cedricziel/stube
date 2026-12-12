@@ -218,6 +218,8 @@
   });
 
   let root = $state<HTMLElement | null>(null);
+  /** The dialog the viewer last showed in, which outlives the stage while the list changes. */
+  let hostDialog: HTMLElement | null = null;
   let lastShape: string | undefined;
   /**
    * A control or region the member was on can disappear: Zoom with a video next, the zoomed
@@ -237,11 +239,12 @@
       lastShape = undefined;
       return;
     }
+    const dialog = root.closest("dialog");
+    hostDialog = dialog;
     const first = lastShape === undefined;
     const changed = shape !== lastShape;
     lastShape = shape;
     if (first || !changed) return;
-    const dialog = root.closest("dialog");
     void tick().then(() => {
       if (!open) return;
       const active = document.activeElement;
@@ -259,8 +262,22 @@
     if (next) assetId = next.id;
   }
 
+  // An asset that left the list closes the viewer, unless the member's own favourite change
+  // took it out of the view: then the next photo takes its place, else the previous one.
   $effect(() => {
-    if (open && !asset) open = false;
+    if (!open || asset) return;
+    const gone = untrack(() => leaving);
+    const successor = gone?.id === assetId ? (items[gone.index] ?? items[gone.index - 1]) : undefined;
+    if (successor) {
+      assetId = successor.id;
+      // The stage and its controls went with the asset, and with them the focus.
+      const dialog = hostDialog;
+      void tick().then(() => {
+        const active = document.activeElement;
+        if (open && dialog && (!active || active === document.body || !dialog.contains(active)))
+          dialog.focus();
+      });
+    } else open = false;
   });
 
   /** What the open panel reads; a new `refresh` makes it a new read of the same asset. */
@@ -344,6 +361,8 @@
   let favouriteFailed = $state<string | null>(null);
   /** The value a write confirmed, shown until the timeline read that follows it has landed. */
   let confirmed = $state.raw<{ id: string; value: boolean } | null>(null);
+  /** Where the asset a write just changed sat, so a list that drops it moves on from there. */
+  let leaving: { id: string; index: number } | null = null;
   const pressed = $derived(
     asset === undefined ? false : confirmed?.id === asset.id ? confirmed.value : asset.favourite,
   );
@@ -360,12 +379,14 @@
     favouriting.clear();
     favouriteFailed = null;
     confirmed = null;
+    leaving = null;
   }
 
   /** Sets the shown asset's favourite through the state route; the flag flips only on success. */
   async function toggleFavourite(): Promise<void> {
     if (!asset || favouriting.has(asset.id)) return;
     const { id } = asset;
+    const at = index;
     const value = !pressed;
     const controller = new AbortController();
     const stop = AbortSignal.any([controller.signal, signal]);
@@ -384,7 +405,10 @@
       const answer = (await response.json()) as { results?: { status?: string }[] };
       if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
-      if (saved && assetId === id) confirmed = { id, value };
+      if (saved && assetId === id) {
+        confirmed = { id, value };
+        leaving = { id, index: at };
+      }
     } catch {
       if (current() && open && assetId === id) favouriteFailed = id;
     } finally {
@@ -392,7 +416,9 @@
     }
     if (saved) {
       await onfavourite?.();
+      await tick();
       if (confirmed?.id === id) confirmed = null;
+      if (leaving?.id === id) leaving = null;
     }
   }
 

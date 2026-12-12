@@ -1308,8 +1308,10 @@ describe("Photos preview viewer", () => {
         expect(dialog.textContent).toContain("2 of 2 loaded");
       });
       expect(screen.getByRole("dialog")).toBe(dialog);
-      expect(dialog.querySelector("img")?.getAttribute("src")).toContain(assetId(3));
-      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(3));
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
       expect(screen.getByRole("button", { name: "Favourite" }).getAttribute("aria-pressed")).toBe(
         "true",
       );
@@ -1319,8 +1321,10 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(dialog.textContent).toContain("1 of 1 loaded");
       });
-      expect(dialog.querySelector("img")?.getAttribute("src")).toContain(assetId(1));
-      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(1));
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
 
       // The only one left: the viewer closes and focus is not lost to the page.
       await unfavourite();
