@@ -25,6 +25,16 @@ Files SHALL index live files and folders outside request transactions, with the 
 - **WHEN** a folder is trashed and its subtree job ran
 - **THEN** searching for a file below it returns no result
 
+#### Scenario: Nested folders follow their ancestor
+
+- **WHEN** folder `a` containing folders `b` and `c` with files is trashed and later restored
+- **THEN** `a`, `b`, `c` and their files leave search and come back, except nodes trashed on their own before `a`, which stay out
+
+#### Scenario: Empty text file is found by name
+
+- **WHEN** a member uploads a zero-byte text file named `quokka notes.md` and searches for "quokka"
+- **THEN** the result includes the file
+
 ### Requirement: Search within Files
 
 `GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, keep only that folder's descendants after checking `view` on it, scanning a bounded number of hits and marking a page cut short as `truncated`.
