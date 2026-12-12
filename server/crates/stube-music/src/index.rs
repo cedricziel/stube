@@ -1401,7 +1401,7 @@ mod tests {
 
         let mut tx = common::begin_as(db.db(), &scope).await;
         let indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
-            "SELECT indexed_at FROM m_music.tracks \\
+            "SELECT indexed_at FROM m_music.tracks \
              WHERE household_id=core.current_household() AND file_id=$1",
         )
         .bind(file_id)
@@ -1429,7 +1429,7 @@ mod tests {
         assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
         let mut tx = common::begin_as(db.db(), &scope).await;
         let after = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
-            "SELECT indexed_at FROM m_music.tracks \\
+            "SELECT indexed_at FROM m_music.tracks \
              WHERE household_id=core.current_household() AND file_id=$1",
         )
         .bind(file_id)
