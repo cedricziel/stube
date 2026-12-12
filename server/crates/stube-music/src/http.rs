@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
 use http::Method;
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
@@ -13,6 +14,7 @@ use stube_sdk::http::{HouseholdPrincipal, IdPath};
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response as ApiResponse};
+use stube_sdk::route::RouteMeta;
 use stube_sdk::{
     CoreProblem, GlobalId, ModuleCtx, PageRequest, Principal, Problem, RouteSpec, TxScope,
     query_fingerprint,
@@ -405,6 +407,23 @@ pub fn routes() -> Vec<RouteSpec> {
         .with_components(library_components()),
         RouteSpec::new(
             1,
+            Method::POST,
+            "/library/rescan",
+            post(library_rescan_route),
+            OperationBuilder::new()
+                .operation_id(Some("rescanLibrary"))
+                .tag("music")
+                .response("202", json_response("RescanJob"))
+                .response(
+                    "403",
+                    problem_response("Household manage permission is required"),
+                )
+                .build(),
+        )
+        .with_components(rescan_components())
+        .with_meta(RouteMeta::rest(&Method::POST)),
+        RouteSpec::new(
+            1,
             Method::GET,
             "/artists",
             get(list_artists_route),
@@ -565,6 +584,58 @@ fn library_components() -> Components {
         crate::library::FailedIndex::schema(),
     );
     components
+}
+
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+struct RescanJob {
+    job: String,
+}
+
+fn rescan_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("RescanJob".to_owned(), RescanJob::schema());
+    components
+}
+
+async fn library_rescan_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+) -> Result<(StatusCode, Json<RescanJob>), Problem> {
+    let household = principal.household_id();
+    let scope = TxScope::from_principal(&principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let household_object = ObjectRef::new("core/household", household.uuid());
+    require_household_manage(&ctx, &mut tx, &principal, &household_object).await?;
+    let job = crate::library::enqueue(&ctx, &mut tx)
+        .await
+        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RescanJob {
+            job: job.to_string(),
+        }),
+    ))
+}
+
+async fn require_household_manage(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    principal: &Principal,
+    household: &ObjectRef,
+) -> Result<(), Problem> {
+    if ctx
+        .authz()?
+        .check(tx, principal, "manage", household)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::Forbidden))
+    }
 }
 
 async fn library_status_route(
@@ -2003,6 +2074,37 @@ mod tests {
             .find(|route| route.method == http::Method::GET && route.path == "/library")
             .expect("library status route is registered");
         assert_eq!(route.op.operation_id.as_deref(), Some("getLibraryStatus"));
+    }
+
+    #[test]
+    fn library_rescan_route_is_write_scoped_and_replayed() {
+        let route = super::routes()
+            .into_iter()
+            .find(|route| route.method == http::Method::POST && route.path == "/library/rescan")
+            .expect("library rescan route is registered");
+        assert_eq!(route.op.operation_id.as_deref(), Some("rescanLibrary"));
+        assert_eq!(route.meta.scope, stube_sdk::route::ScopeLevel::Write);
+        assert_eq!(
+            route.meta.idempotency,
+            stube_sdk::route::IdempotencyMode::Replay
+        );
+        assert!(route.op.responses.responses.contains_key("202"));
+    }
+
+    #[tokio::test]
+    async fn rescan_by_member_is_forbidden() {
+        let fixture = fixture().await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let household = ObjectRef::new("core/household", fixture.household.uuid());
+        let result = super::require_household_manage(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &household,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(fixture.world.jobs.of_kind("music.rescan").is_empty());
     }
 
     #[test]
