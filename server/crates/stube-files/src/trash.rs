@@ -184,6 +184,20 @@ pub(crate) async fn trash_in(
         &[],
     )
     .await?;
+    crate::activity::record_user(
+        ctx,
+        tx,
+        principal,
+        stube_sdk::activity::ActivityType::Delete,
+        crate::activity::node_id(kind, id)?,
+        chain
+            .node()
+            .parent
+            .map(crate::activity::folder_id)
+            .transpose()?,
+        None,
+    )
+    .await?;
     // Every file below a trashed folder gets its own event, in batches (D10).
     if kind == Kind::Folder {
         crate::subtree::enqueue(ctx, tx, id).await?;
@@ -465,6 +479,16 @@ async fn restore_in(
         ChangeKind::Created,
         id,
         &[],
+    )
+    .await?;
+    crate::activity::record_user(
+        ctx,
+        tx,
+        principal,
+        stube_sdk::activity::ActivityType::Add,
+        crate::activity::node_id(kind, id)?,
+        None,
+        Some(crate::activity::folder_id(target)?),
     )
     .await?;
     if kind == Kind::Folder {

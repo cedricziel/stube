@@ -1028,6 +1028,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Activity);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
@@ -1119,6 +1120,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Activity);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
