@@ -24,11 +24,13 @@
     type TimelineAsset,
   } from "./timeline.ts";
   import { filenameFrom, saveBlob } from "./save.ts";
+  import { leavesView } from "./state.ts";
 
   let {
     open = $bindable(false),
     assetId = $bindable(null),
     items,
+    view = "timeline",
     api,
     refresh = 0,
     openFile,
@@ -43,6 +45,8 @@
     assetId?: string | null;
     /** The loaded assets in timeline order. */
     items: readonly TimelineAsset[];
+    /** The timeline view the items come from: `timeline` or `favourites`. */
+    view?: string;
     api: ApiAccess;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
     refresh?: number;
@@ -262,12 +266,18 @@
     if (next) assetId = next.id;
   }
 
-  // An asset that left the list closes the viewer, unless the member's own favourite change
-  // took it out of the view: then the next photo takes its place, else the previous one.
+  // An asset that left the list closes the viewer, unless the member's own change took it out of
+  // the view: then the nearest neighbour still listed takes its place, the one that followed it
+  // when the change was confirmed first, else the one before it.
   $effect(() => {
     if (!open || asset) return;
     const gone = untrack(() => leaving);
-    const successor = gone?.id === assetId ? (items[gone.index] ?? items[gone.index - 1]) : undefined;
+    const listed = (id: string | undefined) =>
+      id === undefined ? undefined : items.find((candidate) => candidate.id === id);
+    const successor =
+      gone?.id === assetId
+        ? (listed(gone.next) ?? listed(gone.prev) ?? items[gone.index] ?? items[gone.index - 1])
+        : undefined;
     if (successor) {
       assetId = successor.id;
       // The stage and its controls went with the asset, and with them the focus.
@@ -371,8 +381,16 @@
     { readonly value: boolean; readonly write: number; readonly settled: boolean }
   >();
   let writes = 0;
-  /** Where the asset a write just changed sat, so a list that drops it moves on from there. */
-  let leaving: { id: string; index: number } | null = null;
+  /**
+   * The asset a confirmed write took out of the view, with the neighbours it had and where it
+   * sat then, so a list that drops it moves on from there.
+   */
+  let leaving: {
+    id: string;
+    next: string | undefined;
+    prev: string | undefined;
+    index: number;
+  } | null = null;
   const pressed = $derived(
     asset === undefined ? false : (confirmed.get(asset.id)?.value ?? asset.favourite),
   );
@@ -403,7 +421,6 @@
   async function toggleFavourite(): Promise<void> {
     if (!asset || favouriting.has(asset.id)) return;
     const { id } = asset;
-    const at = index;
     const value = !pressed;
     const controller = new AbortController();
     const stop = AbortSignal.any([controller.signal, signal]);
@@ -426,7 +443,10 @@
       if (saved) {
         write = ++writes;
         confirmed.set(id, { value, write, settled: false });
-        if (assetId === id) leaving = { id, index: at };
+        const at = items.findIndex((candidate) => candidate.id === id);
+        if (assetId === id && at >= 0 && leavesView(view, { flag: "favourite", value }))
+          leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
+        else if (leaving?.id === id) leaving = null;
       }
     } catch {
       if (current() && open && assetId === id) favouriteFailed = id;

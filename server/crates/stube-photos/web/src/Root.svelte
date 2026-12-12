@@ -165,6 +165,8 @@
       viewportWidth = node.clientWidth;
     };
     measure();
+    // A viewport that mounts later (after a view switch) is where it is, not where the last one was.
+    scrollTop = node.scrollTop;
     window.addEventListener("resize", measure);
     const observer =
       typeof ResizeObserver === "undefined"
@@ -484,6 +486,11 @@
         failedThumbnails.clear();
         listEtag = null;
         loading = true;
+        // The new view starts from the top, whatever the old one was scrolled to.
+        scrollTop = 0;
+        activeIndex = 0;
+        activeAssetId = null;
+        viewerOpen = false;
       }
       route = next;
       void initialize();
@@ -640,6 +647,7 @@
       bind:open={viewerOpen}
       bind:assetId={activeAssetId}
       items={viewerAssets}
+      {view}
       api={ctx.api}
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
