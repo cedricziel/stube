@@ -63,6 +63,11 @@ A member session SHALL offer a "Show" choice between "All photos" and "Favourite
 - **WHEN** a member unfavourites the asset shown in the viewer while the favourites view is open
 - **THEN** once the timeline is read again the viewer shows the next favourite, else the previous one, else closes, and focus stays in the dialog or, with nothing left to show, moves to the view choice
 
+#### Scenario: Switching views discards responses for the previous view
+
+- **WHEN** a member switches between "All photos" and "Favourites" while a month list or month read for the view left behind is still running
+- **THEN** the running reads are aborted and any answer that still arrives is discarded, so only the view now shown is listed, and the months it needs are read again with its own `view`
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
