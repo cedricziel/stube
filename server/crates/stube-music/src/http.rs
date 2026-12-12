@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use http::Method;
@@ -16,8 +16,8 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response as ApiResponse};
 use stube_sdk::route::RouteMeta;
 use stube_sdk::{
-    CoreProblem, GlobalId, ModuleCtx, PageRequest, Principal, Problem, RouteSpec, TxScope,
-    query_fingerprint,
+    CoreProblem, GlobalId, IdempotencyCompletion, ModuleCtx, PageRequest, Principal, Problem,
+    RouteSpec, StoredResponse, TxScope, query_fingerprint,
 };
 use uuid::Uuid;
 
@@ -603,6 +603,7 @@ fn rescan_components() -> Components {
 async fn library_rescan_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
 ) -> Result<(StatusCode, Json<RescanJob>), Problem> {
     let household = principal.household_id();
     let scope = TxScope::from_principal(&principal)?;
@@ -612,13 +613,24 @@ async fn library_rescan_route(
     let job = crate::library::enqueue(&ctx, &mut tx)
         .await
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    let response = RescanJob {
+        job: job.to_string(),
+    };
+    if let Some(Extension(completion)) = completion {
+        let body = serde_json::to_vec(&response).map_err(|error| Problem::internal(&error))?;
+        completion
+            .complete(
+                tx.conn(),
+                &StoredResponse {
+                    status: StatusCode::ACCEPTED.as_u16(),
+                    headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                    body: bytes::Bytes::from(body),
+                },
+            )
+            .await?;
+    }
     tx.commit().await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(RescanJob {
-            job: job.to_string(),
-        }),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(response)))
 }
 
 async fn require_household_manage(

@@ -232,6 +232,98 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_rolls_back_enqueue_when_replay_storage_fails() {
+            use sha2::{Digest, Sha256};
+
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files),
+                Box::new(stube_music::Music),
+            ])
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let key = "music-rescan-replay-write-failure";
+            let mut key_hash = String::with_capacity(64);
+            for byte in Sha256::digest(key.as_bytes()) {
+                use std::fmt::Write as _;
+                write!(&mut key_hash, "{byte:02x}").unwrap();
+            }
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "CREATE FUNCTION core.fail_idempotency_completion() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN \
+                   IF NEW.state = 'completed' AND NEW.key_hash = decode(TG_ARGV[0], 'hex') THEN \
+                     RAISE EXCEPTION 'injected replay-record failure'; \
+                   END IF; RETURN NEW; END; $$",
+            )
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "CREATE TRIGGER fail_one_idempotency_completion BEFORE UPDATE \
+                 ON core.idempotency_keys FOR EACH ROW EXECUTE FUNCTION \
+                 core.fail_idempotency_completion('{key_hash}')"
+            )))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DROP TRIGGER fail_one_idempotency_completion ON core.idempotency_keys")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            sqlx::query("DROP FUNCTION core.fail_idempotency_completion()")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            assert_eq!(first.status, 500, "{}", first.text);
+            assert_eq!(music_rescan_count(&f).await, 0);
+
+            let retry = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(retry.status, 202, "{}", retry.text);
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(replay.status, 202, "{}", replay.text);
+            assert_eq!(replay.body, retry.body);
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let unkeyed = f.rest(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+            );
+            assert_eq!(unkeyed.status, 202, "{}", unkeyed.text);
+            assert_eq!(music_rescan_count(&f).await, 2);
+            f.stop().await;
+        }
+
         async fn music_rescan_count(f: &Fixture) -> i64 {
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),

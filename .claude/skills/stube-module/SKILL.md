@@ -56,6 +56,11 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.
 
+When a `Replay` route commits a mutation with its response, extract
+`Option<Extension<IdempotencyCompletion>>`. If present, call
+`completion.complete(tx.conn(), &response)` before `tx.commit()`. The gateway omits
+the extension when the request has no `Idempotency-Key`, so keep that path working too.
+
 ## Before you report done
 
 Run `make check`, then the `verify` skill. If the OpenAPI document changed, regenerate the Dart client.

@@ -3,6 +3,8 @@
 //! other transports (MCP tool calls) call it with their own fingerprint.
 
 use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
 
@@ -144,6 +146,102 @@ pub trait Idempotency: Send + Sync {
 
     /// Drops the record of a request that failed, so a retry runs again.
     fn abandon(&self, ticket: IdemTicket) -> BoxFuture<'_, ()>;
+}
+
+/// A gateway-issued request completion handle for mutations that must store their replay
+/// response on the same connection as their database changes.
+#[derive(Clone)]
+pub struct IdempotencyCompletion {
+    service: Arc<dyn Idempotency>,
+    ticket: Arc<tokio::sync::Mutex<Option<IdemTicket>>>,
+    completed: Arc<AtomicBool>,
+}
+
+impl IdempotencyCompletion {
+    /// Builds a handle for the gateway's active request ticket.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn new(service: Arc<dyn Idempotency>, ticket: IdemTicket) -> Self {
+        Self {
+            service,
+            ticket: Arc::new(tokio::sync::Mutex::new(Some(ticket))),
+            completed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Stores the response with the route's uncommitted database changes.
+    ///
+    /// # Errors
+    ///
+    /// `internal` if the response is too large, the ticket was already completed, or the
+    /// idempotency service cannot store the response on this transaction; `conflict` if a
+    /// newer request took over the ticket.
+    pub async fn complete(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        response: &StoredResponse,
+    ) -> Result<(), Problem> {
+        if response.body.len() > 1024 * 1024 {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        let ticket = self.ticket.lock().await;
+        let Some(ticket) = ticket.as_ref() else {
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        if self.completed.load(Ordering::Acquire) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        self.service
+            .complete_in_transaction(ticket, conn, response)
+            .await?;
+        self.completed.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Completes a non-transactional response after the handler returns.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response record cannot be stored or the ticket was already
+    /// consumed.
+    #[doc(hidden)]
+    pub async fn complete_after_response(&self, response: &StoredResponse) -> Result<(), Problem> {
+        if self.is_completed() {
+            return Ok(());
+        }
+        let ticket = self.ticket.lock().await.take();
+        let Some(ticket) = ticket else {
+            return if self.is_completed() {
+                Ok(())
+            } else {
+                Err(Problem::core(CoreProblem::Internal))
+            };
+        };
+        self.service.complete(ticket, response).await
+    }
+
+    /// Releases the active ticket after a failed request.
+    #[doc(hidden)]
+    pub async fn abandon(&self) {
+        if let Some(ticket) = self.ticket.lock().await.take() {
+            self.service.abandon(ticket).await;
+        }
+    }
+
+    /// Whether the route stored its response transactionally.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_completed(&self) -> bool {
+        self.completed.load(Ordering::Acquire)
+    }
+}
+
+impl std::fmt::Debug for IdempotencyCompletion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdempotencyCompletion")
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
