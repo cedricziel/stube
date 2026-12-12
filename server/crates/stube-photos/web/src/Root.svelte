@@ -38,6 +38,11 @@
   let activeIndex = $state(0);
   let activeAssetId: string | null = $state(null);
   let viewerOpen = $state(false);
+  /** What a change that closed the viewer did, for the member who cannot see the viewer any more. */
+  let announcement = $state("");
+  $effect(() => {
+    if (viewerOpen) announcement = "";
+  });
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewportWidth = $state(0);
@@ -654,9 +659,15 @@
       canDownload={ctx.session.kind !== "link"}
       canChangeState={ctx.session.kind !== "link"}
       onstate={revalidate}
+      onannounce={(message: string) => {
+        announcement = message;
+      }}
       signal={ctx.signal}
       onclose={revealActive}
     />
+  {/if}
+  {#if announcement}
+    <p class="announcement" role="status">{announcement}</p>
   {/if}
 </main>
 
@@ -707,6 +718,15 @@
     flex: 1;
     accent-color: var(--accent);
     min-height: var(--touch-target);
+  }
+  .announcement {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .timeline {
     position: relative;
