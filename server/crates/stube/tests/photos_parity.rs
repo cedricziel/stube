@@ -1,0 +1,310 @@
+//! `photos_get_asset` and `GET /api/photos/v1/assets/{id}` answer one asset the same way
+//! for the same caller (photos task 18.1a).
+#![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "common/photos_tools.rs"]
+mod photos_tools;
+
+use std::sync::Arc;
+
+use parity::{Fixture, project};
+use serde_json::{Value, json};
+use stube_authz::engine::Engine;
+use stube_db::ModuleTxSource;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{AccountId, CORE_ID, GlobalId, HouseholdId, Principal};
+use uuid::Uuid;
+
+const NOT_FOUND: &str = "urn:stube:problem:not-found";
+
+async fn fixture() -> Fixture {
+    let mut env: Vec<(String, String)> = vec![
+        ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
+        ("STUBE_MODULES__PHOTOS__ENABLED".into(), "true".into()),
+    ];
+    env.extend(photos_tools::startup_env());
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    Fixture::with_modules_and_env(
+        vec![
+            Box::new(stube_files::Files::default()),
+            Box::new(stube_photos::Photos::default()),
+        ],
+        &env,
+    )
+    .await
+}
+
+fn engine() -> Engine {
+    let core = stube_authz::builtins::builtins();
+    let files = stube_files::authz::types();
+    let photos = stube_photos::authz::types();
+    let schema = stube_authz::schema::compile(
+        core.iter()
+            .map(|def| (CORE_ID, def))
+            .chain(files.iter().map(|def| ("files", def)))
+            .chain(photos.iter().map(|def| ("photos", def))),
+    )
+    .unwrap();
+    Engine::new(Arc::new(schema))
+}
+
+fn actor(account: AccountId, household: HouseholdId) -> Principal {
+    let scopes: Scopes = ["core:read", "photos:read"].into_iter().collect();
+    Principal::mint(PrincipalKind::User, Jti::new("seed"), scopes)
+        .with_account_id(account)
+        .with_household_id(household)
+        .with_membership_role(Role::Member)
+}
+
+/// A located, favourited asset of `owner` in `household`, readable through its file.
+async fn seed_asset(f: &Fixture, household: HouseholdId, owner: AccountId) -> Uuid {
+    let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(household, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+         kind, media_type, size, file_name, folder_path, state, width, height, taken_local, \
+         taken_at, taken_source, latitude, longitude, place_city, camera_make, description, \
+         thumbhash) VALUES (core.current_household(), $1, $2, 1, 'managed', 'photo', \
+         'image/jpeg', 4, 'a.jpg', 'Photos', 'ready', 320, 240, '2026-07-12 10:00:00', \
+         '2026-07-12 10:00:00', 'exif', 48.1, 11.5, 'Munich', 'Pixel', 'Marienplatz', \
+         decode('010203', 'hex'))",
+    )
+    .bind(id)
+    .bind(file)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+         favourite) VALUES (core.current_household(), $1, $2, true)",
+    )
+    .bind(id)
+    .bind(owner.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    let account = SubjectRef::new("core/account", owner.uuid());
+    let add = [
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", id),
+            "source",
+            SubjectRef::new("files/file", file),
+        )),
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "viewer",
+            account,
+        )),
+    ];
+    engine()
+        .write(&mut tx, &actor(owner, household), &add, &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn grant(f: &Fixture, owner: AccountId, relation: &str, object: ObjectRef, to: SubjectRef) {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    let add = [TupleWrite::permanent(TupleKey::new(object, relation, to))];
+    engine()
+        .write(&mut tx, &actor(owner, f.home), &add, &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn global(id: Uuid) -> Value {
+    json!(
+        GlobalId::from_parts("photos", "asset", id)
+            .unwrap()
+            .to_string()
+    )
+}
+
+struct Surfaces {
+    rest: parity::Reply,
+    mcp: parity::Reply,
+}
+
+/// The asset read over REST with a user token and over `/mcp` with an agent token of the
+/// same account.
+fn both(f: &Fixture, account: AccountId, id: &Value) -> Surfaces {
+    let user = f.token_for(account, "user", "core:read photos:read", "/api");
+    let agent = f.token_for(account, "agent", "core:read photos:read", "/mcp");
+    let uuid = id.as_str().unwrap().rsplit(':').next().unwrap();
+    Surfaces {
+        rest: f.rest(&user, "GET", &format!("/api/photos/v1/assets/{uuid}"), None),
+        mcp: f.mcp_call(&agent, "photos_get_asset", &json!({"id": id})),
+    }
+}
+
+fn assert_same_object(surfaces: &Surfaces) -> Value {
+    let (rest, mcp) = (&surfaces.rest, &surfaces.mcp);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    let (mut rest, mut mcp) = (rest.body.clone(), mcp.structured().clone());
+    project(&mut rest);
+    project(&mut mcp);
+    assert_eq!(mcp, rest);
+    mcp
+}
+
+fn assert_both_not_found(surfaces: &Surfaces, why: &str) {
+    assert_eq!(surfaces.rest.status, 404, "{why}: {}", surfaces.rest.text);
+    assert_eq!(surfaces.rest.problem(), NOT_FOUND, "{why}");
+    assert_eq!(surfaces.mcp.status, 200, "{why}: {}", surfaces.mcp.text);
+    assert_eq!(surfaces.mcp.tool_problem()["type"], NOT_FOUND, "{why}");
+    assert_eq!(surfaces.mcp.tool_problem()["status"], 404, "{why}");
+}
+
+fn assert_no_files_metadata(body: &Value) {
+    for field in ["source", "file_path", "folder_path"] {
+        assert!(body.get(field).is_none(), "{field} must be absent: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_get_asset_matches_rest() {
+    let f = fixture().await;
+    let id = seed_asset(&f, f.home, f.account).await;
+    let global_id = global(id);
+
+    // The owner: equal objects with location, Files identity and the caller's state.
+    let body = assert_same_object(&both(&f, f.account, &global_id));
+    assert_eq!(body["id"], global_id);
+    assert_eq!(body["location"]["latitude"], 48.1);
+    assert!(body["source"]["file"].is_string());
+    assert_eq!(body["file_path"], "Photos/a.jpg");
+    assert_eq!(body["account_state"]["favourite"], true);
+
+    // A sharee of the asset alone sees the same object on both surfaces, without Files data.
+    let sharee = f.new_member().await;
+    f.approve_account(sharee).await;
+    grant(
+        &f,
+        f.account,
+        "viewer",
+        ObjectRef::new("photos/asset", id),
+        SubjectRef::new("core/account", sharee.uuid()),
+    )
+    .await;
+    let body = assert_same_object(&both(&f, sharee, &global_id));
+    assert_no_files_metadata(&body);
+    assert_eq!(body["file_name"], "a.jpg");
+    assert_eq!(body["account_state"]["favourite"], false);
+
+    // A member without access, and an id of another household.
+    let stranger = f.new_member().await;
+    f.approve_account(stranger).await;
+    assert_both_not_found(&both(&f, stranger, &global_id), "member without access");
+    let foreign = seed_asset(&f, f.other, f.account).await;
+    assert_both_not_found(
+        &both(&f, f.account, &global(foreign)),
+        "asset of another household",
+    );
+
+    // Hidden: absent without the flag.
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE m_photos.asset_account_state SET hidden = true WHERE asset_id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_both_not_found(
+        &both(&f, f.account, &global_id),
+        "hidden without include_hidden",
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_or_foreign_type_id_is_validation_problem_over_mcp() {
+    let f = fixture().await;
+    let agent = f.token_for(f.account, "agent", "core:read photos:read", "/mcp");
+
+    for id in [
+        json!("not-an-id"),
+        json!(format!("stube:files:file:{}", Uuid::now_v7())),
+    ] {
+        let mcp = f.mcp_call(&agent, "photos_get_asset", &json!({"id": id}));
+
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{id}: {}",
+            mcp.text
+        );
+        assert_eq!(mcp.tool_problem()["status"], 400, "{id}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_principal_is_refused_over_mcp_and_stripped_over_rest() {
+    let f = fixture().await;
+    let id = seed_asset(&f, f.home, f.account).await;
+    let link = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+         token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+         $4, now() + interval '1 hour', $5)",
+    )
+    .bind(link)
+    .bind(f.home)
+    .bind(id)
+    .bind(vec![7_u8; 32])
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    grant(
+        &f,
+        f.account,
+        "viewer",
+        ObjectRef::new("photos/asset", id),
+        SubjectRef::new("core/link", link),
+    )
+    .await;
+    let link_id = GlobalId::from_parts("core", "link", link).unwrap();
+    let token = f.link_token_with_scope(&link_id, "core:read photos:read");
+
+    let rest = f.rest(&token, "GET", &format!("/api/photos/v1/assets/{id}"), None);
+    let mcp = f.mcp_call(&token, "photos_get_asset", &json!({"id": global(id)}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    for field in ["location", "place", "source", "file_path", "folder_path"] {
+        assert!(rest.body.get(field).is_none(), "{field} must be absent");
+    }
+    assert_eq!(rest.body["file_name"], "a.jpg");
+    assert_eq!(
+        mcp.status, 401,
+        "/mcp takes no link principal: {}",
+        mcp.text
+    );
+    f.stop().await;
+}

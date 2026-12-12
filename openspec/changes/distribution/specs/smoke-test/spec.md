@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the end-to-end test of the composed stack that CI runs on every pull request and the `verify` skill runs before a change is reported done. It proves that the images start together, that first run, backup, restore and upgrade work, and that it leaves nothing behind.
+Defines the end-to-end test of the composed stack that CI runs on pull requests that build images and the `verify` skill runs before a change is reported done. It proves that the images start together, that first run, backup, restore and upgrade work, and that it leaves nothing behind.
 
 ## ADDED Requirements
 
@@ -157,7 +157,7 @@ The scenario SHALL delete the key file in a stopped stack and confirm the server
 
 ### Requirement: CI runs the smoke test and publishes nothing
 
-CI SHALL run the quick tier on every pull request that changes `server/`, `deploy/` or the workflows, the full tier on pushes to `main` and nightly, and the release workflow SHALL run the full tier against the merged images before tagging. A failing smoke test SHALL fail the required `ci` check.
+CI SHALL run the quick tier on every pull request selected for an image build by the release pipeline, the full tier on pushes to `main` and nightly, and the release workflow SHALL run the full tier against the merged images before tagging. A failing smoke test SHALL fail the required `ci` check.
 
 #### Scenario: Pull request
 

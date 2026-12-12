@@ -1779,6 +1779,279 @@ class ObjectDto {
   };
 }
 
+/// One asset as its reader may see it. Fields a caller may not see are absent, not null.
+class PhotosAsset {
+  const PhotosAsset({
+    required this.accountState,
+    required this.camera,
+    this.description,
+    this.durationMs,
+    required this.fileName,
+    this.filePath,
+    this.folderPath,
+    this.height,
+    required this.id,
+    required this.kind,
+    this.location,
+    required this.mediaType,
+    this.place,
+    this.rating,
+    required this.revision,
+    required this.size,
+    this.source,
+    required this.sources,
+    required this.state,
+    required this.takenAt,
+    required this.takenLocal,
+    this.thumbhash,
+    this.tzOffsetMin,
+    this.width,
+  });
+
+  factory PhotosAsset.fromJson(Map<String, dynamic> json) => PhotosAsset(
+    accountState: PhotosAssetAccountState.fromJson(
+      json['account_state'] as Map<String, dynamic>,
+    ),
+    camera: PhotosAssetCamera.fromJson(json['camera'] as Map<String, dynamic>),
+    description: json['description'] == null
+        ? null
+        : json['description'] as String,
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    fileName: json['file_name'] as String,
+    filePath: json['file_path'] == null ? null : json['file_path'] as String,
+    folderPath: json['folder_path'] == null
+        ? null
+        : json['folder_path'] as String,
+    height: json['height'] == null ? null : json['height'] as int,
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    location: json['location'] == null
+        ? null
+        : PhotosAssetLocation.fromJson(
+            json['location'] as Map<String, dynamic>,
+          ),
+    mediaType: json['media_type'] as String,
+    place: json['place'] == null
+        ? null
+        : PhotosAssetPlace.fromJson(json['place'] as Map<String, dynamic>),
+    rating: json['rating'] == null ? null : json['rating'] as int,
+    revision: json['revision'] as int,
+    size: json['size'] as int,
+    source: json['source'] == null
+        ? null
+        : PhotosAssetSource.fromJson(json['source'] as Map<String, dynamic>),
+    sources: PhotosAssetSources.fromJson(
+      json['sources'] as Map<String, dynamic>,
+    ),
+    state: json['state'] as String,
+    takenAt: json['taken_at'] as String,
+    takenLocal: json['taken_local'] as String,
+    thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
+    tzOffsetMin: json['tz_offset_min'] == null
+        ? null
+        : json['tz_offset_min'] as int,
+    width: json['width'] == null ? null : json['width'] as int,
+  );
+
+  final PhotosAssetAccountState accountState;
+  final PhotosAssetCamera camera;
+  final String? description;
+  final int? durationMs;
+  final String fileName;
+  final String? filePath;
+  final String? folderPath;
+  final int? height;
+  final String id;
+  final String kind;
+  final PhotosAssetLocation? location;
+  final String mediaType;
+  final PhotosAssetPlace? place;
+  final int? rating;
+  final int revision;
+  final int size;
+  final PhotosAssetSource? source;
+  final PhotosAssetSources sources;
+  final String state;
+  final String takenAt;
+  final String takenLocal;
+  final String? thumbhash;
+  final int? tzOffsetMin;
+  final int? width;
+  Map<String, dynamic> toJson() => {
+    'account_state': accountState.toJson(),
+    'camera': camera.toJson(),
+    if (description != null) 'description': description!,
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'file_name': fileName,
+    if (filePath != null) 'file_path': filePath!,
+    if (folderPath != null) 'folder_path': folderPath!,
+    if (height != null) 'height': height!,
+    'id': id,
+    'kind': kind,
+    if (location != null) 'location': location!.toJson(),
+    'media_type': mediaType,
+    if (place != null) 'place': place!.toJson(),
+    if (rating != null) 'rating': rating!,
+    'revision': revision,
+    'size': size,
+    if (source != null) 'source': source!.toJson(),
+    'sources': sources.toJson(),
+    'state': state,
+    'taken_at': takenAt,
+    'taken_local': takenLocal,
+    if (thumbhash != null) 'thumbhash': thumbhash!,
+    if (tzOffsetMin != null) 'tz_offset_min': tzOffsetMin!,
+    if (width != null) 'width': width!,
+  };
+}
+
+class PhotosAssetAccountState {
+  const PhotosAssetAccountState({
+    required this.archived,
+    required this.favourite,
+    required this.hidden,
+  });
+
+  factory PhotosAssetAccountState.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetAccountState(
+        archived: json['archived'] as bool,
+        favourite: json['favourite'] as bool,
+        hidden: json['hidden'] as bool,
+      );
+
+  final bool archived;
+  final bool favourite;
+  final bool hidden;
+  Map<String, dynamic> toJson() => {
+    'archived': archived,
+    'favourite': favourite,
+    'hidden': hidden,
+  };
+}
+
+class PhotosAssetCamera {
+  const PhotosAssetCamera({
+    this.exposureS,
+    this.fNumber,
+    this.focalMm,
+    this.iso,
+    this.lens,
+    this.make,
+    this.model,
+  });
+
+  factory PhotosAssetCamera.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetCamera(
+        exposureS: json['exposure_s'] == null
+            ? null
+            : json['exposure_s'] as double,
+        fNumber: json['f_number'] == null ? null : json['f_number'] as double,
+        focalMm: json['focal_mm'] == null ? null : json['focal_mm'] as double,
+        iso: json['iso'] == null ? null : json['iso'] as int,
+        lens: json['lens'] == null ? null : json['lens'] as String,
+        make: json['make'] == null ? null : json['make'] as String,
+        model: json['model'] == null ? null : json['model'] as String,
+      );
+
+  final double? exposureS;
+  final double? fNumber;
+  final double? focalMm;
+  final int? iso;
+  final String? lens;
+  final String? make;
+  final String? model;
+  Map<String, dynamic> toJson() => {
+    if (exposureS != null) 'exposure_s': exposureS!,
+    if (fNumber != null) 'f_number': fNumber!,
+    if (focalMm != null) 'focal_mm': focalMm!,
+    if (iso != null) 'iso': iso!,
+    if (lens != null) 'lens': lens!,
+    if (make != null) 'make': make!,
+    if (model != null) 'model': model!,
+  };
+}
+
+class PhotosAssetLocation {
+  const PhotosAssetLocation({
+    this.altitude,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  factory PhotosAssetLocation.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetLocation(
+        altitude: json['altitude'] == null ? null : json['altitude'] as double,
+        latitude: json['latitude'] as double,
+        longitude: json['longitude'] as double,
+      );
+
+  final double? altitude;
+  final double latitude;
+  final double longitude;
+  Map<String, dynamic> toJson() => {
+    if (altitude != null) 'altitude': altitude!,
+    'latitude': latitude,
+    'longitude': longitude,
+  };
+}
+
+class PhotosAssetPlace {
+  const PhotosAssetPlace({this.city, this.country, this.region});
+
+  factory PhotosAssetPlace.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetPlace(
+        city: json['city'] == null ? null : json['city'] as String,
+        country: json['country'] == null ? null : json['country'] as String,
+        region: json['region'] == null ? null : json['region'] as String,
+      );
+
+  final String? city;
+  final String? country;
+  final String? region;
+  Map<String, dynamic> toJson() => {
+    if (city != null) 'city': city!,
+    if (country != null) 'country': country!,
+    if (region != null) 'region': region!,
+  };
+}
+
+class PhotosAssetSource {
+  const PhotosAssetSource({required this.file});
+
+  factory PhotosAssetSource.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetSource(file: json['file'] as String);
+
+  final String file;
+  Map<String, dynamic> toJson() => {'file': file};
+}
+
+/// Where each value comes from.
+class PhotosAssetSources {
+  const PhotosAssetSources({
+    this.description,
+    this.location,
+    required this.taken,
+  });
+
+  factory PhotosAssetSources.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetSources(
+        description: json['description'] == null
+            ? null
+            : json['description'] as String,
+        location: json['location'] == null ? null : json['location'] as String,
+        taken: json['taken'] as String,
+      );
+
+  final String? description;
+  final String? location;
+  final String taken;
+  Map<String, dynamic> toJson() => {
+    if (description != null) 'description': description!,
+    if (location != null) 'location': location!,
+    'taken': taken,
+  };
+}
+
 class PhotosTimelineBucket {
   const PhotosTimelineBucket({
     required this.count,

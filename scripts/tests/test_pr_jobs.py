@@ -1,0 +1,77 @@
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/pr_jobs.py"
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+
+
+class PullRequestJobs(unittest.TestCase):
+    def test_full_validation(self):
+        self.assertEqual(runpy.run_path(SCRIPT)["selected_jobs"](False), ALL)
+
+    def test_inputs(self):
+        affected = runpy.run_path(SCRIPT)["affected"]
+        for path, jobs in {
+            "README.md": "",
+            "web/shell/test/pwa.test.ts": "web",
+            "clients/apps/general/test/app_test.dart": "dart",
+            "server/crates/stube-files/tests/upload.rs": "rust machete",
+            "clients/tools/stube_api_gen/test/fixtures/utoipa.json": "dart api rust",
+            "web/packages/sdk/shared-specifiers.json": "rust architecture api image web",
+            "openspec/changes/example/tasks.md": "specs",
+            "clients/apps/photos/lib/main.dart": "dart architecture",
+            "clients/tools/stube_api_gen/lib/main.dart": "dart architecture api",
+            "clients/packages/stube_tokens/lib/src/icons.g.dart": "dart architecture web",
+            "server/openapi.json": "api",
+            "server/crates/stube-files/src/lib.rs": "rust architecture api machete image",
+            "server/crates/stube-sdk/src/icons.rs": "rust architecture api machete image semver web",
+            "Cargo.lock": "rust architecture api deny semver image",
+            "web/shell/src/page.svelte": "web architecture image",
+            "server/crates/stube-files/web/src/App.svelte": "web architecture image",
+            "design/icons/icons.json": "web dart",
+            "deploy/compose/init.sh": "image architecture",
+            "scripts/check-requires.py": "specs",
+        }.items():
+            with self.subTest(path=path):
+                self.assertEqual(affected(path), set(jobs.split()))
+        for path in ["Makefile", ".github/workflows/ci.yml", "unknown/build.input"]:
+            self.assertEqual(affected(path), ALL)
+
+    def test_move_and_mixed_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=directory)
+
+            git("init", "-q")
+            root = Path(directory)
+            (root / "openspec").mkdir()
+            (root / "openspec/old.md").touch()
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+            (root / "clients").mkdir()
+            (root / "openspec/old.md").rename(root / "clients/new\nname.dart")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "move")
+            output = subprocess.check_output(
+                [sys.executable, SCRIPT], cwd=directory, env={**os.environ, "FILTER_PR": "true"}
+            )
+            jobs = output.decode().removeprefix("jobs=")
+            self.assertEqual(set(json.loads(jobs)), {"specs", "architecture", "dart"})
+
+    def test_required_check(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n)+)", workflow, re.MULTILINE))
+        self.assertIn("if: always()", jobs["ci"])
+        self.assertIn("changes", jobs["ci"])
+        for job in ALL:
+            self.assertIn("needs: changes", jobs[job])
+            self.assertIn(f"contains(fromJSON(needs.changes.outputs.jobs), '{job}')", jobs[job])
