@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use stube_sdk::HouseholdTx;
-use stube_sdk::authz::{Authz, AuthzError};
+use stube_sdk::authz::{Authz, AuthzError, ObjectRef, SubjectRef};
 use stube_sdk::db::sqlx;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -63,6 +63,7 @@ pub(crate) struct Plan {
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
+    file_id: Uuid,
     kind: String,
     state: String,
     trashed_at: Option<OffsetDateTime>,
@@ -109,7 +110,7 @@ impl Row {
 macro_rules! rows {
     ($filter:literal) => {
         concat!(
-            "SELECT a.id, a.kind, a.state, a.trashed_at, a.space_id, a.folder_path, a.file_name, \
+            "SELECT a.id, a.file_id, a.kind, a.state, a.trashed_at, a.space_id, a.folder_path, a.file_name, \
              a.taken_at, a.duration_ms, a.content_identifier, a.file_etag, a.motion_of \
              FROM m_photos.assets a WHERE a.household_id = $1 AND ",
             $filter
@@ -146,7 +147,7 @@ pub(crate) async fn plan_guarded(
 
 async fn plan_capped_guarded(
     tx: &mut HouseholdTx,
-    _authz: &dyn Authz,
+    authz: &dyn Authz,
     seeds: &[Uuid],
     cap: usize,
 ) -> Result<(Plan, Guards), PairError> {
@@ -161,17 +162,25 @@ async fn plan_capped_guarded(
     .fetch_all(tx.conn())
     .await?;
     let by_id: HashMap<Uuid, &Row> = touching.iter().map(|row| (row.id, row)).collect();
+    let mut editors = Editors::new(authz);
 
     let mut clear = BTreeSet::new();
     for video in touching.iter().filter(|row| row.kind == "video") {
         let Some(photo) = video.motion_of else {
             continue;
         };
-        let valid = by_id.get(&photo).is_some_and(|photo| {
+        let still = by_id.get(&photo).filter(|photo| {
             photo.is_candidate()
                 && video.is_candidate()
                 && pairing::eligible(&photo.candidate(), &video.candidate())
         });
+        let valid = match still {
+            Some(still) => editors
+                .same(tx, still.file_id, video.file_id)
+                .await
+                .map_err(PairError::Authz)?,
+            None => false,
+        };
         if !valid {
             clear.insert(video.id);
         }
@@ -219,20 +228,31 @@ async fn plan_capped_guarded(
 
     let candidates: Vec<Candidate> = closure.values().map(Row::candidate).collect();
     let matched: BTreeSet<(Uuid, Uuid)> = pairing::match_motion(&candidates).into_iter().collect();
-    let set: Vec<(Uuid, Uuid)> = matched
-        .iter()
-        .copied()
-        .filter(|&(photo, video)| closure[&video].motion_of != Some(photo))
-        .collect();
-    for video in closure.values().filter(|row| row.kind == "video") {
-        if let Some(photo) = video.motion_of
-            && !matched.contains(&(photo, video.id))
+    let mut set: Vec<(Uuid, Uuid)> = Vec::new();
+    for &(photo, video) in &matched {
+        if closure[&video].motion_of == Some(photo) {
+            continue;
+        }
+        if editors
+            .same(tx, closure[&photo].file_id, closure[&video].file_id)
+            .await
+            .map_err(PairError::Authz)?
         {
-            clear.insert(video.id);
+            set.push((photo, video));
         }
     }
-    let guards = set
-        .iter()
+    release_unmatched(&closure, &matched, &mut set, &mut clear);
+    let guards = guards_for(&set, &closure);
+    let plan = Plan {
+        set,
+        clear: clear.into_iter().collect(),
+        overflow: false,
+    };
+    Ok((plan, guards))
+}
+
+fn guards_for(set: &[(Uuid, Uuid)], closure: &HashMap<Uuid, Row>) -> Guards {
+    set.iter()
         .filter_map(|&(_, video)| {
             let row = &closure[&video];
             Some((
@@ -244,13 +264,92 @@ async fn plan_capped_guarded(
                 },
             ))
         })
+        .collect()
+}
+
+/// Adds to `clear` the videos the matching moved or dropped, and drops from `set` the pairs
+/// that would take a still another clip keeps. A video whose new pair was refused keeps the
+/// pair it had, so a refused pair never frees a clip.
+fn release_unmatched(
+    closure: &HashMap<Uuid, Row>,
+    matched: &BTreeSet<(Uuid, Uuid)>,
+    set: &mut Vec<(Uuid, Uuid)>,
+    clear: &mut BTreeSet<Uuid>,
+) {
+    let mut released: BTreeSet<Uuid> = closure
+        .values()
+        .filter(|row| row.kind == "video" && !clear.contains(&row.id))
+        .filter(|row| {
+            row.motion_of
+                .is_some_and(|photo| !matched.contains(&(photo, row.id)))
+        })
+        .map(|row| row.id)
         .collect();
-    let plan = Plan {
-        set,
-        clear: clear.into_iter().collect(),
-        overflow: false,
-    };
-    Ok((plan, guards))
+    for &(_, video) in matched {
+        if !set.iter().any(|&(_, kept)| kept == video) {
+            released.remove(&video);
+        }
+    }
+    loop {
+        let holding: HashMap<Uuid, Uuid> = closure
+            .values()
+            .filter(|row| !clear.contains(&row.id) && !released.contains(&row.id))
+            .filter_map(|row| Some((row.motion_of?, row.id)))
+            .collect();
+        let before = set.len();
+        set.retain(|&(photo, video)| {
+            let free = holding.get(&photo).is_none_or(|&holder| holder == video);
+            if !free {
+                released.remove(&video);
+            }
+            free
+        });
+        if set.len() == before {
+            break;
+        }
+    }
+    clear.extend(released);
+}
+
+/// The accounts and links that can edit Files files, read once per file per plan.
+struct Editors<'a> {
+    authz: &'a dyn Authz,
+    cache: HashMap<Uuid, BTreeSet<SubjectRef>>,
+}
+
+impl<'a> Editors<'a> {
+    fn new(authz: &'a dyn Authz) -> Self {
+        Self {
+            authz,
+            cache: HashMap::new(),
+        }
+    }
+
+    async fn of(
+        &mut self,
+        tx: &mut HouseholdTx,
+        file: Uuid,
+    ) -> Result<&BTreeSet<SubjectRef>, AuthzError> {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.cache.entry(file) {
+            let subjects = self
+                .authz
+                .list_subjects(tx, &ObjectRef::new("files/file", file), "edit")
+                .await?;
+            entry.insert(subjects.into_iter().collect());
+        }
+        Ok(&self.cache[&file])
+    }
+
+    /// Whether the same subjects can edit both files, folder grants included.
+    async fn same(
+        &mut self,
+        tx: &mut HouseholdTx,
+        photo: Uuid,
+        video: Uuid,
+    ) -> Result<bool, AuthzError> {
+        let photo = self.of(tx, photo).await?.clone();
+        Ok(photo == *self.of(tx, video).await?)
+    }
 }
 
 /// The candidates one step away from `closure`: those sharing a space and identifier, or a
@@ -1278,7 +1377,7 @@ pub(crate) mod tests {
         let mut tx = begin(db, home).await;
         let space = Uuid::now_v7();
         let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
-        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        insert(&mut tx, &clip("IMG_1.MOV", space)).await;
         let folder = Uuid::now_v7();
         let add = [
             TupleWrite::permanent(TupleKey::new(
