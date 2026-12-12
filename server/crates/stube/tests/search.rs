@@ -416,6 +416,241 @@ mod http {
             }
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_below_folder_returns_only_descendants() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let inside = create_folder(&f, &token, root, "inside");
+            let outside = create_folder(&f, &token, root, "outside");
+            let inside_file = create_markdown(&f, &token, &inside, "inside.md", "tax form");
+            create_markdown(&f, &token, &outside, "outside.md", "tax form");
+            wait_for_document(&f, "files/file", inside_file, true).await;
+
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=tax&folder={inside}"),
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["items"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                response.body["items"][0]["id"],
+                format!("stube:files:file:{inside_file}")
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_below_invisible_folder_is_not_found() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let folder = create_folder(&f, &token, root, "private");
+            let folder_id = folder.rsplit(':').next().unwrap();
+            let visible_search = f.rest(&token, "GET", "/api/files/v1/search?q=secret", None);
+            assert_eq!(visible_search.status, 200, "{}", visible_search.text);
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'parent'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(folder_id).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=secret&folder={folder}"),
+                None,
+            );
+            assert_eq!(response.status, 404, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:not-found");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_never_reveals_invisible_ancestor_names_or_ids() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let trips = create_folder(&f, &token, root, "Trips");
+            let shared = create_folder(&f, &token, &trips, "2026");
+            let file = create_markdown(&f, &token, &shared, "receipt.md", "quarterly receipt");
+            wait_for_document(&f, "files/file", file, true).await;
+            let trips_uuid = trips.rsplit(':').next().unwrap();
+            let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'owner'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 VALUES ($1, $2, 'files/folder', $3, 'viewer', 'core/account', $4, now())",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(shared_uuid)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(&token, "GET", "/api/files/v1/search?q=quarterly", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let body = response.body.to_string();
+            assert!(body.contains(&format!("stube:files:file:{file}")), "{body}");
+            assert!(!body.contains("Trips"), "{body}");
+            assert!(!body.contains(trips_uuid), "{body}");
+            f.stop().await;
+        }
+
+        /// Seeds `hits` matching documents outside the `scope` folder and returns the
+        /// `truncated` flag of a search scoped to it. Nothing matches inside the folder, so
+        /// the flag reports only whether the scan budget was reached.
+        async fn scoped_scan_truncated(hits: usize) -> bool {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let space_id =
+                uuid::Uuid::parse_str(spaces.body["items"][0]["id"].as_str().unwrap()).unwrap();
+            let folder = create_folder(&f, &token, root, "scope");
+            let root_uuid = uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
+            let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
+            let node_ids: Vec<_> = (0..hits).map(|_| uuid::Uuid::now_v7()).collect();
+            let tuple_ids: Vec<_> = (0..node_ids.len()).map(|_| uuid::Uuid::now_v7()).collect();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO m_files.nodes \
+                 (household_id, id, kind, space_id, parent_id, name, name_key, origin, size, version, content_version) \
+                 SELECT $1, id, 'folder', $2, $3, 'outside-' || ord, 'outside-' || ord, 'managed', 0, 1, 1 \
+                 FROM unnest($4::uuid[]) WITH ORDINALITY AS rows(id, ord)",
+            )
+            .bind(f.home)
+            .bind(space_id)
+            .bind(root_uuid)
+            .bind(&node_ids)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 SELECT tuple_id, $1, 'files/folder', object_id, 'viewer', 'core/account', $2, now() \
+                 FROM unnest($3::uuid[], $4::uuid[]) AS rows(object_id, tuple_id)",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .bind(&node_ids)
+            .bind(&tuple_ids)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, created_at, updated_at, generation, tsv) \
+                 SELECT $1, id, 'files/folder', 1, 'outside-' || ord, '', 'simple'::regconfig, now(), now(), 1, \
+                        to_tsvector('simple', 'overflowtoken') \
+                 FROM unnest($2::uuid[]) WITH ORDINALITY AS rows(id, ord)",
+            )
+            .bind(f.home)
+            .bind(&node_ids)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!(
+                    "/api/files/v1/search?q=overflowtoken&folder=stube:files:folder:{folder_uuid}"
+                ),
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["items"].as_array().unwrap().len(),
+                0,
+                "{}",
+                response.text
+            );
+            let truncated = response.body["truncated"].as_bool().unwrap();
+            f.stop().await;
+            truncated
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn bounded_scan_marks_page_truncated() {
+            assert!(scoped_scan_truncated(250).await);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn scan_below_the_budget_is_not_truncated() {
+            assert!(!scoped_scan_truncated(199).await);
+        }
+
+        /// Reaching the budget is reported even when the hits were exhausted: the core gives no
+        /// way to tell exactly 200 matches from more, so `truncated` means "may be incomplete".
+        #[tokio::test(flavor = "multi_thread")]
+        async fn scan_at_the_budget_is_truncated() {
+            assert!(scoped_scan_truncated(200).await);
+            assert!(scoped_scan_truncated(201).await);
+        }
+
+        fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
+            let folder = f.rest(
+                token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": parent, "name": name})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            folder.body["id"].as_str().unwrap().to_owned()
+        }
+
         fn create_markdown(
             f: &Fixture,
             token: &str,

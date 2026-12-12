@@ -153,6 +153,9 @@ impl Module for Files {
         for route in scan::routes() {
             contributions.add(route);
         }
+        for route in search::routes() {
+            contributions.add(route);
+        }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
