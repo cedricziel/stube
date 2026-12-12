@@ -485,7 +485,13 @@ pub fn routes() -> Vec<RouteSpec> {
             OperationBuilder::new()
                 .operation_id(Some("getLibraryStatus"))
                 .tag("music")
-                .response("200", json_response("LibraryStatus"))
+                .response(
+                    "200",
+                    json_response_with_description(
+                        "LibraryStatus",
+                        "The caller's visible library counts and latest successful index time, plus the household's index progress",
+                    ),
+                )
                 .build(),
         )
         .with_components(library_components()),
@@ -497,7 +503,14 @@ pub fn routes() -> Vec<RouteSpec> {
             OperationBuilder::new()
                 .operation_id(Some("rescanLibrary"))
                 .tag("music")
-                .response("202", json_response("RescanJob"))
+                .response(
+                    "202",
+                    json_response_with_description("RescanJob", "The accepted rescan job"),
+                )
+                .response(
+                    "400",
+                    problem_response("The Idempotency-Key header is invalid"),
+                )
                 .response(
                     "403",
                     problem_response("Household manage permission is required"),
@@ -2205,6 +2218,13 @@ mod tests {
         }
     }
 
+    fn response_description<'a>(route: &'a stube_sdk::RouteSpec, status: &str) -> &'a str {
+        match &route.op.responses.responses[status] {
+            stube_sdk::openapi::openapi::RefOr::T(response) => &response.description,
+            stube_sdk::openapi::openapi::RefOr::Ref(_) => panic!("{status} is a reference"),
+        }
+    }
+
     #[test]
     fn library_status_route_is_registered() {
         let route = super::routes()
@@ -2212,6 +2232,7 @@ mod tests {
             .find(|route| route.method == http::Method::GET && route.path == "/library")
             .expect("library status route is registered");
         assert_eq!(route.op.operation_id.as_deref(), Some("getLibraryStatus"));
+        assert!(response_description(&route, "200").contains("index progress"));
     }
 
     #[test]
@@ -2226,7 +2247,14 @@ mod tests {
             route.meta.idempotency,
             stube_sdk::route::IdempotencyMode::ReplayAuthorized
         );
-        assert!(route.op.responses.responses.contains_key("202"));
+        assert_eq!(
+            response_description(&route, "202"),
+            "The accepted rescan job"
+        );
+        assert_eq!(
+            response_description(&route, "400"),
+            "The Idempotency-Key header is invalid"
+        );
     }
 
     #[tokio::test]
