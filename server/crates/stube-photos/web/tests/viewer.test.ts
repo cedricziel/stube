@@ -293,6 +293,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(dialog.textContent).toContain("This video can't be played here");
       });
+      expect(screen.getByRole("status").textContent).toBe("This video can't be played here");
       expect(dialog.querySelector("video")).toBeNull();
       expect(
         present(dialog.querySelector("img.preview")).getAttribute("src"),
@@ -304,6 +305,22 @@ describe("Photos preview viewer", () => {
       expect(dialog.textContent).toContain("2 of 3 loaded");
       expect(dialog.textContent).not.toContain("can't be played");
       expect(dialog.querySelector("video")).not.toBeNull();
+    });
+
+    it("unplayable_video_keeps_focus_in_dialog", async () => {
+      open(videos());
+      const { dialog, video } = await openVideo();
+      const player = present(video);
+      player.focus();
+      expect(document.activeElement).toBe(player);
+
+      await fireEvent.error(player);
+
+      // Focus moves to the dialog itself, whose next Tab and arrow keys still work.
+      await waitFor(() => {
+        expect(dialog.querySelector("video")).toBeNull();
+      });
+      expect(document.activeElement).toBe(dialog);
     });
 
     it("unplayable_video_with_failed_poster_says_preview_unavailable", async () => {

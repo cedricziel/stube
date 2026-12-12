@@ -57,43 +57,73 @@ async function recordedVideo(): Promise<string> {
   return URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
 }
 
+/** Mounts the timeline over a video followed by a photo and opens the video with the keyboard. */
+async function openVideo() {
+  const video = await recordedVideo();
+  const element = document.createElement("div");
+  element.style.height = "100vh";
+  document.body.append(element);
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  ctx.api.mediaUrl = (path) => (path.endsWith("/original") ? video : `/__missing__${path}`);
+  ctx.api.fetch = (path) => {
+    const { pathname } = new URL(path, location.origin);
+    return Promise.resolve(
+      pathname === "/api/photos/v1/timeline/buckets"
+        ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
+        : json({ items }, '"c"'),
+    );
+  };
+  const handle = mount(element, ctx);
+  mounted.push(() => {
+    void handle.unmount();
+  });
+  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  await waitFor(() => {
+    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
+  });
+  listbox.focus();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  const dialog = await screen.findByRole("dialog");
+  const player = present(dialog.querySelector("video"));
+  expect(dialog.textContent).toContain("1 of 2 loaded");
+  return { listbox, dialog, player };
+}
+
+/** Presses Tab until `player` has focus and returns how many presses it took. */
+async function tabToPlayer(player: HTMLVideoElement): Promise<number> {
+  let tabs = 0;
+  while (document.activeElement !== player && tabs < 8) {
+    await userEvent.tab();
+    tabs++;
+  }
+  expect(document.activeElement).toBe(player);
+  return tabs;
+}
+
 describe("Photos video playback in a real browser", () => {
-  it("video_player_is_keyboard_operable_and_stops_on_close", async () => {
-    const video = await recordedVideo();
-    const element = document.createElement("div");
-    element.style.height = "100vh";
-    document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
-    ctx.api.mediaUrl = (path) => (path.endsWith("/original") ? video : `/__missing__${path}`);
-    ctx.api.fetch = (path) => {
-      const { pathname } = new URL(path, location.origin);
-      return Promise.resolve(
-        pathname === "/api/photos/v1/timeline/buckets"
-          ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
-          : json({ items }, '"c"'),
-      );
-    };
-    const handle = mount(element, ctx);
-    mounted.push(() => {
-      void handle.unmount();
-    });
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
-    await waitFor(() => {
-      expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
-    });
+  it("opening_a_video_leaves_arrows_navigating", async () => {
+    const { dialog, player } = await openVideo();
 
-    listbox.focus();
-    await userEvent.keyboard("{ArrowRight}{Enter}");
-    const dialog = await screen.findByRole("dialog");
-    const player = present(dialog.querySelector("video"));
-    expect(dialog.textContent).toContain("1 of 2 loaded");
-    for (let tabs = 0; tabs < 8 && document.activeElement !== player; tabs++)
-      await userEvent.tab();
-    expect(document.activeElement).toBe(player);
+    expect(document.activeElement).not.toBe(player);
+    await userEvent.keyboard("{ArrowRight}");
 
+    expect(dialog.textContent).toContain("2 of 2 loaded");
+  });
+
+  it("tab_reaches_the_player_and_arrows_then_seek", async () => {
+    const { dialog, player } = await openVideo();
+
+    const tabs = await tabToPlayer(player);
+
+    expect(tabs).toBeGreaterThanOrEqual(1);
     await userEvent.keyboard("{ArrowRight}");
     expect(dialog.textContent).toContain("1 of 2 loaded");
     expect(dialog.contains(player)).toBe(true);
+  });
+
+  it("escape_releases_the_video_and_restores_focus", async () => {
+    const { listbox, player } = await openVideo();
+    expect(await tabToPlayer(player)).toBeGreaterThanOrEqual(1);
 
     await userEvent.keyboard("{Escape}");
 
