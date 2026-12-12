@@ -645,6 +645,24 @@ mod tests {
         assert_eq!(scan.next_cursor, None);
     }
 
+    /// The core cannot tell exactly the budget from more, so a scan that reaches it is
+    /// truncated even when the core has no cursor left.
+    #[tokio::test]
+    async fn a_core_with_exactly_the_budget_is_truncated_without_a_cursor() {
+        let core = FakeCore::new(MAX_FOLDER_SCAN, 50);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert_eq!(
+            core.requests(),
+            [(0, 100), (50, 100), (100, 100), (150, 50)]
+        );
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert_eq!(scan.next_cursor, None);
+    }
+
     #[tokio::test]
     async fn an_empty_core_page_with_a_cursor_ends_the_scan() {
         let mut core = FakeCore::new(0, 50);
