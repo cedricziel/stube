@@ -157,6 +157,43 @@ impl World {
         actors
     }
 
+    /// Every activity the household has recorded: type, actor kind and id, object kind
+    /// and id.
+    async fn activities(&self) -> Vec<(String, String, Uuid, String, Uuid)> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let rows = sqlx::query_as(
+            "SELECT type, actor_kind, actor_id, object_kind, object_id FROM core.activities \
+             WHERE household_id = core.current_household() ORDER BY id",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        rows
+    }
+
+    /// The nodes directly below `parent`.
+    async fn child_count(&self, parent: Uuid) -> i64 {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND parent_id = $1",
+        )
+        .bind(parent)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
+
+    /// The id of the owner's child `name` of `parent`.
+    async fn child_id(&self, parent: Uuid, name: &str) -> Uuid {
+        let children = self.children(parent).await;
+        let child = children.iter().find(|item| item["name"] == name).unwrap();
+        Uuid::parse_str(child["id"].as_str().unwrap().rsplit(':').next().unwrap()).unwrap()
+    }
+
     async fn seed_file(&self, name: &str, content: &[u8]) -> i64 {
         let bytes = Bytes::copy_from_slice(content);
         let body: stube_sdk::ByteStream =
@@ -624,6 +661,89 @@ async fn denied_copy_records_no_activity() {
 
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(world.create_activities().await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
+    // More than one copy batch (500), under the 10000-node WebDAV limit.
+    const DESCENDANTS: i32 = 600;
+    let world = World::new(None).await;
+    let (space, _) = common::home(&world.ctx, &world.owner).await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
+    let children: Vec<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key, origin) \
+         SELECT gen_random_uuid(), core.current_household(), 'folder', space_id, $1, \
+                'child-' || n::text, 'child-' || n::text, 'managed' \
+         FROM m_files.nodes, generate_series(1, $2) n WHERE id = $1 RETURNING id",
+    )
+    .bind(source)
+    .bind(DESCENDANTS)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    common::grant(
+        &mut tx,
+        &world.owner,
+        children
+            .into_iter()
+            .map(|(id,)| {
+                (
+                    ObjectRef::new("files/folder", id),
+                    "parent",
+                    SubjectRef::new("files/folder", source),
+                )
+            })
+            .collect(),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let before = world.activities().await;
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/large/",
+        OWNER,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copied/"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let copied = world.child_id(world.root, "copied").await;
+    assert_eq!(
+        world.child_count(copied).await,
+        i64::from(DESCENDANTS),
+        "the job batches copied every descendant"
+    );
+    let after = world.activities().await;
+    assert_eq!(
+        after.len(),
+        before.len() + 1,
+        "one activity for the whole copy, none per descendant: {after:?}"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|row| row.4 == copied)
+            .collect::<Vec<_>>(),
+        vec![&(
+            "Create".to_owned(),
+            "core/account".to_owned(),
+            world.owner.account_id().unwrap().uuid(),
+            "files/folder".to_owned(),
+            copied,
+        )]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
