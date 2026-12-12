@@ -661,12 +661,106 @@ mod http {
             assert!(scoped_scan_truncated(201).await);
         }
 
-        /// Files owes the activity about the shared file itself, so the core's read-time
-        /// check on the object decides which viewers see it (covered by the feed's own
-        /// tests, search-and-activity group 13).
+        /// A module started under the real server, kept so a test can read the core feed
+        /// through the service every module receives (there is no feed route yet).
+        #[derive(Clone, Default)]
+        struct FeedProbe(Arc<std::sync::OnceLock<stube_sdk::ModuleCtx>>);
+
+        impl FeedProbe {
+            async fn feed(
+                &self,
+                principal: &stube_sdk::Principal,
+            ) -> stube_sdk::activity::FeedPage {
+                let ctx = self.0.get().unwrap();
+                ctx.activity()
+                    .unwrap()
+                    .feed(principal, stube_sdk::activity::FeedQuery::new())
+                    .await
+                    .unwrap()
+            }
+        }
+
+        impl stube_sdk::Module for FeedProbe {
+            fn manifest(&self) -> stube_sdk::Manifest {
+                stube_sdk::Manifest::new("probe", "0.1.0")
+                    .contract("^1")
+                    .capabilities(&[stube_sdk::Capability::Activity])
+            }
+
+            fn start(
+                &self,
+                ctx: stube_sdk::ModuleCtx,
+            ) -> stube_sdk::BoxFuture<'_, Result<(), stube_sdk::ModuleError>> {
+                let _ = self.0.set(ctx);
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        /// A household member with a login-less account.
+        async fn add_member(f: &Fixture, username: &str) -> stube_sdk::AccountId {
+            let account = stube_sdk::AccountId::new();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, 'person', $2, $3, now())",
+            )
+            .bind(account)
+            .bind(username)
+            .bind(username)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'member', now())",
+            )
+            .bind(f.home)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            account
+        }
+
+        /// The principal the feed reads for `account`.
+        fn feed_principal(f: &Fixture, account: stube_sdk::AccountId) -> stube_sdk::Principal {
+            stube_sdk::Principal::mint(
+                stube_sdk::PrincipalKind::User,
+                stube_sdk::Jti::new(format!("feed-{account}")),
+                ["core:read", "files:read"].into_iter().collect(),
+            )
+            .with_account_id(account)
+            .with_household_id(f.home)
+            .with_membership_role(stube_sdk::Role::Member)
+        }
+
+        /// The activities in `page` about `object`.
+        fn about(
+            page: &stube_sdk::activity::FeedPage,
+            object: &stube_sdk::GlobalId,
+        ) -> Vec<stube_sdk::activity::ActivityRecord> {
+            page.items
+                .iter()
+                .filter(|item| &item.object == object)
+                .cloned()
+                .collect()
+        }
+
+        /// The core's read-time check on the object decides who sees the upload's Create
+        /// activity: the uploader and the member it is shared with, not another member.
         #[tokio::test(flavor = "multi_thread")]
         async fn upload_records_create_activity_visible_to_viewers() {
-            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            use stube_sdk::activity::ActivityType;
+
+            let probe = FeedProbe::default();
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files::default()),
+                Box::new(probe.clone()),
+            ])
+            .await;
+            let viewer = add_member(&f, "viewer").await;
+            let outsider = add_member(&f, "outsider").await;
             let token = f.token(
                 "user",
                 "core:read core:write files:read files:write",
@@ -676,26 +770,37 @@ mod http {
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
             let file = create_markdown(&f, &token, root, "shared.txt", "viewable text");
-            let mut tx = f.db().instance_tx().await.unwrap();
-            let activity: Option<(String, String, uuid::Uuid, String, uuid::Uuid)> = sqlx::query_as(
-                "SELECT type, actor_kind, actor_id, object_kind, object_id FROM core.activities \
-                 WHERE household_id = $1 AND object_id = $2 AND type = 'Create'",
-            )
-            .bind(f.home)
-            .bind(file)
-            .fetch_optional(tx.conn())
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
-            assert_eq!(
-                activity,
-                Some((
-                    "Create".to_owned(),
-                    "core/account".to_owned(),
-                    f.account.uuid(),
-                    "files/file".to_owned(),
-                    file,
-                ))
+            let file_id = stube_sdk::GlobalId::from_parts("files", "file", file).unwrap();
+            let share = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/shares",
+                Some(json!({
+                    "object": file_id.to_string(),
+                    "subject": format!("stube:core:account:{}", viewer.uuid()),
+                    "role": "viewer",
+                })),
+                "share-with-viewer",
+            );
+            assert_eq!(share.status, 201, "{}", share.text);
+            let uploader_id =
+                stube_sdk::GlobalId::from_parts("core", "account", f.account.uuid()).unwrap();
+
+            let uploader_feed = about(&probe.feed(&feed_principal(&f, f.account)).await, &file_id);
+            let viewer_feed = about(&probe.feed(&feed_principal(&f, viewer)).await, &file_id);
+            let outsider_feed = about(&probe.feed(&feed_principal(&f, outsider)).await, &file_id);
+
+            for (who, items) in [("uploader", &uploader_feed), ("viewer", &viewer_feed)] {
+                assert_eq!(items.len(), 1, "{who} sees one activity about the file");
+                assert_eq!(items[0].kind, ActivityType::Create, "{who}");
+                assert_eq!(
+                    items[0].actor, uploader_id,
+                    "{who} sees the uploader as actor"
+                );
+            }
+            assert!(
+                outsider_feed.is_empty(),
+                "a member without access sees nothing about the file: {outsider_feed:?}"
             );
             f.stop().await;
         }
