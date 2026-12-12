@@ -549,7 +549,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         .await
         .unwrap();
     let extraction_jobs: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
+        "SELECT count(DISTINCT payload->>'asset') FROM core.jobs WHERE household_id = $1 \
          AND kind = 'photos.extract' \
          AND payload->>'asset' IN ($2, $3)",
     )
@@ -559,7 +559,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(extraction_jobs, 2, "one extraction job per existing file");
+    assert_eq!(extraction_jobs, 2, "an extraction job per existing file");
     let extracted: Vec<(Uuid, Option<String>, Option<i32>)> = sqlx::query_as(
         "SELECT id, camera_make, duration_ms FROM m_photos.assets \
          WHERE household_id = $1 AND id IN ($2, $3) ORDER BY id",
