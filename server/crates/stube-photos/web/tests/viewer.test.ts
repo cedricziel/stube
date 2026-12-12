@@ -4130,6 +4130,116 @@ describe("Photos preview viewer", () => {
       expect(document.activeElement).toBe(button);
     });
 
+    describe("after the write, while the list is read again", () => {
+      /** A bucket list for July with this many photos. */
+      const july = (count: number) =>
+        json({ buckets: [{ key: "2026-07", count, etag: `"n${String(count)}"` }] }, `"l${String(count)}"`);
+      /** Selects 1 and 2 of five, archives them and holds the read that follows. */
+      async function archiveWithHeldRefresh() {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [1, 2]);
+        const release = app.holdList();
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(status()).toBe("Archived 2 photos");
+        });
+        return { app, release };
+      }
+
+      it("second_bulk_during_revalidate_does_not_steal_focus", async () => {
+        const { app, release } = await archiveWithHeldRefresh();
+        // A second write starts while the first one's list is still being read.
+        await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+        await fireEvent.click(present(tile(3)));
+        const answers = held(app);
+        const second = present(action("Archive"));
+        second.focus();
+        await fireEvent.click(second);
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(2);
+        });
+
+        release(july(3));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(document.activeElement).toBe(second);
+        expect(second.getAttribute("aria-busy")).toBe("true");
+        present(answers[0])(updated([asset(3).id]));
+        await waitFor(() => {
+          expect(status()).toBe("Archived 1 photo");
+        });
+      });
+
+      it("focus_moved_to_view_radio_during_revalidate_is_kept", async () => {
+        const { release } = await archiveWithHeldRefresh();
+        radio("All photos").focus();
+
+        release(july(3));
+        await waitFor(() => {
+          expect(tile(1)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        expect(document.activeElement).toBe(radio("All photos"));
+      });
+
+      it("viewer_opened_during_revalidate_keeps_focus_in_dialog", async () => {
+        const { release } = await archiveWithHeldRefresh();
+        grid().focus();
+        await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+        await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+        await fireEvent.keyDown(grid(), { key: "Enter" });
+        const dialog = await screen.findByRole("dialog");
+        within(dialog).getByRole("button", { name: "Close" }).focus();
+
+        release(july(3));
+        await waitFor(() => {
+          expect(tile(1)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        expect(screen.queryByRole("dialog")).not.toBeNull();
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
+
+      it("selection_change_during_revalidate_skips_neighbour_move", async () => {
+        const { release } = await archiveWithHeldRefresh();
+        // The member chooses the active tile again before the list is back.
+        await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+        grid().focus();
+        await fireEvent.keyDown(grid(), { key: " " });
+        expect(picked(2)).toBe("true");
+
+        release(july(3));
+        await waitFor(() => {
+          expect(tile(2)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        expect(grid().getAttribute("aria-activedescendant")).not.toBe(`asset-${assetId(3)}`);
+      });
+
+      it("failed_month_refresh_after_archive_focuses_grid_not_radio", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [1, 2]);
+        // The list still has the month, but reading it fails: the grid has no ready tiles.
+        app.failAlways(500, "2026-07");
+
+        await fireEvent.click(present(action("Archive")));
+
+        await waitFor(() => {
+          expect(status()).toBe("Archived 2 photos");
+        });
+        await waitFor(() => {
+          expect(screen.queryAllByRole("option")).toHaveLength(0);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(document.activeElement).toBe(grid());
+        expect(document.activeElement).not.toBe(radio("All photos"));
+      });
+    });
+
     it("no_bulk_for_link_sessions", async () => {
       open(plain(1, 2), gone, { kind: "link" });
       await tiles();
