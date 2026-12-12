@@ -2090,6 +2090,88 @@ class PhotosLookupResult {
   };
 }
 
+/// The flags to set on a list of assets, for the caller's account.
+class PhotosSetStateRequest {
+  const PhotosSetStateRequest({
+    this.archived,
+    required this.assets,
+    this.favourite,
+  });
+
+  factory PhotosSetStateRequest.fromJson(Map<String, dynamic> json) =>
+      PhotosSetStateRequest(
+        archived: json['archived'] == null ? null : json['archived'] as bool,
+        assets: (json['assets'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        favourite: json['favourite'] == null ? null : json['favourite'] as bool,
+      );
+
+  final bool? archived;
+  final List<String> assets;
+  final bool? favourite;
+  Map<String, dynamic> toJson() => {
+    if (archived != null) 'archived': archived!,
+    'assets': assets.map((item) => item).toList(),
+    if (favourite != null) 'favourite': favourite!,
+  };
+}
+
+/// The answers, one per distinct id, in the order the ids first appeared.
+class PhotosSetStateResult {
+  const PhotosSetStateResult({required this.results});
+
+  factory PhotosSetStateResult.fromJson(Map<String, dynamic> json) =>
+      PhotosSetStateResult(
+        results: (json['results'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosStateResult.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosStateResult> results;
+  Map<String, dynamic> toJson() => {
+    'results': results.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// The answer for one asset.
+class PhotosStateResult {
+  const PhotosStateResult({required this.id, required this.status});
+
+  factory PhotosStateResult.fromJson(Map<String, dynamic> json) =>
+      PhotosStateResult(
+        id: json['id'] as String,
+        status: PhotosStateStatus.fromJson(json['status'] as String),
+      );
+
+  final String id;
+  final PhotosStateStatus status;
+  Map<String, dynamic> toJson() => {'id': id, 'status': status.toJson()};
+}
+
+/// What became of one id.
+enum PhotosStateStatus {
+  updated('updated'),
+  notFound('not-found');
+
+  const PhotosStateStatus(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosStateStatus fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosStateStatus: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 class PhotosTimelineBucket {
   const PhotosTimelineBucket({
     required this.count,
