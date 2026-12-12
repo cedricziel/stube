@@ -6,12 +6,14 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
+    originalUrl,
     PREVIEW_UNAVAILABLE,
     previewUrl,
     thumbHashDataUrl,
@@ -38,6 +40,8 @@
   } = $props();
 
   const failed = new SvelteSet<string>();
+  /** The video that could not be played; shown as its poster until the member navigates. */
+  let unplayable = $state<string | null>(null);
   const panelId = $props.id();
   let infoOpen = $state(false);
   /** The read for one asset; the panel shows it only while `id` is the asset on screen. */
@@ -45,6 +49,27 @@
   let problem = $state<{ id: string; error: unknown } | null>(null);
   const index = $derived(items.findIndex((item) => item.id === assetId));
   const asset = $derived(items[index]);
+  const playing = $derived(asset?.kind === "video" && unplayable !== asset.id);
+
+  $effect(() => {
+    if (unplayable !== asset?.id) unplayable = null;
+  });
+
+  /**
+   * Moves focus off the player to the dialog itself. The dialog focuses its first control on
+   * open, which is the player, and arrow keys would then seek instead of navigate; from the
+   * dialog, `←` and `→` navigate and the next Tab reaches the player.
+   */
+  function leavePlayer(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLVideoElement) active.closest("dialog")?.focus();
+  }
+
+  const shownId = $derived(asset?.id);
+  $effect(() => {
+    if (!open || !playing || shownId === undefined) return;
+    void tick().then(leavePlayer);
+  });
 
   function move(delta: number): void {
     const next = items[index + delta];
@@ -95,8 +120,19 @@
         : "The details could not be loaded",
   );
 
+  /** Stops a player and drops its source, so nothing keeps playing or downloading. */
+  function release(player: HTMLVideoElement): () => void {
+    return () => {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
+    // The player's own controls take the arrow keys, to seek.
+    if (event.target instanceof Element && event.target.closest("video")) return;
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
     else return;
@@ -118,26 +154,50 @@
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
     <div class="viewer" class:withInfo={infoOpen}>
       <div class="stage">
-        {#if failed.has(src)}
-          <div class="unavailable">
-            <Icon name="photos" size="lg" />
-            <span>{PREVIEW_UNAVAILABLE}</span>
-          </div>
+        {#if playing}
+          {#key asset.id}
+            <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video
+              tabindex="0"
+              controls
+              preload="metadata"
+              playsinline
+              poster={src}
+              src={originalUrl(api, asset)}
+              aria-label={assetLabel(asset)}
+              onerror={() => {
+                leavePlayer();
+                unplayable = asset.id;
+              }}
+              {@attach release}
+            ></video>
+          {/key}
         {:else}
-          {#if placeholder}
-            <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+          {#if failed.has(src)}
+            <div class="unavailable">
+              <Icon name="photos" size="lg" />
+              <span>{PREVIEW_UNAVAILABLE}</span>
+            </div>
+          {:else}
+            {#if placeholder}
+              <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+            {/if}
+            <img
+              class="preview"
+              {src}
+              alt={assetLabel(asset)}
+              onerror={() => failed.add(src)}
+            />
           {/if}
-          <img
-            class="preview"
-            {src}
-            alt={assetLabel(asset)}
-            onerror={() => failed.add(src)}
-          />
-        {/if}
-        {#if asset.kind === "video"}
-          <span class="badge">
-            Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
-          </span>
+          {#if asset.kind === "video"}
+            <span class="badge">
+              Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
+            </span>
+          {/if}
+          {#if unplayable === asset.id}
+            <p class="notice" role="status">This video can't be played here</p>
+          {/if}
         {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -233,7 +293,8 @@
     border-radius: var(--radius-md);
     overflow: hidden;
   }
-  .stage img {
+  .stage img,
+  .stage video {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -242,6 +303,18 @@
   }
   .placeholder {
     filter: blur(var(--space-2));
+  }
+  .notice {
+    position: absolute;
+    inset-block-start: var(--space-3);
+    inset-inline: var(--space-3);
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    background: var(--surface-raised);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
   }
   .unavailable {
     display: flex;
