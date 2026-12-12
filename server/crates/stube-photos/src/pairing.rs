@@ -48,8 +48,8 @@ struct Edge {
     gap_ms: i64,
 }
 
-/// The candidates that may pair with each other: those sharing a space and an identifier,
-/// or a space, a folder and a lower-cased stem.
+/// The candidates that may pair with each other: those sharing a space, a folder and an
+/// identifier, or a space, a folder and a lower-cased stem.
 #[derive(Debug, Default)]
 struct Group {
     photos: Vec<u32>,
@@ -58,7 +58,7 @@ struct Group {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum GroupKey<'a> {
-    Identifier(Uuid, &'a str),
+    Identifier(Uuid, &'a str, &'a str),
     Stem(Uuid, &'a str, &'a str),
 }
 
@@ -78,15 +78,19 @@ fn within_clip_limits(clip: &Candidate, gap_ms: i64) -> bool {
 }
 
 /// Whether `photo` and `video` may be paired, ignoring every other candidate: a still and
-/// a clip of one known space with the same content identifier, or with the same folder
-/// and lower-cased stem, the clip lasting at most 5 s and taken at most 2 s from the
-/// still. [`match_motion`] only ever pairs eligible candidates; a read-time check calls
+/// a clip of one known space and folder with the same content identifier, or with the same
+/// lower-cased stem, the clip lasting at most 5 s and taken at most 2 s from the still.
+/// A pairing never reaches a file outside the folder whose editor caused it, so an
+/// identifier copied from a clip in another folder pairs nothing. [`match_motion`] only ever pairs eligible candidates; a read-time check calls
 /// this to refuse a pairing the data no longer supports.
 pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
     if photo.kind != Kind::Photo || video.kind != Kind::Video {
         return false;
     }
     if photo.space_id.is_none() || photo.space_id != video.space_id {
+        return false;
+    }
+    if photo.folder != video.folder {
         return false;
     }
     let same_identifier = photo
@@ -100,17 +104,15 @@ pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
         photo.file_name.to_lowercase(),
         video.file_name.to_lowercase(),
     );
-    photo.folder == video.folder
-        && stem(&photo_name) == stem(&video_name)
-        && within_clip_limits(video, gap_ms(photo, video))
+    stem(&photo_name) == stem(&video_name) && within_clip_limits(video, gap_ms(photo, video))
 }
 
 /// The `(photo, video)` pairs of `candidates`, sorted by photo id.
 ///
 /// A still and a clip pair when they share a known Files space (an unknown space never
-/// pairs) and either carry the same content identifier or sit in the same folder with the
-/// same stem, the clip lasting at most 5 s and taken at most 2 s from the still; both
-/// rules apply only within one space. Pairings are taken greedily in priority order:
+/// pairs) and folder and either carry the same content identifier or have the same stem,
+/// the clip lasting at most 5 s and taken at most 2 s from the still; both rules apply
+/// only within one space and one folder. Pairings are taken greedily in priority order:
 /// identifier match, closer capture time, then the still's and the clip's lower-cased
 /// name, byte-order name and id. This is not a maximum matching: a clip whose best still
 /// went to a higher-priority pairing may pair with its next eligible still or stay
@@ -120,7 +122,7 @@ pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
 /// To keep the work linear, a group of candidates sharing an identifier, or a stem in one
 /// folder, with more than [`MAX_GROUP_SIDE`] photos or more than that many videos
 /// contributes no pairs. Only that group is skipped: its members may still pair through
-/// their other group, and the rest stay unpaired. Whoever can write to the space can
+/// their other group, and the rest stay unpaired. Whoever can write to the folder can
 /// thereby keep look-alikes from pairing by identifier or by stem, never hide one.
 pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
     let lower_names: Vec<String> = candidates
@@ -138,7 +140,7 @@ pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
             candidate
                 .content_identifier
                 .as_deref()
-                .map(|identifier| GroupKey::Identifier(space, identifier)),
+                .map(|identifier| GroupKey::Identifier(space, &candidate.folder, identifier)),
             Some(GroupKey::Stem(space, &candidate.folder, stems[at as usize])),
         ];
         for key in keys.into_iter().flatten() {
