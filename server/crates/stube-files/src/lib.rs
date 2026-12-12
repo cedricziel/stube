@@ -200,18 +200,7 @@ impl Module for Files {
             RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
                 .per_household(),
         );
-        contributions.add(mounts::recover_kind());
-        contributions.add(JobKind::new(
-            mounts::DETACH_KIND,
-            Arc::new(mounts::DetachJob),
-        ));
-        contributions.add(mounts::recover_schedule());
-        // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
-        // often enough that the longest interval is never late by much.
-        contributions.add(
-            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
-                .per_household(),
-        );
+        add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         Ok(())
     }
@@ -244,6 +233,20 @@ impl Module for Files {
         install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_mount_jobs(contributions: &mut Contributions) {
+    contributions.add(mounts::recover_kind());
+    contributions.add(JobKind::new(
+        mounts::DETACH_KIND,
+        Arc::new(mounts::DetachJob),
+    ));
+    contributions.add(mounts::recover_schedule());
+    // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
+    // often enough that the longest interval is never late by much.
+    contributions.add(
+        RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *").per_household(),
+    );
 }
 
 fn add_copy_and_lock_jobs(contributions: &mut Contributions) {

@@ -1,6 +1,6 @@
 //! Files search documents and indexing job (files design D16).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Json;
@@ -39,15 +39,25 @@ const MAX_INDEX_BYTES: i64 = 1 << 20;
 /// The text stored in the core search document.
 const INDEX_TEXT_BYTES: u64 = 256 * 1024;
 /// The number of nodes one source page returns.
-const PAGE_SIZE: i64 = 100;
+const PAGE_SIZE: u16 = 100;
 /// The most core search hits one folder query scans before reporting truncation.
 const MAX_FOLDER_SCAN: usize = 1_000;
 
-static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
+/// The module context the host installed, read by the job and the durable event handler.
+/// The latest install wins, so a process that starts several instances in turn indexes
+/// through the newest.
+static CONTEXT: Mutex<Option<ModuleCtx>> = Mutex::new(None);
+
+fn context() -> Option<ModuleCtx> {
+    CONTEXT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
 
 /// Supplies the context used by the job and durable event handler.
 pub(crate) fn install(ctx: &ModuleCtx) {
-    let _ = CONTEXT.set(ctx.clone());
+    *CONTEXT.lock().unwrap_or_else(PoisonError::into_inner) = Some(ctx.clone());
 }
 
 /// Adds Files search sources, the index job, and its event subscriber.
@@ -163,7 +173,7 @@ async fn search_route(
     loop {
         let mut query = SearchQuery::new(request.q.clone());
         query.types = vec!["files/file".to_owned(), "files/folder".to_owned()];
-        query.limit = Some(PAGE_SIZE as u32);
+        query.limit = Some(u32::from(PAGE_SIZE));
         query.cursor = cursor.take();
         if let Some(media) = &request.media {
             query.facet_filters = vec![FacetFilter::new("media", [media.clone()])];
@@ -307,7 +317,7 @@ impl EventHandler for IndexEvents {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            let Some(ctx) = CONTEXT.get() else {
+            let Some(ctx) = context() else {
                 return Err(error_code("not-ready"));
             };
             let Some(revision) = event.subject_version else {
@@ -343,9 +353,7 @@ impl DocumentSource for FilesDocuments {
         cursor: Option<String>,
     ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
         Box::pin(async move {
-            let ctx = CONTEXT
-                .get()
-                .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+            let ctx = context().ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
             let after = cursor
                 .as_deref()
                 .map(Uuid::parse_str)
@@ -356,8 +364,9 @@ impl DocumentSource for FilesDocuments {
                 .unwrap_or(Uuid::nil());
             let mut tx = ctx.begin(scope).await?;
             let rows = page_rows(&mut tx, after, self.0).await?;
-            let has_more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE_SIZE;
-            let rows: Vec<_> = rows.into_iter().take(PAGE_SIZE as usize).collect();
+            let page_len = usize::from(PAGE_SIZE);
+            let has_more = rows.len() > page_len;
+            let rows: Vec<_> = rows.into_iter().take(page_len).collect();
             let next_cursor = has_more
                 .then(|| rows.last().map(|row| row.id.to_string()))
                 .flatten();
@@ -373,7 +382,7 @@ impl DocumentSource for FilesDocuments {
             tx.commit().await?;
             let mut documents = Vec::with_capacity(live.len());
             for row in live {
-                documents.push(document(ctx, scope, row).await?);
+                documents.push(document(&ctx, scope, row).await?);
             }
             Ok(DocumentPage::new(documents, next_cursor))
         })
@@ -408,7 +417,7 @@ async fn page_rows(
     )
     .bind(after)
     .bind(kind.segment())
-    .bind(PAGE_SIZE + 1)
+    .bind(i64::from(PAGE_SIZE) + 1)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
@@ -509,7 +518,7 @@ fn drop_invalid_utf8(bytes: &[u8]) -> String {
 }
 
 async fn index_job(job: JobCtx, request: IndexRequest) -> JobOutcome {
-    let Some(ctx) = CONTEXT.get() else {
+    let Some(ctx) = context() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
             code: error_code("not-ready"),
@@ -520,7 +529,7 @@ async fn index_job(job: JobCtx, request: IndexRequest) -> JobOutcome {
             code: error_code("wrong-scope"),
         };
     };
-    match index_node(ctx, &scope, request).await {
+    match index_node(&ctx, &scope, request).await {
         Ok(()) => JobOutcome::Done,
         Err(problem) => {
             tracing::warn!(problem = ?problem, "Files search indexing failed");

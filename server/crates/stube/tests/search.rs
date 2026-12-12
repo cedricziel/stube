@@ -14,6 +14,10 @@ mod net;
 
 mod http {
     mod tests {
+        /// Files hands its job and event handlers one process-wide module context, so Files
+        /// fixtures run one at a time.
+        static FILES_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
         use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
         use serde_json::json;
         use std::sync::Arc;
@@ -42,6 +46,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn text_file_is_found_by_content() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -90,6 +95,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn invisible_file_never_appears_in_search() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -130,6 +136,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn trashed_subtree_leaves_search() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -182,6 +189,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_below_folder_returns_only_descendants() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -214,6 +222,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_below_invisible_folder_is_not_found() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -252,6 +261,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_never_reveals_invisible_ancestor_names_or_ids() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -303,6 +313,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn bounded_scan_marks_page_truncated() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -385,6 +396,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn upload_records_create_activity_visible_to_viewers() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
@@ -452,6 +464,7 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn move_records_origin_and_target() {
+            let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
                 "user",
