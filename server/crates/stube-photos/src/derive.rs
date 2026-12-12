@@ -1576,4 +1576,84 @@ mod db_tests {
             "stale fail guard must re-enqueue extract at the original content_version"
         );
     }
+
+    /// The stale identity guard re-enqueues extraction without touching derivative rows.
+    /// A new sidecar may already have produced thumbnails while the stale derive was in flight;
+    /// the guard must leave those derivatives intact.
+    #[tokio::test]
+    async fn fail_asset_stale_identity_guard_preserves_derivatives() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-stale-derivatives").await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+
+        let asset = insert_pending_asset(db, home, "IMG_D.JPG").await;
+        let _current_sidecar = insert_sidecar(db, home, asset, "IMG_D.JPG.xmp", Uuid::nil()).await;
+
+        // Seed a derivative row as if a concurrent successful derive already produced a thumbnail.
+        let fake_blob = vec![0u8; 32];
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1, $2, 'thumbnail', 'jpeg', $3, 320, 240, 10000)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(&fake_blob)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Stale payload uses a different/unknown sidecar file_id — guards as identity mismatch.
+        let stale_sidecar = Uuid::now_v7();
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: Some(stale_sidecar),
+            sidecar_content_version: Some(1),
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            asset_state(db, home, asset).await,
+            "pending",
+            "stale identity guard must leave asset pending"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale identity guard must re-enqueue extract"
+        );
+
+        // Derivative row must be intact — the guard does not delete thumbnails.
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM m_photos.derivatives WHERE household_id = $1 AND asset_id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            count, 1,
+            "derivative row must be preserved by the stale identity guard"
+        );
+    }
 }
