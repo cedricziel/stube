@@ -124,6 +124,41 @@ class FilesApi {
   Future<void> restoreNode({required String id}) =>
       _client.post<void>('/api/files/v1/trash/${id}/restore');
 
+  /// searchFiles
+  Future<FilesSearchResponse> searchFiles({
+    String? q,
+    String? folder,
+    String? media,
+    String? cursor,
+  }) => _client.get<FilesSearchResponse>(
+    '/api/files/v1/search',
+    query: {
+      'q': q?.toString(),
+      'folder': folder?.toString(),
+      'media': media?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) =>
+        FilesSearchResponse.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// searchFiles, all pages.
+  Stream<FilesSearchItem> searchFilesAll({
+    String? q,
+    String? folder,
+    String? media,
+    String? cursor,
+  }) => _client.pages(
+    '/api/files/v1/search',
+    query: {
+      'q': q?.toString(),
+      'folder': folder?.toString(),
+      'media': media?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => FilesSearchItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// statNode
   Future<void> statNode({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}');

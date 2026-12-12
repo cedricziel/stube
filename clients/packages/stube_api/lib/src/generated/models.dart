@@ -956,6 +956,94 @@ class FilesPatchNode {
   };
 }
 
+/// One visible file or folder that matched.
+class FilesSearchItem {
+  const FilesSearchItem({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    required this.score,
+    required this.snippet,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory FilesSearchItem.fromJson(Map<String, dynamic> json) =>
+      FilesSearchItem(
+        deepLink: json['deep_link'] as String,
+        icon: json['icon'] as String,
+        id: json['id'] as String,
+        mime: json['mime'] == null ? null : json['mime'] as String,
+        score: json['score'] as double,
+        snippet: json['snippet'] as String,
+        subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+        title: json['title'] as String,
+        type_: json['type'] as String,
+        updatedAt: json['updated_at'] as String,
+        webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+      );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final double score;
+  final String snippet;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    'score': score,
+    'snippet': snippet,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// One page of Files search results.
+class FilesSearchResponse {
+  const FilesSearchResponse({
+    required this.items,
+    this.nextCursor,
+    required this.truncated,
+  });
+
+  factory FilesSearchResponse.fromJson(Map<String, dynamic> json) =>
+      FilesSearchResponse(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => FilesSearchItem.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+        truncated: json['truncated'] as bool,
+      );
+
+  final List<FilesSearchItem> items;
+  final String? nextCursor;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+    'truncated': truncated,
+  };
+}
+
 /// A page of genres from this caller's visible tracks.
 class GenrePage {
   const GenrePage({required this.items, this.nextCursor});
