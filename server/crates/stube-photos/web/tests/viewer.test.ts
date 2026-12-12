@@ -50,8 +50,14 @@ function open(
   initial: readonly Record<string, unknown>[],
   details: (id: string) => Response | Promise<Response> = gone,
   session: { kind: "user" | "link" } = { kind: "user" },
+  route = "/",
 ) {
   let items = initial;
+  /** What the server lists for `view`: every asset, or only the caller's favourites. */
+  const listed = (url: URL) =>
+    url.searchParams.get("view") === "favourites"
+      ? items.filter((item) => item["favourite"] === true)
+      : items;
   let month: (() => Response | Promise<Response>) | undefined;
   const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
@@ -62,7 +68,7 @@ function open(
   }
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, session });
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, session, route });
   ctx.events.subscribe = (_collections, listener) => {
     listeners.push(listener);
     return () => undefined;
@@ -95,10 +101,15 @@ function open(
       return Promise.resolve(original(init));
     if (pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(
-        json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"'),
+        json(
+          { buckets: listed(url).length ? [{ key: "2026-07", count: listed(url).length, etag: `"b${String(listed(url).length)}"` }] : [] },
+          `"list${String(listed(url).length)}"`,
+        ),
       );
     if (pathname === "/api/photos/v1/timeline/buckets/2026-07")
-      return Promise.resolve(month?.() ?? json({ items }, '"c"'));
+      return Promise.resolve(
+        month?.() ?? json({ items: listed(url) }, `"c${String(listed(url).length)}"`),
+      );
     const detail = /^\/api\/photos\/v1\/assets\/([^/]+)$/.exec(pathname);
     return Promise.resolve(detail?.[1] ? details(detail[1]) : gone());
   };
@@ -1214,6 +1225,112 @@ describe("Photos preview viewer", () => {
       });
       expect(offered()).toBeNull();
       expect(dialog.querySelector("a")).toBeNull();
+    });
+  });
+
+  describe("Favourites view", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const mine = () => [
+      asset(1, { favourite: true }),
+      asset(2),
+      asset(3, { favourite: true }),
+    ];
+    const lastNavigation = (app: ReturnType<typeof open>) => app.ctx.calls.navigate.at(-1);
+    const monthReads = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) =>
+        call.startsWith("GET /api/photos/v1/timeline/buckets/2026-07"),
+      );
+
+    it("favourites_view_switch_sets_route", async () => {
+      const app = open(mine());
+      await tiles();
+      expect(screen.getByRole("radiogroup")).not.toBeNull();
+      expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+
+      await fireEvent.click(radio("Favourites"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?view=favourites", replace: false });
+      await waitFor(() => {
+        expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+      });
+
+      await fireEvent.click(radio("All photos"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/", replace: false });
+      await waitFor(() => {
+        expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+      });
+    });
+
+    it("favourites_view_lists_only_favourites", async () => {
+      const app = open(mine(), gone, { kind: "user" }, "/?view=favourites");
+
+      const { options } = await tiles();
+
+      expect(options).toHaveLength(2);
+      expect(options.map((option) => option.id)).toEqual([
+        `asset-${assetId(1)}`,
+        `asset-${assetId(3)}`,
+      ]);
+      expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+      expect(app.ctx.calls.api).toContain("GET /api/photos/v1/timeline/buckets?view=favourites");
+      expect(monthReads(app)).toContain("GET /api/photos/v1/timeline/buckets/2026-07?view=favourites");
+    });
+
+    it("no_view_switch_for_link_sessions", async () => {
+      open(mine(), gone, { kind: "link" });
+      await tiles();
+
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(screen.queryByRole("radio")).toBeNull();
+    });
+
+    it("unfavourite_in_favourites_view_advances_or_closes_with_focus_safe", async () => {
+      open(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3, { favourite: true })],
+        gone,
+        { kind: "user" },
+        "/?view=favourites",
+      );
+      const { options } = await tiles();
+      await fireEvent.click(present(options[1]));
+      const dialog = await screen.findByRole("dialog");
+      const unfavourite = async () => {
+        const button = screen.getByRole("button", { name: "Favourite" });
+        button.focus();
+        await fireEvent.click(button);
+      };
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+
+      // In the middle: the next photo takes its place.
+      await unfavourite();
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("2 of 2 loaded");
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(dialog.querySelector("img")?.getAttribute("src")).toContain(assetId(3));
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(screen.getByRole("button", { name: "Favourite" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+
+      // The last: the previous photo.
+      await unfavourite();
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("1 of 1 loaded");
+      });
+      expect(dialog.querySelector("img")?.getAttribute("src")).toContain(assetId(1));
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      // The only one left: the viewer closes and focus is not lost to the page.
+      await unfavourite();
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(radio("Favourites"));
+      });
+      expect(screen.getByText("No favourites yet")).not.toBeNull();
     });
   });
 
