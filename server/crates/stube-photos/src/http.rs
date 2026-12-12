@@ -146,6 +146,18 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(
             1,
             Method::GET,
+            "/assets/{id}/original",
+            get(original_route),
+            original_operation(),
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::GET)
+                .with_scope(ScopeLevel::Read)
+                .streaming(),
+        ),
+        RouteSpec::new(
+            1,
+            Method::GET,
             "/assets/{id}",
             get(asset_route),
             asset_operation(),
@@ -231,10 +243,56 @@ fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
 }
 
 fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    streamed_operation(&StreamedFile {
+        operation_id: "getAssetMotion",
+        id: "The local Photos asset UUID of the still",
+        hidden: "Allow a hidden still or clip after recent authentication; defaults to false",
+        noun: "clip",
+        content_types: &["video/quicktime", "video/mp4"],
+        whole: "The motion clip paired with the still",
+        partial: "The requested byte range of the motion clip",
+        not_found: "The still has no motion clip, or the caller cannot see the still or its clip",
+    })
+    .build()
+}
+
+fn original_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    streamed_operation(&StreamedFile {
+        operation_id: "getAssetOriginal",
+        id: "The local Photos asset UUID",
+        hidden: "Allow a hidden asset after recent authentication; defaults to false",
+        noun: "original",
+        content_types: &["application/octet-stream"],
+        whole: "The asset's original file",
+        partial: "The requested byte range of the original file",
+        not_found: "The asset is unknown, trashed, a Live Photo clip, hidden, not visible to the caller, or its file changed since it was read",
+    })
+    .response(
+        "403",
+        ApiResponse::new("Share links cannot download originals yet"),
+    )
+    .build()
+}
+
+/// How an operation that streams one file with byte ranges words its documentation.
+struct StreamedFile {
+    operation_id: &'static str,
+    id: &'static str,
+    hidden: &'static str,
+    /// What the file is called in the headers and problems: `clip` or `original`.
+    noun: &'static str,
+    content_types: &'static [&'static str],
+    whole: &'static str,
+    partial: &'static str,
+    not_found: &'static str,
+}
+
+fn streamed_operation(docs: &StreamedFile) -> OperationBuilder {
+    let noun = docs.noun;
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;
     id.required = Required::True;
-    id.description = Some("The local Photos asset UUID of the still".to_owned());
+    id.description = Some(docs.id.to_owned());
     id.schema = Some(string_schema());
     let binary = || -> RefOr<Schema> {
         Schema::Object(
@@ -258,23 +316,24 @@ fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
         header.description = Some(description.to_owned());
         header
     };
-    let clip = |description: &str, content_range: bool| {
-        let mut response = ApiResponse::builder()
-            .description(description)
-            .content("video/quicktime", Content::new(Some(binary())))
-            .content("video/mp4", Content::new(Some(binary())))
+    let file = |description: &str, content_range: bool| {
+        let mut response = ApiResponse::builder().description(description);
+        for content_type in docs.content_types {
+            response = response.content(*content_type, Content::new(Some(binary())));
+        }
+        let mut response = response
             .header("Accept-Ranges", header("Always `bytes`"))
-            .header("ETag", header("The clip's strong entity tag"));
+            .header("ETag", header(&format!("The {noun}'s strong entity tag")));
         if content_range {
             response = response.header(
                 "Content-Range",
-                header("The bytes returned and the clip's size"),
+                header(&format!("The bytes returned and the {noun}'s size")),
             );
         }
         response.build()
     };
     OperationBuilder::new()
-        .operation_id(Some("getAssetMotion"))
+        .operation_id(Some(docs.operation_id))
         .tag("photos")
         .parameter(id)
         .parameter(header_parameter(
@@ -283,39 +342,34 @@ fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
         ))
         .parameter(header_parameter(
             "If-Range",
-            "A strong entity tag; the range applies only when it matches the clip's tag",
-        ))
-        .parameter(boolean_query_parameter(
-            "include_hidden",
-            "Allow a hidden still or clip after recent authentication; defaults to false",
-        ))
-        .response("200", clip("The motion clip paired with the still", false))
-        .response(
-            "206",
-            clip("The requested byte range of the motion clip", true),
-        )
-        .response("401", ApiResponse::new("Recent authentication is required"))
-        .response(
-            "404",
-            ApiResponse::new(
-                "The still has no motion clip, or the caller cannot see the still or its clip",
+            &format!(
+                "A strong entity tag; the range applies only when it matches the {noun}'s tag"
             ),
-        )
+        ))
+        .parameter(boolean_query_parameter("include_hidden", docs.hidden))
+        .response("200", file(docs.whole, false))
+        .response("206", file(docs.partial, true))
+        .response("401", ApiResponse::new("Recent authentication is required"))
+        .response("404", ApiResponse::new(docs.not_found))
         .response(
             "416",
             ApiResponse::builder()
-                .description("The range lies outside the clip")
-                .header("Content-Range", header("`bytes */` and the clip's size"))
+                .description(format!("The range lies outside the {noun}"))
+                .header(
+                    "Content-Range",
+                    header(&format!("`bytes */` and the {noun}'s size")),
+                )
                 .build(),
         )
         .response(
             "503",
             ApiResponse::builder()
-                .description("The file source holding the clip is unavailable; retry later")
+                .description(format!(
+                    "The file source holding the {noun} is unavailable; retry later"
+                ))
                 .header("Retry-After", header("Seconds to wait before retrying"))
                 .build(),
         )
-        .build()
 }
 
 fn thumbnail_response() -> ApiResponse {
@@ -444,6 +498,53 @@ async fn motion_route(
         return Err(Problem::core(CoreProblem::NotFound));
     };
     stream_file(&ctx, &scope, &headers, clip.id, clip.file_id, stored_etag).await
+}
+
+/// `GET /assets/{id}/original`: the asset's own file, with byte ranges.
+///
+/// There is no MCP tool: the counterpart is the `photos/asset` resource (task 18.2).
+async fn original_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(query): Query<AssetQuery>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    // Single-asset links may download it and album links only with `link_allow_download`;
+    // both need the link-to-object model of task 13.3, so every link is refused until then.
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let scope = TxScope::from_principal(&principal)?;
+    let source =
+        assets::original_source(&ctx, &scope, &principal, id, query.include_hidden).await?;
+    // Without the extracted version's validator the bytes cannot be tied to the asset that
+    // was checked, so nothing is read.
+    let Some(stored_etag) = source.etag.as_deref() else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    let mut response = stream_file(&ctx, &scope, &headers, id, source.file, stored_etag).await?;
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        inline_disposition(&source.name)?,
+    );
+    Ok(response)
+}
+
+/// `inline` with the file's name as an RFC 8187 `filename*`; only the name, never a path.
+fn inline_disposition(file_name: &str) -> Result<HeaderValue, Problem> {
+    let encoded: String = file_name
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect();
+    let value = format!("inline; filename*=UTF-8''{encoded}");
+    HeaderValue::from_str(&value).map_err(|error| Problem::internal(&error))
 }
 
 /// Streams the file of asset `asset_id` with the range and validators of the request.
@@ -1386,6 +1487,9 @@ pub(crate) mod tests {
 
     const CLIP_BYTES: &[u8] = b"motion clip bytes";
 
+    /// The `(object, via)` of every `read_for`; ids are random per test, so tests do not mix.
+    static VIA_SEEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
     /// What `Content::read_for` guarantees a module: the principal views `via`, which
     /// holds a direct relation to `object`.
     struct ClipContent {
@@ -1414,6 +1518,10 @@ pub(crate) mod tests {
                 let Actor::Principal(principal) = scope.actor() else {
                     return Err(Problem::core(CoreProblem::Forbidden));
                 };
+                VIA_SEEN
+                    .lock()
+                    .unwrap()
+                    .push((object.to_string(), via.to_string()));
                 let via = ObjectRef::from(via);
                 let mut tx = ModuleTxSource::new(self.db.clone(), "photos")
                     .unwrap()
@@ -2194,9 +2302,19 @@ pub(crate) mod tests {
         range: Option<&str>,
         if_range: Option<&str>,
     ) -> (http::StatusCode, http::HeaderMap, Bytes) {
+        let uri = format!("/api/photos/v1/assets/{still}/motion{query}");
+        fetch(app, &uri, range, if_range).await
+    }
+
+    async fn fetch(
+        app: &Router,
+        uri: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> (http::StatusCode, http::HeaderMap, Bytes) {
         let mut request = http::Request::builder()
             .method(http::Method::GET)
-            .uri(format!("/api/photos/v1/assets/{still}/motion{query}"))
+            .uri(uri)
             .header(http::header::AUTHORIZATION, "Bearer timeline-test");
         if let Some(range) = range {
             request = request.header(http::header::RANGE, range);
@@ -2579,6 +2697,310 @@ pub(crate) mod tests {
         }
     }
 
+    const ORIGINAL_NAME: &str = "Café 100%.jpg";
+
+    /// A ready photo whose file `ClipContent` serves, extracted at the version it carries.
+    async fn original_photo(
+        db: &Db,
+        home: stube_sdk::HouseholdId,
+        owner: &Principal,
+    ) -> (Uuid, Uuid) {
+        let (file, mut tx) = (Uuid::now_v7(), begin(db, home).await);
+        let id = asset(&mut tx, owner, file, "2026-07-12 10:00:00").await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET file_etag = '\"clip\"', file_name = $2 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(ORIGINAL_NAME)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (id, file)
+    }
+
+    async fn original(
+        app: &Router,
+        id: Uuid,
+        query: &str,
+        range: Option<&str>,
+    ) -> (http::StatusCode, http::HeaderMap, Bytes) {
+        fetch(
+            app,
+            &format!("/api/photos/v1/assets/{id}/original{query}"),
+            range,
+            None,
+        )
+        .await
+    }
+
+    fn problem_type(response: &(http::StatusCode, http::HeaderMap, Bytes)) -> String {
+        let body: serde_json::Value = serde_json::from_slice(&response.2).unwrap_or_default();
+        body["type"].as_str().unwrap_or_default().to_owned()
+    }
+
+    async fn hide_original(db: &Db, home: stube_sdk::HouseholdId, owner: &Principal, id: Uuid) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+             hidden) VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(id)
+        .bind(owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ranged_original_206() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original range").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, body) = original(&app, id, "", Some("bytes=7-10")).await;
+
+        assert_eq!(status, http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&body[..], b"clip");
+        assert_eq!(headers[http::header::CONTENT_RANGE], "bytes 7-10/17");
+        assert_eq!(headers[http::header::CONTENT_LENGTH], "4");
+    }
+
+    #[tokio::test]
+    async fn original_full_200_has_inline_filename() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original full").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, body) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(&body[..], CLIP_BYTES);
+        assert_eq!(
+            headers[http::header::CONTENT_DISPOSITION],
+            "inline; filename*=UTF-8''Caf%C3%A9%20100%25.jpg"
+        );
+        assert_eq!(headers[http::header::ACCEPT_RANGES], "bytes");
+        assert_eq!(headers[http::header::ETAG], "\"clip\"");
+        assert_eq!(headers[http::header::CACHE_CONTROL], "private, no-cache");
+    }
+
+    #[tokio::test]
+    async fn read_for_passes_asset_as_via() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original via").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, file) = original_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, ..) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert!(VIA_SEEN.lock().unwrap().contains(&(
+            format!("stube:files:file:{file}"),
+            format!("stube:photos:asset:{id}")
+        )));
+    }
+
+    #[tokio::test]
+    async fn asset_viewer_share_downloads_without_file_access() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original share").await;
+        let owner = member(db.db(), home, "owner").await;
+        let guest = member(db.db(), home, "member").await;
+        let (id, file) = original_photo(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        let share = [TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", id),
+            "viewer",
+            account(&guest),
+        ))];
+        engine().write(&mut tx, &owner, &share, &[]).await.unwrap();
+        assert!(
+            !engine()
+                .check(&mut tx, &guest, "view", &ObjectRef::new("files/file", file))
+                .await
+                .unwrap(),
+            "the guest has no access to the file itself"
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), guest);
+
+        let (status, _, body) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(&body[..], CLIP_BYTES);
+    }
+
+    #[tokio::test]
+    async fn original_denied_is_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original denied").await;
+        let other_home = household(db.db(), "Original elsewhere").await;
+        let owner = member(db.db(), home, "owner").await;
+        let stranger = member(db.db(), home, "member").await;
+        let outsider = member(db.db(), other_home, "owner").await;
+        let owner_app = gateway_app(db.db(), owner.clone());
+        let (_, clip, _) = live_photo(db.db(), home, &owner).await;
+        let (trashed, _) = original_photo(db.db(), home, &owner).await;
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+            trashed,
+        )
+        .await;
+        let (visible, _) = original_photo(db.db(), home, &owner).await;
+        let unknown = Uuid::now_v7();
+
+        for (why, app, id) in [
+            ("no access", gateway_app(db.db(), stranger), visible),
+            ("other household", gateway_app(db.db(), outsider), visible),
+            ("unknown asset", owner_app.clone(), unknown),
+            ("trashed", owner_app.clone(), trashed),
+            ("paired clip", owner_app, clip),
+        ] {
+            not_found_problem(&original(&app, id, "", None).await, why);
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_original_is_404_without_flag() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original hidden").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        hide_original(db.db(), home, &owner, id).await;
+        let fresh = owner.with_auth_time(time::OffsetDateTime::now_utc());
+        let app = gateway_app(db.db(), fresh);
+
+        not_found_problem(&original(&app, id, "", None).await, "hidden, no flag");
+        let (status, _, body) = original(&app, id, "?include_hidden=true", None).await;
+        assert_eq!(status, http::StatusCode::OK, "hidden, flag, recent sign-in");
+        assert_eq!(&body[..], CLIP_BYTES);
+    }
+
+    #[tokio::test]
+    async fn hidden_original_with_flag_needs_step_up() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original step-up").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        hide_original(db.db(), home, &owner, id).await;
+        let stale = owner.with_auth_time(time::OffsetDateTime::now_utc() - time::Duration::days(1));
+        let app = gateway_app(db.db(), stale);
+
+        let response = original(&app, id, "?include_hidden=true", None).await;
+
+        assert_eq!(response.0, http::StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            problem_type(&response),
+            "urn:stube:problem:step-up-required"
+        );
+        assert!(response.1.contains_key(http::header::WWW_AUTHENTICATE));
+    }
+
+    #[tokio::test]
+    async fn link_original_is_403_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original link").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        let link = Uuid::now_v7();
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(id)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = begin(db.db(), home).await;
+        let share = [TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", id),
+            "viewer",
+            SubjectRef::new("core/link", link),
+        ))];
+        engine().write(&mut tx, &owner, &share, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        let principal = Principal::mint_link(
+            stube_sdk::GlobalId::from_parts("core", "link", link).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read"].into_iter().collect(),
+        );
+        let mut tx = begin(db.db(), home).await;
+        assert!(
+            engine()
+                .check(
+                    &mut tx,
+                    &principal,
+                    "view",
+                    &ObjectRef::new("photos/asset", id)
+                )
+                .await
+                .unwrap(),
+            "the link can view the asset"
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), principal);
+
+        let response = original(&app, id, "", None).await;
+
+        assert_eq!(response.0, http::StatusCode::FORBIDDEN);
+        assert_eq!(problem_type(&response), "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn offline_mount_is_source_unavailable_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original offline").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        let app = gateway_app_with(db.db(), owner, true);
+
+        let response = original(&app, id, "", None).await;
+
+        assert_eq!(response.0, http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            problem_type(&response),
+            "urn:stube:problem:photos:source-unavailable"
+        );
+        assert_eq!(response.1[http::header::RETRY_AFTER], "30");
+    }
+
+    #[tokio::test]
+    async fn changed_file_etag_is_404_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original replaced").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET file_etag = '\"older\"' WHERE id = $1",
+            id,
+        )
+        .await;
+
+        not_found_problem(
+            &original(&app, id, "", None).await,
+            "the stored etag is not the one read",
+        );
+    }
+
     #[tokio::test]
     async fn motion_source_unavailable_is_503_with_retry_after() {
         let db = migrated().await;
@@ -2732,6 +3154,7 @@ pub(crate) mod tests {
                 "/timeline/buckets/{key}",
                 "/assets/{id}/thumbnail/{variant}",
                 "/assets/{id}/motion",
+                "/assets/{id}/original",
                 "/assets/{id}"
             ]
         );
