@@ -121,6 +121,35 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 - **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
 - **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, with no download link; if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
 
+### Requirement: Photo zoom in the viewer
+
+The viewer SHALL offer a "Zoom" toggle for a photo whose preview shows, and `+`, `=` and `-` SHALL zoom in and out. Zooming SHALL request the original once, from `GET /api/photos/v1/assets/{id}/original`, and show it at actual size, scrolled within the viewer, only after it has loaded. Until then, and if it cannot be shown, the preview stays with a status message and focus unchanged. Navigating SHALL reset zoom and release the original, and a late result for another request SHALL be ignored.
+
+#### Scenario: Original is requested on demand
+
+- **WHEN** a member opens a photo and later zooms
+- **THEN** no original is requested before the zoom, the preview stays visible while it loads, and once loaded the original replaces it at its pixel size inside a scrolling stage
+
+#### Scenario: Original cannot be shown
+
+- **WHEN** the original fails to load or decode, such as a HEIC in a browser that cannot display it
+- **THEN** the viewer keeps the preview, shows "The original can't be shown here; showing the preview" as a status, keeps focus where it was, does not retry, and offers no download or link
+
+#### Scenario: Navigation and refresh
+
+- **WHEN** the member moves to another asset, or the timeline revalidates while zoomed
+- **THEN** navigation returns to the fitted preview and drops the original, and a revalidation requests the original again under a new request while the loaded one stays shown until the new one loads
+
+#### Scenario: Arrows and Escape still work
+
+- **WHEN** a member presses `→` or `Esc` while zoomed
+- **THEN** the viewer moves to the next asset at fit size, or closes and returns focus to the timeline
+
+#### Scenario: Videos have no zoom
+
+- **WHEN** the asset is a video, or its preview could not be shown
+- **THEN** no zoom control is offered and `+` and `-` do nothing
+
 ### Requirement: Viewer info panel
 
 The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview.
@@ -167,7 +196,7 @@ The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel wit
 
 ### Requirement: Viewer
 
-The viewer SHALL show the preview first and the original when zoomed past 100 % if displayable, play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
+The viewer SHALL show the preview first and the original when zoomed to actual size if displayable (see "Photo zoom in the viewer"), play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
 
 #### Scenario: Open and close
 
@@ -177,7 +206,7 @@ The viewer SHALL show the preview first and the original when zoomed past 100 % 
 #### Scenario: HEIC original
 
 - **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
-- **THEN** the viewer keeps showing the preview and offers the original as download
+- **THEN** the viewer keeps showing the preview with a status message; offering the original as a download stays with the downloads and links tasks
 
 #### Scenario: Read-only viewer
 
