@@ -118,7 +118,7 @@ mod http {
             let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
             let root = spaces.body["items"][0]["root"].as_str().unwrap();
             let id = create_markdown(&f, &token, root, "private.md", "secret phrase");
-            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_document(&f, "files/file", id, true, "created").await;
 
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
@@ -168,7 +168,7 @@ mod http {
             let folder_id = folder.body["id"].as_str().unwrap();
             let folder_uuid = folder_id.rsplit(':').next().unwrap();
             let id = create_markdown(&f, &token, folder_id, "inside.md", "buried phrase");
-            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_document(&f, "files/file", id, true, "created").await;
 
             let trashed = f.rest(
                 &token,
@@ -177,7 +177,7 @@ mod http {
                 None,
             );
             assert_eq!(trashed.status, 204, "{}", trashed.text);
-            wait_for_document(&f, "files/file", id, false).await;
+            wait_for_document(&f, "files/file", id, false, "trashed").await;
             f.stop().await;
         }
 
@@ -203,8 +203,8 @@ mod http {
                 "beta.md",
                 "boreal walrus",
             );
-            wait_for_document(&first, "files/file", alpha, true).await;
-            wait_for_document(&second, "files/file", beta, true).await;
+            wait_for_document(&first, "files/file", alpha, true, "created").await;
+            wait_for_document(&second, "files/file", beta, true, "created").await;
             wait_for_hit(&first, &first_token, "zebra", "alpha.md").await;
             wait_for_hit(&second, &second_token, "walrus", "beta.md").await;
 
@@ -217,7 +217,7 @@ mod http {
                 "gamma.md",
                 "gentle ibex",
             );
-            wait_for_document(&second, "files/file", gamma, true).await;
+            wait_for_document(&second, "files/file", gamma, true, "created").await;
             wait_for_hit(&second, &second_token, "ibex", "gamma.md").await;
             second.stop().await;
         }
@@ -230,7 +230,7 @@ mod http {
 
             let id = create_markdown(&f, &token, &root, "quokka notes.md", "");
 
-            wait_for_document(&f, "files/file", id, true).await;
+            wait_for_document(&f, "files/file", id, true, "created").await;
             wait_for_hit(&f, &token, "quokka", "quokka notes.md").await;
             f.stop().await;
         }
@@ -242,17 +242,17 @@ mod http {
             let (token, root) = files_session(&f);
             let tree = create_nested_tree(&f, &token, &root);
             for (kind, id) in tree.all() {
-                wait_for_document(&f, kind, id, true).await;
+                wait_for_document(&f, kind, id, true, "created").await;
             }
 
             trash(&f, &token, tree.a);
             for (kind, id) in tree.all() {
-                wait_for_document(&f, kind, id, false).await;
+                wait_for_document(&f, kind, id, false, "trashed").await;
             }
 
             restore(&f, &token, tree.a);
             for (kind, id) in tree.all() {
-                wait_for_document(&f, kind, id, true).await;
+                wait_for_document(&f, kind, id, true, "restored").await;
             }
             f.stop().await;
         }
@@ -264,15 +264,15 @@ mod http {
             let (token, root) = files_session(&f);
             let tree = create_nested_tree(&f, &token, &root);
             for (kind, id) in tree.all() {
-                wait_for_document(&f, kind, id, true).await;
+                wait_for_document(&f, kind, id, true, "created").await;
             }
             trash(&f, &token, tree.c);
-            wait_for_document(&f, "files/folder", tree.c, false).await;
-            wait_for_document(&f, "files/file", tree.c_file, false).await;
+            wait_for_document(&f, "files/folder", tree.c, false, "trashed").await;
+            wait_for_document(&f, "files/file", tree.c_file, false, "trashed").await;
 
             trash(&f, &token, tree.a);
             for (kind, id) in tree.all() {
-                wait_for_document(&f, kind, id, false).await;
+                wait_for_document(&f, kind, id, false, "trashed").await;
             }
             restore(&f, &token, tree.a);
 
@@ -282,12 +282,146 @@ mod http {
                 ("files/file", tree.a_file),
                 ("files/file", tree.b_file),
             ] {
-                wait_for_document(&f, kind, id, true).await;
+                wait_for_document(&f, kind, id, true, "restored").await;
             }
             tokio::time::sleep(std::time::Duration::from_millis(750)).await;
             assert!(!document_exists(&f, "files/folder", tree.c).await);
             assert!(!document_exists(&f, "files/file", tree.c_file).await);
             f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn index_job_waits_for_a_folder_version_bump_in_flight() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let tree = create_nested_tree(&f, &token, &root);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, true, "created").await;
+            }
+            trash(&f, &token, tree.a);
+            for (kind, id) in tree.all() {
+                wait_for_document(&f, kind, id, false, "trashed").await;
+            }
+            // The restore without its events: `c` is live again, but only the bump below
+            // will queue it for search.
+            let mut step = files_tx(&f).await;
+            sqlx::query(
+                "UPDATE m_files.nodes SET trashed_at = NULL, trashed_by = NULL, \
+                        trash_parent_id = NULL, trash_name = NULL \
+                 WHERE household_id = core.current_household() AND id = $1",
+            )
+            .bind(tree.a)
+            .execute(step.conn())
+            .await
+            .unwrap();
+            step.commit().await.unwrap();
+
+            // What `subtree::step` does to `c`: bump its version and, in the same open
+            // transaction, find the node's index job already pending (a no-op enqueue).
+            let mut step = files_tx(&f).await;
+            let bumped: i64 = sqlx::query_scalar(
+                "UPDATE m_files.nodes SET version = version + 1 \
+                 WHERE household_id = core.current_household() AND id = $1 RETURNING version",
+            )
+            .bind(tree.c)
+            .fetch_one(step.conn())
+            .await
+            .unwrap();
+            let job = queue_index_job(&f, tree.c).await;
+            wait_until_index_job_read_or_blocked(&f, job).await;
+            step.commit().await.unwrap();
+
+            wait_for_document(&f, "files/folder", tree.c, true, "restored").await;
+            assert_eq!(document_revision(&f, tree.c).await, Some(bumped));
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// A transaction of the Files module in the fixture's household.
+        async fn files_tx(f: &Fixture) -> stube_sdk::scope::HouseholdTx {
+            use stube_sdk::scope::{TxScope, TxSource};
+            stube_db::ModuleTxSource::new(f.db().clone(), "files")
+                .unwrap()
+                .begin(&TxScope::for_job(f.home, "files.test"))
+                .await
+                .unwrap()
+        }
+
+        #[cfg(feature = "files")]
+        /// Makes the job that indexed node `id` last pending again, as a dedup'd enqueue
+        /// leaves it, and wakes the claim loop.
+        async fn queue_index_job(f: &Fixture, id: uuid::Uuid) -> uuid::Uuid {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let (job, queue): (uuid::Uuid, String) = sqlx::query_as(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, \
+                                        priority, vstart, state, max_attempts, dedup_key) \
+                 SELECT $3, household_id, queue, kind, module, payload, priority, vstart, \
+                        'pending', max_attempts, dedup_key \
+                 FROM core.jobs \
+                 WHERE household_id = $1 AND kind = 'files.index' AND dedup_key = $2 \
+                 ORDER BY created_at DESC LIMIT 1 \
+                 RETURNING id, queue",
+            )
+            .bind(f.home)
+            .bind(format!("node:{id}"))
+            .bind(uuid::Uuid::now_v7())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', $1)")
+                .bind(queue)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            job
+        }
+
+        #[cfg(feature = "files")]
+        /// Waits until the job has either run to the end (it read the node without waiting)
+        /// or sits on a lock of the node table (it waits for the open transaction).
+        async fn wait_until_index_job_read_or_blocked(f: &Fixture, job: uuid::Uuid) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let (state, blocked): (String, bool) = sqlx::query_as(
+                    "SELECT (SELECT state::text FROM core.jobs WHERE id = $1), \
+                            EXISTS (SELECT 1 FROM pg_stat_activity \
+                                    WHERE datname = current_database() \
+                                      AND wait_event_type = 'Lock' \
+                                      AND query LIKE '%m_files.nodes%')",
+                )
+                .bind(job)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                if state == "succeeded" || (state == "running" && blocked) {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "index job {job} stayed {state}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        #[cfg(feature = "files")]
+        async fn document_revision(f: &Fixture, id: uuid::Uuid) -> Option<i64> {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let revision = sqlx::query_scalar(
+                "SELECT revision FROM core.search_documents \
+                 WHERE household_id = $1 AND object_id = $2",
+            )
+            .bind(f.home)
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            revision
         }
 
         #[cfg(feature = "files")]
@@ -400,16 +534,90 @@ mod http {
         }
 
         #[cfg(feature = "files")]
-        async fn wait_for_document(f: &Fixture, kind: &str, id: uuid::Uuid, present: bool) {
+        /// Waits for the document to appear or vanish; `phase` names the step of the test for
+        /// the failure message, which also says where the update stalled.
+        async fn wait_for_document(
+            f: &Fixture,
+            kind: &str,
+            id: uuid::Uuid,
+            present: bool,
+            phase: &str,
+        ) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
             while document_exists(f, kind, id).await != present {
                 assert!(
                     tokio::time::Instant::now() < deadline,
-                    "{kind} {id} never became {}",
-                    if present { "indexed" } else { "unindexed" }
+                    "{kind} {id} never became {} ({phase}); {}",
+                    if present { "indexed" } else { "unindexed" },
+                    index_diagnostics(f, id).await
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
+        }
+
+        #[cfg(feature = "files")]
+        /// Where the search update of node `id` stands: its `files.index` jobs, the event lane
+        /// feeding them, the queued submission and the indexed revision. No payloads.
+        async fn index_diagnostics(f: &Fixture, id: uuid::Uuid) -> String {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let jobs: Vec<(String, i32, Option<String>)> = sqlx::query_as(
+                "SELECT state::text, attempt, error_code FROM core.jobs \
+                 WHERE household_id = $1 AND kind = 'files.index' AND dedup_key = $2 \
+                 ORDER BY created_at",
+            )
+            .bind(f.home)
+            .bind(format!("node:{id}"))
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            let lanes: Vec<(i64, i64, i32, f64, Option<String>)> = sqlx::query_as(
+                "SELECT position, target, attempt, \
+                        extract(epoch FROM next_attempt_at - now())::float8, error_code \
+                 FROM core.event_lanes WHERE household_id = $1 AND subscriber = $2",
+            )
+            .bind(f.home)
+            .bind("files.search-index")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            let queued: Option<(String, i64, f64)> = sqlx::query_as(
+                "SELECT op::text, revision, extract(epoch FROM now() - queued_at)::float8 \
+                 FROM core.search_pending WHERE household_id = $1 AND object_id = $2",
+            )
+            .bind(f.home)
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            let indexed: Option<i64> = sqlx::query_scalar(
+                "SELECT revision FROM core.search_documents \
+                 WHERE household_id = $1 AND object_id = $2",
+            )
+            .bind(f.home)
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let jobs: Vec<String> = jobs
+                .into_iter()
+                .map(|(state, attempt, code)| format!("{state}/attempt {attempt}/{code:?}"))
+                .collect();
+            let lanes: Vec<String> = lanes
+                .into_iter()
+                .map(|(position, target, attempt, next, code)| {
+                    format!(
+                        "position {position} of {target}, attempt {attempt}, next in {next:.1}s, \
+                         error {code:?}"
+                    )
+                })
+                .collect();
+            format!(
+                "files.index jobs [{}]; files.search-index lane [{}]; queued {queued:?} \
+                 (op, revision, age s); indexed revision {indexed:?}",
+                jobs.join(", "),
+                lanes.join(", ")
+            )
         }
 
         #[cfg(feature = "files")]

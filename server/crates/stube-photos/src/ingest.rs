@@ -1,5 +1,6 @@
 //! Files event ingestion (photos design D3).
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
@@ -15,9 +16,14 @@ use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use crate::sidecar;
+
 const FILE_SUBSCRIBER: &str = "photos.files";
 const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
+const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
+const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
+const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
 const ASSET_UPDATED: &str = "dev.stube.photos.asset.updated";
 const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
@@ -40,6 +46,9 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(EventType::new(ASSET_DELETED));
     contributions.add(file_subscriber(Arc::clone(&context)));
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(space_hydration_subscriber(Arc::clone(&context)));
+    contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
 }
 
@@ -79,6 +88,167 @@ fn extraction_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSub
         Arc::new(ExtractionRecovery(context)),
     )
     .backfill()
+}
+
+fn pairing_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        PAIRING_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(PairingRecovery(context)),
+    )
+    .backfill()
+}
+
+fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        SPACE_HYDRATION_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(SpaceHydration(context)),
+    )
+    .backfill()
+}
+
+/// Live companion to `space_hydration_subscriber`: handles `file.restored` for assets
+/// trashed before the backfill ran when the original snapshot is outside the retention window.
+fn space_hydration_restore_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        SPACE_HYDRATION_RESTORE_SUBSCRIBER,
+        ["dev.stube.files.file.restored"],
+        Arc::new(SpaceHydration(context)),
+    )
+}
+
+/// Re-pairs the sidecars that earlier releases paired by other rules, one snapshot event
+/// and one household transaction per sidecar (design D3, "Sidecar ownership").
+#[derive(Debug)]
+struct PairingRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for PairingRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !event_is_sidecar(event)
+                || !ctx
+                    .household_modules()
+                    .is_enabled(event.household, crate::MODULE_ID)
+                    .await
+                    .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let space_id: Uuid = event
+                .data
+                .get("space")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let stale = sidecar::recover(tx, event.subject.uuid(), space_id)
+                .await
+                .map_err(|error| storage_error(&error))?;
+            for asset in stale {
+                mark_stale_pending(ctx, tx, asset).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Hydrates `space_id` on legacy photo assets that were ingested before migration 0004.
+///
+/// Existing installs completed `photos.files` before `space_id` was introduced, so photo rows
+/// can carry `NULL` `space_id`. This subscriber replays historical snapshot events for media
+/// files and sets `space_id` where it is still `NULL`, then re-pairs nearby sidecars so they
+/// can now match against the newly scoped asset.
+#[derive(Debug)]
+struct SpaceHydration(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for SpaceHydration {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            if event_is_sidecar(event) {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let space_id: Uuid = event
+                .data
+                .get("space")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let data: FileData = serde_json::from_value(event.data.clone())
+                .map_err(|_| error_code("invalid-event"))?;
+            let kind = media_kind(&data.media_type, &data.name);
+            if kind.is_none() {
+                return Ok(());
+            }
+            sidecar::lock_pairing(tx)
+                .await
+                .map_err(|error| storage_error(&error))?;
+            let (folder, stem) = split_stem(&data.path);
+            let hydrated: Option<Uuid> = sqlx::query_scalar(
+                "UPDATE m_photos.assets SET space_id = $3 \
+                 WHERE household_id = $1 AND file_id = $2 AND space_id IS NULL \
+                 RETURNING id",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(space_id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            let Some(asset) = hydrated else {
+                return Ok(());
+            };
+            // Only photos can own sidecars; skip sidecar re-pairing for videos.
+            let mut stale = if kind == Some("photo") {
+                let moves = sidecar::assign_owners(
+                    tx,
+                    sidecar::Scope::Media {
+                        folder,
+                        file_name: &data.name,
+                        stem,
+                        space_id,
+                    },
+                )
+                .await
+                .map_err(|error| storage_error(&error))?;
+                sidecar::touched(&moves)
+            } else {
+                BTreeSet::new()
+            };
+            stale.insert(asset);
+            for id in stale {
+                mark_stale_pending(ctx, tx, id).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -183,17 +353,30 @@ impl EventHandler for FilesEvents {
             {
                 return handle_lifecycle(ctx, tx, &scope, event).await;
             }
-            let Some(asset_id) = insert_file(tx, &event.subject, event)
+            let ingested = insert_file(tx, &event.subject, event)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "Photos could not index a Files event");
                     error_code("photos-storage")
-                })?
-            else {
-                if event_is_sidecar(event) {
-                    reextract_sidecar_asset(ctx, tx, event).await?;
+                })?;
+            let Inserted {
+                asset_id,
+                displaced,
+            } = match ingested {
+                Ingested::Asset(inserted) => inserted,
+                Ingested::Sidecar(reextract) => {
+                    for asset in reextract {
+                        requeue_extraction(ctx, tx, asset).await?;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                Ingested::Scoped(stale) => {
+                    for asset in stale {
+                        mark_stale_pending(ctx, tx, asset).await?;
+                    }
+                    return Ok(());
+                }
+                Ingested::Skipped => return Ok(()),
             };
             let tuple = TupleWrite::permanent(TupleKey::new(
                 ObjectRef::new("photos/asset", asset_id),
@@ -232,6 +415,9 @@ impl EventHandler for FilesEvents {
             .await
             .map_err(|error| storage_error(&error))?;
             crate::extract::enqueue_extract(ctx, tx, asset_id, content_version).await?;
+            for asset in displaced {
+                requeue_extraction(ctx, tx, asset).await?;
+            }
             Ok(())
         })
     }
@@ -244,6 +430,9 @@ async fn enqueue_restored(
     trashed: bool,
 ) -> Result<(), ErrorCode> {
     if !trashed {
+        // Enqueue only assets that are already pending. Hydration or pairing recovery
+        // marks trashed assets pending at detection time (SA-4), so healthy ready assets
+        // are not re-transcoded merely because they were restored.
         for (asset, version, pending) in changed {
             if pending {
                 crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
@@ -352,6 +541,14 @@ async fn update_file(
         return Ok(());
     }
     let (folder, _) = split_stem(&data.path);
+    let known_sidecar: Option<i64> = sqlx::query_scalar(
+        "SELECT content_version FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
+    )
+    .bind(tx.household())
+    .bind(event.subject.uuid())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
     let hash = data
         .blake3
         .as_deref()
@@ -359,17 +556,27 @@ async fn update_file(
         .transpose()
         .map_err(|_| error_code("invalid-event"))?
         .map(|hash| hash.as_bytes().to_vec());
-    let updated: Option<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_photos.assets SET \
-         content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
-         content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
-         size = CASE WHEN $3 THEN $9 ELSE size END, \
-         file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
-         state = CASE WHEN $3 THEN 'pending' ELSE state END, \
-         file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
-         folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
-         revision = revision + 1, updated_at = now() \
-         WHERE household_id = $1 AND file_id = $2 RETURNING id, content_version",
+    // CTE captures space_id before update to detect cross-space moves.
+    // $10 = data.space; third RETURNING column is true when the file moved to a new space.
+    let updated: Option<(Uuid, i64, bool)> = sqlx::query_as(
+        "WITH old_space AS ( \
+           SELECT space_id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+         ) \
+         UPDATE m_photos.assets SET \
+           content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+           content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+           size = CASE WHEN $3 THEN $9 ELSE size END, \
+           file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
+           state = CASE WHEN $3 OR ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid) \
+                        THEN 'pending' ELSE state END, \
+           file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
+           folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
+           space_id = CASE WHEN $6 THEN $10::uuid ELSE m_photos.assets.space_id END, \
+           revision = revision + 1, updated_at = now() \
+         FROM old_space \
+         WHERE m_photos.assets.household_id = $1 AND m_photos.assets.file_id = $2 \
+         RETURNING m_photos.assets.id, m_photos.assets.content_version, \
+                   ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid)",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -380,13 +587,18 @@ async fn update_file(
     .bind(&data.name)
     .bind(folder)
     .bind(data.size)
+    .bind(data.space)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     sqlx::query(
-        "UPDATE m_photos.sidecar_files SET content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
-         full_name = CASE WHEN $5 THEN $6 ELSE full_name END, folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
-         stem = CASE WHEN $5 THEN $8 ELSE stem END WHERE household_id = $1 AND file_id = $2",
+        "UPDATE m_photos.sidecar_files SET \
+         content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+         full_name = CASE WHEN $5 THEN $6 ELSE full_name END, \
+         folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
+         stem = CASE WHEN $5 THEN $8 ELSE stem END, \
+         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END \
+         WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -396,15 +608,19 @@ async fn update_file(
     .bind(&data.name)
     .bind(folder)
     .bind(split_stem(&data.path).1)
+    .bind(data.space)
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     if content_changed {
-        if let Some((asset, content_version)) = updated {
+        if let Some((asset, content_version, _)) = updated {
             crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
-        } else if event_is_sidecar(event) {
+        } else if known_sidecar.is_some_and(|version| version != data.content_version) {
             reextract_sidecar_asset(ctx, tx, event).await?;
         }
+    } else if let Some((asset, _, true)) = updated {
+        // Cross-space move: re-extract to clear metadata imported from the former space.
+        requeue_extraction(ctx, tx, asset).await?;
     }
     Ok(())
 }
@@ -429,17 +645,36 @@ async fn reextract_sidecar_asset(
     tx: &mut HouseholdTx,
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
-    let paired: Option<(Uuid, i64, String)> = sqlx::query_as(
-        "SELECT a.id, a.content_version, a.state FROM m_photos.sidecar_files s \
-         JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
-         WHERE s.household_id = $1 AND s.file_id = $2 AND a.trashed_at IS NULL",
+    let paired: Option<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
     .fetch_optional(tx.conn())
     .await
+    .map_err(|error| storage_error(&error))?
+    .flatten();
+    match paired {
+        Some(asset) => requeue_extraction(ctx, tx, asset).await,
+        None => Ok(()),
+    }
+}
+
+async fn requeue_extraction(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), ErrorCode> {
+    let current: Option<(i64, String)> = sqlx::query_as(
+        "SELECT content_version, state FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2 AND trashed_at IS NULL",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
     .map_err(|error| storage_error(&error))?;
-    let Some((asset, content_version, state)) = paired else {
+    let Some((content_version, state)) = current else {
         return Ok(());
     };
     if state != "pending" {
@@ -454,6 +689,49 @@ async fn reextract_sidecar_asset(
         .map_err(|error| storage_error(&error))?;
     }
     crate::extract::enqueue_extract(ctx, tx, asset, content_version).await
+}
+
+/// Marks an asset pending for extraction even when trashed, then enqueues an extraction
+/// job only when the asset is live. Used by space hydration and pairing recovery to durably
+/// record stale state on a trashed asset so that the restore path can enqueue it without
+/// needing to know why re-extraction is needed.
+///
+/// Uses `SELECT ... FOR UPDATE` to serialize with the restore transaction: if restore and
+/// this function run concurrently, the row lock prevents the read/decide/write cycle from
+/// splitting across the restore commit, so one of them sees the final `trashed_at` state
+/// and the other holds the lock until the first completes.
+async fn mark_stale_pending(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), ErrorCode> {
+    let current: Option<(i64, String, bool)> = sqlx::query_as(
+        "SELECT content_version, state, trashed_at IS NULL FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    let Some((content_version, state, is_live)) = current else {
+        return Ok(());
+    };
+    if state != "pending" && state != "processing" {
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'pending', revision = revision + 1, \
+             updated_at = now() WHERE household_id = $1 AND id = $2",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+    }
+    if is_live {
+        crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+    }
+    Ok(())
 }
 
 async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
@@ -509,6 +787,9 @@ async fn delete_file(
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
+    sidecar::lock_pairing(tx)
+        .await
+        .map_err(|error| storage_error(&error))?;
     let asset: Option<(Uuid, i64)> = sqlx::query_as(
         "SELECT id, revision FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
     )
@@ -586,13 +867,36 @@ struct FileData {
     blake3: Option<String>,
     content_version: i64,
     modified_at: String,
+    space: Uuid,
 }
 
+/// What one Files event changed.
+enum Ingested {
+    /// Nothing Photos tracks, or a media file it already knew.
+    Skipped,
+    /// A sidecar was stored; these assets must be extracted again.
+    Sidecar(BTreeSet<Uuid>),
+    /// A new asset, and the assets that lost a sidecar to it.
+    Asset(Inserted),
+    /// A known asset just got its `space_id`; these assets must be extracted again,
+    /// the way space hydration would have.
+    Scoped(BTreeSet<Uuid>),
+}
+
+struct Inserted {
+    asset_id: Uuid,
+    displaced: BTreeSet<Uuid>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "INSERT CTE, three-case conflict dispatch, and sidecar pairing are one transactional unit."
+)]
 async fn insert_file(
     tx: &mut HouseholdTx,
     file: &GlobalId,
     event: &EventEnvelope,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<Ingested, sqlx::Error> {
     let mut data: FileData = serde_json::from_value(event.data.clone())
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     if event.type_ == "dev.stube.files.file.snapshot"
@@ -601,39 +905,10 @@ async fn insert_file(
         data.content_version = version;
     }
     if is_sidecar(&data.name, &data.media_type) {
-        let (folder, stem) = split_stem(&data.path);
-        let asset_id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND folder_path = $2 \
-             AND kind = 'photo' \
-             AND lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($3) \
-             ORDER BY id LIMIT 1",
-        )
-        .bind(tx.household())
-        .bind(folder)
-        .bind(stem)
-        .fetch_optional(tx.conn())
-        .await?;
-        sqlx::query(
-            "INSERT INTO m_photos.sidecar_files \
-             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (household_id, file_id) DO UPDATE SET \
-               content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
-               stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, asset_id = EXCLUDED.asset_id",
-        )
-        .bind(tx.household())
-        .bind(file.uuid())
-        .bind(data.content_version)
-        .bind(folder)
-        .bind(stem)
-        .bind(&data.name)
-        .bind(asset_id)
-        .execute(tx.conn())
-        .await?;
-        return Ok(None);
+        return insert_sidecar(tx, file, &data).await.map(Ingested::Sidecar);
     }
     let Some(kind) = media_kind(&data.media_type, &data.name) else {
-        return Ok(None);
+        return Ok(Ingested::Skipped);
     };
     let hash = if data.origin == "managed" {
         data.blake3
@@ -645,20 +920,41 @@ async fn insert_file(
     } else {
         None
     };
-    let (folder, _) = split_stem(&data.path);
+    let (folder, stem) = split_stem(&data.path);
     let modified_at = time::OffsetDateTime::parse(&data.modified_at, &Rfc3339)
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-    let inserted: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO m_photos.assets AS current \
-         (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
-          file_name, folder_path, content_blake3, state, taken_local, taken_at, taken_source) \
-         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, 'pending', \
-          $12, $12, 'mtime') \
-         ON CONFLICT (household_id, file_id) DO NOTHING \
-         RETURNING id",
+    if kind == "photo" {
+        sidecar::lock_pairing(tx).await?;
+    }
+    // CTE detects three cases:
+    // - new row (returned id == new_id): proceed with normal asset flow.
+    // - conflict, space filled (returned id != new_id, space_changed true): the asset had no
+    //   space, so hydration may no longer find it; extract it again and re-pair nearby sidecars.
+    // - conflict, no change (returned id != new_id, space_changed false): skip.
+    let new_id = Uuid::now_v7();
+    let result: Option<(Uuid, bool)> = sqlx::query_as(
+        "WITH before AS ( \
+           SELECT id, space_id FROM m_photos.assets WHERE household_id = $1 AND file_id = $3 \
+         ), \
+         upserted AS ( \
+           INSERT INTO m_photos.assets AS current \
+           (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+            size, file_name, folder_path, content_blake3, state, taken_local, taken_at, \
+            taken_source, space_id) \
+           VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, 'pending', \
+                   $12, $12, 'mtime', $13) \
+           ON CONFLICT (household_id, file_id) DO UPDATE SET \
+             space_id = CASE WHEN current.space_id IS NULL \
+                             THEN EXCLUDED.space_id \
+                             ELSE current.space_id END \
+           RETURNING id \
+         ) \
+         SELECT upserted.id, \
+                (before.id IS NULL OR before.space_id IS NULL) AS space_changed \
+         FROM upserted LEFT JOIN before ON true",
     )
     .bind(tx.household())
-    .bind(Uuid::now_v7())
+    .bind(new_id)
     .bind(file.uuid())
     .bind(data.content_version)
     .bind(&data.origin)
@@ -669,22 +965,105 @@ async fn insert_file(
     .bind(folder)
     .bind(hash)
     .bind(modified_at)
+    .bind(data.space)
     .fetch_optional(tx.conn())
     .await?;
-    if let Some(asset_id) = inserted {
-        let (_, stem) = split_stem(&data.path);
-        sqlx::query(
-            "UPDATE m_photos.sidecar_files SET asset_id = $3 \
-             WHERE household_id = $1 AND folder_path = $2 AND lower(stem) = lower($4)",
+    let Some((returned_id, space_changed)) = result else {
+        return Ok(Ingested::Skipped);
+    };
+    if returned_id != new_id {
+        if !space_changed {
+            return Ok(Ingested::Skipped);
+        }
+        let mut stale = BTreeSet::from([returned_id]);
+        if kind == "photo" {
+            let moves = sidecar::assign_owners(
+                tx,
+                sidecar::Scope::Media {
+                    folder,
+                    file_name: &data.name,
+                    stem,
+                    space_id: data.space,
+                },
+            )
+            .await?;
+            stale.extend(sidecar::touched(&moves));
+        }
+        return Ok(Ingested::Scoped(stale));
+    }
+    let asset_id = new_id;
+    let displaced = if kind == "photo" {
+        let moves = sidecar::assign_owners(
+            tx,
+            sidecar::Scope::Media {
+                folder,
+                file_name: &data.name,
+                stem,
+                space_id: data.space,
+            },
+        )
+        .await?;
+        let mut displaced = sidecar::touched(&moves);
+        displaced.remove(&asset_id);
+        displaced
+    } else {
+        BTreeSet::new()
+    };
+    Ok(Ingested::Asset(Inserted {
+        asset_id,
+        displaced,
+    }))
+}
+
+/// Stores a sidecar and returns the assets to extract again: whoever gained or lost it
+/// when its owner changed, and its owner when a known sidecar arrives with a new version.
+/// The same sidecar at the same version in the same place returns nothing.
+async fn insert_sidecar(
+    tx: &mut HouseholdTx,
+    file: &GlobalId,
+    data: &FileData,
+) -> Result<BTreeSet<Uuid>, sqlx::Error> {
+    let (folder, stem) = split_stem(&data.path);
+    sidecar::lock_pairing(tx).await?;
+    let known: Option<i64> = sqlx::query_scalar(
+        "SELECT content_version FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
+    )
+    .bind(tx.household())
+    .bind(file.uuid())
+    .fetch_optional(tx.conn())
+    .await?;
+    sqlx::query(
+        "INSERT INTO m_photos.sidecar_files \
+         (household_id, file_id, content_version, folder_path, stem, full_name, \
+          pairing_revision, space_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1, $7) \
+         ON CONFLICT (household_id, file_id) DO UPDATE SET \
+           content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
+           stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, \
+           space_id = EXCLUDED.space_id",
+    )
+    .bind(tx.household())
+    .bind(file.uuid())
+    .bind(data.content_version)
+    .bind(folder)
+    .bind(stem)
+    .bind(&data.name)
+    .bind(data.space)
+    .execute(tx.conn())
+    .await?;
+    let moves = sidecar::assign_owners(tx, sidecar::Scope::Sidecar(file.uuid())).await?;
+    let mut reextract = sidecar::touched(&moves);
+    if known.is_some_and(|version| version != data.content_version) {
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
         )
         .bind(tx.household())
-        .bind(folder)
-        .bind(asset_id)
-        .bind(stem)
-        .execute(tx.conn())
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
         .await?;
+        reextract.extend(owner);
     }
-    Ok(inserted)
+    Ok(reextract)
 }
 
 fn is_sidecar(name: &str, media_type: &str) -> bool {
@@ -737,10 +1116,12 @@ fn extension_kind(name: &str) -> Option<&'static str> {
 pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
 
     use serde_json::json;
     use stube_sdk::GlobalId;
     use stube_sdk::authz::Authz;
+    use stube_sdk::blobs::Blobs;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::events::{EventId, Events, NewEvent};
     use stube_sdk::household_modules::HouseholdModules;
@@ -753,8 +1134,10 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
+        pairing_recovery_subscriber, space_hydration_restore_subscriber,
+        space_hydration_subscriber,
     };
-    use crate::test_support::{begin, begin_event, household, migrated};
+    use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
     pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
@@ -856,27 +1239,45 @@ pub(crate) mod tests {
         handler_from_context(test_context(enabled, events, jobs))
     }
 
-    fn test_context(
+    fn test_context(enabled: bool, events: Arc<dyn Events>, jobs: Arc<JobsRecorder>) -> ModuleCtx {
+        context(enabled, events, jobs, None)
+    }
+
+    /// A context that also declares `Blobs` when `blobs` is given, for handlers that
+    /// release them.
+    fn context(
         enabled: bool,
-        events: Arc<EventRecorder>,
+        events: Arc<dyn Events>,
         jobs: Arc<JobsRecorder>,
+        blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
-        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
-            Capability::Events,
-            Capability::Authz,
-            Capability::Jobs,
-        ]);
+        let capabilities: &'static [Capability] = if blobs.is_some() {
+            &[
+                Capability::Events,
+                Capability::Authz,
+                Capability::Blobs,
+                Capability::Jobs,
+            ]
+        } else {
+            &[Capability::Events, Capability::Authz, Capability::Jobs]
+        };
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
         ));
-        let events_service: Arc<dyn Events> = events;
         let jobs_service: Arc<dyn Jobs> = jobs;
-        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let mut builder = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .service(Capability::Authz, authz)
-            .service(Capability::Events, events_service)
-            .service(Capability::Jobs, jobs_service)
+            .service(Capability::Events, events)
+            .service(Capability::Jobs, jobs_service);
+        if let Some(blobs) = blobs {
+            builder = builder
+                .service(Capability::Blobs, blobs)
+                .content(Arc::new(NoContent));
+        }
+        builder
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(TestModules(enabled)))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -953,10 +1354,103 @@ pub(crate) mod tests {
         handler: &dyn super::EventHandler,
         event: &EventEnvelope,
     ) {
+        commit(deliver_held(db, handler, event).await).await;
+    }
+
+    /// Runs `handler` on `event` and leaves the delivery transaction open.
+    async fn deliver_held(
+        db: &stube_db::Db,
+        handler: &dyn super::EventHandler,
+        event: &EventEnvelope,
+    ) -> stube_sdk::DeliveryTx {
         let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
         let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
         handler.handle(&mut delivery, event).await.unwrap();
+        delivery
+    }
+
+    async fn commit(delivery: stube_sdk::DeliveryTx) {
         delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    type Delivery = tokio::task::JoinHandle<Result<(), stube_sdk::jobs::ErrorCode>>;
+
+    /// Delivers `event` on its own connection in a task, which commits when the handler
+    /// returns.
+    fn spawn_deliver(
+        db: &stube_db::Db,
+        handler: &Arc<dyn super::EventHandler>,
+        event: &EventEnvelope,
+    ) -> Delivery {
+        let (db, handler, event) = (db.clone(), Arc::clone(handler), event.clone());
+        tokio::spawn(async move {
+            let (tx, scope) = begin_event(&db, event.household, &event.id.to_string()).await;
+            let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
+            handler.handle(&mut delivery, &event).await?;
+            commit(delivery).await;
+            Ok(())
+        })
+    }
+
+    /// Waits for a delivery task, so a lock cycle fails the test instead of hanging it.
+    async fn finished(delivery: Delivery) {
+        tokio::time::timeout(Duration::from_secs(20), delivery)
+            .await
+            .expect("the delivery never finished")
+            .expect("the delivery task panicked")
+            .expect("the handler failed");
+    }
+
+    /// Waits until a backend of this database waits for a lock whose wait event matches
+    /// `wait_event` (`advisory`, `transactionid`, `tuple`; `%` matches any).
+    async fn wait_for_lock_wait(db: &stube_db::Db, wait_event: &str) {
+        for _ in 0..500 {
+            let mut tx = db.instance_tx().await.unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock' AND wait_event LIKE $1",
+            )
+            .bind(wait_event)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            if waiting > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no backend waited for a {wait_event} lock");
+    }
+
+    /// Events whose first `publish` parks until released, to hold a handler in the middle
+    /// of its transaction.
+    #[derive(Debug, Default)]
+    struct GatedEvents {
+        reached: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl Events for GatedEvents {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: NewEvent,
+        ) -> BoxFuture<'a, Result<EventId, stube_sdk::events::EventError>> {
+            Box::pin(async move {
+                self.reached.notify_one();
+                self.release.notified().await;
+                Ok(EventId::new())
+            })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a stube_sdk::TxScope,
+            _: EventId,
+        ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+            Box::pin(async { Ok(true) })
+        }
     }
 
     #[tokio::test]
@@ -1123,37 +1617,53 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn late_sidecar_reextracts_image() {
+        assert_late_sidecar_reextracts("IMG_1.JPG.xmp").await;
+    }
+
+    #[tokio::test]
+    async fn late_short_name_sidecar_reextracts_image() {
+        assert_late_sidecar_reextracts("IMG_1.xmp").await;
+    }
+
+    async fn insert_pending_jpeg(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file_id: Uuid,
+    ) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source, space_id) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_1.JPG', 'Camera', 'pending', now(), now(), 'exif', $4)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file_id)
+        .bind(Uuid::nil())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn assert_late_sidecar_reextracts(sidecar_name: &str) {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
         let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let asset = Uuid::now_v7();
-        let mut tx = begin(db, home).await;
-        sqlx::query(
-            "INSERT INTO m_photos.assets \
-             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
-              file_name, folder_path, state, taken_local, taken_at, taken_source) \
-             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time')",
-        )
-        .bind(home)
-        .bind(asset)
-        .bind(file.uuid())
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        insert_pending_jpeg(db, home, asset, file.uuid()).await;
 
-        let events = Arc::new(EventRecorder::default());
-        let jobs = Arc::new(JobsRecorder::default());
-        let handler = handler_with_jobs(true, events, jobs.clone());
-        let event = sidecar_event(home, &sidecar);
-        deliver(db, handler.as_ref(), &event).await;
-
+        let initial_extraction =
+            crate::extract::tests::extract_ingest_asset(db, home, asset, sidecar.uuid()).await;
         let mut tx = begin(db, home).await;
-        let state: String = sqlx::query_scalar(
-            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        let initial: (String, Option<i16>, Option<String>) = sqlx::query_as(
+            "SELECT to_char(taken_local, 'YYYY-MM-DD HH24:MI:SS'), tz_offset_min, taken_source \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
         .bind(asset)
@@ -1161,13 +1671,73 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(state, "pending");
+
+        let events = Arc::new(EventRecorder::default());
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, events, jobs.clone());
+        let mut event = sidecar_event(home, &sidecar);
+        event.data["name"] = json!(sidecar_name);
+        event.data["path"] = json!(format!("Camera/{sidecar_name}"));
+        deliver(db, handler.as_ref(), &event).await;
+
+        let extraction =
+            crate::extract::tests::extract_ingest_asset(db, home, asset, sidecar.uuid()).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (String, Option<Uuid>, Option<String>, Option<i16>, Option<String>) = sqlx::query_as(
+            "SELECT a.state, s.asset_id, \
+                    to_char(a.taken_local, 'YYYY-MM-DD HH24:MI:SS'), a.tz_offset_min, a.taken_source \
+             FROM m_photos.assets a \
+             LEFT JOIN m_photos.sidecar_files s ON s.household_id = a.household_id \
+               AND s.file_id = $3 WHERE a.household_id = $1 AND a.id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         let requests = jobs.0.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].kind, "photos.extract");
+        let payload = requests
+            .first()
+            .and_then(|request| serde_json::from_str::<serde_json::Value>(&request.payload).ok());
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
-            json!({"asset": asset, "content_version": 1})
+            (
+                extraction,
+                initial_extraction,
+                (initial.0.as_str(), initial.1, initial.2.as_deref()),
+                (
+                    row.0.as_str(),
+                    row.1,
+                    row.2.as_deref(),
+                    row.3,
+                    row.4.as_deref(),
+                ),
+                (
+                    requests.len(),
+                    requests.first().map(|request| request.kind.as_str()),
+                    payload,
+                ),
+            ),
+            (
+                stube_sdk::jobs::JobOutcome::Done,
+                stube_sdk::jobs::JobOutcome::Done,
+                ("2019-01-01 00:00:00", Some(120_i16), Some("exif")),
+                (
+                    "pending",
+                    Some(asset),
+                    Some("2014-05-05 14:00:00"),
+                    Some(60_i16),
+                    Some("sidecar"),
+                ),
+                (
+                    1,
+                    Some("photos.extract"),
+                    Some(json!({"asset": asset, "content_version": 1})),
+                ),
+            ),
+            "late sidecar pairing, extraction metadata, and re-extraction request must all be correct"
         );
     }
 
@@ -1462,7 +2032,10 @@ pub(crate) mod tests {
         let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let handler = handler(true, Arc::new(EventRecorder::default()));
 
-        deliver(db, handler.as_ref(), &sidecar_event(home, &sidecar)).await;
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_0001.jpg.xmp");
+        sidecar_event.data["path"] = json!("Camera/IMG_0001.jpg.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
         let image_event = file_event(
             home,
             &image,
@@ -1484,6 +2057,1090 @@ pub(crate) mod tests {
         .unwrap();
         assert!(paired.is_some());
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sidecar_does_not_pair_across_image_extensions() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let image = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let mut image_event = file_event(
+            home,
+            &image,
+            "image/png",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        image_event.data["name"] = json!("IMG_1.PNG");
+        image_event.data["path"] = json!("Camera/IMG_1.PNG");
+        deliver(db, handler.as_ref(), &image_event).await;
+
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+        sidecar_event.data["path"] = json!("Camera/IMG_1.JPG.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
+
+        let mut tx = begin(db, home).await;
+        let paired: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(paired.is_none());
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn full_filename_sidecar_prefers_jpeg_over_same_stem_png_in_any_arrival_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, sidecar_first) in [("SidecarFirst", true), ("ImagesFirst", false)] {
+            let jpeg = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let png = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let mut jpeg_event = file_event(
+                home,
+                &jpeg,
+                "image/jpeg",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            jpeg_event.data["name"] = json!("IMG_1.JPG");
+            jpeg_event.data["path"] = json!(format!("{folder}/IMG_1.JPG"));
+            let mut png_event = file_event(
+                home,
+                &png,
+                "image/png",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            png_event.data["name"] = json!("IMG_1.JPG.PNG");
+            png_event.data["path"] = json!(format!("{folder}/IMG_1.JPG.PNG"));
+            let mut sidecar_event = sidecar_event(home, &sidecar);
+            sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+            sidecar_event.data["path"] = json!(format!("{folder}/IMG_1.JPG.xmp"));
+
+            if sidecar_first {
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+                deliver(db, handler.as_ref(), &jpeg_event).await;
+                deliver(db, handler.as_ref(), &png_event).await;
+            } else {
+                deliver(db, handler.as_ref(), &png_event).await;
+                deliver(db, handler.as_ref(), &jpeg_event).await;
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+            }
+
+            let mut tx = begin(db, home).await;
+            let paired: Option<Uuid> = sqlx::query_scalar(
+                "SELECT asset_id FROM m_photos.sidecar_files \
+                 WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(sidecar.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            let expected: Uuid = sqlx::query_scalar(
+                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(jpeg.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(paired, Some(expected), "folder {folder}");
+            tx.commit().await.unwrap();
+        }
+    }
+
+    async fn asset_of_file(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+    ) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let asset = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        asset
+    }
+
+    fn extract_jobs_since(jobs: &JobsRecorder, from: usize) -> Vec<Uuid> {
+        jobs.0.lock().unwrap()[from..]
+            .iter()
+            .filter(|request| request.kind == "photos.extract")
+            .map(|request| {
+                let payload: serde_json::Value = serde_json::from_str(&request.payload).unwrap();
+                serde_json::from_value(payload["asset"].clone()).unwrap()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn displaced_png_reextracts_without_the_sidecar_metadata() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        let jpeg = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let png = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+        sidecar_event.data["path"] = json!("Displaced/IMG_1.JPG.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
+
+        let mut png_event = file_event(
+            home,
+            &png,
+            "image/png",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        png_event.data["name"] = json!("IMG_1.JPG.PNG");
+        png_event.data["path"] = json!("Displaced/IMG_1.JPG.PNG");
+        deliver(db, handler.as_ref(), &png_event).await;
+        let png_asset = asset_of_file(db, home, &png).await;
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("belongs to exact JPEG".to_owned());
+        let png_bytes = crate::extract::tests::test_png_bytes();
+        let initial = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            png_asset,
+            png_bytes.clone(),
+            "image/png",
+            vec![(sidecar.uuid(), stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(
+            matches!(initial, stube_sdk::jobs::JobOutcome::Done),
+            "{initial:?}"
+        );
+        assert_eq!(
+            description_of(db, home, png_asset).await.as_deref(),
+            Some("belongs to exact JPEG"),
+            "the PNG imports the sidecar before the JPEG displaces it"
+        );
+
+        let mut jpeg_event = file_event(
+            home,
+            &jpeg,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        jpeg_event.data["name"] = json!("IMG_1.JPG");
+        jpeg_event.data["path"] = json!("Displaced/IMG_1.JPG");
+        let enqueued_before = jobs.0.lock().unwrap().len();
+        deliver(db, handler.as_ref(), &jpeg_event).await;
+        let jpeg_asset = asset_of_file(db, home, &jpeg).await;
+        let mut extracted = extract_jobs_since(&jobs, enqueued_before);
+        extracted.sort();
+        let mut expected = vec![png_asset, jpeg_asset];
+        expected.sort();
+        assert_eq!(extracted, expected);
+
+        let displaced = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            png_asset,
+            png_bytes,
+            "image/png",
+            vec![],
+        )
+        .await;
+        assert!(
+            matches!(displaced, stube_sdk::jobs::JobOutcome::Done),
+            "{displaced:?}"
+        );
+        let description = description_of(db, home, png_asset).await;
+        let mut tx = begin(db, home).await;
+        let paired_asset: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None);
+        assert_eq!(paired_asset, Some(jpeg_asset));
+    }
+
+    #[tokio::test]
+    async fn video_sidecar_stays_unpaired_in_any_arrival_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, sidecar_first) in [("SidecarFirst", true), ("VideoFirst", false)] {
+            let video = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let mut video_event = file_event(
+                home,
+                &video,
+                "video/mp4",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            video_event.data["name"] = json!("clip.mp4");
+            video_event.data["path"] = json!(format!("{folder}/clip.mp4"));
+            let mut sidecar_event = sidecar_event(home, &sidecar);
+            sidecar_event.data["name"] = json!("clip.mp4.xmp");
+            sidecar_event.data["path"] = json!(format!("{folder}/clip.mp4.xmp"));
+
+            if sidecar_first {
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+                deliver(db, handler.as_ref(), &video_event).await;
+            } else {
+                deliver(db, handler.as_ref(), &video_event).await;
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+            }
+
+            let mut tx = begin(db, home).await;
+            let paired: Option<Uuid> = sqlx::query_scalar(
+                "SELECT asset_id FROM m_photos.sidecar_files \
+                 WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(sidecar.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert!(paired.is_none(), "folder {folder}");
+            tx.commit().await.unwrap();
+        }
+    }
+
+    fn new_file() -> GlobalId {
+        GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap()
+    }
+
+    fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+        ids.sort();
+        ids
+    }
+
+    fn media_type_of(name: &str) -> &'static str {
+        match name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("heic") => "image/heic",
+            Some("avif") => "image/avif",
+            Some("png") => "image/png",
+            Some("mov") => "video/quicktime",
+            _ => "image/jpeg",
+        }
+    }
+
+    fn media_event(
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        folder: &str,
+        name: &str,
+    ) -> EventEnvelope {
+        let mut event = file_event(
+            home,
+            file,
+            media_type_of(name),
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        event.data["name"] = json!(name);
+        event.data["path"] = json!(format!("{folder}/{name}"));
+        event
+    }
+
+    fn xmp_event(
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        folder: &str,
+        name: &str,
+    ) -> EventEnvelope {
+        let mut event = sidecar_event(home, file);
+        event.data["name"] = json!(name);
+        event.data["path"] = json!(format!("{folder}/{name}"));
+        event
+    }
+
+    /// `event` as the backfill or a replay delivers it: a snapshot of `version`.
+    fn snapshot(mut event: EventEnvelope, version: i64) -> EventEnvelope {
+        event.id = EventId::new();
+        event.type_ = "dev.stube.files.file.snapshot".to_owned();
+        event.snapshot = true;
+        event.subject_version = Some(version);
+        event
+    }
+
+    async fn owner_of(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        sidecar: &GlobalId,
+    ) -> Option<Uuid> {
+        sidecar_state(db, home, sidecar.uuid()).await.0
+    }
+
+    /// A sidecar row's owner and pairing revision.
+    async fn sidecar_state(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: Uuid,
+    ) -> (Option<Uuid>, i16) {
+        let mut tx = begin(db, home).await;
+        let state = sqlx::query_as(
+            "SELECT asset_id, pairing_revision FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        state
+    }
+
+    async fn description_of(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> Option<String> {
+        let mut tx = begin(db, home).await;
+        let description = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        description
+    }
+
+    async fn state_of(db: &stube_db::Db, home: stube_sdk::HouseholdId, asset: Uuid) -> String {
+        let mut tx = begin(db, home).await;
+        let state = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        state
+    }
+
+    fn arrival_orders() -> Vec<[usize; 4]> {
+        let mut orders = Vec::new();
+        for first in 0..4 {
+            for second in 0..4 {
+                for third in 0..4 {
+                    for fourth in 0..4 {
+                        if BTreeSet::from([first, second, third, fourth]).len() == 4 {
+                            orders.push([first, second, third, fourth]);
+                        }
+                    }
+                }
+            }
+        }
+        orders
+    }
+
+    #[tokio::test]
+    async fn short_name_ties_pick_one_owner_in_every_arrival_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (round, order) in arrival_orders().into_iter().enumerate() {
+            let folder = format!("Tie{round}");
+            let files = [new_file(), new_file(), new_file(), new_file()];
+            let events = [
+                media_event(home, &files[0], &folder, "IMG_1.JPG"),
+                media_event(home, &files[1], &folder, "IMG_1.MOV"),
+                media_event(home, &files[2], &folder, "IMG_1.HEIC"),
+                xmp_event(home, &files[3], &folder, "IMG_1.xmp"),
+            ];
+            for index in order {
+                deliver(db, handler.as_ref(), &events[index]).await;
+            }
+
+            let heic = asset_of_file(db, home, &files[2]).await;
+            assert_eq!(
+                owner_of(db, home, &files[3]).await,
+                Some(heic),
+                "the lowest photo name owns IMG_1.xmp and a video never does: {order:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn replayed_files_events_cause_no_second_extraction() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler =
+            handler_with_jobs(true, Arc::new(EventRecorder::default()), Arc::clone(&jobs));
+        let image_event = media_event(home, &new_file(), "Camera", "IMG_1.JPG");
+        let sidecar_event = xmp_event(home, &new_file(), "Camera", "IMG_1.xmp");
+        deliver(db, handler.as_ref(), &image_event).await;
+        deliver(db, handler.as_ref(), &sidecar_event).await;
+        let settled = jobs.0.lock().unwrap().len();
+        assert_eq!(settled, 2, "the new image and its late sidecar");
+
+        for replay in [
+            image_event.clone(),
+            sidecar_event.clone(),
+            snapshot(image_event, 1),
+            snapshot(sidecar_event, 1),
+        ] {
+            deliver(db, handler.as_ref(), &replay).await;
+        }
+
+        assert_eq!(jobs.0.lock().unwrap().len(), settled);
+    }
+
+    #[tokio::test]
+    async fn a_new_owner_displaces_the_old_one_and_both_are_extracted_again() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler =
+            handler_with_jobs(true, Arc::new(EventRecorder::default()), Arc::clone(&jobs));
+        let (jpeg, heic, short_sidecar, full_sidecar) =
+            (new_file(), new_file(), new_file(), new_file());
+        deliver(
+            db,
+            handler.as_ref(),
+            &media_event(home, &jpeg, "Camera", "IMG_1.JPG"),
+        )
+        .await;
+        deliver(
+            db,
+            handler.as_ref(),
+            &xmp_event(home, &short_sidecar, "Camera", "IMG_1.xmp"),
+        )
+        .await;
+        let jpeg_asset = asset_of_file(db, home, &jpeg).await;
+        assert_eq!(owner_of(db, home, &short_sidecar).await, Some(jpeg_asset));
+
+        let before = jobs.0.lock().unwrap().len();
+        deliver(
+            db,
+            handler.as_ref(),
+            &media_event(home, &heic, "Camera", "IMG_1.HEIC"),
+        )
+        .await;
+        let heic_asset = asset_of_file(db, home, &heic).await;
+        assert_eq!(owner_of(db, home, &short_sidecar).await, Some(heic_asset));
+        assert_eq!(
+            sorted(extract_jobs_since(&jobs, before)),
+            sorted(vec![jpeg_asset, heic_asset]),
+            "the JPEG loses IMG_1.xmp to the HEIC, which sorts first"
+        );
+
+        let before = jobs.0.lock().unwrap().len();
+        deliver(
+            db,
+            handler.as_ref(),
+            &xmp_event(home, &full_sidecar, "Camera", "IMG_1.HEIC.xmp"),
+        )
+        .await;
+        assert_eq!(owner_of(db, home, &full_sidecar).await, Some(heic_asset));
+        assert_eq!(owner_of(db, home, &short_sidecar).await, Some(heic_asset));
+        assert_eq!(extract_jobs_since(&jobs, before), vec![heic_asset]);
+    }
+
+    #[tokio::test]
+    async fn a_known_sidecar_upsert_extracts_only_its_owner_again() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler =
+            handler_with_jobs(true, Arc::new(EventRecorder::default()), Arc::clone(&jobs));
+        let (heic, jpeg, sidecar) = (new_file(), new_file(), new_file());
+        deliver(
+            db,
+            handler.as_ref(),
+            &media_event(home, &heic, "Camera", "IMG_1.HEIC"),
+        )
+        .await;
+        deliver(
+            db,
+            handler.as_ref(),
+            &media_event(home, &jpeg, "Camera", "IMG_1.JPG"),
+        )
+        .await;
+        let created = xmp_event(home, &sidecar, "Camera", "IMG_1.xmp");
+        deliver(db, handler.as_ref(), &created).await;
+        let heic_asset = asset_of_file(db, home, &heic).await;
+
+        let before = jobs.0.lock().unwrap().len();
+        let upsert = snapshot(created.clone(), 2);
+        deliver(db, handler.as_ref(), &upsert).await;
+        deliver(db, handler.as_ref(), &upsert).await;
+        assert_eq!(extract_jobs_since(&jobs, before), vec![heic_asset]);
+
+        let before = jobs.0.lock().unwrap().len();
+        let mut update = created;
+        update.type_ = FILE_UPDATED.to_owned();
+        update.data["changed"] = json!(["content"]);
+        update.data["content_version"] = json!(3);
+        deliver(db, handler.as_ref(), &update).await;
+        deliver(db, handler.as_ref(), &update).await;
+        assert_eq!(extract_jobs_since(&jobs, before), vec![heic_asset]);
+    }
+
+    fn pairing_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        pairing_recovery_subscriber(context).handler
+    }
+
+    async fn seed_asset(
+        tx: &mut stube_sdk::HouseholdTx,
+        home: stube_sdk::HouseholdId,
+        file: Uuid,
+        (folder, name): (&str, &str),
+        description: Option<&str>,
+    ) -> Uuid {
+        let asset = Uuid::now_v7();
+        let media_type = media_type_of(name);
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source, description, \
+              space_id) \
+             VALUES ($1, $2, $3, 1, 'managed', $4, $5, 123, $6, $7, 'ready', now(), now(), \
+                     'exif', $8, $9)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file)
+        .bind(super::media_kind(media_type, name).unwrap())
+        .bind(media_type)
+        .bind(name)
+        .bind(folder)
+        .bind(description)
+        .bind(Uuid::nil())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        asset
+    }
+
+    /// A sidecar row as an older release wrote it, with no pairing revision.
+    async fn seed_sidecar(
+        tx: &mut stube_sdk::HouseholdTx,
+        home: stube_sdk::HouseholdId,
+        file: Uuid,
+        (folder, name): (&str, &str),
+        holder: Uuid,
+    ) {
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+              space_id) \
+             VALUES ($1, $2, 1, $3, $4, $5, $6, $7)",
+        )
+        .bind(home)
+        .bind(file)
+        .bind(folder)
+        .bind(stem)
+        .bind(name)
+        .bind(holder)
+        .bind(Uuid::nil())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct VideoHeld {
+        heic: Uuid,
+        mov: Uuid,
+        sidecar: Uuid,
+    }
+
+    impl VideoHeld {
+        fn new() -> Self {
+            Self {
+                heic: Uuid::now_v7(),
+                mov: Uuid::now_v7(),
+                sidecar: Uuid::now_v7(),
+            }
+        }
+    }
+
+    /// `IMG_1.MOV` holds `IMG_1.xmp` and still carries the caption it imported from it,
+    /// as before videos were left out of sidecar pairing. Returns the HEIC and MOV assets.
+    async fn seed_video_held(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        files: VideoHeld,
+    ) -> (Uuid, Uuid) {
+        let mut tx = begin(db, home).await;
+        let heic = seed_asset(&mut tx, home, files.heic, ("Camera", "IMG_1.HEIC"), None).await;
+        let mov = seed_asset(
+            &mut tx,
+            home,
+            files.mov,
+            ("Camera", "IMG_1.MOV"),
+            Some("caption from the sidecar"),
+        )
+        .await;
+        seed_sidecar(&mut tx, home, files.sidecar, ("Camera", "IMG_1.xmp"), mov).await;
+        tx.commit().await.unwrap();
+        (heic, mov)
+    }
+
+    fn recovery_event(home: stube_sdk::HouseholdId, sidecar: Uuid, name: &str) -> EventEnvelope {
+        let file = GlobalId::from_parts("files", "file", sidecar).unwrap();
+        snapshot(xmp_event(home, &file, "Camera", name), 1)
+    }
+
+    #[tokio::test]
+    async fn recovery_moves_a_video_held_sidecar_to_the_photo_and_is_idempotent() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let files = VideoHeld::new();
+        let (heic, mov) = seed_video_held(db, home, files).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+
+        let event = recovery_event(home, files.sidecar, "IMG_1.xmp");
+        deliver(db, recovery.as_ref(), &event).await;
+
+        assert_eq!(
+            sidecar_state(db, home, files.sidecar).await,
+            (Some(heic), 1)
+        );
+        assert_eq!(
+            sorted(extract_jobs_since(&jobs, 0)),
+            sorted(vec![heic, mov])
+        );
+        assert_eq!(state_of(db, home, heic).await, "pending");
+        assert_eq!(state_of(db, home, mov).await, "pending");
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("caption from the sidecar".to_owned());
+        let sidecar = vec![(files.sidecar, stube_xmp::render(&metadata).into_bytes())];
+        let photo = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            heic,
+            crate::extract::tests::test_png_bytes(),
+            "image/heic",
+            sidecar,
+        )
+        .await;
+        let video = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            mov,
+            stube_testkit::media::movie(&stube_testkit::media::Movie::default()),
+            "video/quicktime",
+            vec![],
+        )
+        .await;
+        assert!(
+            matches!(photo, stube_sdk::jobs::JobOutcome::Done),
+            "{photo:?}"
+        );
+        assert!(
+            matches!(video, stube_sdk::jobs::JobOutcome::Done),
+            "{video:?}"
+        );
+        assert_eq!(
+            description_of(db, home, heic).await.as_deref(),
+            Some("caption from the sidecar")
+        );
+        assert_eq!(description_of(db, home, mov).await, None);
+
+        let settled = jobs.0.lock().unwrap().len();
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, files.sidecar, "IMG_1.xmp"),
+        )
+        .await;
+        assert_eq!(
+            jobs.0.lock().unwrap().len(),
+            settled,
+            "a second run changes nothing"
+        );
+        assert_eq!(
+            sidecar_state(db, home, files.sidecar).await,
+            (Some(heic), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_corrects_a_png_holding_full_and_short_name_sidecars() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (full, short) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let heic = seed_asset(
+            &mut tx,
+            home,
+            Uuid::now_v7(),
+            ("Camera", "IMG_1.HEIC"),
+            None,
+        )
+        .await;
+        let png = seed_asset(
+            &mut tx,
+            home,
+            Uuid::now_v7(),
+            ("Camera", "IMG_1.PNG"),
+            Some("from the wrong sidecar"),
+        )
+        .await;
+        seed_sidecar(&mut tx, home, full, ("Camera", "IMG_1.HEIC.xmp"), png).await;
+        seed_sidecar(&mut tx, home, short, ("Camera", "IMG_1.xmp"), png).await;
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, full, "IMG_1.HEIC.xmp"),
+        )
+        .await;
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, short, "IMG_1.xmp"),
+        )
+        .await;
+
+        assert_eq!(sidecar_state(db, home, full).await, (Some(heic), 1));
+        assert_eq!(sidecar_state(db, home, short).await, (Some(heic), 1));
+        let requeued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
+        assert_eq!(requeued, BTreeSet::from([heic, png]));
+    }
+
+    #[tokio::test]
+    async fn recovery_extracts_an_owner_that_does_not_change() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (short, full) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let jpeg = seed_asset(
+            &mut tx,
+            home,
+            Uuid::now_v7(),
+            ("Camera", "IMG_1.JPG"),
+            Some("short"),
+        )
+        .await;
+        seed_sidecar(&mut tx, home, short, ("Camera", "IMG_1.xmp"), jpeg).await;
+        seed_sidecar(&mut tx, home, full, ("Camera", "IMG_1.JPG.xmp"), jpeg).await;
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+
+        for (file, name) in [(short, "IMG_1.xmp"), (full, "IMG_1.JPG.xmp")] {
+            let before = jobs.0.lock().unwrap().len();
+            deliver(db, recovery.as_ref(), &recovery_event(home, file, name)).await;
+            assert_eq!(
+                sidecar_state(db, home, file).await,
+                (Some(jpeg), 1),
+                "{name}"
+            );
+            assert_eq!(
+                extract_jobs_since(&jobs, before),
+                vec![jpeg],
+                "recovering {name} extracts its unchanged owner"
+            );
+        }
+
+        let caption = |text: &str| {
+            let mut metadata = stube_xmp::Metadata::default();
+            metadata.description = Some(text.to_owned());
+            stube_xmp::render(&metadata).into_bytes()
+        };
+        let outcome = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            jpeg,
+            crate::extract::tests::test_png_bytes(),
+            "image/jpeg",
+            vec![(short, caption("short")), (full, caption("full"))],
+        )
+        .await;
+        assert!(
+            matches!(outcome, stube_sdk::jobs::JobOutcome::Done),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            description_of(db, home, jpeg).await.as_deref(),
+            Some("full"),
+            "the full-name sidecar wins once the owner is extracted again"
+        );
+
+        let settled = jobs.0.lock().unwrap().len();
+        for (file, name) in [(short, "IMG_1.xmp"), (full, "IMG_1.JPG.xmp")] {
+            deliver(db, recovery.as_ref(), &recovery_event(home, file, name)).await;
+        }
+        assert_eq!(
+            jobs.0.lock().unwrap().len(),
+            settled,
+            "a second delivery enqueues nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_never_crosses_households() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (a, b) = (household(db, "A").await, household(db, "B").await);
+        let files = VideoHeld::new();
+        let (heic_a, mov_a) = seed_video_held(db, a, files).await;
+        let (_, mov_b) = seed_video_held(db, b, files).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(a, files.sidecar, "IMG_1.xmp"),
+        )
+        .await;
+
+        assert_eq!(sidecar_state(db, a, files.sidecar).await, (Some(heic_a), 1));
+        assert_eq!(sidecar_state(db, b, files.sidecar).await, (Some(mov_b), 0));
+        assert_eq!(state_of(db, b, mov_b).await, "ready");
+        assert_eq!(
+            sorted(extract_jobs_since(&jobs, 0)),
+            sorted(vec![heic_a, mov_a])
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_does_nothing_for_a_household_without_photos() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let files = VideoHeld::new();
+        let (_, mov) = seed_video_held(db, home, files).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(false, Arc::clone(&jobs));
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, files.sidecar, "IMG_1.xmp"),
+        )
+        .await;
+
+        assert_eq!(sidecar_state(db, home, files.sidecar).await, (Some(mov), 0));
+        assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn parallel_photo_arrivals_leave_the_preferred_owner_in_either_commit_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, first, second) in [
+            ("AvifCommitsFirst", "IMG_1.AVIF", "IMG_1.HEIC"),
+            ("HeicCommitsFirst", "IMG_1.HEIC", "IMG_1.AVIF"),
+        ] {
+            let (sidecar, first_file, second_file) = (new_file(), new_file(), new_file());
+            deliver(
+                db,
+                handler.as_ref(),
+                &xmp_event(home, &sidecar, folder, "IMG_1.xmp"),
+            )
+            .await;
+
+            let held = deliver_held(
+                db,
+                handler.as_ref(),
+                &media_event(home, &first_file, folder, first),
+            )
+            .await;
+            let waiting = spawn_deliver(
+                db,
+                &handler,
+                &media_event(home, &second_file, folder, second),
+            );
+            wait_for_lock_wait(db, "advisory").await;
+            assert!(!waiting.is_finished(), "folder {folder}");
+            commit(held).await;
+            finished(waiting).await;
+
+            let avif = if first == "IMG_1.AVIF" {
+                &first_file
+            } else {
+                &second_file
+            };
+            assert_eq!(
+                owner_of(db, home, &sidecar).await,
+                Some(asset_of_file(db, home, avif).await),
+                "folder {folder}: the lowest lower-cased name owns IMG_1.xmp"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sidecar_and_a_photo_arriving_together_pair_in_either_commit_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, photo_commits_first) in [("PhotoFirst", true), ("SidecarFirst", false)] {
+            let (photo, sidecar) = (new_file(), new_file());
+            let photo_event = media_event(home, &photo, folder, "IMG_1.JPG");
+            let sidecar_event = xmp_event(home, &sidecar, folder, "IMG_1.xmp");
+            let (first, second) = if photo_commits_first {
+                (&photo_event, &sidecar_event)
+            } else {
+                (&sidecar_event, &photo_event)
+            };
+
+            let held = deliver_held(db, handler.as_ref(), first).await;
+            let waiting = spawn_deliver(db, &handler, second);
+            wait_for_lock_wait(db, "advisory").await;
+            assert!(!waiting.is_finished(), "folder {folder}");
+            commit(held).await;
+            finished(waiting).await;
+
+            assert_eq!(
+                owner_of(db, home, &sidecar).await,
+                Some(asset_of_file(db, home, &photo).await),
+                "folder {folder}"
+            );
+        }
+    }
+
+    /// Transaction A pairs `IMG_1.xmp` with a new HEIC and then extracts the JPEG it took
+    /// the sidecar from again; transaction D deletes that JPEG. Without a shared lock, D
+    /// holds the JPEG and waits for the sidecar row while A holds the row and waits for the
+    /// JPEG.
+    #[tokio::test]
+    async fn deleting_a_sidecars_old_owner_while_a_new_photo_takes_it_cannot_deadlock() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (jpeg_file, sidecar_file) = (new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let jpeg = seed_asset(
+            &mut tx,
+            home,
+            jpeg_file.uuid(),
+            ("Camera", "IMG_1.JPG"),
+            None,
+        )
+        .await;
+        seed_sidecar(
+            &mut tx,
+            home,
+            sidecar_file.uuid(),
+            ("Camera", "IMG_1.xmp"),
+            jpeg,
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let gate = Arc::new(GatedEvents::default());
+        let arriving = handler_from_context(test_context(
+            true,
+            gate.clone(),
+            Arc::new(JobsRecorder::default()),
+        ));
+        let deleting = handler_from_context(context(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::new(JobsRecorder::default()),
+            Some(Arc::new(ReferenceSet::default())),
+        ));
+        let heic_file = new_file();
+
+        let arrival = spawn_deliver(
+            db,
+            &arriving,
+            &media_event(home, &heic_file, "Camera", "IMG_1.HEIC"),
+        );
+        gate.reached.notified().await;
+        let deletion = spawn_deliver(
+            db,
+            &deleting,
+            &file_event(home, &jpeg_file, "image/jpeg", "managed", FILE_DELETED),
+        );
+        wait_for_lock_wait(db, "%").await;
+        gate.release.notify_one();
+        tokio::join!(finished(arrival), finished(deletion));
+
+        assert_eq!(
+            owner_of(db, home, &sidecar_file).await,
+            Some(asset_of_file(db, home, &heic_file).await),
+            "the sidecar stays with the HEIC that took it"
+        );
+        let mut tx = begin(db, home).await;
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(jpeg)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(remaining, 0, "the JPEG is deleted");
+    }
+
+    #[test]
+    fn pairing_recovery_has_its_own_snapshot_backfill_lane() {
+        let subscriber = pairing_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.sidecar.pairing.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
     }
 
     #[test]
@@ -1513,5 +3170,946 @@ pub(crate) mod tests {
                 FOLDER_DELETED,
             ]
         );
+    }
+
+    /// Two private homes share the same relative folder path `Camera/IMG_1.JPG` but live
+    /// in different Files spaces. A sidecar in space B must never pair with a photo in
+    /// space A, even though their folder paths match within the same household.
+    #[tokio::test]
+    async fn sidecar_does_not_pair_across_spaces() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let space_a = Uuid::now_v7();
+        let space_b = Uuid::now_v7();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        let photo = new_file();
+        let mut photo_event = media_event(home, &photo, "Camera", "IMG_1.JPG");
+        photo_event.data["space"] = json!(space_a);
+        deliver(db, handler.as_ref(), &photo_event).await;
+        let photo_asset = asset_of_file(db, home, &photo).await;
+
+        let sidecar = new_file();
+        let mut xmp = xmp_event(home, &sidecar, "Camera", "IMG_1.xmp");
+        xmp.data["space"] = json!(space_b);
+        deliver(db, handler.as_ref(), &xmp).await;
+
+        assert_eq!(
+            owner_of(db, home, &sidecar).await,
+            None,
+            "sidecar in space_b must not pair with photo in space_a"
+        );
+        // Positive control: a sidecar in the SAME space pairs correctly.
+        let same_sidecar = new_file();
+        let mut same_xmp = xmp_event(home, &same_sidecar, "Camera", "IMG_1.xmp");
+        same_xmp.data["name"] = json!("IMG_1.JPG.xmp");
+        same_xmp.data["path"] = json!("Camera/IMG_1.JPG.xmp");
+        same_xmp.data["space"] = json!(space_a);
+        deliver(db, handler.as_ref(), &same_xmp).await;
+        assert_eq!(
+            owner_of(db, home, &same_sidecar).await,
+            Some(photo_asset),
+            "sidecar in space_a must pair with photo in space_a"
+        );
+    }
+
+    /// The pairing-recovery subscriber must detach a sidecar from a cross-space holder even
+    /// when no scoped replacement exists, so the previous owner re-extracts without stale XMP
+    /// metadata.  When a matching photo later arrives in that space, `insert_file`'s normal
+    /// `assign_owners` re-pairs it without another recovery pass.
+    #[tokio::test]
+    async fn recovery_detaches_cross_space_holder_even_without_replacement() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let space_b = Uuid::now_v7();
+
+        // Seed legacy state: a sidecar held by a video, both in the nil space.
+        let files = VideoHeld::new();
+        let (_, mov) = seed_video_held(db, home, files).await;
+
+        // Deliver recovery event with a space that has no photo yet.
+        let event = {
+            let f = GlobalId::from_parts("files", "file", files.sidecar).unwrap();
+            let mut e = snapshot(xmp_event(home, &f, "Camera", "IMG_1.xmp"), 1);
+            e.data["space"] = json!(space_b);
+            e
+        };
+        deliver(db, recovery.as_ref(), &event).await;
+
+        // Must detach from the video and settle immediately (pairing_revision = 1), even
+        // though no space_b photo exists yet.  The previous holder must be re-extracted so
+        // it no longer carries the sidecar's metadata.
+        assert_eq!(
+            sidecar_state(db, home, files.sidecar).await,
+            (None, 1),
+            "must detach from cross-space holder even with no replacement in space_b"
+        );
+        assert_eq!(
+            extract_jobs_since(&jobs, 0),
+            vec![mov],
+            "detached holder must be re-extracted to clear stale metadata"
+        );
+
+        // Add a photo in space_b at the same folder and stem.  insert_file's assign_owners
+        // re-pairs the already-settled sidecar without another recovery pass.
+        let photo_b = new_file();
+        let mut photo_b_event = media_event(home, &photo_b, "Camera", "IMG_1.JPG");
+        photo_b_event.data["space"] = json!(space_b);
+        deliver(db, handler.as_ref(), &photo_b_event).await;
+        let photo_b_asset = asset_of_file(db, home, &photo_b).await;
+
+        assert_eq!(
+            sidecar_state(db, home, files.sidecar).await,
+            (Some(photo_b_asset), 1),
+            "insert_file must re-pair the settled sidecar with the new space_b photo"
+        );
+
+        // A second recovery delivery is a no-op: sidecar is already settled.
+        let before = jobs.0.lock().unwrap().len();
+        deliver(db, recovery.as_ref(), &event).await;
+        assert_eq!(
+            jobs.0.lock().unwrap().len(),
+            before,
+            "second recovery delivery must change nothing — sidecar already settled"
+        );
+    }
+
+    /// Regression test for legacy contamination (blocker 4898002671).
+    ///
+    /// An existing install completed `photos.files` before `space_id` was introduced.  Photo A
+    /// (NULL `space_id`) holds sidecar B and shows B's caption.  No B photo exists.  After
+    /// upgrade, `PairingRecovery` for sidecar B must detach it from photo A and trigger a
+    /// re-extraction that clears the stale caption.
+    #[tokio::test]
+    async fn legacy_cross_space_contamination_is_cleared_even_without_replacement() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let space_b = Uuid::now_v7();
+
+        // Seed legacy state: photo A with NULL space_id holding sidecar B.
+        let mut tx = begin(db, home).await;
+        let photo_a: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_1.JPG', 'Camera', 'ready', now(), now(), 'exif') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_1.JPG', 'IMG_1.JPG.xmp', $3)",
+        )
+        .bind(home)
+        .bind(sidecar_file)
+        .bind(photo_a)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Simulate that old code already extracted photo A and imported sidecar B's
+        // metadata. (Old code lacked the space_id guard so it could pair across spaces.)
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET description = $3 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(photo_a)
+        .bind("from space B's sidecar")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            description_of(db, home, photo_a).await.as_deref(),
+            Some("from space B's sidecar"),
+            "setup: old code left stale sidecar metadata on photo A"
+        );
+
+        // Run pairing recovery for sidecar B with space=space_b. No B photo exists.
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
+        let mut event = snapshot(xmp_event(home, &sf, "Camera", "IMG_1.JPG.xmp"), 1);
+        event.data["space"] = json!(space_b);
+        deliver(db, recovery.as_ref(), &event).await;
+
+        // Sidecar B must be detached from photo A and settled.
+        let (owner, rev) = sidecar_state(db, home, sidecar_file).await;
+        assert_eq!(rev, 1, "sidecar must be settled even without a replacement");
+        assert_eq!(owner, None, "sidecar must be detached from photo A");
+        assert_eq!(
+            extract_jobs_since(&jobs, 0),
+            vec![photo_a],
+            "photo A must be re-extracted to clear stale metadata"
+        );
+
+        // Re-extract photo A without sidecar B → stale metadata cleared.
+        let cleared = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            photo_a,
+            crate::extract::tests::test_png_bytes(),
+            "image/jpeg",
+            vec![],
+        )
+        .await;
+        assert!(
+            matches!(cleared, stube_sdk::jobs::JobOutcome::Done),
+            "{cleared:?}"
+        );
+        assert_eq!(
+            description_of(db, home, photo_a).await,
+            None,
+            "stale cross-space caption must be cleared after re-extraction without the sidecar"
+        );
+    }
+
+    fn space_hydration(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        space_hydration_subscriber(context).handler
+    }
+
+    fn space_hydration_restore(
+        enabled: bool,
+        jobs: Arc<JobsRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        space_hydration_restore_subscriber(context).handler
+    }
+
+    /// Regression test: a legacy photo with NULL `space_id` must have its `space_id` hydrated
+    /// by the `photos.space.hydration.v1` backfill subscriber, and any sidecar already scoped
+    /// to that space must be re-paired.
+    #[tokio::test]
+    async fn space_hydration_repairs_null_space_asset_and_re_pairs_scoped_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let space_a = Uuid::now_v7();
+
+        // Seed legacy state: photo with NULL space_id; sidecar already knows its space
+        // (PairingRecovery ran first) but could not pair because the asset was unscoped.
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_1.JPG', 'Camera', 'pending', now(), now(), 'mtime') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, \
+              asset_id, space_id, pairing_revision) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_1', 'IMG_1.xmp', NULL, $3, 1)",
+        )
+        .bind(home)
+        .bind(sidecar_file)
+        .bind(space_a)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Deliver space hydration snapshot for the photo.
+        let jobs = Arc::new(JobsRecorder::default());
+        let hydration = space_hydration(true, Arc::clone(&jobs));
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut event = snapshot(media_event(home, &pf, "Camera", "IMG_1.JPG"), 1);
+        event.data["space"] = json!(space_a);
+        deliver(db, hydration.as_ref(), &event).await;
+
+        // Asset's space_id must be set.
+        let mut tx = begin(db, home).await;
+        let space: Option<Uuid> = sqlx::query_scalar(
+            "SELECT space_id FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(space, Some(space_a), "space_id must be hydrated");
+
+        // Sidecar must now be paired to the photo.
+        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
+        assert_eq!(
+            owner_of(db, home, &sf).await,
+            Some(asset),
+            "sidecar must be re-paired after space hydration"
+        );
+
+        // Photo and sidecar's displaced owner must be enqueued for extraction.
+        assert!(
+            extract_jobs_since(&jobs, 0).contains(&asset),
+            "photo must be enqueued for re-extraction after space hydration"
+        );
+    }
+
+    #[test]
+    fn space_hydration_has_its_own_snapshot_backfill_lane() {
+        let subscriber = space_hydration_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.space.hydration.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[test]
+    fn space_hydration_restore_subscriber_is_live_only() {
+        let subscriber = space_hydration_restore_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.space.hydration.restore.v1");
+        assert!(!subscriber.backfill, "restore hydration must be live-only");
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.restored"]);
+    }
+
+    /// SA-4 restore ordering: `SpaceHydration` sees `file.restored` first (asset still trashed),
+    /// hydrates `space_id` and marks the asset pending via `mark_stale_pending`.
+    /// Live handler then untrashes the same asset; `enqueue_restored` sees `state='pending'`
+    /// and enqueues the extract job.
+    #[tokio::test]
+    async fn restore_ordering_space_hydration_first_sets_pending_on_live_restore() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "restore-order-hydration-first").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Legacy ready asset that was trashed before space_id migration; space_id is NULL.
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_R.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Step 1: SpaceHydration sees file.restored (asset still trashed).
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        // space_id must be hydrated; asset must remain trashed and in state 'ready'.
+        let mut tx = begin(db, home).await;
+        let (state, space, still_trashed): (String, Option<Uuid>, bool) = sqlx::query_as(
+            "SELECT state, space_id, trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            space,
+            Some(space_a),
+            "space_id must be hydrated while trashed"
+        );
+        assert_eq!(
+            state, "pending",
+            "state must be marked pending even while trashed (SA-4 mark-stale-pending)"
+        );
+        assert!(
+            still_trashed,
+            "asset must remain trashed after hydration-only step"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).is_empty(),
+            "no extract must be enqueued for trashed asset by space hydration"
+        );
+
+        // Step 2: live file_subscriber sees file.restored → untrashes →
+        // enqueue_restored → sees state='pending' → enqueues extract.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        let mut tx = begin(db, home).await;
+        let (final_state, final_trashed): (String, bool) = sqlx::query_as(
+            "SELECT state, trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            final_state, "pending",
+            "restored ready asset must become pending for re-extraction"
+        );
+        assert!(!final_trashed, "asset must be untrashed after live restore");
+        assert!(
+            extract_jobs_since(&live_jobs, 0).contains(&asset),
+            "extract must be enqueued for restored ready asset"
+        );
+    }
+
+    /// SA-4 restore ordering: live handler untrashes first (asset not yet space-hydrated),
+    /// then `SpaceHydration` arrives with the authoritative space and marks pending + enqueues.
+    /// The live restore does NOT enqueue because the asset was `ready` at untrash time.
+    #[tokio::test]
+    async fn restore_ordering_live_handler_first_then_space_hydration_enqueues_extract() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "restore-order-live-first").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Legacy ready asset, trashed, space_id = NULL.
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_S.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        // Step 1: live handler restores; asset was 'ready' so enqueue_restored does NOT enqueue.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        assert!(
+            extract_jobs_since(&live_jobs, 0).is_empty(),
+            "healthy ready asset must not be enqueued by live restore alone"
+        );
+
+        // State is 'ready'; space_id still NULL (hydration hasn't run yet).
+        let mut tx = begin(db, home).await;
+        let (state, space): (String, Option<Uuid>) = sqlx::query_as(
+            "SELECT state, space_id FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            state, "ready",
+            "state stays 'ready' after live restore without hydration"
+        );
+        assert_eq!(space, None, "space_id still NULL before hydration");
+
+        // Step 2: SpaceHydration arrives on the live asset — hydrates space_id,
+        // mark_stale_pending marks pending and enqueues (asset is live).
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        let mut tx = begin(db, home).await;
+        let (final_space, final_state): (Option<Uuid>, String) = sqlx::query_as(
+            "SELECT space_id, state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            final_space,
+            Some(space_a),
+            "space_id must be hydrated after hydration step"
+        );
+        assert_eq!(
+            final_state, "pending",
+            "mark_stale_pending must mark live asset pending when space changes"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).contains(&asset),
+            "extract enqueued by hydration on live-first ordering"
+        );
+    }
+
+    /// Clean ready restore: a ready trashed asset whose `space_id` is already correctly set
+    /// must NOT be enqueued on restore (no stale state detected).
+    #[tokio::test]
+    async fn clean_ready_restore_does_not_enqueue_extraction() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "clean-ready-restore").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Ready trashed asset with space_id already correctly populated.
+        let mut tx = begin(db, home).await;
+        let _asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source, \
+              space_id) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_C.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime', $4) \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .bind(space_a)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        // Live restore — asset is ready, no stale state.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        // SpaceHydration — space_id already set, WHERE space_id IS NULL guard fires, no-op.
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        assert!(
+            extract_jobs_since(&live_jobs, 0).is_empty(),
+            "clean ready restore must not enqueue via live handler"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).is_empty(),
+            "clean ready restore must not enqueue via space hydration"
+        );
+    }
+
+    /// Inserts a trashed ready asset in `space_a` with stale XMP metadata and a cross-space
+    /// sidecar from `space_b` attributed to it.  Returns the asset UUID.
+    async fn seed_contaminated_trashed_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        photo_file: Uuid,
+        sidecar_file: Uuid,
+        space_a: Uuid,
+        space_b: Uuid,
+        file_name: &str,
+    ) -> Uuid {
+        let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+        let full_xmp_name = format!("{file_name}.xmp");
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source, \
+              description, latitude, longitude, rating, space_id) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     $6, 'Camera', 'ready', now(), \
+                     '2020-06-15', '2020-06-15T10:00:00Z', 'exif', \
+                     'stale from cross-space sidecar', 48.85, 2.35, 4, $4) \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .bind(space_a)
+        .bind(space_b)
+        .bind(file_name)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, \
+              asset_id, space_id, pairing_revision) \
+             VALUES ($1, $2, 1, 'Camera', $3, $4, $5, $6, 0)",
+        )
+        .bind(home)
+        .bind(sidecar_file)
+        .bind(stem)
+        .bind(&full_xmp_name)
+        .bind(asset)
+        .bind(space_b)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        asset
+    }
+
+    /// Runs extraction on `asset` without any sidecar and asserts that all stale cross-space
+    /// metadata fields are cleared.
+    async fn assert_stale_metadata_cleared(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) {
+        let cleared = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            crate::extract::tests::test_png_bytes(),
+            "image/jpeg",
+            vec![],
+        )
+        .await;
+        assert!(
+            matches!(cleared, stube_sdk::jobs::JobOutcome::Done),
+            "{cleared:?}"
+        );
+        let mut tx = begin(db, home).await;
+        let (description, latitude, longitude, rating, taken_source): (
+            Option<String>,
+            Option<f64>,
+            Option<f64>,
+            Option<i16>,
+            String,
+        ) = sqlx::query_as(
+            "SELECT description, latitude, longitude, rating, taken_source \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None, "stale cross-space description cleared");
+        assert_eq!(latitude, None, "stale GPS latitude cleared");
+        assert_eq!(longitude, None, "stale GPS longitude cleared");
+        assert_eq!(rating, None, "stale XMP rating cleared");
+        assert_eq!(
+            taken_source, "file-time",
+            "taken_source cleared to file-time"
+        );
+    }
+
+    /// Regression for the critical cross-space contamination + trash + restore cycle.
+    ///
+    /// Setup: photo in `space_a`, trashed, state=`ready`, `space_id` already set, holds
+    /// a sidecar from `space_b` that left stale description/location/rating/capture-source.
+    ///
+    /// Recovery-first ordering: `PairingRecovery` detaches it (no `space_a` replacement),
+    /// marks the asset pending even while trashed.  The live restore then finds
+    /// state=`pending` and enqueues extraction.  Actual extraction clears all stale metadata.
+    #[tokio::test]
+    async fn trashed_contaminated_recovery_first_clears_stale_metadata() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "contam-recovery-first").await;
+        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let (space_a, space_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let asset = seed_contaminated_trashed_asset(
+            db,
+            home,
+            photo_file,
+            sidecar_file,
+            space_a,
+            space_b,
+            "IMG_X.JPG",
+        )
+        .await;
+
+        // Step 1: PairingRecovery with sidecar in space_b → detaches, marks pending.
+        let recovery_jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&recovery_jobs));
+        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
+        let mut rev_ev = snapshot(xmp_event(home, &sf, "Camera", "IMG_X.JPG.xmp"), 1);
+        rev_ev.data["space"] = json!(space_b);
+        deliver(db, recovery.as_ref(), &rev_ev).await;
+
+        let (sidecar_owner, _) = sidecar_state(db, home, sidecar_file).await;
+        assert_eq!(
+            sidecar_owner, None,
+            "sidecar detached from cross-space holder"
+        );
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        let mut tx = begin(db, home).await;
+        let still_trashed: bool = sqlx::query_scalar(
+            "SELECT trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(
+            still_trashed,
+            "asset remains trashed after recovery-only step"
+        );
+        assert!(
+            extract_jobs_since(&recovery_jobs, 0).is_empty(),
+            "recovery must not enqueue extract for a trashed asset"
+        );
+
+        // Step 2: live restore → sees pending → enqueues extract.
+        let restore_jobs = Arc::new(JobsRecorder::default());
+        let live = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&restore_jobs),
+        );
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+        deliver(db, live.as_ref(), &restore_ev).await;
+        assert!(
+            extract_jobs_since(&restore_jobs, 0).contains(&asset),
+            "restore must enqueue extract for the pending asset"
+        );
+
+        // Step 3: actual extraction without the sidecar clears stale metadata.
+        assert_stale_metadata_cleared(db, home, asset).await;
+    }
+
+    /// Restore-first ordering for the contaminated/trashed case.
+    ///
+    /// The live restore comes first (asset untrashed, state remains `ready`, no enqueue),
+    /// then `PairingRecovery` arrives on the now-live asset: it detaches the cross-space
+    /// sidecar, calls `mark_stale_pending`, marks pending and enqueues immediately.
+    /// Actual extraction clears all stale metadata.
+    #[tokio::test]
+    async fn trashed_contaminated_restore_first_clears_stale_metadata() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "contam-restore-first").await;
+        let (photo_file, sidecar_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let (space_a, space_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let asset = seed_contaminated_trashed_asset(
+            db,
+            home,
+            photo_file,
+            sidecar_file,
+            space_a,
+            space_b,
+            "IMG_Y.JPG",
+        )
+        .await;
+
+        // Step 1: live restore arrives first.  Asset was 'ready' so enqueue_restored does
+        // NOT enqueue.  Asset is now live, state='ready'.
+        let restore_jobs = Arc::new(JobsRecorder::default());
+        let live = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&restore_jobs),
+        );
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+        deliver(db, live.as_ref(), &restore_ev).await;
+        assert!(
+            extract_jobs_since(&restore_jobs, 0).is_empty(),
+            "healthy ready restore must not enqueue extraction"
+        );
+        assert_eq!(state_of(db, home, asset).await, "ready");
+
+        // Step 2: PairingRecovery on the now-live asset.
+        // mark_stale_pending sees is_live=true → marks pending AND enqueues.
+        let recovery_jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&recovery_jobs));
+        let sf = GlobalId::from_parts("files", "file", sidecar_file).unwrap();
+        let mut rev_ev = snapshot(xmp_event(home, &sf, "Camera", "IMG_Y.JPG.xmp"), 1);
+        rev_ev.data["space"] = json!(space_b);
+        deliver(db, recovery.as_ref(), &rev_ev).await;
+
+        let (sidecar_owner, _) = sidecar_state(db, home, sidecar_file).await;
+        assert_eq!(
+            sidecar_owner, None,
+            "sidecar detached from cross-space holder"
+        );
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        assert!(
+            extract_jobs_since(&recovery_jobs, 0).contains(&asset),
+            "recovery must enqueue extract on live asset"
+        );
+
+        // Step 3: actual extraction without the sidecar clears stale metadata.
+        assert_stale_metadata_cleared(db, home, asset).await;
+    }
+
+    async fn clear_space(db: &stube_db::Db, home: stube_sdk::HouseholdId, assets: &[Uuid]) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET space_id = NULL \
+             WHERE household_id = $1 AND id = ANY($2)",
+        )
+        .bind(home)
+        .bind(assets)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The re-enable ordering: sidecar recovery and the `photos.files` snapshots reach
+    /// legacy assets (no `space_id`) before the space hydration backfill does.
+    #[tokio::test]
+    async fn files_snapshots_before_hydration_requeue_every_legacy_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let folder = "Camera";
+        let (jpg, png, heic, mov, xmp) =
+            (new_file(), new_file(), new_file(), new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let p1 = seed_asset(&mut tx, home, jpg.uuid(), (folder, "IMG_1.JPG"), None).await;
+        let p2 = seed_asset(&mut tx, home, png.uuid(), (folder, "IMG_1.png"), None).await;
+        let p3 = seed_asset(&mut tx, home, heic.uuid(), (folder, "IMG_1.heic"), None).await;
+        let video = seed_asset(&mut tx, home, mov.uuid(), (folder, "IMG_1.MOV"), None).await;
+        seed_sidecar(&mut tx, home, xmp.uuid(), (folder, "IMG_1.xmp"), p2).await;
+        tx.commit().await.unwrap();
+        let assets = [p1, p2, p3, video];
+        clear_space(db, home, &assets).await;
+
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+        let files = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, xmp.uuid(), "IMG_1.xmp"),
+        )
+        .await;
+        for (file, name) in [
+            (&jpg, "IMG_1.JPG"),
+            (&png, "IMG_1.png"),
+            (&heic, "IMG_1.heic"),
+            (&mov, "IMG_1.MOV"),
+        ] {
+            deliver(
+                db,
+                files.as_ref(),
+                &snapshot(media_event(home, file, folder, name), 1),
+            )
+            .await;
+        }
+        deliver(
+            db,
+            files.as_ref(),
+            &snapshot(xmp_event(home, &xmp, folder, "IMG_1.xmp"), 1),
+        )
+        .await;
+
+        assert_eq!(
+            owner_of(db, home, &xmp).await,
+            Some(p3),
+            "the lowest photo name owns IMG_1.xmp"
+        );
+        for asset in assets {
+            assert_eq!(state_of(db, home, asset).await, "pending", "{asset}");
+        }
+        let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
+        assert_eq!(queued, BTreeSet::from(assets));
+    }
+
+    /// More legacy assets than one backfill pass covers, with every `photos.files`
+    /// snapshot delivered first: hydration then finds no `NULL` `space_id` left to fill.
+    #[tokio::test]
+    async fn files_snapshots_before_hydration_requeue_assets_past_the_backfill_cap() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let files = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        let hydration = space_hydration(true, Arc::clone(&jobs));
+        let mut seeded = Vec::new();
+        let mut tx = begin(db, home).await;
+        for index in 0..66 {
+            let file = new_file();
+            let name = format!("IMG_{index}.JPG");
+            let asset = seed_asset(&mut tx, home, file.uuid(), ("Camera", &name), None).await;
+            seeded.push((file, name, asset));
+        }
+        tx.commit().await.unwrap();
+        let assets: Vec<Uuid> = seeded.iter().map(|(_, _, asset)| *asset).collect();
+        clear_space(db, home, &assets).await;
+
+        for (file, name, _) in &seeded {
+            let event = snapshot(media_event(home, file, "Camera", name), 1);
+            deliver(db, files.as_ref(), &event).await;
+            deliver(db, hydration.as_ref(), &event).await;
+        }
+
+        let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
+        assert_eq!(queued, assets.into_iter().collect::<BTreeSet<_>>());
     }
 }

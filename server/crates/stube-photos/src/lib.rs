@@ -12,6 +12,7 @@ mod lifecycle;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;
+mod sidecar;
 pub mod surface;
 #[cfg(test)]
 mod test_support;

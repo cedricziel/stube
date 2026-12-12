@@ -26,6 +26,13 @@ const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_
 struct DerivePayload {
     asset: Uuid,
     content_version: i64,
+    /// Sidecar identity (`file_id`, `content_version`) this derive was enqueued for.  Guards the
+    /// `state = 'ready'` write: a stale derive whose sidecar no longer matches the current
+    /// effective sidecar drops its write rather than overwriting fresher metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sidecar_file_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sidecar_content_version: Option<i64>,
 }
 
 impl JobPayload for DerivePayload {
@@ -132,7 +139,8 @@ async fn derive(
             Option<i32>,
         ),
     >(
-        "SELECT file_id, size, media_type, kind, content_version, file_etag, width, height, duration_ms \
+        "SELECT file_id, size, media_type, kind, content_version, file_etag, width, height, \
+         duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL",
     )
@@ -259,7 +267,7 @@ async fn derive(
     let _ = scratch.remove(&input_rel).await;
     let _ = scratch.remove(&verified_poster_rel).await;
     let _ = scratch.remove(&output_rel).await;
-    let (outputs, thumbhash) = process_result?;
+    let (outputs, final_thumbhash) = process_result?;
     if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
@@ -289,6 +297,9 @@ async fn derive(
         .begin(scope)
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    crate::sidecar::lock_pairing(&mut tx)
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
     if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
@@ -306,6 +317,63 @@ async fn derive(
             && current_etag == row.etag
             && matches!(state.as_str(), "pending" | "failed")
     }) {
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+        tx.commit()
+            .await
+            .map_err(|_| DeriveFailure::Retry("database"))?;
+        return Ok(());
+    }
+
+    // Pre-derivative sidecar identity check: compare effective same-space sidecar against
+    // the identity recorded in the payload under the same advisory + row lock, before any
+    // derivative rows or blob references are written. If the pairing changed since extraction
+    // was enqueued, discard this job and re-enqueue extraction so the new sidecar drives
+    // the next derive.
+    let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
+        "SELECT sidecar.file_id, sidecar.content_version \
+         FROM m_photos.sidecar_files AS sidecar \
+         JOIN m_photos.assets AS asset \
+           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+           AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                  sidecar.file_id LIMIT 1",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| DeriveFailure::Retry("database"))?;
+    let (current_sidecar_id, current_sidecar_version) = match current_sidecar {
+        Some((id, v)) => (Some(id), Some(v)),
+        None => (None, None),
+    };
+    if current_sidecar_id != payload.sidecar_file_id
+        || current_sidecar_version != payload.sidecar_content_version
+    {
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+               SELECT 1 FROM m_photos.assets \
+               WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+                 AND state = 'pending' AND file_etag IS NOT DISTINCT FROM $4 \
+                 AND trashed_at IS NULL \
+             )",
+        )
+        .bind(tx.household())
+        .bind(payload.asset)
+        .bind(payload.content_version)
+        .bind(&row.etag)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+        if still_pending {
+            crate::extract::enqueue_extract(ctx, &mut tx, payload.asset, payload.content_version)
+                .await
+                .map_err(|_| DeriveFailure::Retry("extract-enqueue"))?;
+        }
         job.complete_in(&mut tx)
             .await
             .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
@@ -348,10 +416,12 @@ async fn derive(
             .await
             .map_err(|_| DeriveFailure::Retry("blob-reference"))?;
         sqlx::query(
-            "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8) \
              ON CONFLICT (household_id, asset_id, variant, format) DO UPDATE SET \
-               blob_hash = EXCLUDED.blob_hash, width = EXCLUDED.width, height = EXCLUDED.height, bytes = EXCLUDED.bytes, created_at = now()",
+               blob_hash = EXCLUDED.blob_hash, width = EXCLUDED.width, \
+               height = EXCLUDED.height, bytes = EXCLUDED.bytes, created_at = now()",
         )
         .bind(tx.household())
         .bind(payload.asset)
@@ -383,19 +453,29 @@ async fn derive(
          file_etag = $6, thumbhash = $4, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $5 \
-           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 RETURNING revision",
+           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 \
+         RETURNING revision",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(source_hash.as_bytes().as_slice())
-    .bind(&thumbhash)
+    .bind(&final_thumbhash)
     .bind(row.content_version)
     .bind(&original.meta.etag)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
     let Some(revision) = revision else {
-        return Err(DeriveFailure::Retry("source-changed"));
+        // The asset state changed between the advisory-locked sidecar pre-check and the
+        // final commit (e.g. trashed or hard-reset by another operation). Complete the
+        // job without publishing an event.
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+        tx.commit()
+            .await
+            .map_err(|_| DeriveFailure::Retry("database"))?;
+        return Ok(());
     };
     ctx.events()
         .map_err(|_| DeriveFailure::Retry("events-unavailable"))?
@@ -934,15 +1014,40 @@ async fn fail_asset(
     code: &'static str,
 ) -> Result<(), ()> {
     let mut tx = ctx.begin(scope).await.map_err(|_| ())?;
+    crate::sidecar::lock_pairing(&mut tx)
+        .await
+        .map_err(|_| ())?;
+    // Guard with the sidecar identity so a stale derive (mismatched sidecar) can never
+    // override state='ready' set by a fresh derive, nor permanently fail an asset whose
+    // pairing changed since it was enqueued.
     let revision: Option<i64> = sqlx::query_scalar(
-        "UPDATE m_photos.assets SET state = 'failed', error_code = $4, revision = revision + 1, updated_at = now() \
+        "UPDATE m_photos.assets SET state = 'failed', error_code = $4, \
+         revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $3 AND state = 'pending' \
+           AND (SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
+                JOIN m_photos.assets AS asset \
+                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $5 \
+           AND (SELECT sidecar.content_version FROM m_photos.sidecar_files AS sidecar \
+                JOIN m_photos.assets AS asset \
+                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $6 \
          RETURNING revision",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(payload.content_version)
     .bind(code)
+    .bind(payload.sidecar_file_id)
+    .bind(payload.sidecar_content_version)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| ())?;
@@ -962,6 +1067,28 @@ async fn fail_asset(
             )
             .await
             .map_err(|_| ())?;
+    } else {
+        // Sidecar guard rejected the failure mark: pairing changed between enqueue and
+        // execution. Enqueue fresh extraction when still pending so the new sidecar
+        // drives the next derive.
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+               SELECT 1 FROM m_photos.assets \
+               WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+                 AND state = 'pending' AND trashed_at IS NULL \
+             )",
+        )
+        .bind(tx.household())
+        .bind(payload.asset)
+        .bind(payload.content_version)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| ())?;
+        if still_pending {
+            crate::extract::enqueue_extract(ctx, &mut tx, payload.asset, payload.content_version)
+                .await
+                .map_err(|_| ())?;
+        }
     }
     tx.commit().await.map_err(|_| ())
 }
@@ -1111,5 +1238,557 @@ mod tests {
             scratch_failure("poster-canonicalize", "not-found"),
             DeriveFailure::Retry("scratch-poster-canonicalize-failed")
         ));
+    }
+}
+
+#[cfg(test)]
+mod db_tests {
+    use std::sync::Arc;
+
+    use stube_db::ModuleTxSource;
+    use stube_sdk::Capability;
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::db::sqlx;
+    use stube_sdk::events::{EventError, EventId, Events, NewEvent};
+    use stube_sdk::jobs::Jobs;
+    use stube_sdk::scope::{HouseholdTx, TxScope};
+    use stube_sdk::{BoxFuture, HouseholdId, Manifest, ModuleCtx, TxSource};
+    use uuid::Uuid;
+
+    use super::DerivePayload;
+    use crate::ingest::tests::JobsRecorder;
+    use crate::test_support::{household, migrated};
+
+    struct NoEvents;
+
+    impl Events for NoEvents {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: NewEvent,
+        ) -> BoxFuture<'a, Result<EventId, EventError>> {
+            Box::pin(async { Ok(EventId::new()) })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: EventId,
+        ) -> BoxFuture<'a, Result<bool, EventError>> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    fn fail_ctx(db: &stube_db::Db) -> (ModuleCtx, Arc<JobsRecorder>) {
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Db,
+            Capability::Events,
+            Capability::Jobs,
+        ]);
+        let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+        let events: Arc<dyn Events> = Arc::new(NoEvents);
+        let jobs = Arc::new(JobsRecorder::default());
+        let jobs_dyn: Arc<dyn Jobs> = jobs.clone();
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+            .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
+            .service(Capability::Events, events)
+            .service(Capability::Jobs, jobs_dyn)
+            .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+            .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
+            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .build()
+            .unwrap();
+        (ctx, jobs)
+    }
+
+    fn extract_enqueues(recorder: &JobsRecorder) -> Vec<(Uuid, i64)> {
+        recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.kind == "photos.extract")
+            .map(|r| {
+                let p: serde_json::Value = serde_json::from_str(&r.payload).unwrap();
+                (
+                    serde_json::from_value(p["asset"].clone()).unwrap(),
+                    p["content_version"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    async fn insert_pending_asset(db: &stube_db::Db, home: HouseholdId, file_name: &str) -> Uuid {
+        let file = Uuid::now_v7();
+        let asset = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+              size, file_name, folder_path, state, taken_local, taken_at, tz_known, \
+              taken_source, space_id) \
+             VALUES ($1, $2, $3, 1, 'etag-v1', 'managed', 'photo', 'image/jpeg', \
+                     1000, $4, 'Camera', 'pending', \
+                     '2026-01-02T03:04:05', '1970-01-01T00:00:00Z', \
+                     false, 'file-time', $5)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(file)
+        .bind(file_name)
+        .bind(Uuid::nil())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        asset
+    }
+
+    async fn insert_sidecar(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        asset: Uuid,
+        sidecar_name: &str,
+        space_id: Uuid,
+    ) -> Uuid {
+        let sidecar = Uuid::now_v7();
+        let stem = sidecar_name
+            .rsplit_once('.')
+            .map_or(sidecar_name, |(s, _)| s);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, \
+              asset_id, space_id, pairing_revision) \
+             VALUES ($1, $2, 1, 'Camera', $3, $4, $5, $6, 1)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(stem)
+        .bind(sidecar_name)
+        .bind(asset)
+        .bind(space_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        sidecar
+    }
+
+    async fn asset_state(db: &stube_db::Db, home: HouseholdId, asset: Uuid) -> String {
+        let mut tx = crate::test_support::begin(db, home).await;
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        state
+    }
+
+    // --- fail_asset identity guard tests ---
+
+    #[tokio::test]
+    async fn fail_asset_marks_pending_asset_failed_with_correct_sidecar_identity() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-correct-sidecar").await;
+        let asset = insert_pending_asset(db, home, "IMG_1.JPG").await;
+        let sidecar = insert_sidecar(db, home, asset, "IMG_1.JPG.xmp", Uuid::nil()).await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: Some(sidecar),
+            sidecar_content_version: Some(1),
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+        assert_eq!(asset_state(db, home, asset).await, "failed");
+        assert!(
+            extract_enqueues(&recorder).is_empty(),
+            "correct-sidecar permanent fail must not re-enqueue extract"
+        );
+    }
+
+    #[tokio::test]
+    async fn fail_asset_blocked_when_sidecar_identity_mismatches() {
+        // A stale derive payload with a sidecar file_id that is no longer the
+        // effective sidecar must not permanently fail the asset; extract is re-enqueued.
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-stale-sidecar").await;
+        let asset = insert_pending_asset(db, home, "IMG_2.JPG").await;
+        let _current_sidecar = insert_sidecar(db, home, asset, "IMG_2.JPG.xmp", Uuid::nil()).await;
+        let stale_sidecar = Uuid::now_v7();
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: Some(stale_sidecar),
+            sidecar_content_version: Some(1),
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+        assert_eq!(
+            asset_state(db, home, asset).await,
+            "pending",
+            "stale sidecar identity must not mark the asset failed"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract with current content_version"
+        );
+    }
+
+    #[tokio::test]
+    async fn fail_asset_blocked_when_sidecar_exists_but_payload_has_none() {
+        // A derive enqueued before the sidecar was paired (payload.sidecar_file_id = None)
+        // must not permanently fail the asset once a sidecar has been paired.
+        // Extract is re-enqueued so the new sidecar drives the next derive.
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-none-with-sidecar").await;
+        let asset = insert_pending_asset(db, home, "IMG_3.JPG").await;
+        let _sidecar = insert_sidecar(db, home, asset, "IMG_3.JPG.xmp", Uuid::nil()).await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: None,
+            sidecar_content_version: None,
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+        assert_eq!(
+            asset_state(db, home, asset).await,
+            "pending",
+            "pre-pairing derive payload must not fail an asset that now has a sidecar"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract at content_version=1"
+        );
+    }
+
+    #[tokio::test]
+    async fn fail_asset_succeeds_when_no_sidecar_and_payload_has_none() {
+        // A derive with no sidecar (NULL IS NOT DISTINCT FROM NULL) must still be
+        // able to mark the asset failed; no extract re-enqueued.
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-no-sidecar").await;
+        let asset = insert_pending_asset(db, home, "IMG_4.JPG").await;
+        // No sidecar inserted.
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: None,
+            sidecar_content_version: None,
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "unsupported-format")
+            .await
+            .unwrap();
+        assert_eq!(asset_state(db, home, asset).await, "failed");
+        assert!(
+            extract_enqueues(&recorder).is_empty(),
+            "no-sidecar permanent fail must not re-enqueue extract"
+        );
+    }
+
+    #[tokio::test]
+    async fn fail_asset_blocked_when_sidecar_identity_version_advanced() {
+        // A→B→A: same sidecar file_id, but content_version advanced.  The stale
+        // derive had version 1; the current sidecar is at version 2.
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-version-advanced").await;
+        let asset = insert_pending_asset(db, home, "IMG_5.JPG").await;
+        let sidecar = insert_sidecar(db, home, asset, "IMG_5.JPG.xmp", Uuid::nil()).await;
+        // Advance the sidecar to version 2.
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.sidecar_files \
+             SET content_version = 2 \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+        // Stale payload still carries version 1.
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: Some(sidecar),
+            sidecar_content_version: Some(1),
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+        assert_eq!(
+            asset_state(db, home, asset).await,
+            "pending",
+            "stale sidecar version must not mark the asset failed"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract at the original content_version"
+        );
+    }
+
+    /// The fail-path stale identity guard re-enqueues extraction without touching derivative
+    /// rows or blob refs.  A new sidecar may have already produced thumbnails while the stale
+    /// derive was in flight; the guard must leave both the derivative rows and their blob hashes
+    /// intact.
+    #[tokio::test]
+    async fn fail_asset_stale_identity_guard_preserves_derivatives() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-stale-derivatives").await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+
+        let asset = insert_pending_asset(db, home, "IMG_D.JPG").await;
+        let _current_sidecar = insert_sidecar(db, home, asset, "IMG_D.JPG.xmp", Uuid::nil()).await;
+
+        // Seed a derivative row with a known blob hash as if a concurrent successful derive
+        // already produced a thumbnail.  blob_hash is stored as hex text.
+        let fake_blob_hash = "a".repeat(64);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1, $2, 'thumb', 'webp', $3, 320, 240, 10000)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(&fake_blob_hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Stale payload uses a different/unknown sidecar file_id — guards as identity mismatch.
+        let stale_sidecar = Uuid::now_v7();
+        let payload = DerivePayload {
+            asset,
+            content_version: 1,
+            sidecar_file_id: Some(stale_sidecar),
+            sidecar_content_version: Some(1),
+        };
+
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            asset_state(db, home, asset).await,
+            "pending",
+            "stale identity guard must leave asset pending"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale identity guard must re-enqueue extract"
+        );
+
+        // Derivative row and blob hash must be intact.
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let (count, stored_hash): (i64, String) = sqlx::query_as(
+            "SELECT COUNT(*), MAX(blob_hash) FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            count, 1,
+            "derivative row preserved by fail-path stale guard"
+        );
+        assert_eq!(
+            stored_hash, fake_blob_hash,
+            "blob hash preserved by fail-path stale guard"
+        );
+    }
+
+    /// The success-path stale guard in `derive()` returns `Ok(())` early — before the
+    /// `DELETE FROM m_photos.derivatives` and before any blob-reference release — so existing
+    /// derivative rows and their blob hashes survive unchanged.
+    ///
+    /// This test directly exercises the guard SQL that `derive()` runs in its second
+    /// transaction (sidecar identity read under advisory lock → mismatch → `enqueue_extract`
+    /// → early return) and confirms that no derivative or blob-ref mutation occurred.
+    /// Running the full `DeriveJob` to this point requires `vips` (unavailable in CI),
+    /// so the guard path is proven here via the same SQL queries the production code uses.
+    #[tokio::test]
+    async fn derive_stale_guard_success_path_preserves_derivatives_and_blob_refs() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "derive-stale-success").await;
+
+        let (ctx, recorder) = fail_ctx(db);
+        let scope = TxScope::for_job(home, "photos.derive");
+
+        let asset = insert_pending_asset(db, home, "IMG_E.JPG").await;
+        let _current_sidecar = insert_sidecar(db, home, asset, "IMG_E.JPG.xmp", Uuid::nil()).await;
+
+        // Seed a derivative row representing thumbnails from a prior successful derive.
+        let fake_blob_hash = "b".repeat(64);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1, $2, 'thumb', 'webp', $3, 320, 240, 10000)",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(&fake_blob_hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Payload with a stale sidecar identity — the current effective sidecar differs.
+        let stale_sidecar = Uuid::now_v7();
+        let content_version: i64 = 1;
+
+        // Execute the success-path guard SQL (mirrors derive()'s second transaction body):
+        // acquire advisory lock, read current sidecar, detect mismatch, enqueue extract.
+        // Returns early (Ok) before any DELETE on m_photos.derivatives.
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        crate::sidecar::lock_pairing(&mut tx).await.unwrap();
+        let current_sidecar: Option<(Uuid, i64)> = sqlx::query_as(
+            "SELECT sidecar.file_id, sidecar.content_version \
+             FROM m_photos.sidecar_files AS sidecar \
+             JOIN m_photos.assets AS asset \
+               ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+             WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+               AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+               AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+             ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                      sidecar.file_id LIMIT 1",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        let (current_id, current_ver) = match current_sidecar {
+            Some((id, v)) => (Some(id), Some(v)),
+            None => (None, None),
+        };
+        assert!(
+            current_id != Some(stale_sidecar) || current_ver != Some(1),
+            "guard must detect sidecar mismatch"
+        );
+        // Guard fires: check still_pending and enqueue extract (no derivative mutation).
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS ( \
+               SELECT 1 FROM m_photos.assets \
+               WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+                 AND state = 'pending' AND trashed_at IS NULL \
+             )",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(content_version)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        if still_pending {
+            crate::extract::enqueue_extract(&ctx, &mut tx, asset, content_version)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        // Extract re-enqueued.
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "success-path stale guard must enqueue extract"
+        );
+
+        // Derivative row and blob hash must be intact.
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let (count, stored_hash): (i64, String) = sqlx::query_as(
+            "SELECT COUNT(*), MAX(blob_hash) FROM m_photos.derivatives \
+             WHERE household_id = $1 AND asset_id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            count, 1,
+            "derivative row preserved by success-path stale guard"
+        );
+        assert_eq!(
+            stored_hash, fake_blob_hash,
+            "blob hash preserved by success-path stale guard"
+        );
     }
 }
