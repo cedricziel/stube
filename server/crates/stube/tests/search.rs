@@ -500,7 +500,7 @@ mod http {
 
             assert_eq!(second.status, 202, "{}", second.text);
             assert_eq!(second.body["job"], first_job);
-            assert!(second.idempotency_replayed());
+            assert_eq!(second.headers["idempotency-replayed"], "true");
             assert_eq!(music_rescan_count(&f).await, 1);
 
             let manager = stube_sdk::AccountId::new();
@@ -550,7 +550,7 @@ mod http {
 
             assert_eq!(denied_replay.status, 403, "{}", denied_replay.text);
             assert_eq!(denied_replay.problem(), "urn:stube:problem:forbidden");
-            assert!(!denied_replay.idempotency_replayed());
+            assert!(!denied_replay.headers.contains_key("idempotency-replayed"));
             assert!(!denied_replay.text.contains(&first_job));
             assert_eq!(music_rescan_count(&f).await, 1);
             f.stop().await;
