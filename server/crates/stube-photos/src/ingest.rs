@@ -4919,9 +4919,13 @@ pub(crate) mod tests {
 
         assert_eq!(pair_seeds(&jobs), Vec::<Vec<Uuid>>::new());
         let mut tx = begin(db, home).await;
-        let (plan, _) = crate::pairing_plan::plan_guarded(&mut tx, &[pair.still, pair.clip])
-            .await
-            .unwrap();
+        let (plan, _) = crate::pairing_plan::plan_guarded(
+            &mut tx,
+            &crate::test_support::engine(),
+            &[pair.still, pair.clip],
+        )
+        .await
+        .unwrap();
         assert_eq!(plan, crate::pairing_plan::Plan::default());
     }
 
