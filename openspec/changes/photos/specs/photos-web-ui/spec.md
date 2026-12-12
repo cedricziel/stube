@@ -137,7 +137,7 @@ The selection SHALL hold at most 500 assets, refuse a change that would pass tha
 
 ### Requirement: Ranges and whole months
 
-In select mode `Shift`-click and `Shift`+arrow SHALL select the tiles from the anchor to the one reached, in grid order and across months, and each month's heading SHALL offer a "Select month" checkbox, mixed while the month is partly selected. A range or a month SHALL first read every month it covers that is not loaded, with the grid marked busy, and apply nothing if one cannot be read or the view changed meanwhile.
+In select mode `Shift`-click and `Shift`+arrow SHALL select the tiles from the anchor to the one reached, in grid order and across months. A range SHALL first read every month it covers that is not loaded, with the grid marked busy, and apply nothing if one cannot be read.
 
 #### Scenario: Shift-click selects a range
 
@@ -154,10 +154,33 @@ In select mode `Shift`-click and `Shift`+arrow SHALL select the tiles from the a
 - **WHEN** a range or a month covers a month whose read fails
 - **THEN** the selection stays as it was and the status says "Some months couldn't be loaded; nothing was selected"
 
+#### Scenario: A range made with Shift and the arrows
+
+- **WHEN** a member extends with `Shift`+arrow, from the anchor or from the tile the key began on when there was none, and a covered month cannot be read, is replaced or would pass the cap
+- **THEN** nothing is selected, and moving back with `Shift`+arrow shrinks the range as the grid component's does
+
+### Requirement: Whole months in select mode
+
+In select mode a toolbar button for the month in view SHALL select or deselect it whole, reading it first if need be, and the month headings SHALL carry a box that shows the month's state for the pointer only. Nothing inside the grid but its tiles SHALL take a Tab stop.
+
 #### Scenario: Select a whole month
 
-- **WHEN** a member ticks a month's checkbox in select mode
-- **THEN** the month is read if need be and all its tiles are selected, ticking it again clears them, and the box is mixed while only some are selected
+- **WHEN** a member presses the toolbar's "Select <month>" button for the month in view, or clicks that month's heading box, in select mode
+- **THEN** the month is read if need be and all its tiles are selected, the button then reads "Deselect <month>" and pressing it again clears them, and its `aria-pressed` and the heading box say none, some or all as the selection stands, whatever a read did
+
+#### Scenario: The grid holds nothing but its tiles
+
+- **WHEN** select mode is on
+- **THEN** the grid has no control to Tab to besides itself, the heading boxes are not focusable, and `Esc` from the toolbar's month button leaves select mode and puts the focus on the grid at the tile that was active
+
+### Requirement: A newer action wins over a slow range
+
+A range or a month waiting for months to load SHALL apply nothing and clear the grid's busy state when the member has since toggled a tile, made another range or month choice, left select mode or changed view.
+
+#### Scenario: A newer action wins over a slow range
+
+- **WHEN** a range or a month is waiting for a month to load and the member toggles a tile, selects another range, deselects the month, presses `Esc` or changes view
+- **THEN** the waiting range is dropped and the grid is no longer busy
 
 ### Requirement: Selection and bulk actions
 
