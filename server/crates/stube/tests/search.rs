@@ -487,6 +487,61 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn search_below_trashed_folder_is_not_found_while_its_view_tuple_survives() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let outer = create_folder(&f, &token, root, "outer");
+            let inner = create_folder(&f, &token, &outer, "inner");
+            let file = create_markdown(&f, &token, &inner, "kept.md", "archived tax form");
+            wait_for_document(&f, "files/file", file, true).await;
+            let outer_uuid = outer.rsplit(':').next().unwrap();
+            let inner_uuid = uuid::Uuid::parse_str(inner.rsplit(':').next().unwrap()).unwrap();
+
+            let trashed = f.rest(
+                &token,
+                "DELETE",
+                &format!("/api/files/v1/nodes/{outer_uuid}"),
+                None,
+            );
+            assert_eq!(trashed.status, 204, "{}", trashed.text);
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let surviving: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM core.authz_tuples WHERE household_id = $1 \
+                 AND object_type = 'files/folder' AND object_id = $2 AND relation = 'parent'",
+            )
+            .bind(f.home)
+            .bind(inner_uuid)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                surviving, 1,
+                "trashing must leave the folder's tuples alone"
+            );
+
+            for folder in [&outer, &inner] {
+                let response = f.rest(
+                    &token,
+                    "GET",
+                    &format!("/api/files/v1/search?q=tax&folder={folder}"),
+                    None,
+                );
+                assert_eq!(response.status, 404, "{folder}: {}", response.text);
+                assert_eq!(response.problem(), "urn:stube:problem:not-found");
+            }
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn search_never_reveals_invisible_ancestor_names_or_ids() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let token = f.token(
