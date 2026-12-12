@@ -3,10 +3,9 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, Checkbox, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
   import {
-    add as addToSelection,
     coverage,
     empty as emptySelection,
     extend,
@@ -83,63 +82,91 @@
     );
     selection = pruneSelection(selection, held);
   });
-  /** Counts refused changes, so a month's checkbox that the member ticked is drawn as it is again. */
-  let refusals = $state(0);
   function choose(change: Change): void {
-    if (change.refused) {
-      refusals += 1;
-      void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
-    } else selection = change.selection;
+    if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    else selection = change.selection;
   }
-  // A range or a month waits for the months it covers; the grid is busy meanwhile.
+  // A range or a month waits for the months it covers; the grid is busy meanwhile. Every action that
+  // changes what is selected takes the next `intent`, so one that waited and finds it has been
+  // overtaken applies nothing.
   let ranging = $state(false);
-  let rangeRun = 0;
+  let intent = 0;
+  function overtake(): number {
+    ranging = false;
+    return ++intent;
+  }
+  function toggleTile(id: string): void {
+    overtake();
+    choose(toggleInSelection(selection, id));
+  }
   function leaveSelecting(): void {
     selecting = false;
     selection = emptySelection;
-    rangeRun += 1;
-    ranging = false;
+    overtake();
+    // A control that went with the mode may have held the focus; the grid takes it.
+    void tick().then(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) viewport?.focus();
+    });
   }
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
   const monthIndexOf = (id: string): number =>
     buckets.findIndex((bucket) => contents[bucket.key]?.items.some((item) => item.id === id));
+  /** A month that is read, or read again with the items it had, has what a range needs. */
+  const usable = (bucket: TimelineBucket): boolean => {
+    const month = contents[bucket.key];
+    return month?.status === "ready" || (month?.status === "loading" && month.items.length > 0);
+  };
   /**
-   * Reads the months that are not ready. "stale" means the view or a newer request replaced this
-   * one meanwhile, so its answer is dropped; "failed" that a month could not be read.
+   * Reads the months that have no items to use. "stale" means the view or a newer action replaced
+   * this one meanwhile, so its answer is dropped; "failed" that a month could not be read.
    */
-  async function ensureMonths(covered: readonly TimelineBucket[]): Promise<"ok" | "failed" | "stale"> {
-    const needed = covered.filter((bucket) => contents[bucket.key]?.status !== "ready");
+  async function ensureMonths(
+    covered: readonly TimelineBucket[],
+    mine: number,
+  ): Promise<"ok" | "failed" | "stale"> {
+    const needed = covered.filter((bucket) => !usable(bucket));
     if (needed.length === 0) return "ok";
     const started = generation;
-    const run = ++rangeRun;
     ranging = true;
-    await Promise.all(needed.map((bucket) => loadMonth(bucket)));
-    if (started !== generation || run !== rangeRun) return "stale";
-    ranging = false;
-    return covered.every((bucket) => contents[bucket.key]?.status === "ready") ? "ok" : "failed";
+    try {
+      await Promise.all(needed.map((bucket) => loadMonth(bucket)));
+    } finally {
+      if (intent === mine) ranging = false;
+    }
+    if (started !== generation || intent !== mine) return "stale";
+    return covered.every(usable) ? "ok" : "failed";
   }
   const UNLOADED = "Some months couldn't be loaded; nothing was selected";
-  /** Selects from the anchor to the asset, reading the months in between that are not loaded yet. */
-  async function selectRange(targetId: string): Promise<void> {
+  /**
+   * Selects from the anchor to the asset, reading the months in between that are not loaded yet.
+   * The anchor is the one at the start (or `from`, where there was none), so a range that was slow
+   * is the one the member asked for, or nothing.
+   */
+  async function selectRange(targetId: string, from: string | null = null): Promise<void> {
+    const mine = overtake();
+    const anchor = from ?? selection.anchor;
     const span = () => {
-      const anchor = selection.anchor;
-      const from = anchor === null ? -1 : monthIndexOf(anchor);
-      const to = monthIndexOf(targetId);
-      return from < 0 || to < 0 ? [] : buckets.slice(Math.min(from, to), Math.max(from, to) + 1);
+      const first = anchor === null ? -1 : monthIndexOf(anchor);
+      const last = monthIndexOf(targetId);
+      return first < 0 || last < 0
+        ? []
+        : buckets.slice(Math.min(first, last), Math.max(first, last) + 1);
     };
-    const outcome = await ensureMonths(span());
+    const outcome = await ensureMonths(span(), mine);
     if (outcome === "stale") return;
     if (outcome === "failed") {
       void announce(UNLOADED);
       return;
     }
     const ordered = span().flatMap(monthIdsOf);
-    choose(extend(selection, ordered.length > 0 ? ordered : [targetId], targetId));
+    choose(extend(selection, ordered.length > 0 ? ordered : [targetId], targetId, anchor));
   }
   async function selectMonth(bucket: TimelineBucket): Promise<void> {
+    const mine = overtake();
     if (coverage(selection, monthIdsOf(bucket)) !== "all") {
-      const outcome = await ensureMonths([bucket]);
+      const outcome = await ensureMonths([bucket], mine);
       if (outcome === "stale") return;
       if (outcome === "failed") {
         void announce(UNLOADED);
@@ -547,7 +574,7 @@
     activeAssetId = asset.id;
     if (!selecting) viewerOpen = true;
     else if (event.shiftKey) void selectRange(asset.id);
-    else choose(toggleInSelection(selection, asset.id));
+    else toggleTile(asset.id);
   }
 
   // Esc leaves select mode and drops the selection, unless the viewer is the one that is open: its
@@ -576,15 +603,12 @@
       const before = gridActive?.asset.id;
       moveActive(step);
       // With Shift the selection grows from the anchor to the tile the arrow reached; the tile
-      // the member was on begins it when there is no anchor yet.
-      if (selecting && event.shiftKey && activeAssetId !== null) {
-        if (selection.anchor === null && before !== undefined)
-          selection = addToSelection(selection, [before]).selection;
-        void selectRange(activeAssetId);
-      }
+      // the member was on begins it when there is no anchor yet, and only if the range is applied.
+      if (selecting && event.shiftKey && activeAssetId !== null)
+        void selectRange(activeAssetId, selection.anchor === null ? (before ?? null) : null);
     } else if (event.key === " " && selecting && gridActive) {
       event.preventDefault();
-      choose(toggleInSelection(selection, gridActive.asset.id));
+      toggleTile(gridActive.asset.id);
     } else if ((event.key === "Enter" || event.key === " ") && gridActive) {
       event.preventDefault();
       viewerOpen = true;
@@ -672,6 +696,15 @@
           else selecting = true;
         }}
       >Select</Button>
+      {#if selecting && activeBucket}
+        {@const covered = coverage(selection, monthIdsOf(activeBucket))}
+        <Button
+          aria-pressed={covered === "all" ? "true" : covered === "some" ? "mixed" : "false"}
+          onclick={() => {
+            if (activeBucket) void selectMonth(activeBucket);
+          }}
+        >{covered === "all" ? "Deselect" : "Select"} {monthLabel(activeBucket.key)}</Button>
+      {/if}
     {/if}
     {#if buckets.length > 0}
       <label class="scrubber">
@@ -741,16 +774,19 @@
           <div class="month-head">
             <h2>{monthLabel(layout.bucket.key)}</h2>
             {#if selecting}
-              {#key refusals}
-                <Checkbox
-                  label="Select {monthLabel(layout.bucket.key)}"
-                  checked={covered === "all"}
-                  indeterminate={covered === "some"}
-                  onchange={() => {
-                    void selectMonth(layout.bucket);
-                  }}
-                />
-              {/key}
+              <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
+              <button
+                type="button"
+                class="month-box"
+                data-coverage={covered}
+                tabindex="-1"
+                aria-hidden="true"
+                onclick={() => {
+                  void selectMonth(layout.bucket);
+                }}
+              >
+                {#if covered === "all"}<Icon name="check" size="sm" />{:else if covered === "some"}<span class="dash"></span>{/if}
+              </button>
             {/if}
           </div>
           {#if state?.status === "error" && state.problem}
@@ -920,6 +956,30 @@
     align-items: center;
     gap: var(--space-4);
     background: var(--surface);
+  }
+  .month-box {
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    padding: 0;
+    border: 2px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--surface-raised);
+    cursor: pointer;
+  }
+  .month-box[data-coverage="all"],
+  .month-box[data-coverage="some"] {
+    border-color: var(--accent);
+  }
+  .month-box[data-coverage="all"] {
+    background: var(--accent);
+  }
+  .month-box .dash {
+    inline-size: var(--space-3);
+    block-size: 2px;
+    background: var(--accent);
   }
   .month h2 {
     margin: 0;

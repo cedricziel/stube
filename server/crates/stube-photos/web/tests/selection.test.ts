@@ -81,9 +81,10 @@ describe("selection", () => {
     const first = toggle(empty, "b").selection;
     const second = extend(first, grid, "d");
     expect([...second.selection.ids]).toEqual(["b", "c", "d"]);
-    // The anchor stays where the range began, so the next one extends from it too.
+    // The anchor stays where the range began, so the next one runs from it too, and it replaces
+    // the last one: the other side of the anchor drops what the first range took.
     expect(second.selection.anchor).toBe("b");
-    expect([...extend(second.selection, grid, "a").selection.ids].sort()).toEqual(["a", "b", "c", "d"]);
+    expect([...extend(second.selection, grid, "a").selection.ids].sort()).toEqual(["a", "b"]);
   });
 
   it("range_across_months", () => {
@@ -133,5 +134,37 @@ describe("selection", () => {
     const refused = toggleMonth(full, month);
     expect(refused.refused).toBe(true);
     expect(refused.selection).toBe(full);
+  });
+
+  it("extend_replaces_the_range_from_its_base", () => {
+    const grid = ["a", "b", "c", "d", "e", "f"];
+    // "f" was selected on its own before the range began at "b".
+    const start = toggle(toggle(empty, "f").selection, "b").selection;
+
+    const long = extend(start, grid, "e").selection;
+    expect([...long.ids].sort()).toEqual(["b", "c", "d", "e", "f"]);
+
+    // Going back towards the anchor gives the shorter range again, and keeps "f".
+    const short = extend(long, grid, "c").selection;
+    expect([...short.ids].sort()).toEqual(["b", "c", "f"]);
+    expect(short.anchor).toBe("b");
+    // A toggle after a range makes what is selected then the base of the next one.
+    const next = extend(toggle(short, "a").selection, grid, "a").selection;
+    expect([...next.ids].sort()).toEqual(["a", "b", "c", "f"]);
+  });
+
+  it("extend_with_an_explicit_anchor_is_one_change", () => {
+    const grid = ["a", "b", "c", "d"];
+    const alone = extend(empty, grid, "c", "a");
+
+    expect(alone.refused).toBe(false);
+    expect([...alone.selection.ids]).toEqual(["a", "b", "c"]);
+    expect(alone.selection.anchor).toBe("a");
+    // Over the cap, nothing at all happens, the start included.
+    const full = add(empty, ids(SELECTION_CAP - 1)).selection;
+    const refused = extend(full, grid, "c", "a");
+    expect(refused.refused).toBe(true);
+    expect(refused.selection).toBe(full);
+    expect(has(refused.selection, "a")).toBe(false);
   });
 });
