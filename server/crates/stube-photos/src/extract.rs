@@ -3490,7 +3490,15 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", 8).await;
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            None,
+            "video/mp4",
+            "IMG_1.MP4",
+            live_video_mov(LIVE_IDENTIFIER).len(),
+        )
+        .await;
         update_asset(db, home, asset, MAKE_READY).await;
         let before = identified(db, home, asset).await;
 
@@ -3520,7 +3528,7 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", 8).await;
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", 4096).await;
         update_asset(db, home, asset, MAKE_READY).await;
 
         let run = run_identify(
@@ -3619,5 +3627,101 @@ pub(crate) mod tests {
         let (etag, identifier) = etag_and_identifier(db, home, asset).await;
         assert_eq!((etag, identifier), (None, None));
         assert_eq!(identified(db, home, asset).await.version, Some(1));
+    }
+
+    /// Runs identify over a ready MP4 without an etag, whose stored size is `size`.
+    async fn run_mp4_etag_recovery(
+        config: serde_json::Value,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+        adjust: Option<&'static str>,
+        size: usize,
+    ) -> (IdentifyRun, Option<String>) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "IMG_1.MP4", size).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        if let Some(adjust) = adjust {
+            update_asset(db, home, asset, adjust).await;
+        }
+
+        let run = run_identify_with(
+            config,
+            db,
+            home,
+            asset,
+            1,
+            fixture(vec![7; 64], "video/mp4"),
+            modules,
+        )
+        .await;
+
+        let (etag, _) = etag_and_identifier(db, home, asset).await;
+        (run, etag)
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_enqueues_pairing_for_a_ready_video_when_enabled() {
+        let (run, etag) = run_mp4_etag_recovery(
+            json!({"live_photos_pairing": true}),
+            all_modules(),
+            None,
+            64,
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(etag.as_deref(), Some("etag-v1"));
+        assert_eq!(run.kinds, vec!["photos.pair"]);
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_enqueues_no_pairing_when_disabled_unchanged_or_stale() {
+        let cases: [(&str, bool, bool, Option<&'static str>); 4] = [
+            ("gate off", false, true, None),
+            ("photos disabled", true, false, None),
+            (
+                "etag already stored",
+                true,
+                true,
+                Some(
+                    "UPDATE m_photos.assets SET file_etag = 'etag-old' \
+                     WHERE household_id = $1 AND id = $2",
+                ),
+            ),
+            (
+                "content version moved",
+                true,
+                true,
+                Some(
+                    "UPDATE m_photos.assets SET content_version = 2 \
+                     WHERE household_id = $1 AND id = $2",
+                ),
+            ),
+        ];
+        for (why, gate, enabled, adjust) in cases {
+            let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> = if enabled {
+                all_modules()
+            } else {
+                Arc::new(NoModules)
+            };
+            let (run, _) =
+                run_mp4_etag_recovery(json!({"live_photos_pairing": gate}), modules, adjust, 64)
+                    .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{why}");
+            assert_eq!(run.kinds, Vec::<String>::new(), "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_etag_recovery_skips_a_file_whose_size_changed() {
+        let (run, etag) =
+            run_mp4_etag_recovery(json!({"live_photos_pairing": true}), all_modules(), None, 8)
+                .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(etag, None);
+        assert_eq!(run.kinds, Vec::<String>::new());
     }
 }
