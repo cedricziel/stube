@@ -3798,4 +3798,132 @@ pub(crate) mod tests {
         assert_ne!(july_bucket_etag(db.db(), &friend).await, before);
         assert_eq!(has_motion(db.db(), &friend, pair.still).await, (true, true));
     }
+
+    /// Clears the pairing the way the `photos.pair` job does.
+    async fn clear_pairing(db: &Db, home: stube_sdk::HouseholdId, clip: Uuid) {
+        let mut tx = begin(db, home).await;
+        let plan = crate::pairing_plan::Plan {
+            clear: vec![clip],
+            ..crate::pairing_plan::Plan::default()
+        };
+        crate::pairing_apply::apply(&mut tx, &plan, &crate::pairing_plan::Guards::new())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Pairs `still` the way the `photos.pair` job does.
+    async fn pair_again(db: &Db, home: stube_sdk::HouseholdId, still: Uuid, clip: Uuid) {
+        let mut tx = begin(db, home).await;
+        let outcome = crate::pairing_apply::reconcile(&mut tx, &engine(), &[still])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(outcome.set, [(still, clip)]);
+    }
+
+    #[tokio::test]
+    async fn still_only_viewer_bucket_etag_is_unchanged_by_pairing_and_clearing() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, false).await;
+        let paired = july_bucket_etag(db.db(), &friend).await;
+
+        clear_pairing(db.db(), home, pair.clip).await;
+        let cleared = july_bucket_etag(db.db(), &friend).await;
+        pair_again(db.db(), home, pair.still, pair.clip).await;
+        let repaired = july_bucket_etag(db.db(), &friend).await;
+
+        assert_eq!(cleared, paired, "clearing");
+        assert_eq!(repaired, paired, "pairing");
+    }
+
+    #[tokio::test]
+    async fn still_only_viewer_bucket_etag_ignores_invisible_clip_changes() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, false).await;
+        let before = july_bucket_etag(db.db(), &friend).await;
+
+        for sql in [
+            "UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1",
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+            "UPDATE m_photos.assets SET trashed_at = NULL WHERE id = $1",
+            "UPDATE m_photos.assets SET file_etag = NULL WHERE id = $1",
+            "UPDATE m_photos.assets SET content_identifier = 'X' WHERE id = $1",
+        ] {
+            execute(db.db(), home, sql, pair.clip).await;
+            assert_eq!(july_bucket_etag(db.db(), &friend).await, before, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn clip_only_viewer_sees_no_revision_or_etag_change_on_pair_and_clear() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+        let snapshot = || async {
+            let (_, detail) = asset_detail(db.db(), &friend, pair.clip).await;
+            (
+                detail["revision"].clone(),
+                july_bucket_etag(db.db(), &friend).await,
+            )
+        };
+        let paired = snapshot().await;
+
+        clear_pairing(db.db(), home, pair.clip).await;
+        let cleared = snapshot().await;
+        pair_again(db.db(), home, pair.still, pair.clip).await;
+        let repaired = snapshot().await;
+
+        assert_eq!(cleared, paired, "clearing");
+        assert_eq!(repaired, paired, "pairing");
+    }
+
+    #[tokio::test]
+    async fn both_viewer_bucket_etag_changes_on_pair_and_clear() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        let paired = july_bucket_etag(db.db(), &friend).await;
+
+        clear_pairing(db.db(), home, pair.clip).await;
+        let cleared = july_bucket_etag(db.db(), &friend).await;
+        pair_again(db.db(), home, pair.still, pair.clip).await;
+        let repaired = july_bucket_etag(db.db(), &friend).await;
+
+        assert_ne!(cleared, paired, "clearing");
+        assert_ne!(repaired, cleared, "pairing");
+    }
+
+    #[tokio::test]
+    async fn both_viewer_bucket_etag_changes_when_identify_backfills_the_clip_etag_or_identifier() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        let mut previous = july_bucket_etag(db.db(), &friend).await;
+
+        for (why, sql, id) in [
+            (
+                "clip etag lost",
+                "UPDATE m_photos.assets SET file_etag = NULL WHERE id = $1",
+                pair.clip,
+            ),
+            (
+                "clip etag backfilled",
+                "UPDATE m_photos.assets SET file_etag = '\"clip\"' WHERE id = $1",
+                pair.clip,
+            ),
+            (
+                "clip identifier stored",
+                "UPDATE m_photos.assets SET content_identifier = 'X' WHERE id = $1",
+                pair.clip,
+            ),
+            (
+                "still identifier stored",
+                "UPDATE m_photos.assets SET content_identifier = 'X' WHERE id = $1",
+                pair.still,
+            ),
+        ] {
+            execute(db.db(), home, sql, id).await;
+            let etag = july_bucket_etag(db.db(), &friend).await;
+            assert_ne!(etag, previous, "{why}");
+            previous = etag;
+        }
+    }
 }
