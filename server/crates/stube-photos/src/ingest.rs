@@ -1658,6 +1658,112 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn displaced_png_reextracts_without_the_sidecar_metadata() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let jpeg = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let png = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+        sidecar_event.data["path"] = json!("Displaced/IMG_1.JPG.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
+
+        let mut png_event = file_event(
+            home,
+            &png,
+            "image/png",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        png_event.data["name"] = json!("IMG_1.JPG.PNG");
+        png_event.data["path"] = json!("Displaced/IMG_1.JPG.PNG");
+        deliver(db, handler.as_ref(), &png_event).await;
+        let mut tx = begin(db, home).await;
+        let png_asset: Uuid = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(png.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("belongs to exact JPEG".to_owned());
+        let png_bytes = crate::extract::tests::test_png_bytes();
+        let initial = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            png_asset,
+            png_bytes.clone(),
+            "image/png",
+            vec![(sidecar.uuid(), stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(
+            matches!(initial, stube_sdk::jobs::JobOutcome::Done),
+            "{initial:?}"
+        );
+
+        let mut jpeg_event = file_event(
+            home,
+            &jpeg,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        jpeg_event.data["name"] = json!("IMG_1.JPG");
+        jpeg_event.data["path"] = json!("Displaced/IMG_1.JPG");
+        deliver(db, handler.as_ref(), &jpeg_event).await;
+
+        let displaced = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            png_asset,
+            png_bytes,
+            "image/png",
+            vec![],
+        )
+        .await;
+        assert!(
+            matches!(displaced, stube_sdk::jobs::JobOutcome::Done),
+            "{displaced:?}"
+        );
+        let mut tx = begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(png_asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let paired_asset: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        let jpeg_asset: Uuid = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(jpeg.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None);
+        assert_eq!(paired_asset, Some(jpeg_asset));
+    }
+
+    #[tokio::test]
     async fn video_sidecar_stays_unpaired_in_any_arrival_order() {
         let test_db = migrated().await;
         let db = test_db.db();

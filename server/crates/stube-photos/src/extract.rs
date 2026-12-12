@@ -1656,6 +1656,92 @@ pub(crate) mod tests {
         .await
     }
 
+    pub(crate) async fn extract_ingest_asset_with_content(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        bytes: Vec<u8>,
+        media_type: &str,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
+    ) -> JobOutcome {
+        run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes,
+                etag: "ingest-reextract".to_owned(),
+                media_type: media_type.to_owned(),
+                offline: false,
+                sidecars,
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await
+    }
+
+    pub(crate) fn test_png_bytes() -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(RgbImage::new(13, 9))
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[tokio::test]
+    async fn legacy_video_sidecar_association_does_not_import_xmp() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut movie = stube_testkit::media::Movie::default();
+        movie.creation = 0;
+        let bytes = stube_testkit::media::movie(&movie);
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "clip.mp4", bytes.len()).await;
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, 1, 'Camera', 'clip.mp4', 'clip.mp4.xmp', $3)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("legacy video XMP".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            bytes,
+            "video/mp4",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None);
+    }
+
     #[tokio::test]
     async fn extraction_prefers_full_filename_sidecar_over_lower_id_short_name() {
         let test_db = migrated().await;
