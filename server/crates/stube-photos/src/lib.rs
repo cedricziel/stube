@@ -59,6 +59,7 @@ impl Module for Photos {
         identify::contribute(contributions, self.0.clone());
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
+        contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
@@ -86,6 +87,7 @@ impl Module for Photos {
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             match action {
                 "lookup" => lookup::call_tool(module, ctx, args).await,
+                "set_state" => state::call_tool(module, ctx, args).await,
                 _ => assets::call_tool(module, ctx, action, args).await,
             }
         })

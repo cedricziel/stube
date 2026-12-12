@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use stube_sdk::ModuleCtx;
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
 use stube_sdk::principal::{Principal, PrincipalKind};
@@ -69,6 +70,88 @@ pub(crate) fn components() -> Components {
         components.schemas.insert(name.to_owned(), schema);
     }
     components
+}
+
+/// `photos_set_state`: the same change as `POST /assets/state`, over the same service.
+///
+/// Not read-only, so the host requires `photos:write` of the token and hides the tool from one
+/// without it (`ToolSpec::required_scopes`). The tool sets values, so repeating a call leaves
+/// the same state and needs no replay storage of its own.
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "set_state",
+        "Set favourite or archived",
+        "Sets the caller's own favourite and archived flags on up to 500 assets, given by \
+         global id. A flag left out keeps its value. Each id answers `updated`, or \
+         `not-found` when the asset is missing, not visible to the caller, a Live Photo clip \
+         kept with its photo, or hidden by the caller. Share-link callers and callers \
+         without an account are refused.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "assets": {
+                "type": "array",
+                "description": "Global asset ids; repeats count once.",
+                "minItems": 1,
+                "maxItems": MAX_ASSETS,
+                "items": {"type": "string", "pattern": "^stube:photos:asset:[0-9a-f-]{36}$"},
+            },
+            "favourite": {"type": "boolean", "description": "Whether to favourite the assets."},
+            "archived": {"type": "boolean", "description": "Whether to archive the assets."},
+        },
+        "required": ["assets"],
+        "additionalProperties": false,
+    }))
+    .output_schema(output_schema())
+    .annotations(ToolAnnotations::new(false, false, true, false))
+    // The output holds ids the server made and a fixed status word, nothing a user or an
+    // outside party wrote, so the host's own provenance applies.
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("POST", "/assets/state")
+    .build()
+}
+
+/// The schema of [`PhotosSetStateResult`] as one document, its parts under `$defs`.
+fn output_schema() -> serde_json::Value {
+    fn local(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(reference)) = map.get_mut("$ref")
+                    && let Some(name) = reference.strip_prefix("#/components/schemas/")
+                {
+                    *reference = format!("#/$defs/{name}");
+                }
+                map.values_mut().for_each(local);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(local),
+            _ => {}
+        }
+    }
+    let mut root = serde_json::to_value(PhotosSetStateResult::schema()).unwrap_or_default();
+    let mut defs = serde_json::to_value(components().schemas).unwrap_or_default();
+    if let Some(defs) = defs.as_object_mut() {
+        defs.remove("PhotosSetStateResult");
+        defs.remove("PhotosSetStateRequest");
+    }
+    if let Some(root) = root.as_object_mut() {
+        root.insert("$defs".to_owned(), defs);
+    }
+    local(&mut root);
+    root
+}
+
+/// Serves `set_state`: the arguments are the REST body, read by the same [`parse`], and the
+/// answer is the REST answer.
+pub(crate) async fn call_tool(
+    ctx: &ModuleCtx,
+    tool: &dyn ToolCallCtx,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, Problem> {
+    let body = serde_json::to_vec(&args).map_err(|error| Problem::internal(&error))?;
+    let request = parse(&body)?;
+    let result = set_state(ctx, tool.scope(), tool.principal(), &request).await?;
+    serde_json::to_value(result).map_err(|error| Problem::internal(&error))
 }
 
 /// Only members with an account have state to keep; links and accountless principals do not.
@@ -496,6 +579,38 @@ mod tests {
         assert_eq!(route.op.operation_id.as_deref(), Some("setAssetsState"));
         assert_eq!(route.meta.scope, stube_sdk::route::ScopeLevel::Write);
         assert_eq!(route.meta.idempotency, stube_sdk::IdempotencyMode::Replay);
+    }
+
+    #[test]
+    fn set_state_tool_schema() {
+        let tool = super::tool().unwrap();
+
+        assert_eq!(tool.action, "set_state");
+        assert_eq!(tool.title, "Set favourite or archived");
+        assert_eq!(
+            tool.annotations,
+            stube_sdk::mcp::ToolAnnotations::new(false, false, true, false)
+        );
+        assert_eq!(tool.required_scopes("photos"), ["photos:write"]);
+        let counterpart = tool.rest_counterpart.unwrap();
+        assert_eq!(
+            (counterpart.method.as_str(), counterpart.path.as_str()),
+            ("POST", "/assets/state")
+        );
+        let input = &tool.input_schema;
+        assert_eq!(input["properties"]["assets"]["minItems"], 1);
+        assert_eq!(input["properties"]["assets"]["maxItems"], 500);
+        assert_eq!(
+            input["properties"]["assets"]["items"]["pattern"],
+            "^stube:photos:asset:[0-9a-f-]{36}$"
+        );
+        assert!(input["properties"].get("hidden").is_none());
+        assert_eq!(input["required"], serde_json::json!(["assets"]));
+        assert_eq!(input["additionalProperties"], false);
+        let output = tool.output_schema.to_string();
+        assert!(output.contains("#/$defs/PhotosStateResult"), "{output}");
+        assert!(!output.contains("#/components"), "{output}");
+        assert_eq!(tool.output_trust, stube_sdk::mcp::OutputTrust::Trusted);
     }
 
     #[tokio::test]
