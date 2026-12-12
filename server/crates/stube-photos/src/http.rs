@@ -27,6 +27,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::assets::{self, PhotosAsset};
 use crate::config::PhotosConfig;
 use crate::pairing::{self, Candidate, Kind};
 use crate::timeline::{self, AssetKind, BucketList, TimelineView};
@@ -40,6 +41,12 @@ struct TimelineQuery {
 #[derive(Debug, Default, Deserialize)]
 struct ThumbnailQuery {
     v: Option<String>,
+    #[serde(default)]
+    include_hidden: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AssetQuery {
     #[serde(default)]
     include_hidden: bool,
 }
@@ -136,7 +143,57 @@ pub fn routes() -> Vec<RouteSpec> {
                 .with_scope(ScopeLevel::Read)
                 .streaming(),
         ),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/assets/{id}",
+            get(asset_route),
+            asset_operation(),
+        )
+        .with_components(assets::components())
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
     ]
+}
+
+fn asset_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos asset UUID".to_owned());
+    id.schema = Some(string_schema());
+    OperationBuilder::new()
+        .operation_id(Some("getAsset"))
+        .tag("photos")
+        .parameter(id)
+        .parameter(boolean_query_parameter(
+            "include_hidden",
+            "Allow a hidden asset after recent authentication; defaults to false",
+        ))
+        .response(
+            "200",
+            json_response("The asset's metadata as the caller may see it", "PhotosAsset"),
+        )
+        .response("400", ApiResponse::new("The asset id is not a UUID"))
+        .response("401", ApiResponse::new("Recent authentication is required"))
+        .response(
+            "404",
+            ApiResponse::new(
+                "The asset is unknown, trashed, a Live Photo clip, hidden, or not visible to the caller",
+            ),
+        )
+        .build()
+}
+
+async fn asset_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(query): Query<AssetQuery>,
+) -> Result<Json<PhotosAsset>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    assets::get_asset(&ctx, &scope, &principal, id, query.include_hidden)
+        .await
+        .map(Json)
 }
 
 fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -702,7 +759,7 @@ async fn select_authorized_derivative(
     Ok(selected)
 }
 
-fn check_hidden_access(
+pub(crate) fn check_hidden_access(
     principal: &Principal,
     hidden: bool,
     include_hidden: bool,
@@ -1001,7 +1058,7 @@ async fn bucket_contents_route(
     Ok(response)
 }
 
-fn config(ctx: &ModuleCtx) -> Result<PhotosConfig, Problem> {
+pub(crate) fn config(ctx: &ModuleCtx) -> Result<PhotosConfig, Problem> {
     ctx.config().map_err(|error| {
         tracing::error!(%error, "Photos configuration is unavailable");
         Problem::core(CoreProblem::Internal)
@@ -1155,7 +1212,7 @@ async fn bucket_items(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use axum::Router;
@@ -1185,11 +1242,11 @@ mod tests {
 
     use crate::test_support::{begin, engine, household, member, migrated};
 
-    fn account(principal: &Principal) -> SubjectRef {
+    pub(crate) fn account(principal: &Principal) -> SubjectRef {
         SubjectRef::new("core/account", principal.account_id().unwrap().uuid())
     }
 
-    async fn asset(
+    pub(crate) async fn asset(
         tx: &mut HouseholdTx,
         actor: &Principal,
         file_id: Uuid,
@@ -1529,7 +1586,7 @@ mod tests {
         }
     }
 
-    fn gateway_app(db: &Db, principal: Principal) -> Router {
+    pub(crate) fn gateway_app(db: &Db, principal: Principal) -> Router {
         gateway_app_with(db, principal, false)
     }
 
@@ -1590,7 +1647,7 @@ mod tests {
         get_with_auth(app, uri, if_none_match, None).await
     }
 
-    async fn get_with_auth(
+    pub(crate) async fn get_with_auth(
         app: &Router,
         uri: &str,
         if_none_match: Option<&str>,
@@ -1797,7 +1854,7 @@ mod tests {
         assert!(body.is_empty());
     }
 
-    fn assert_problem(
+    pub(crate) fn assert_problem(
         response: &(http::StatusCode, http::HeaderMap, serde_json::Value),
         status: http::StatusCode,
         problem_type: &str,
@@ -2062,7 +2119,7 @@ mod tests {
         (id, file)
     }
 
-    async fn live_photo(
+    pub(crate) async fn live_photo(
         db: &Db,
         home: stube_sdk::HouseholdId,
         owner: &Principal,
@@ -2633,7 +2690,8 @@ mod tests {
                 "/timeline/buckets",
                 "/timeline/buckets/{key}",
                 "/assets/{id}/thumbnail/{variant}",
-                "/assets/{id}/motion"
+                "/assets/{id}/motion",
+                "/assets/{id}"
             ]
         );
     }
