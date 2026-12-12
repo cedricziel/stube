@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::http::{check_hidden_access, config};
+use crate::motion;
 
 /// One asset as its reader may see it. Fields a caller may not see are absent, not null.
 #[derive(Debug, Serialize, ToSchema)]
@@ -47,6 +48,8 @@ pub(crate) struct PhotosAsset {
     revision: i64,
     /// A base64 `ThumbHash` for a blurred placeholder.
     thumbhash: Option<String>,
+    /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
+    has_motion: bool,
     sources: PhotosAssetSources,
     /// The caller's own flags; all false for a caller without an account.
     account_state: PhotosAssetAccountState,
@@ -369,8 +372,35 @@ pub(crate) async fn get_asset(
                 &ObjectRef::new("photos/asset", id),
             )
             .await?;
+    let has_motion = !is_link && can_play_motion(ctx, &mut tx, principal, id, &row).await?;
     tx.commit().await?;
-    view(id, row, is_link, library)
+    view(id, row, is_link, library, has_motion)
+}
+
+/// Whether `/motion` would serve `still` (read as `row`) to the caller: one clip query and
+/// one view check on the clip it finds.
+async fn can_play_motion(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    still: Uuid,
+    row: &AssetRow,
+) -> Result<bool, Problem> {
+    if row.kind != "photo" {
+        return Ok(false);
+    }
+    let account = principal.account_id().map(|account| account.uuid());
+    let Some((_, clip)) = motion::playable_clips(tx, account, &[still])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(false);
+    };
+    Ok(ctx
+        .authz()?
+        .check(tx, principal, "view", &ObjectRef::new("photos/asset", clip))
+        .await?)
 }
 
 /// The file behind an asset the caller may see, as the stored version it was extracted from.
@@ -399,7 +429,13 @@ pub(crate) async fn original_source(
     })
 }
 
-fn view(id: Uuid, row: AssetRow, is_link: bool, library: bool) -> Result<PhotosAsset, Problem> {
+fn view(
+    id: Uuid,
+    row: AssetRow,
+    is_link: bool,
+    library: bool,
+    has_motion: bool,
+) -> Result<PhotosAsset, Problem> {
     let global = |module, kind, id| {
         stube_sdk::GlobalId::from_parts(module, kind, id)
             .map(|global| global.to_string())
@@ -465,6 +501,7 @@ fn view(id: Uuid, row: AssetRow, is_link: bool, library: bool) -> Result<PhotosA
         thumbhash: row
             .thumbhash
             .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
+        has_motion,
         sources: PhotosAssetSources {
             taken: row.taken_source,
             description: row.description_source,
@@ -794,6 +831,32 @@ mod tests {
         assert_absent(&body, &FILES_FIELDS);
         assert_eq!(body["camera"]["make"], "Pixel");
         assert_eq!(body["file_name"], "a.jpg");
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_false_for_a_link_principal() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset link motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let link = link_to(db.db(), home, &owner, still).await;
+        let mut tx = begin(db.db(), home).await;
+        let grant = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", clip),
+            "viewer",
+            SubjectRef::new("core/link", link.link_id().unwrap().uuid()),
+        ));
+        engine()
+            .write(&mut tx, &owner, &[grant], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let (_, _, as_link) = read(&gateway_app(db.db(), link), still, "").await;
+        let (_, _, as_owner) = read(&gateway_app(db.db(), owner), still, "").await;
+
+        assert_eq!(as_link["has_motion"], false, "{as_link}");
+        assert_eq!(as_owner["has_motion"], true, "{as_owner}");
     }
 
     #[tokio::test]
