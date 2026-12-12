@@ -525,7 +525,12 @@ async fn handle_lifecycle(
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            enqueue_restored(ctx, tx, changed, trashed).await
+            let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
+            enqueue_restored(ctx, tx, changed, trashed).await?;
+            if !seeds.is_empty() {
+                crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+            }
+            Ok(())
         }
         FILE_DELETED => delete_file(ctx, tx, scope, event).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
@@ -681,6 +686,11 @@ async fn update_file(
     } else if let Some((asset, _, true)) = updated {
         // Cross-space move: re-extract to clear metadata imported from the former space.
         requeue_extraction(ctx, tx, asset).await?;
+    }
+    if let Some((asset, _, _)) = updated {
+        // A rename, move or new content can end or start a pair; the plan loads the
+        // stored partner itself.
+        crate::pairing_job::enqueue_pair(ctx, tx, &[asset]).await?;
     }
     Ok(())
 }
@@ -886,12 +896,26 @@ async fn delete_file(
         .release(tx, &owner, None)
         .await
         .map_err(|_| error_code("blob-release"))?;
+    let partners: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets WHERE household_id = $1 AND (motion_of = $2 \
+         OR id = (SELECT motion_of FROM m_photos.assets WHERE household_id = $1 AND id = $2))",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
     sqlx::query("DELETE FROM m_photos.assets WHERE household_id = $1 AND id = $2")
         .bind(tx.household())
         .bind(asset)
         .execute(tx.conn())
         .await
         .map_err(|error| storage_error(&error))?;
+    if !partners.is_empty() {
+        // The foreign key already cleared a deleted still's clip; the survivor may pair
+        // again.
+        crate::pairing_job::enqueue_pair(ctx, tx, &partners).await?;
+    }
     ctx.events()
         .map_err(|_| error_code("events-unavailable"))?
         .publish(
@@ -1185,7 +1209,9 @@ pub(crate) mod tests {
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::events::{EventId, Events, NewEvent};
     use stube_sdk::household_modules::HouseholdModules;
-    use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
+    use stube_sdk::jobs::{
+        EnqueueRequest, JobError, JobHandler as _, JobId, Jobs, ScheduleId, ScheduleRequest,
+    };
     use stube_sdk::{
         BoxFuture, Capability, EventEnvelope, Manifest, ModuleCtx, Problem, time::OffsetDateTime,
     };
@@ -4734,7 +4760,6 @@ pub(crate) mod tests {
             json!({"live_photos_pairing": true}),
             Arc::new(crate::extract::tests::JobsRecorder::default()),
         );
-        use stube_sdk::jobs::JobHandler as _;
         let outcome = crate::pairing_job::PairJob::new(cell)
             .run(crate::pairing_job::tests::job(home), payload)
             .await;
