@@ -1789,6 +1789,7 @@ class PhotosAsset {
     required this.fileName,
     this.filePath,
     this.folderPath,
+    required this.hasMotion,
     this.height,
     required this.id,
     required this.kind,
@@ -1822,6 +1823,7 @@ class PhotosAsset {
     folderPath: json['folder_path'] == null
         ? null
         : json['folder_path'] as String,
+    hasMotion: json['has_motion'] as bool,
     height: json['height'] == null ? null : json['height'] as int,
     id: json['id'] as String,
     kind: json['kind'] as String,
@@ -1860,6 +1862,7 @@ class PhotosAsset {
   final String fileName;
   final String? filePath;
   final String? folderPath;
+  final bool hasMotion;
   final int? height;
   final String id;
   final String kind;
@@ -1885,6 +1888,7 @@ class PhotosAsset {
     'file_name': fileName,
     if (filePath != null) 'file_path': filePath!,
     if (folderPath != null) 'folder_path': folderPath!,
+    'has_motion': hasMotion,
     if (height != null) 'height': height!,
     'id': id,
     'kind': kind,
@@ -2097,6 +2101,7 @@ class PhotosTimelineBucketItem {
     this.durationMs,
     required this.favourite,
     this.h,
+    required this.hasMotion,
     required this.id,
     required this.kind,
     required this.takenLocal,
@@ -2111,6 +2116,7 @@ class PhotosTimelineBucketItem {
     durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
     favourite: json['favourite'] as bool,
     h: json['h'] == null ? null : json['h'] as int,
+    hasMotion: json['has_motion'] as bool,
     id: json['id'] as String,
     kind: json['kind'] as String,
     takenLocal: json['taken_local'] as String,
@@ -2122,6 +2128,7 @@ class PhotosTimelineBucketItem {
   final int? durationMs;
   final bool favourite;
   final int? h;
+  final bool hasMotion;
   final String id;
   final String kind;
   final String takenLocal;
@@ -2132,6 +2139,7 @@ class PhotosTimelineBucketItem {
     if (durationMs != null) 'duration_ms': durationMs!,
     'favourite': favourite,
     if (h != null) 'h': h!,
+    'has_motion': hasMotion,
     'id': id,
     'kind': kind,
     'taken_local': takenLocal,
