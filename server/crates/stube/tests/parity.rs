@@ -256,6 +256,34 @@ async fn core_activity_matches_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn core_activity_clamps_an_oversized_limit_like_rest() {
+    let f = Fixture::new().await;
+    let item = create_item(&f, &user(&f), "Activity item");
+    let object = item_id(&item);
+    let now = OffsetDateTime::now_utc();
+    // Alternating kinds keep neighbours from merging into one aggregate.
+    for index in 0..101_i64 {
+        let kind = if index % 2 == 0 { "Create" } else { "Update" };
+        f.seed_activity(kind, &object, now - time::Duration::seconds(index))
+            .await;
+    }
+    let rest = f.rest(&user(&f), "GET", "/api/v1/activity?limit=101", None);
+    let mcp = f.mcp_call(&agent(&f), "core_activity", &json!({"limit": 101}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_ne!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+    assert_eq!(rest.body["orderedItems"].as_array().unwrap().len(), 100);
+    assert_eq!(
+        mcp.structured()["orderedItems"].as_array().unwrap().len(),
+        100
+    );
+    assert!(mcp.structured()["next_cursor"].is_string());
+    assert!(rest.body["next_cursor"].is_string());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_search_admin_tools_listed() {
     let f = fixture().await;
     let token = f.token("agent", "core:read core:admin", "/mcp", f.home);

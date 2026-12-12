@@ -143,7 +143,11 @@ fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mc
         "type": "object",
         "properties": {
             "object": {"type": "string", "description": "Filter to a visible global object ID"},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Maximum activities in this page; values outside 1 to 100 are clamped, as in REST"
+            },
             "cursor": {"type": "string"}
         },
         "additionalProperties": false
