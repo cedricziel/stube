@@ -7,19 +7,23 @@
 
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
     motionUrl,
+    localId,
+    originalPath,
     originalUrl,
     PREVIEW_UNAVAILABLE,
     previewUrl,
     thumbHashDataUrl,
+    throwProblem,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { filenameFrom, saveBlob } from "./save.ts";
 
   let {
     open = $bindable(false),
@@ -28,6 +32,8 @@
     api,
     refresh = 0,
     openFile,
+    canDownload,
+    signal,
     onclose,
   }: {
     open?: boolean;
@@ -40,6 +46,10 @@
     refresh?: number;
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
+    /** Whether this session may fetch originals; share links may not, yet. */
+    canDownload: boolean;
+    /** Ends with the module; a download in flight stops with it. */
+    signal: AbortSignal;
     onclose?: () => void;
   } = $props();
 
@@ -303,6 +313,56 @@
       },
     );
   }
+
+  /**
+   * Downloads in flight, by asset id, each with its own controller. Navigating away leaves them
+   * running; closing the viewer or unmounting it aborts them.
+   */
+  const downloads = new SvelteMap<string, AbortController>();
+  /** The asset whose last download failed; it belongs to that asset alone. */
+  let downloadFailed = $state<string | null>(null);
+  const downloadBusy = $derived(asset !== undefined && downloads.has(asset.id));
+  const downloadError = $derived(downloadFailed !== null && downloadFailed === asset?.id);
+
+  $effect(() => {
+    if (downloadFailed !== null && downloadFailed !== asset?.id) downloadFailed = null;
+  });
+
+  function cancelDownloads(): void {
+    for (const controller of downloads.values()) controller.abort();
+    downloads.clear();
+    downloadFailed = null;
+  }
+
+  // The viewer stays mounted while closed: a closed viewer holds no download and no error.
+  $effect(() => {
+    if (!open) untrack(cancelDownloads);
+  });
+  $effect(() => cancelDownloads);
+
+  /** Fetches the original through the session's transport, then saves it under the server's name. */
+  async function download(): Promise<void> {
+    if (!asset || downloads.has(asset.id)) return;
+    const { id } = asset;
+    const controller = new AbortController();
+    const stop = AbortSignal.any([controller.signal, signal]);
+    // A result counts only while this download is still the one tracked for its asset.
+    const current = () => !stop.aborted && downloads.get(id) === controller;
+    downloads.set(id, controller);
+    downloadFailed = null;
+    try {
+      const response = await api.fetch(originalPath(asset), { signal: stop });
+      if (!response.ok) return await throwProblem(response, "The original could not be downloaded");
+      const blob = await response.blob();
+      if (!current()) return;
+      saveBlob(blob, filenameFrom(response.headers.get("content-disposition"), localId(id)));
+    } catch {
+      if (current() && open && assetId === id) downloadFailed = id;
+    } finally {
+      if (downloads.get(id) === controller) downloads.delete(id);
+    }
+  }
+
   const unavailable = $derived(
     shownProblem instanceof ProblemError && shownProblem.status === 404
       ? "Details are no longer available"
@@ -459,6 +519,9 @@
             <p class="notice" role="status">The Live Photo can't be played here</p>
           {/if}
         {/if}
+        {#if downloadError}
+          <p class="notice download" role="status">The original couldn't be downloaded</p>
+        {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
@@ -505,6 +568,15 @@
         icon={zoomed ? "minimize" : "maximize"}
         aria-pressed={zoomed}
         onclick={() => { zoomTo(!zoomed); }}
+      />
+    {/if}
+    {#if canDownload && asset}
+      <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
+      <IconButton
+        label="Download original"
+        icon="download"
+        aria-busy={downloadBusy || undefined}
+        onclick={() => void download()}
       />
     {/if}
     <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
@@ -616,6 +688,9 @@
     background: var(--surface-raised);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  .notice.download {
+    inset-block-start: calc(var(--space-3) + var(--control-md));
   }
   .unavailable {
     display: flex;

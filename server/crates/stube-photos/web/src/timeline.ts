@@ -122,14 +122,16 @@ export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 export const previewUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   mediaVariantUrl(api, asset, "preview");
 
+/** The path of the asset's own file; `v` names the content version. */
+export const originalPath = (asset: TimelineAsset): string =>
+  `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original?v=${encodeURIComponent(asset.thumb_v)}`;
+
 /**
  * The asset's own file, which the browser streams with byte ranges. `v` names the content
  * version, so a changed file is a new URL and never the browser's cached decode of the old one.
  */
-export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string => {
-  const path = `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original`;
-  return api.mediaUrl(`${path}?v=${encodeURIComponent(asset.thumb_v)}`);
-};
+export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string =>
+  api.mediaUrl(originalPath(asset));
 
 /**
  * The Live Photo clip of a photo, built only when the member asks to play it. It carries no

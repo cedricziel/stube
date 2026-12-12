@@ -47,6 +47,7 @@ const gone = () => new Response(null, { status: 404 });
 function open(
   initial: readonly Record<string, unknown>[],
   details: (id: string) => Response | Promise<Response> = gone,
+  session: { kind: "user" | "link" } = { kind: "user" },
 ) {
   let items = initial;
   let month: (() => Response | Promise<Response>) | undefined;
@@ -59,13 +60,22 @@ function open(
   }
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, session });
   ctx.events.subscribe = (_collections, listener) => {
     listeners.push(listener);
     return () => undefined;
   };
-  ctx.api.fetch = (path) => {
-    const { pathname } = new URL(path, "http://stube.test");
+  let original: (init?: RequestInit) => Response | Promise<Response> = () =>
+    new Response("original-bytes", {
+      headers: { "content-disposition": 'attachment; filename="IMG_0001.jpg"' },
+    });
+  ctx.api.fetch = (path, init) => {
+    const url = new URL(path, "http://stube.test");
+    const { pathname } = url;
+    // The same key format as the SDK's own fake, so `ctx.calls.api` sees every request.
+    ctx.calls.api.push(`${(init?.method ?? "GET").toUpperCase()} ${pathname}${url.search}`);
+    if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
+      return Promise.resolve(original(init));
     if (pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(
         json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"'),
@@ -87,6 +97,10 @@ function open(
   };
   return {
     ctx,
+    /** Answers `GET .../original` with `answer` from now on. */
+    answerOriginal(answer: (init?: RequestInit) => Response | Promise<Response>) {
+      original = answer;
+    },
     emit() {
       listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
     },
@@ -1161,7 +1175,9 @@ describe("Photos preview viewer", () => {
       open(trio());
       const { dialog, button, videos } = await openLive();
       const offered = () =>
-        document.querySelector('a[href*="/motion"], [download], a[href*="/original"]');
+        document.querySelector(
+          'a[href*="/motion"], [download], a[href*="/original"]',
+        );
 
       expect(offered()).toBeNull();
       await press(button());
@@ -1175,6 +1191,363 @@ describe("Photos preview viewer", () => {
       });
       expect(offered()).toBeNull();
       expect(dialog.querySelector("a")).toBeNull();
+    });
+  });
+
+  describe("Download original", () => {
+    const NAME = "Download original";
+    const button = () => screen.queryByRole("button", { name: NAME });
+    const originalOf = (n: number) => `/assets/${assetId(n)}/original`;
+    const originalCalls = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) => call.includes("/original"));
+    const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    const previous = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    /** Records what the page hands the browser as a download. */
+    const saves: { name: string; blob: Blob }[] = [];
+    let created = 0;
+    beforeEach(() => {
+      let last: Blob | undefined;
+      created = 0;
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: (blob: Blob) => {
+          created++;
+          last = blob;
+          return "blob:test";
+        },
+      });
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => undefined });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        if (last) saves.push({ name: this.download, blob: last });
+      });
+    });
+    afterEach(() => {
+      saves.length = 0;
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
+    });
+
+    async function openFirst() {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      return screen.findByRole("dialog");
+    }
+
+    it("download_original_fetches_only_on_click", async () => {
+      const app = open(three());
+      const dialog = await openFirst();
+
+      expect(present(button()).tagName).toBe("BUTTON");
+      expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
+      await next();
+      await previous();
+      await wait(20);
+      expect(originalCalls(app)).toEqual([]);
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(saves).toHaveLength(1);
+      });
+      expect(originalCalls(app)).toEqual([`GET /api/photos/v1${originalOf(1)}?v=v1`]);
+    });
+
+    it("download_original_follows_navigation", async () => {
+      const app = open(three());
+      await openFirst();
+      await next();
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(saves).toHaveLength(1);
+      });
+      expect(originalCalls(app)).toEqual([`GET /api/photos/v1${originalOf(2)}?v=v1`]);
+    });
+
+    it("download_original_saves_with_server_filename", async () => {
+      const app = open(three());
+      await openFirst();
+      const cases: [string, string][] = [
+        [`attachment; filename*=UTF-8''Caf%C3%A9%20%E2%82%AC.jpg`, "Café €.jpg"],
+        [`attachment; filename="IMG 7.jpg"; filename*=UTF-8''IMG%207.jpg`, "IMG 7.jpg"],
+        ['inline; filename="plain.jpg"', "plain.jpg"],
+        ['attachment; filename="../../etc/passwd"', "....etcpasswd"],
+        [`attachment; filename*=UTF-8''..%2F..%5Cevil.jpg`, "....evil.jpg"],
+        ["attachment", assetId(1)],
+      ];
+
+      for (const [disposition, name] of cases) {
+        app.answerOriginal(
+          () => new Response("bytes", { headers: { "content-disposition": disposition } }),
+        );
+        saves.length = 0;
+        await fireEvent.click(present(button()));
+        await waitFor(() => {
+          expect(saves).toHaveLength(1);
+        });
+        expect(saves[0]?.name, disposition).toBe(name);
+        expect(saves[0]?.blob.size).toBe(5);
+        await waitFor(() => {
+          expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+        });
+      }
+    });
+
+    it("download_original_failure_shows_status_and_keeps_focus", async () => {
+      const app = open(three());
+      const dialog = await openFirst();
+      const failures: (() => Response | Promise<Response>)[] = [
+        () => new Response(null, { status: 404 }),
+        () => new Response(null, { status: 403 }),
+        () => Promise.reject(new TypeError("offline")),
+      ];
+
+      for (const failure of failures) {
+        app.answerOriginal(failure);
+        present(button()).focus();
+        await fireEvent.click(present(button()));
+
+        await waitFor(() => {
+          expect(screen.getByRole("status").textContent).toBe("The original couldn't be downloaded");
+        });
+        expect(document.activeElement).toBe(button());
+        expect(saves).toEqual([]);
+        expect(screen.queryByRole("dialog")).toBe(dialog);
+        await waitFor(() => {
+          expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+        });
+      }
+      await next();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("download_original_survives_navigation_and_aborts_on_unmount", async () => {
+      const app = open(three());
+      let release!: (response: Response) => void;
+      const signals: AbortSignal[] = [];
+      app.answerOriginal((init) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      });
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+      await fireEvent.click(present(button()));
+      expect(originalCalls(app)).toHaveLength(1);
+      await next();
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      release(new Response("late", { headers: { "content-disposition": 'attachment; filename="one.jpg"' } }));
+
+      await waitFor(() => {
+        expect(saves.map((save) => save.name)).toEqual(["one.jpg"]);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(signals[0]?.aborted).toBe(false);
+
+      app.answerOriginal((init) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>(() => undefined);
+      });
+      await fireEvent.click(present(button()));
+      expect(originalCalls(app)).toHaveLength(2);
+      mounted.pop()?.();
+      await waitFor(() => {
+        expect(signals[1]?.aborted).toBe(true);
+      });
+      expect(saves).toHaveLength(1);
+    });
+
+    /** Holds each `/original` request open until the test settles it. */
+    function hold(app: ReturnType<typeof open>) {
+      const requests: {
+        signal: AbortSignal | undefined;
+        resolve: (response: Response) => void;
+        reject: (error: unknown) => void;
+      }[] = [];
+      app.answerOriginal(
+        (init) =>
+          new Promise<Response>((resolve, reject) => {
+            requests.push({ signal: init?.signal ?? undefined, resolve, reject });
+          }),
+      );
+      return requests;
+    }
+    const named = (name: string) =>
+      new Response("late", { headers: { "content-disposition": `attachment; filename="${name}"` } });
+    const closeWith = async (how: string) => {
+      if (how === "Escape") await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      else await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    };
+
+    it.each(["Escape", "Close"])("close_cancels_download_without_unmount (%s)", async (how) => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      expect(requests[0]?.signal?.aborted).toBe(false);
+
+      await closeWith(how);
+
+      expect(requests[0]?.signal?.aborted).toBe(true);
+      requests[0]?.resolve(named("late.jpg"));
+      await wait(30);
+      expect(created).toBe(0);
+      expect(saves).toEqual([]);
+    });
+
+    it("late_rejection_after_close_leaves_no_error_on_reopen", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await closeWith("Escape");
+
+      requests[0]?.reject(new TypeError("offline"));
+      await wait(30);
+      await openFirst();
+
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+    });
+
+    it("reopen_same_asset_new_download_keeps_its_busy_state", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await closeWith("Escape");
+      await openFirst();
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(2);
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+
+      requests[0]?.resolve(named("first.jpg"));
+      await wait(30);
+
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+      expect(saves).toEqual([]);
+      // A repeat press while the second download runs is still ignored.
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(2);
+
+      requests[1]?.resolve(named("second.jpg"));
+
+      await waitFor(() => {
+        expect(saves.map((save) => save.name)).toEqual(["second.jpg"]);
+      });
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("navigation_keeps_download_running", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+
+      await next();
+
+      expect(requests[0]?.signal?.aborted).toBe(false);
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      requests[0]?.resolve(named("one.jpg"));
+      await waitFor(() => {
+        expect(saves.map((save) => save.name)).toEqual(["one.jpg"]);
+      });
+      expect(button()?.hasAttribute("aria-busy")).toBe(false);
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("download_original_absent_for_link_sessions", async () => {
+      const app = open(three(), gone, { kind: "link" });
+      const dialog = await openFirst();
+
+      expect(button()).toBeNull();
+      expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
+      await next();
+      expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+      expect(originalCalls(app)).toEqual([]);
+    });
+
+    it("root_download_follows_session_kind", async () => {
+      open(three());
+      await openFirst();
+      expect(button()).not.toBeNull();
+
+      mounted.pop()?.();
+      document.body.replaceChildren();
+      open(three(), gone, { kind: "link" });
+      await openFirst();
+
+      expect(button()).toBeNull();
+    });
+
+    it("download_original_for_videos_and_live_photos", async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      const app = open([asset(1, { kind: "video", duration_ms: 5_000 }), asset(2, { has_motion: true })]);
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(saves).toHaveLength(1);
+      });
+      await next();
+      await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
+      expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(saves).toHaveLength(2);
+      });
+
+      expect(originalCalls(app)).toEqual([
+        `GET /api/photos/v1${originalOf(1)}?v=v1`,
+        `GET /api/photos/v1${originalOf(2)}?v=v1`,
+      ]);
+      expect(app.ctx.calls.api.some((call) => call.includes("/motion"))).toBe(false);
+      expect(document.querySelector('a[href*="/motion"]')).toBeNull();
+    });
+
+    it("heic_zoom_failure_still_offers_download", async () => {
+      open(three());
+      const dialog = await openFirst();
+      await fireEvent.click(screen.getByRole("button", { name: "Zoom" }));
+      await fireEvent.error(present(dialog.querySelector("img.original")));
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe(
+          "The original can't be shown here; showing the preview",
+        );
+      });
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(button()).not.toBeNull();
+    });
+
+    it("download_original_keeps_arrow_navigation", async () => {
+      open(three());
+      const dialog = await openFirst();
+      present(button()).focus();
+      expect(document.activeElement).toBe(button());
+
+      await fireEvent.keyDown(present(button()), { key: "ArrowRight" });
+
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(button()).not.toBeNull();
     });
   });
 
