@@ -5712,6 +5712,24 @@
             }
           },
           {
+            "description": "One byte range, such as `bytes=0-1023`",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A strong entity tag; the range applies only when it matches the clip's tag",
+            "in": "header",
+            "name": "If-Range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Allow a hidden still or clip after recent authentication; defaults to false",
             "in": "query",
             "name": "include_hidden",
@@ -5737,7 +5755,21 @@
                 }
               }
             },
-            "description": "The motion clip paired with the still"
+            "description": "The motion clip paired with the still",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "Always `bytes`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The clip's strong entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "206": {
             "content": {
@@ -5754,7 +5786,27 @@
                 }
               }
             },
-            "description": "The requested byte range of the motion clip"
+            "description": "The requested byte range of the motion clip",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "Always `bytes`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "description": "The bytes returned and the clip's size",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The clip's strong entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "description": "Recent authentication is required"
@@ -5773,7 +5825,15 @@
             "description": "The still has no motion clip, or the caller cannot see the still or its clip"
           },
           "416": {
-            "description": "The range lies outside the clip"
+            "description": "The range lies outside the clip",
+            "headers": {
+              "Content-Range": {
+                "description": "`bytes */` and the clip's size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -5786,7 +5846,15 @@
             "description": "Rate limit exceeded"
           },
           "503": {
-            "description": "The file source holding the clip is unavailable; retry later"
+            "description": "The file source holding the clip is unavailable; retry later",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [

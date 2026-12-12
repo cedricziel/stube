@@ -3270,4 +3270,28 @@ pub(crate) mod tests {
         };
         assert_eq!(keys, [key(1), key(1), key(2)]);
     }
+
+    #[tokio::test]
+    async fn extract_stores_the_read_etag() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        let mut content = fixture(exif_jpeg(), "image/jpeg");
+        content.etag = "\"c1-read\"".to_owned();
+
+        let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = crate::test_support::begin(db, home).await;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT file_etag FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(stored.as_deref(), Some("\"c1-read\""));
+    }
 }
