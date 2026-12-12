@@ -549,7 +549,7 @@ After a change to an asset's description, capture time, location or (as reported
 #### Scenario: Parity
 
 - **WHEN** a member calls `photos_lookup` and the REST endpoint with the same hashes
-- **THEN** both return the same mapping
+- **THEN** both return the same mapping, including the clip rule, and the same validation problem with the same field pointers for too many or malformed hashes; a share link, which `/mcp` does not accept, gets 403 from REST
 
 ### Requirement: Reprocessing on request
 

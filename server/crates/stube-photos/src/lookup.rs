@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use stube_sdk::ModuleCtx;
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
 use stube_sdk::principal::{Principal, PrincipalKind};
@@ -47,6 +48,70 @@ pub(crate) fn components() -> Components {
         components.schemas.insert(name.to_owned(), schema);
     }
     components
+}
+
+/// `photos_lookup`: the same lookup as `POST /assets/lookup`, over the same service.
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "lookup",
+        "Look up assets by content hash",
+        "Maps BLAKE3 content hashes to the oldest matching asset in the caller's library, to \
+         tell which files a device already has backed up. Hashes without a match, or whose \
+         assets the caller cannot see in their library, are left out. Share-link callers are \
+         refused.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "blake3": {
+                "type": "array",
+                "description": "BLAKE3 hashes, 64 hexadecimal characters each, in any letter case.",
+                "maxItems": MAX_HASHES,
+                "items": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+            },
+        },
+        "required": ["blake3"],
+        "additionalProperties": false,
+    }))
+    .output_schema(output_schema())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    // The keys are the caller's own hashes, lowercased, and the values are ids the server
+    // made; no name, path or other text a user or an outside party wrote is in the output,
+    // and the schema pins both shapes, so the host's own provenance applies.
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("POST", "/assets/lookup")
+    .build()
+}
+
+/// The schema of [`PhotosLookupResult`], with the shapes of its keys and values pinned.
+fn output_schema() -> serde_json::Value {
+    let mut root = serde_json::to_value(PhotosLookupResult::schema()).unwrap_or_default();
+    if let Some(found) = root
+        .pointer_mut("/properties/found")
+        .and_then(|v| v.as_object_mut())
+    {
+        found.insert(
+            "propertyNames".to_owned(),
+            serde_json::json!({"pattern": "^[0-9a-f]{64}$"}),
+        );
+        found.insert(
+            "additionalProperties".to_owned(),
+            serde_json::json!({"type": "string", "pattern": "^stube:photos:asset:[0-9a-f-]{36}$"}),
+        );
+    }
+    root
+}
+
+/// Serves `lookup`: the arguments are the REST body, and the answer is the REST answer.
+pub(crate) async fn call_tool(
+    ctx: &ModuleCtx,
+    tool: &dyn ToolCallCtx,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, Problem> {
+    let request: PhotosLookupRequest = serde_json::from_value(args)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let result = lookup(ctx, tool.scope(), tool.principal(), &request).await?;
+    serde_json::to_value(result).map_err(|error| Problem::internal(&error))
 }
 
 /// Links see no library, so they cannot ask what it holds.
@@ -867,6 +932,38 @@ mod tests {
 
         assert_eq!(status, http::StatusCode::UNAUTHORIZED, "{body}");
         assert_eq!(body["type"], "urn:stube:problem:unauthenticated");
+    }
+
+    #[test]
+    fn lookup_tool_schema() {
+        let tool = super::tool().unwrap();
+
+        assert_eq!(tool.action, "lookup");
+        assert_eq!(tool.title, "Look up assets by content hash");
+        assert_eq!(
+            tool.annotations,
+            stube_sdk::mcp::ToolAnnotations::new(true, false, true, false)
+        );
+        let counterpart = tool.rest_counterpart.unwrap();
+        assert_eq!(
+            (counterpart.method.as_str(), counterpart.path.as_str()),
+            ("POST", "/assets/lookup")
+        );
+        let input = &tool.input_schema;
+        assert_eq!(input["properties"]["blake3"]["maxItems"], 1000);
+        assert_eq!(
+            input["properties"]["blake3"]["items"]["pattern"],
+            "^[0-9a-fA-F]{64}$"
+        );
+        assert_eq!(input["required"], serde_json::json!(["blake3"]));
+        assert_eq!(input["additionalProperties"], false);
+        let found = &tool.output_schema["properties"]["found"];
+        assert_eq!(found["propertyNames"]["pattern"], "^[0-9a-f]{64}$");
+        assert_eq!(
+            found["additionalProperties"]["pattern"],
+            "^stube:photos:asset:[0-9a-f-]{36}$"
+        );
+        assert_eq!(tool.output_trust, stube_sdk::mcp::OutputTrust::Trusted);
     }
 
     #[test]

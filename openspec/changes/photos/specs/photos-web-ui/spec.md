@@ -175,6 +175,45 @@ The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose 
 - **WHEN** a member navigates, or the asset is a video or has no preview
 - **THEN** navigation returns to the fitted preview and releases the original, and videos and failed previews offer no zoom
 
+### Requirement: Live Photo playback in the viewer
+
+The viewer SHALL offer a "Play Live Photo" toggle for a photo whose timeline item has `has_motion: true` (photo-library), a missing field counting as false, and SHALL request `GET /api/photos/v1/assets/{id}/motion` only after the member presses it. The clip SHALL play once over the preview, without controls or loop, and the still SHALL return when it ends. Playback and zoom SHALL exclude each other, and neither a link nor a download SHALL point at the clip.
+
+#### Scenario: Plays on request
+
+- **WHEN** a member opens a Live Photo and presses "Play Live Photo"
+- **THEN** no clip was requested before, a muted retry follows a blocked start once, and the clip plays once and then gives way to the still with the button no longer pressed
+
+#### Scenario: Not offered
+
+- **WHEN** the item has no or a false `has_motion`, is a video (an ordinary player keeps playing it), is zoomed, or its preview or clip failed
+- **THEN** the button and the "LIVE" badge are absent and no clip URL exists
+
+#### Scenario: Failure keeps the still
+
+- **WHEN** the clip errors or cannot start, such as a 404 after access loss, a 503 or an unsupported codec
+- **THEN** the still stays with the status "The Live Photo can't be played here", focus stays in the dialog, and the button is not offered again for that content version; a late result of a released clip counts for nothing
+
+#### Scenario: Zoom excludes playback
+
+- **WHEN** a member zooms by button, `+` or `=` while the clip plays
+- **THEN** the clip stops and is released first, and the button stays hidden until zoom ends, without replaying
+
+#### Scenario: Release
+
+- **WHEN** a member navigates, closes the viewer, or a refresh drops `has_motion` or the asset
+- **THEN** the clip is paused, its source removed and it is unmounted, while a refresh that keeps `has_motion` leaves the playing clip untouched
+
+#### Scenario: Keyboard and focus
+
+- **WHEN** a member reaches the button with Tab and presses `Enter`, then `→`
+- **THEN** the clip plays with focus on the button, `→` navigates and releases it, and when the focused button disappears focus moves to the dialog
+
+#### Scenario: Privacy
+
+- **WHEN** a Live Photo is opened, hovered, focused or navigated to, or after the clip ended or failed
+- **THEN** no clip URL has been built or requested before a press, and no `<a>` or `download` offers it
+
 ### Requirement: Viewer info panel
 
 The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview.

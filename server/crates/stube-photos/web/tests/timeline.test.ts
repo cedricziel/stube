@@ -4,7 +4,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import type { CollectionEvent } from "@stube/sdk";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
-import { originalUrl, previewUrl, thumbnailUrl } from "../src/timeline.ts";
+import { motionUrl, originalUrl, previewUrl, thumbnailUrl } from "../src/timeline.ts";
 
 const monthRows = [
   { key: "2026-07", count: 100_000, etag: '"bucket-2026"' },
@@ -297,5 +297,17 @@ describe("Photos media URLs", () => {
     );
     expect(original.searchParams.get("v")).toBe("v 2");
     expect(original.searchParams.has("include_hidden")).toBe(false);
+  });
+
+  it("motion_url_has_no_version_or_hidden_flag", () => {
+    const { api } = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const item = { ...asset("7"), kind: "photo" as const, thumb_v: "v 2" };
+
+    const motion = new URL(motionUrl(api, item));
+
+    expect(motion.pathname).toBe(
+      "/api/photos/v1/assets/00000000-0000-7000-8000-000000000007/motion",
+    );
+    expect(motion.search).toBe("");
   });
 });

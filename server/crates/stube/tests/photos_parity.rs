@@ -1,5 +1,6 @@
 //! `photos_get_asset` and `GET /api/photos/v1/assets/{id}` answer one asset the same way
-//! for the same caller (photos task 18.1a).
+//! for the same caller (photos task 18.1a), and `photos_lookup` and
+//! `POST /api/photos/v1/assets/lookup` map the same hashes the same way (task 10.2c).
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
 #[path = "common/inprocess.rs"]
@@ -67,6 +68,15 @@ fn actor(account: AccountId, household: HouseholdId) -> Principal {
 
 /// A located, favourited asset of `owner` in `household`, readable through its file.
 async fn seed_asset(f: &Fixture, household: HouseholdId, owner: AccountId) -> Uuid {
+    seed_asset_with_file(f, household, owner).await.0
+}
+
+/// [`seed_asset`], with the id of the Files file it reads through.
+async fn seed_asset_with_file(
+    f: &Fixture,
+    household: HouseholdId,
+    owner: AccountId,
+) -> (Uuid, Uuid) {
     let (id, file) = (Uuid::now_v7(), Uuid::now_v7());
     let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
         .unwrap()
@@ -114,7 +124,7 @@ async fn seed_asset(f: &Fixture, household: HouseholdId, owner: AccountId) -> Uu
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    id
+    (id, file)
 }
 
 async fn grant(f: &Fixture, owner: AccountId, relation: &str, object: ObjectRef, to: SubjectRef) {
@@ -301,6 +311,279 @@ async fn link_principal_is_refused_over_mcp_and_stripped_over_rest() {
         assert!(rest.body.get(field).is_none(), "{field} must be absent");
     }
     assert_eq!(rest.body["file_name"], "a.jpg");
+    assert_eq!(
+        mcp.status, 401,
+        "/mcp takes no link principal: {}",
+        mcp.text
+    );
+    f.stop().await;
+}
+
+// Content-hash lookup (task 10.2c): the tool and the route share one service.
+
+fn hash(byte: u8) -> String {
+    format!("{byte:02x}").repeat(32)
+}
+
+async fn exec(f: &Fixture, household: HouseholdId, statement: &'static str, id: Uuid, text: &str) {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(household, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query(statement)
+        .bind(id)
+        .bind(text)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// An asset of `owner` whose content hash is `blake3`; also its file.
+async fn seed_hashed(
+    f: &Fixture,
+    household: HouseholdId,
+    owner: AccountId,
+    blake3: &str,
+) -> (Uuid, Uuid) {
+    let (id, file) = seed_asset_with_file(f, household, owner).await;
+    exec(
+        f,
+        household,
+        "UPDATE m_photos.assets SET content_blake3 = decode($2, 'hex') WHERE id = $1",
+        id,
+        blake3,
+    )
+    .await;
+    (id, file)
+}
+
+struct Live {
+    still: Uuid,
+    still_file: Uuid,
+    clip: Uuid,
+    clip_file: Uuid,
+}
+
+/// A Live Photo pair made by `f.account`, with the hashes given.
+async fn seed_pair(f: &Fixture, still_hash: &str, clip_hash: &str) -> Live {
+    let (still, still_file) = seed_hashed(f, f.home, f.account, still_hash).await;
+    let (clip, clip_file) = seed_hashed(f, f.home, f.account, clip_hash).await;
+    exec(
+        f,
+        f.home,
+        "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime', \
+         motion_of = $2::uuid WHERE id = $1",
+        clip,
+        &still.to_string(),
+    )
+    .await;
+    Live {
+        still,
+        still_file,
+        clip,
+        clip_file,
+    }
+}
+
+async fn share_file(f: &Fixture, file: Uuid, with: AccountId) {
+    grant(
+        f,
+        f.account,
+        "viewer",
+        ObjectRef::new("files/file", file),
+        SubjectRef::new("core/account", with.uuid()),
+    )
+    .await;
+}
+
+async fn friend(f: &Fixture) -> AccountId {
+    let friend = f.new_member().await;
+    f.approve_account(friend).await;
+    friend
+}
+
+/// The same lookup over REST with a user token and over `/mcp` with an agent token.
+fn lookup_both(f: &Fixture, account: AccountId, hashes: &Value) -> Surfaces {
+    let user = f.token_for(account, "user", "core:read photos:read", "/api");
+    let agent = f.token_for(account, "agent", "core:read photos:read", "/mcp");
+    Surfaces {
+        rest: f.rest(
+            &user,
+            "POST",
+            "/api/photos/v1/assets/lookup",
+            Some(json!({"blake3": hashes})),
+        ),
+        mcp: f.mcp_call(&agent, "photos_lookup", &json!({"blake3": hashes})),
+    }
+}
+
+/// Both surfaces answered 200 with the same `found` map; returns it.
+fn assert_same_found(surfaces: &Surfaces) -> Value {
+    let (rest, mcp) = (&surfaces.rest, &surfaces.mcp);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    rest.body["found"].clone()
+}
+
+fn pointers(problem: &Value) -> Vec<String> {
+    problem["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["pointer"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_matches_rest() {
+    let f = fixture().await;
+    let (mine, _) = seed_hashed(&f, f.home, f.account, &hash(0xa1)).await;
+    let other = friend(&f).await;
+    seed_hashed(&f, f.home, other, &hash(0xb2)).await;
+
+    let found = assert_same_found(&lookup_both(
+        &f,
+        f.account,
+        &json!([
+            hash(0xa1).to_uppercase(),
+            hash(0xb2),
+            hash(0xc3),
+            hash(0xa1)
+        ]),
+    ));
+
+    assert_eq!(found, json!({ hash(0xa1): global(mine) }));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_clip_only_matches_rest() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x10), &hash(0x11)).await;
+    let friend = friend(&f).await;
+    share_file(&f, live.clip_file, friend).await;
+
+    let surfaces = lookup_both(&f, friend, &json!([hash(0x10), hash(0x11)]));
+    let found = assert_same_found(&surfaces);
+
+    assert_eq!(found, json!({ hash(0x11): global(live.clip) }));
+    for reply in [&surfaces.rest, &surfaces.mcp] {
+        assert!(
+            !reply.text.contains(&live.still.to_string()),
+            "{}",
+            reply.text
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_withheld_clip_matches_rest() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x20), &hash(0x21)).await;
+    let friend = friend(&f).await;
+    share_file(&f, live.still_file, friend).await;
+    share_file(&f, live.clip_file, friend).await;
+
+    let found = assert_same_found(&lookup_both(&f, friend, &json!([hash(0x20), hash(0x21)])));
+
+    assert_eq!(found, json!({ hash(0x20): global(live.still) }));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_denied_matches_rest() {
+    let f = fixture().await;
+    let (viewed, _) = seed_hashed(&f, f.home, f.account, &hash(0x30)).await;
+    seed_hashed(&f, f.home, f.account, &hash(0x31)).await;
+    let friend = friend(&f).await;
+    // A direct share gives `view` but not `library`; an album-only asset is the same.
+    grant(
+        &f,
+        f.account,
+        "viewer",
+        ObjectRef::new("photos/asset", viewed),
+        SubjectRef::new("core/account", friend.uuid()),
+    )
+    .await;
+
+    let found = assert_same_found(&lookup_both(&f, friend, &json!([hash(0x30), hash(0x31)])));
+
+    assert_eq!(found, json!({}));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_validation_matches_rest() {
+    let f = fixture().await;
+    let many: Vec<String> = (0..1001).map(|n| format!("{n:064x}")).collect();
+    let bad = json!([hash(1), "abc", "zz".repeat(32), hash(2)]);
+
+    for (hashes, want) in [
+        (json!(many), vec!["/blake3"]),
+        (bad, vec!["/blake3/1", "/blake3/2"]),
+    ] {
+        let surfaces = lookup_both(&f, f.account, &hashes);
+        assert_eq!(surfaces.rest.status, 400, "{}", surfaces.rest.text);
+        assert_eq!(surfaces.rest.problem(), "urn:stube:problem:validation");
+        let problem = surfaces.mcp.tool_problem();
+        assert_eq!(
+            problem["type"], "urn:stube:problem:validation",
+            "{}",
+            surfaces.mcp.text
+        );
+        assert_eq!(problem["status"], 400);
+        assert_eq!(pointers(problem), want);
+        assert_eq!(pointers(&surfaces.rest.body), want);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_link_principal_is_refused() {
+    let f = fixture().await;
+    let (id, _) = seed_hashed(&f, f.home, f.account, &hash(0x40)).await;
+    let link = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+         token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+         $4, now() + interval '1 hour', $5)",
+    )
+    .bind(link)
+    .bind(f.home)
+    .bind(id)
+    .bind(vec![7_u8; 32])
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    grant(
+        &f,
+        f.account,
+        "viewer",
+        ObjectRef::new("photos/asset", id),
+        SubjectRef::new("core/link", link),
+    )
+    .await;
+    let link_id = GlobalId::from_parts("core", "link", link).unwrap();
+    let token = f.link_token_with_scope(&link_id, "core:read photos:read");
+
+    let rest = f.rest(
+        &token,
+        "POST",
+        "/api/photos/v1/assets/lookup",
+        Some(json!({"blake3": [hash(0x40)]})),
+    );
+    let mcp = f.mcp_call(&token, "photos_lookup", &json!({"blake3": [hash(0x40)]}));
+
+    assert_eq!(rest.status, 403, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:forbidden");
     assert_eq!(
         mcp.status, 401,
         "/mcp takes no link principal: {}",

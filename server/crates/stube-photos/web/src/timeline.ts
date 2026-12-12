@@ -14,6 +14,8 @@ export interface TimelineAsset {
   readonly h: number | null;
   readonly kind: "photo" | "video";
   readonly duration_ms?: number | null;
+  /** The caller may play this photo's Live Photo clip; absent counts as false. */
+  readonly has_motion?: boolean;
   readonly favourite: boolean;
   readonly thumbhash: string | null;
   readonly thumb_v: string;
@@ -128,6 +130,13 @@ export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string => {
   const path = `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original`;
   return api.mediaUrl(`${path}?v=${encodeURIComponent(asset.thumb_v)}`);
 };
+
+/**
+ * The Live Photo clip of a photo, built only when the member asks to play it. It carries no
+ * version and no hidden flag: the server decides whether this caller may be served the clip.
+ */
+export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
+  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/motion`);
 
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
