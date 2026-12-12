@@ -51,12 +51,17 @@ An activity SHALL have `type` Create, Update, Delete, Add, Remove or Move; an `a
 
 ### Requirement: Activity visibility follows the objects it names
 
-An activity SHALL be visible to a caller only if the caller has `view` on its `object` and on its `target` and `origin` when present. A `Delete` SHALL instead require `view` on its `origin` and is invisible without one.
+An activity SHALL be visible to a caller only if the caller has `view` on its `object` and on its `target` and `origin` when present. A `Delete` SHALL instead require `view` on its `origin` (and on its `target` when present) and is invisible without an origin, however visible its target.
 
 #### Scenario: Add to private album hidden
 
 - **WHEN** Alice adds a photo Bob may view to an album Bob may not view
 - **THEN** the `Add` activity is not in Bob's feed
+
+#### Scenario: Delete without origin
+
+- **WHEN** a `Delete` has a `target` the caller may view but no `origin`
+- **THEN** the feed does not contain it
 
 #### Scenario: Delete visible through origin
 
@@ -158,7 +163,17 @@ The continuation's presence indicates that additional candidates exist, even if 
 #### Scenario: Burst spanning the scan boundary
 
 - **WHEN** a burst's visible activities fall on both sides of the 20,000-candidate scan boundary and each is within the aggregation windows of its neighbour
-- **THEN** no page shows the burst partially: the first page withholds it, the continuation rescans and reauthorizes its activities, and a later page shows one aggregate
+- **THEN** no page shows the burst partially: the page withholds it, the cursor carries its activities' IDs forward past the scanned rows, the continuation reloads and reauthorizes them against current scopes, enablement and tuples, and a later page shows one aggregate
+
+#### Scenario: Burst starting the scan or spanning several scans
+
+- **WHEN** the newest visible activity of a burst is the first scanned row, or the burst's activities fall in three or more consecutive 20,000-candidate scans
+- **THEN** every page withholds the burst, each request authorizes at most 20,000 candidates including the carried activities, and the page that closes the burst shows it once, whole
+
+#### Scenario: Revocation strips withheld members
+
+- **WHEN** the caller loses `view` on some activities of a withheld burst before the continuation
+- **THEN** the continuation counts and shows only the activities that are still visible
 
 #### Scenario: Timeline gap closes a trailing group
 
@@ -210,7 +225,7 @@ Consecutive visible activities SHALL merge into one entry when they share actor,
 
 ### Requirement: Feed paginates with sealed cursors
 
-The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and parameters that encode only positions of activities the caller was shown. An aggregate never repeats on a later page.
+The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and the `object` filter (never `limit`), that encode only positions of activities the caller was shown, and the IDs of a withheld burst's visible activities, which the next request reauthorizes. An aggregate never repeats on a later page.
 
 #### Scenario: Following the cursor
 
@@ -229,7 +244,7 @@ The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the
 
 ### Requirement: MCP tool core_activity returns the same feed as REST
 
-The core SHALL register MCP tool `core_activity` (scope `core:read`) accepting `object`, `limit` and `cursor`, returning the REST body as structured content, annotated read-only, non-destructive, idempotent and closed-world, with rendered names marked as untrusted content.
+The core SHALL register MCP tool `core_activity` (scope `core:read`) accepting `object`, `limit` and `cursor`, clamping `limit` to 1 to 100 exactly as REST does instead of rejecting a larger value, returning the REST body as structured content, annotated read-only, non-destructive, idempotent and closed-world, with rendered names marked as untrusted content.
 
 #### Scenario: Parity for the same user
 
