@@ -596,7 +596,7 @@
   }
 
   function onTimelineKeydown(event: KeyboardEvent): void {
-    // Keys of a control inside the grid, such as a month's checkbox, are that control's.
+    // Keys from a control inside the grid, such as a failed month's Retry, belong to that control.
     if (event.target !== event.currentTarget) return;
     const steps: Record<string, number> = {
       ArrowLeft: -1,
@@ -711,7 +711,7 @@
           onclick={() => {
             void selectMonth(current);
           }}
-        >{covered === "all" ? "Deselect" : "Select"} {monthLabel(current.key)}</Button>
+        >Select {monthLabel(current.key)}</Button>
       {/if}
     {/if}
     {#if buckets.length > 0}
@@ -789,7 +789,12 @@
                 data-coverage={covered}
                 tabindex="-1"
                 aria-hidden="true"
+                onmousedown={(event) => {
+                  // A clicked button takes the focus, and the grid's keys would stop with it.
+                  event.preventDefault();
+                }}
                 onclick={() => {
+                  viewport?.focus();
                   void selectMonth(layout.bucket);
                 }}
               >
