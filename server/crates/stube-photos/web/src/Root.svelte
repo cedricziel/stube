@@ -3,8 +3,17 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
+  import {
+    empty as emptySelection,
+    has as isSelected,
+    prune as pruneSelection,
+    SELECTION_CAP,
+    toggle as toggleInSelection,
+    type Change,
+    type Selection,
+  } from "./selection.ts";
   import {
     assetLabel,
     estimateRows,
@@ -48,6 +57,35 @@
     announcement = "";
     await tick();
     announcement = message;
+  }
+  /** Select mode: the tiles toggle into the selection instead of opening the viewer. */
+  let selecting = $state(false);
+  let selection: Selection = $state.raw(emptySelection);
+  let announcedCount = 0;
+  // The count is said whenever it changes, in the page's one status region.
+  $effect(() => {
+    const size = selection.ids.size;
+    if (size === announcedCount) return;
+    announcedCount = size;
+    void announce(`${String(size)} selected`);
+  });
+  // What the grid no longer holds leaves the selection. A month whose read failed in a way that may
+  // pass keeps its items (see `keepsItems`), so its tiles stay selected; one that is gone or not
+  // allowed keeps none.
+  $effect(() => {
+    if (selection.ids.size === 0) return;
+    const held = new Set(
+      buckets.flatMap((bucket) => (contents[bucket.key]?.items ?? []).map((item) => item.id)),
+    );
+    selection = pruneSelection(selection, held);
+  });
+  function choose(change: Change): void {
+    if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    else selection = change.selection;
+  }
+  function leaveSelecting(): void {
+    selecting = false;
+    selection = emptySelection;
   }
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
@@ -446,7 +484,19 @@
     if (!asset) return;
     viewport?.focus();
     activeAssetId = asset.id;
-    viewerOpen = true;
+    if (selecting) choose(toggleInSelection(selection, asset.id));
+    else viewerOpen = true;
+  }
+
+  // Esc leaves select mode and drops the selection, unless the viewer is the one that is open: its
+  // Esc is its own.
+  let page: HTMLElement | undefined = $state();
+  function onPageKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !selecting || viewerOpen) return;
+    const target = event.target as Element;
+    if (target.closest("dialog") || !page?.contains(target)) return;
+    event.preventDefault();
+    leaveSelecting();
   }
 
   function onTimelineKeydown(event: KeyboardEvent): void {
@@ -460,6 +510,9 @@
     if (step !== undefined) {
       event.preventDefault();
       moveActive(step);
+    } else if (event.key === " " && selecting && gridActive) {
+      event.preventDefault();
+      choose(toggleInSelection(selection, gridActive.asset.id));
     } else if ((event.key === "Enter" || event.key === " ") && gridActive) {
       event.preventDefault();
       viewerOpen = true;
@@ -503,6 +556,7 @@
         activeIndex = 0;
         activeAssetId = null;
         viewerOpen = false;
+        leaveSelecting();
       }
       route = next;
       void initialize();
@@ -520,7 +574,9 @@
   });
 </script>
 
-<main class="photos" aria-label="Photos" data-route={route.path}>
+<svelte:window onkeydown={onPageKeydown} />
+
+<main class="photos" aria-label="Photos" data-route={route.path} bind:this={page}>
   <header class="topbar">
     <h1>Photos</h1>
     {#if members}
@@ -537,6 +593,13 @@
           onchange={showView}
         />
       </div>
+      <Button
+        aria-pressed={selecting}
+        onclick={() => {
+          if (selecting) leaveSelecting();
+          else selecting = true;
+        }}
+      >Select</Button>
     {/if}
     {#if buckets.length > 0}
       <label class="scrubber">
@@ -581,6 +644,7 @@
       class="timeline"
       role="listbox"
       aria-label="Photo timeline"
+      aria-multiselectable={selecting ? "true" : undefined}
       aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
       tabindex="0"
       onscroll={onScroll}
@@ -616,12 +680,14 @@
                 {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
                 {@const thumbnail = thumbnailUrl(ctx.api, asset)}
                 {@const unavailable = failedThumbnails.has(thumbnail)}
+                {@const picked = selecting && isSelected(selection, asset.id)}
                 <div
                   id={tileId(asset)}
                   class="tile"
                   class:active={asset.id === activeAssetId}
+                  class:selected={picked}
                   role="option"
-                  aria-selected="false"
+                  aria-selected={picked}
                   tabindex="-1"
                   aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
                   style:top="{Math.floor(index / columns) * targetRowHeight}px"
@@ -648,6 +714,9 @@
                       onload={() => failedThumbnails.delete(thumbnail)}
                       onerror={() => failedThumbnails.add(thumbnail)}
                     />
+                  {/if}
+                  {#if selecting}
+                    <span class="mark" aria-hidden="true">{#if picked}<Icon name="check" size="sm" />{/if}</span>
                   {/if}
                 </div>
               {/each}
@@ -773,6 +842,25 @@
     position: absolute;
     box-sizing: border-box;
     padding: var(--space-1);
+  }
+  .tile.selected {
+    box-shadow: inset 0 0 0 var(--space-1) var(--accent);
+  }
+  .tile .mark {
+    position: absolute;
+    inset-block-start: var(--space-2);
+    inset-inline-start: var(--space-2);
+    display: grid;
+    place-items: center;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    border: 2px solid var(--surface-raised);
+    border-radius: 50%;
+    background: var(--surface-sunken);
+    color: var(--surface-raised);
+  }
+  .tile.selected .mark {
+    background: var(--accent);
   }
   .tile.active::after {
     content: "";
