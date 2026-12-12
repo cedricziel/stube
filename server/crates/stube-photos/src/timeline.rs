@@ -203,13 +203,16 @@ async fn aggregate_buckets(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
          string_agg(concat(a.id::text, ':', a.revision::text, ':', \
            COALESCE(s.version, 0)::text, ':', \
-           COALESCE((SELECT concat(v.id::text, '.', v.revision::text, '.', \
-                        (v.id = ANY($1::uuid[]))::int::text, '.', COALESCE(cs.hidden, false)::int::text) \
+           COALESCE((SELECT string_agg(concat(v.id::text, '.', v.revision::text, '.', v.state, '.', \
+                        (v.trashed_at IS NULL)::int::text, '.', (v.file_etag IS NOT NULL)::int::text, '.', \
+                        COALESCE(v.content_identifier, ''), '.', COALESCE(a.content_identifier, ''), '.', \
+                        COALESCE(cs.hidden, false)::int::text), ',' ORDER BY v.id) \
                      FROM m_photos.assets v \
                      LEFT JOIN m_photos.asset_account_state cs \
                        ON cs.household_id = v.household_id AND cs.asset_id = v.id \
                       AND cs.account_id = $2 \
-                     WHERE v.household_id = a.household_id AND v.motion_of = a.id), '')), \
+                     WHERE v.household_id = a.household_id AND v.motion_of = a.id \
+                       AND v.id = ANY($1::uuid[])), '')), \
            ';' ORDER BY a.id) \
          FROM unnest($1::uuid[]) AS visible(id) \
          JOIN m_photos.assets a ON a.id = visible.id \
@@ -830,16 +833,16 @@ mod tests {
         let space = Uuid::now_v7();
         let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
         let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
-        let unpaired = fingerprint_of(&mut tx, &[still]).await;
+        let unpaired = fingerprint_of(&mut tx, &[still, video]).await;
 
         reconcile(&mut tx, &engine(), &[still]).await.unwrap();
-        let paired = fingerprint_of(&mut tx, &[still]).await;
+        let paired = fingerprint_of(&mut tx, &[still, video]).await;
         let clear = Plan {
             clear: vec![video],
             ..Plan::default()
         };
         apply(&mut tx, &clear, &Guards::new()).await.unwrap();
-        let cleared = fingerprint_of(&mut tx, &[still]).await;
+        let cleared = fingerprint_of(&mut tx, &[still, video]).await;
 
         assert_ne!(paired, unpaired, "setting the pair");
         assert_ne!(cleared, paired, "clearing the pair");
