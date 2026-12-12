@@ -324,6 +324,7 @@ mod tests {
                 "name": "Trips",
                 "path": "Trips",
                 "old_path": "Camera",
+                "space": Uuid::nil(),
                 "changed": changed,
             }),
         );

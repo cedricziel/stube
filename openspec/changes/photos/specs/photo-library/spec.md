@@ -79,6 +79,11 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 - **WHEN** Files publishes `dev.stube.files.folder.moved` from `Camera/` to `Archive/Camera/`
 - **THEN** every asset under the old path has its `file_path` under the new path
 
+#### Scenario: Folder events stay inside their space
+
+- **WHEN** two spaces of one household both hold `Trips/2024/` and Files publishes a folder trashed, moved or deleted event for the path in one space
+- **THEN** only the assets and sidecar files of that space change, and the other space's assets, sidecar files and blob references are untouched
+
 ### Requirement: Live Photo videos pair with their still
 
 A video SHALL become the motion partner of a photo when both are in one Files space (an unknown space never pairs) and either share a folder and stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.
