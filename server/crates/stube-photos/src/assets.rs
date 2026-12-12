@@ -9,7 +9,7 @@ use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
 use stube_sdk::principal::{Principal, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, Problem};
-use stube_sdk::scope::TxScope;
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
@@ -175,16 +175,17 @@ struct AssetRow {
     location_source: Option<String>,
 }
 
-/// The asset `id` as the caller may see it; every refusal that could reveal the asset's
-/// existence is the same `404`. A paired Live Photo clip is not a library item: only
-/// `/motion` reaches it.
-pub(crate) async fn get_asset(
+/// The library asset `id` the caller may see, with the transaction it was read in: `view`
+/// on the asset, a live row (not trashed, not a paired clip) and the hidden gate. Every
+/// refusal that could reveal the asset's existence is the same `404`. A paired Live Photo
+/// clip is not a library item: only `/motion` reaches it.
+async fn visible_asset(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     id: Uuid,
     include_hidden: bool,
-) -> Result<PhotosAsset, Problem> {
+) -> Result<(HouseholdTx, AssetRow), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let config = config(ctx)?;
     let authz = ctx.authz()?;
@@ -219,9 +220,30 @@ pub(crate) async fn get_asset(
     .map_err(|error| Problem::internal(&error))?
     .ok_or_else(not_found)?;
     check_hidden_access(principal, row.hidden, include_hidden, config.hidden_reauth)?;
+    Ok((tx, row))
+}
+
+/// The asset `id` as the caller may see it; see [`visible_asset`] for the refusals.
+pub(crate) async fn get_asset(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    include_hidden: bool,
+) -> Result<PhotosAsset, Problem> {
+    let (mut tx, row) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
     // Links see no location until an album can allow it (task 13, `link_show_location`).
     let is_link = principal.kind() == PrincipalKind::Link;
-    let library = !is_link && authz.check(&mut tx, principal, "library", &object).await?;
+    let library = !is_link
+        && ctx
+            .authz()?
+            .check(
+                &mut tx,
+                principal,
+                "library",
+                &ObjectRef::new("photos/asset", id),
+            )
+            .await?;
     tx.commit().await?;
     view(id, row, is_link, library)
 }
