@@ -32,6 +32,8 @@ export interface AssetDetails {
     readonly country: string | null;
   };
   readonly file_path?: string;
+  /** Present only when the caller has library access through the source file. */
+  readonly source?: { readonly file: string };
 }
 
 export async function fetchAsset(

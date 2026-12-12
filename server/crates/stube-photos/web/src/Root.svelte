@@ -501,6 +501,7 @@
       items={loadedAssets}
       api={ctx.api}
       refresh={revalidations}
+      openFile={(id: string) => ctx.objects.open(id)}
       onclose={revealActive}
     />
   {/if}

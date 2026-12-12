@@ -315,7 +315,7 @@ async fn visible_asset(
     .map_err(|error| Problem::internal(&error))?
     .ok_or_else(not_found)?;
     if let Some(still) = row.motion_of
-        && still_is_visible(&mut tx, authz, principal, still).await?
+        && still_withholds(&mut tx, authz, principal, still, id).await?
     {
         return Err(not_found());
     }
@@ -323,24 +323,30 @@ async fn visible_asset(
     Ok((tx, row))
 }
 
-/// Whether `still` is a live asset the caller may view: only then is its paired clip
-/// withheld from the caller, who otherwise sees the clip as an ordinary video.
-async fn still_is_visible(
+/// Whether `still` withholds `clip` from the caller: the still is live, its pair with the
+/// clip still holds (see `pair_holds!`) and the caller may view it. Otherwise the caller
+/// sees the clip as an ordinary video.
+async fn still_withholds(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
     still: Uuid,
+    clip: Uuid,
 ) -> Result<bool, Problem> {
-    let live: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM m_photos.assets \
-         WHERE household_id = $1 AND id = $2 AND trashed_at IS NULL)",
-    )
+    let holds: bool = sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM m_photos.assets still \
+         JOIN m_photos.assets clip ON clip.household_id = still.household_id AND clip.id = $3 \
+         WHERE still.household_id = $1 AND still.id = $2 AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("clip", "still"),
+        ")"
+    ))
     .bind(tx.household())
     .bind(still)
+    .bind(clip)
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    Ok(live
+    Ok(holds
         && authz
             .check(
                 tx,

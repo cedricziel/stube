@@ -359,6 +359,9 @@ async fn seed_hashed(
     (id, file)
 }
 
+/// The Files space of a seeded pair: a pair without one never holds, so its clip would list.
+const PAIR_SPACE: &str = "00000000-0000-0000-0000-00000000000a";
+
 struct Live {
     still: Uuid,
     still_file: Uuid,
@@ -377,6 +380,24 @@ async fn seed_pair(f: &Fixture, still_hash: &str, clip_hash: &str) -> Live {
          motion_of = $2::uuid WHERE id = $1",
         clip,
         &still.to_string(),
+    )
+    .await;
+    for id in [still, clip] {
+        exec(
+            f,
+            f.home,
+            "UPDATE m_photos.assets SET space_id = $2::uuid WHERE id = $1",
+            id,
+            PAIR_SPACE,
+        )
+        .await;
+    }
+    exec(
+        f,
+        f.home,
+        "UPDATE m_photos.assets SET file_etag = $2 WHERE id = $1",
+        clip,
+        "\"clip\"",
     )
     .await;
     Live {
@@ -492,6 +513,31 @@ async fn photos_lookup_withheld_clip_matches_rest() {
     let found = assert_same_found(&lookup_both(&f, friend, &json!([hash(0x20), hash(0x21)])));
 
     assert_eq!(found, json!({ hash(0x20): global(live.still) }));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_lookup_stale_pair_lists_clip_matches_rest() {
+    let f = fixture().await;
+    let live = seed_pair(&f, &hash(0x22), &hash(0x23)).await;
+    exec(
+        &f,
+        f.home,
+        "UPDATE m_photos.assets SET folder_path = $2 WHERE id = $1",
+        live.clip,
+        "Elsewhere",
+    )
+    .await;
+    let friend = friend(&f).await;
+    share_file(&f, live.still_file, friend).await;
+    share_file(&f, live.clip_file, friend).await;
+
+    let found = assert_same_found(&lookup_both(&f, friend, &json!([hash(0x22), hash(0x23)])));
+
+    assert_eq!(
+        found,
+        json!({ hash(0x22): global(live.still), hash(0x23): global(live.clip) })
+    );
     f.stop().await;
 }
 
