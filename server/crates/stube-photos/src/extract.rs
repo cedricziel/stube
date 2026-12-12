@@ -1700,9 +1700,9 @@ pub(crate) mod tests {
             Arc::new(JobsRecorder::default()),
         )
         .await;
-        assert!(matches!(outcome, JobOutcome::Complete), "{outcome:?}");
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
 
-        let mut tx = begin(db, home).await;
+        let mut tx = crate::test_support::begin(db, home).await;
         let description: Option<String> = sqlx::query_scalar(
             "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
         )
