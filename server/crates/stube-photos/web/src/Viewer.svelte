@@ -14,12 +14,16 @@
   import {
     assetLabel,
     motionUrl,
+    localId,
+    originalPath,
     originalUrl,
     PREVIEW_UNAVAILABLE,
     previewUrl,
     thumbHashDataUrl,
+    throwProblem,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { filenameFrom, saveBlob } from "./save.ts";
 
   let {
     open = $bindable(false),
@@ -29,6 +33,7 @@
     refresh = 0,
     openFile,
     canDownload,
+    signal,
     onclose,
   }: {
     open?: boolean;
@@ -43,6 +48,8 @@
     openFile: (fileId: string) => Promise<void>;
     /** Whether this session may fetch originals; share links may not, yet. */
     canDownload: boolean;
+    /** Ends with the module; a download in flight stops with it. */
+    signal: AbortSignal;
     onclose?: () => void;
   } = $props();
 
@@ -306,6 +313,46 @@
       },
     );
   }
+
+  /** Downloads in flight by asset id. Navigating away leaves them running; unmounting aborts them. */
+  const downloading = new SvelteSet<string>();
+  const downloads = new SvelteSet<AbortController>();
+  /** The asset whose last download failed; it belongs to that asset alone. */
+  let downloadFailed = $state<string | null>(null);
+  const downloadBusy = $derived(asset !== undefined && downloading.has(asset.id));
+  const downloadError = $derived(downloadFailed !== null && downloadFailed === asset?.id);
+
+  $effect(() => {
+    if (downloadFailed !== null && downloadFailed !== asset?.id) downloadFailed = null;
+  });
+
+  $effect(() => () => {
+    for (const controller of downloads) controller.abort();
+  });
+
+  /** Fetches the original through the session's transport, then saves it under the server's name. */
+  async function download(): Promise<void> {
+    if (!asset || downloading.has(asset.id)) return;
+    const { id } = asset;
+    const controller = new AbortController();
+    const stop = AbortSignal.any([controller.signal, signal]);
+    downloads.add(controller);
+    downloading.add(id);
+    downloadFailed = null;
+    try {
+      const response = await api.fetch(originalPath(asset), { signal: stop });
+      if (!response.ok) return await throwProblem(response, "The original could not be downloaded");
+      const blob = await response.blob();
+      if (stop.aborted) return;
+      saveBlob(blob, filenameFrom(response.headers.get("content-disposition"), localId(id)));
+    } catch {
+      if (!stop.aborted && assetId === id) downloadFailed = id;
+    } finally {
+      downloads.delete(controller);
+      downloading.delete(id);
+    }
+  }
+
   const unavailable = $derived(
     shownProblem instanceof ProblemError && shownProblem.status === 404
       ? "Details are no longer available"
@@ -462,6 +509,9 @@
             <p class="notice" role="status">The Live Photo can't be played here</p>
           {/if}
         {/if}
+        {#if downloadError}
+          <p class="notice download" role="status">The original couldn't be downloaded</p>
+        {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
@@ -511,10 +561,13 @@
       />
     {/if}
     {#if canDownload && asset}
-      <!-- The native link and the server's filename do the download: no request until the click. -->
-      <a class="icon-link" href={originalUrl(api, asset)} download aria-label="Download original">
-        <Icon name="download" />
-      </a>
+      <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
+      <IconButton
+        label="Download original"
+        icon="download"
+        aria-busy={downloadBusy || undefined}
+        onclick={() => void download()}
+      />
     {/if}
     <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
     <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
@@ -626,6 +679,9 @@
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
   }
+  .notice.download {
+    inset-block-start: calc(var(--space-3) + var(--control-md));
+  }
   .unavailable {
     display: flex;
     flex-direction: column;
@@ -634,28 +690,6 @@
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
-  }
-  .icon-link {
-    display: inline-grid;
-    place-items: center;
-    width: var(--control-md);
-    height: var(--control-md);
-    border-radius: var(--radius-sm);
-    color: var(--ink-muted);
-    transition:
-      background-color var(--duration-fast) var(--easing-standard),
-      color var(--duration-fast) var(--easing-standard);
-  }
-  .icon-link:hover {
-    background: var(--surface-hover);
-    color: var(--ink);
-  }
-  .icon-link:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-  }
-  :global([data-motion="reduce"]) .icon-link {
-    transition: none;
   }
   :global(.nav[aria-disabled="true"]) {
     opacity: var(--opacity-disabled);

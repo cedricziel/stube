@@ -503,6 +503,7 @@
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
       canDownload={ctx.session.kind !== "link"}
+      signal={ctx.signal}
       onclose={revealActive}
     />
   {/if}

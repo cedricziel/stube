@@ -270,12 +270,12 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 #### Scenario: HEIC original
 
 - **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
-- **THEN** the viewer keeps showing the preview with a status message and offers "Download original", which saves the file with the server's own filename
+- **THEN** the viewer keeps showing the preview with a status message and offers "Download original", which saves the file under the server's own filename
 
 #### Scenario: Download original
 
 - **WHEN** a member session views an asset, photo, video or Live Photo
-- **THEN** a native "Download original" link points at that asset's `/original?v=<thumb_v>` with an empty `download` attribute, nothing is requested until the click, it follows navigation, it never points at the motion clip, a failed download leaves the dialog open and the page in place, and a link session gets no such link
+- **THEN** a "Download original" button is offered; nothing is requested until it is pressed, then the original is fetched through the session's transport from that asset's `/original?v=<thumb_v>` (never the motion clip), held in memory, and saved under the server's `Content-Disposition` filename (the asset id when there is none) while the button shows a busy state and ignores repeat presses; it follows navigation, a download keeps running when the member navigates and stops when the viewer closes, and a failure shows the status "The original couldn't be downloaded", keeps focus on the button and leaves the dialog open; a link session gets no such button
 
 #### Scenario: Read-only viewer
 
