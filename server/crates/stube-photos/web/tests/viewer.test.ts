@@ -108,7 +108,7 @@ function open(
     if (monthPath?.[1]) {
       const own = items.filter((item) => monthOf(item) === monthPath[1]);
       const answer = monthPath[1] === "2026-07" ? month?.() : undefined;
-      return Promise.resolve(answer ?? json({ items: own }, `"c${JSON.stringify(own).length}"`));
+      return Promise.resolve(answer ?? json({ items: own }, `"c${String(JSON.stringify(own).length)}"`));
     }
     const detail = /^\/api\/photos\/v1\/assets\/([^/]+)$/.exec(pathname);
     return Promise.resolve(detail?.[1] ? details(detail[1]) : gone());
@@ -2025,19 +2025,20 @@ describe("Photos preview viewer", () => {
     expect(listbox.getAttribute("aria-activedescendant")).not.toBe(`asset-${assetId(2)}`);
   });
 
-  it("viewer_closes_when_month_refresh_fails", async () => {
+  it("viewer_stays_when_month_refresh_fails", async () => {
     const app = open(three());
-    const { listbox, options } = await tiles();
+    const { options } = await tiles();
     await fireEvent.click(present(options[1]));
-    await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog");
     app.failNext(404);
     app.emit();
 
     await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[data-month-key="2026-07"]')?.textContent).toContain("Gone");
     });
-    expect(document.activeElement).toBe(listbox);
-    expectActiveDescendantRendered(listbox);
+    // A failed read removes nothing: the asset stays, and so does the viewer.
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(dialog.textContent).toContain("2 of 3 loaded");
   });
 
   describe("info panel", () => {
