@@ -1397,4 +1397,41 @@ pub(crate) mod tests {
 
         assert_eq!(plan, Plan::default());
     }
+    #[tokio::test]
+    async fn plan_does_not_let_a_file_only_editor_of_another_clip_release_a_valid_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..photo("IMG_1.HEIC", space)
+            },
+        )
+        .await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        let rival = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..clip("OTHER.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, video).await;
+        grant_file_editor(&mut tx, &owner, rival, &editor).await;
+
+        for seeds in [[rival], [still]] {
+            let plan = plan_for(&mut tx, &seeds).await;
+
+            assert_eq!(plan, Plan::default(), "{seeds:?}");
+            assert_eq!(motion_of(&mut tx, video).await, Some(still));
+            assert_eq!(motion_of(&mut tx, rival).await, None);
+        }
+    }
 }
