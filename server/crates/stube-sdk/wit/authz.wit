@@ -1,7 +1,7 @@
 // Authorization host interface (authorization design D1, D2). The principal and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // check or write on behalf of anyone else.
-package stube:core@1.5.0;
+package stube:core@1.7.0;
 
 interface authz-types {
   // `<module>/<type>` and the object's UUID.

@@ -19,13 +19,11 @@ use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use futures_util::{FutureExt, StreamExt};
-use http::header::{CONTENT_TYPE, ETAG, LOCATION};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use http_body_util::BodyExt;
-use sqlx::PgConnection;
 use stube_sdk::{
-    CoreProblem, IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyMode, Principal, Problem,
-    StoredResponse,
+    CoreProblem, IdemBegin, IdemKey, Idempotency, IdempotencyCompletion, IdempotencyMode,
+    Principal, Problem, StoredResponse,
 };
 use tracing::Instrument;
 
@@ -42,86 +40,10 @@ pub const IDEMPOTENCY_REPLAYED: HeaderName = HeaderName::from_static("idempotenc
 /// Responses above this size are not stored: a retry runs the request again.
 const MAX_STORED_BODY: usize = 1024 * 1024;
 
-/// The response headers a replay repeats (spec: `Content-Type`, `Location`, `ETag`).
-const STORED_HEADERS: [HeaderName; 3] = [CONTENT_TYPE, LOCATION, ETAG];
-
 /// The longest key, in characters (spec: 1 to 255).
 const MAX_KEY_LEN: usize = 255;
 
 type Service = Arc<dyn Idempotency>;
-
-/// Completes a keyed request's replay record inside a route-owned transaction.
-#[derive(Clone)]
-pub struct IdempotencyCompletion {
-    service: Service,
-    ticket: Arc<tokio::sync::Mutex<Option<IdemTicket>>>,
-    completed: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl std::fmt::Debug for IdempotencyCompletion {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IdempotencyCompletion")
-            .finish_non_exhaustive()
-    }
-}
-
-impl IdempotencyCompletion {
-    /// Commits the stored response with the route's database changes.
-    ///
-    /// # Errors
-    ///
-    /// `internal` if the idempotency service cannot store the response on this
-    /// transaction, the response exceeds the storage limit, or this ticket has already
-    /// been completed; `conflict` if a newer request took over this ticket.
-    pub async fn complete(
-        &self,
-        conn: &mut PgConnection,
-        response: &StoredResponse,
-    ) -> Result<(), Problem> {
-        use std::sync::atomic::Ordering;
-
-        if response.body.len() > MAX_STORED_BODY {
-            return Err(Problem::core(CoreProblem::Internal));
-        }
-        let ticket = self.ticket.lock().await;
-        let Some(ticket) = ticket.as_ref() else {
-            return Err(Problem::core(CoreProblem::Internal));
-        };
-        if self.completed.load(Ordering::Acquire) {
-            return Err(Problem::core(CoreProblem::Internal));
-        }
-        self.service
-            .complete_in_transaction(ticket, conn, response)
-            .await?;
-        self.completed.store(true, Ordering::Release);
-        Ok(())
-    }
-
-    async fn complete_after_response(&self, response: &StoredResponse) -> Result<(), Problem> {
-        if self.is_completed() {
-            return Ok(());
-        }
-        let ticket = self.ticket.lock().await.take();
-        let Some(ticket) = ticket else {
-            return if self.is_completed() {
-                Ok(())
-            } else {
-                Err(Problem::core(CoreProblem::Internal))
-            };
-        };
-        self.service.complete(ticket, response).await
-    }
-
-    async fn abandon(&self) {
-        if let Some(ticket) = self.ticket.lock().await.take() {
-            self.service.abandon(ticket).await;
-        }
-    }
-
-    fn is_completed(&self) -> bool {
-        self.completed.load(std::sync::atomic::Ordering::Acquire)
-    }
-}
 
 /// Puts the idempotency layer around `routes`, which must already carry the timeout
 /// layer. The route lookup and household binding layers must wrap the result.
@@ -153,7 +75,9 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
     if !unsafe_method
         || !matches!(
             mode,
-            IdempotencyMode::Replay | IdempotencyMode::ReplaySealed
+            IdempotencyMode::Replay
+                | IdempotencyMode::ReplaySealed
+                | IdempotencyMode::ReplayAuthorized
         )
         || !has_idempotency_scope
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
@@ -188,6 +112,11 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         .await;
     let ticket = match begun {
         Ok(IdemBegin::Execute(ticket)) => ticket,
+        Ok(IdemBegin::Replay(stored)) if mode == IdempotencyMode::ReplayAuthorized => {
+            let mut request = Request::from_parts(parts, Body::from(body));
+            request.extensions_mut().insert(stored);
+            return mark_authorized_replay(next.run(request).await);
+        }
         Ok(IdemBegin::Replay(stored)) => return replay(stored),
         Ok(_) => {
             tracing::error!("unknown idempotency outcome");
@@ -196,11 +125,7 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         Err(problem) => return rejection(problem),
     };
 
-    let completion = IdempotencyCompletion {
-        service: Arc::clone(&service),
-        ticket: Arc::new(tokio::sync::Mutex::new(Some(ticket))),
-        completed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-    };
+    let completion = IdempotencyCompletion::new(Arc::clone(&service), ticket);
 
     let mut request = Request::from_parts(parts, Body::from(body));
     request.extensions_mut().insert(completion.clone());
@@ -214,6 +139,16 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
             rejection(Problem::core(CoreProblem::Internal))
         }
     }
+}
+
+fn mark_authorized_replay(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    if parts.extensions.remove::<StoredResponse>().is_some() {
+        parts
+            .headers
+            .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
+    }
+    Response::from_parts(parts, body)
 }
 
 /// Runs the request and completes or abandons its ticket: 5xx (timeouts included),
@@ -248,29 +183,15 @@ async fn execute(
             return timed_out();
         }
     };
-    if parts.status.is_server_error() {
-        completion.abandon().await;
-    } else {
-        let mut headers = Vec::new();
-        for name in &STORED_HEADERS {
-            let Some(value) = parts.headers.get(name) else {
-                continue;
-            };
-            if let Ok(value) = value.to_str() {
-                headers.push((name.as_str().to_owned(), value.to_owned()));
-            } else {
-                tracing::warn!(header = %name, "a non-ASCII header is not replayed");
+    let stored = StoredResponse::from_response(parts.status, &parts.headers, body.clone());
+    // The request ran: its response goes out even when it cannot be stored.
+    match stored {
+        Ok(stored) => {
+            if let Err(problem) = completion.complete_after_response(&stored).await {
+                tracing::error!(?problem, "storing an idempotent response failed");
             }
         }
-        let stored = StoredResponse {
-            status: parts.status.as_u16(),
-            headers,
-            body: body.clone(),
-        };
-        // The request ran: its response goes out even when it cannot be stored.
-        if let Err(problem) = completion.complete_after_response(&stored).await {
-            tracing::error!(?problem, "storing an idempotent response failed");
-        }
+        Err(_) => completion.abandon().await,
     }
     Response::from_parts(parts, Body::from(body))
 }
@@ -377,5 +298,31 @@ mod tests {
             HeaderValue::from_static("\"b\""),
         ];
         assert_eq!(parse_key(two.iter()), None);
+    }
+
+    #[test]
+    fn response_capture_ignores_invalid_first_duplicate_and_keeps_allowed_header() {
+        let mut headers = http::HeaderMap::new();
+        headers.append(
+            http::header::ETAG,
+            HeaderValue::from_bytes(b"\xff").unwrap(),
+        );
+        headers.append(http::header::ETAG, HeaderValue::from_static("\"later\""));
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        let stored = StoredResponse::from_response(
+            StatusCode::CREATED,
+            &headers,
+            Bytes::from_static(b"created"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            stored.headers,
+            [("content-type".into(), "application/json".into())]
+        );
     }
 }

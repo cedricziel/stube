@@ -1020,6 +1020,18 @@ class ExportSummary {
   };
 }
 
+/// One failed-index reason and how many tracks carry it.
+class FailedIndex {
+  const FailedIndex({required this.code, required this.count});
+
+  factory FailedIndex.fromJson(Map<String, dynamic> json) =>
+      FailedIndex(code: json['code'] as String, count: json['count'] as int);
+
+  final String code;
+  final int count;
+  Map<String, dynamic> toJson() => {'code': code, 'count': count};
+}
+
 class FilesCopyAccepted {
   const FilesCopyAccepted({required this.folder, required this.job});
 
@@ -1415,6 +1427,47 @@ class JoinRules {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'providers': providers.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// The counts `GET /library` reports.
+class LibraryStatus {
+  const LibraryStatus({
+    required this.albums,
+    required this.artists,
+    required this.failed,
+    this.lastIndexedAt,
+    required this.pending,
+    required this.tracks,
+  });
+
+  factory LibraryStatus.fromJson(Map<String, dynamic> json) => LibraryStatus(
+    albums: json['albums'] as int,
+    artists: json['artists'] as int,
+    failed: (json['failed'] as List<dynamic>)
+        .map((item) => FailedIndex.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    lastIndexedAt: json['last_indexed_at'] == null
+        ? null
+        : DateTime.parse(json['last_indexed_at'] as String),
+    pending: json['pending'] as int,
+    tracks: json['tracks'] as int,
+  );
+
+  final int albums;
+  final int artists;
+  final List<FailedIndex> failed;
+  final DateTime? lastIndexedAt;
+  final int pending;
+  final int tracks;
+  Map<String, dynamic> toJson() => {
+    'albums': albums,
+    'artists': artists,
+    'failed': failed.map((item) => item.toJson()).toList(),
+    if (lastIndexedAt != null)
+      'last_indexed_at': lastIndexedAt!.toUtc().toIso8601String(),
+    'pending': pending,
+    'tracks': tracks,
   };
 }
 
@@ -1905,6 +1958,16 @@ class RescanAccepted {
 
   factory RescanAccepted.fromJson(Map<String, dynamic> json) =>
       RescanAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
+class RescanJob {
+  const RescanJob({required this.job});
+
+  factory RescanJob.fromJson(Map<String, dynamic> json) =>
+      RescanJob(job: json['job'] as String);
 
   final String job;
   Map<String, dynamic> toJson() => {'job': job};

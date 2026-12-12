@@ -3,8 +3,12 @@
 //! other transports (MCP tool calls) call it with their own fingerprint.
 
 use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
+use http::header::{CONTENT_TYPE, ETAG, LOCATION};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 use crate::BoxFuture;
 use crate::principal::Principal;
@@ -51,6 +55,80 @@ impl std::fmt::Debug for StoredResponse {
             .field("body_len", &self.body.len())
             .finish_non_exhaustive()
     }
+}
+
+impl StoredResponse {
+    /// Captures a response using the replay policy shared with transactional completion.
+    ///
+    /// Only the first value of each replayable header is considered, and only visible
+    /// ASCII values are retained.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response has an invalid HTTP status or a 5xx status.
+    pub fn from_response(
+        status: StatusCode,
+        response_headers: &HeaderMap,
+        body: Bytes,
+    ) -> Result<Self, Problem> {
+        let status_code = status.as_u16();
+        if (500..600).contains(&status_code) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+
+        let mut headers = Vec::new();
+        for allowed in replay_header_names() {
+            let Some(value) = response_headers.get(&allowed) else {
+                continue;
+            };
+            if let Ok(value) = value.to_str() {
+                headers.push((allowed.as_str().to_owned(), value.to_owned()));
+            }
+        }
+
+        Ok(Self {
+            status: status_code,
+            headers,
+            body,
+        })
+    }
+
+    /// Applies the response policy shared by gateway capture and transactional completion.
+    ///
+    /// Invalid statuses and server errors cannot be replayed. Only `Content-Type`,
+    /// `Location` and `ETag` are retained, matching the gateway's replay contract.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response has an invalid HTTP status or a 5xx status.
+    pub fn for_replay(&self) -> Result<Self, Problem> {
+        StatusCode::from_u16(self.status).map_err(|_| Problem::core(CoreProblem::Internal))?;
+        if (500..600).contains(&self.status) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+
+        let mut headers = Vec::new();
+        for allowed in replay_header_names() {
+            let Some((_, value)) = self.headers.iter().find(|(name, _)| {
+                HeaderName::try_from(name.as_str()).is_ok_and(|name| name == allowed)
+            }) else {
+                continue;
+            };
+            if HeaderValue::try_from(value.as_str()).is_ok_and(|value| value.to_str().is_ok()) {
+                headers.push((allowed.as_str().to_owned(), value.clone()));
+            }
+        }
+
+        Ok(Self {
+            status: self.status,
+            headers,
+            body: self.body.clone(),
+        })
+    }
+}
+
+fn replay_header_names() -> [HeaderName; 3] {
+    [CONTENT_TYPE, LOCATION, ETAG]
 }
 
 /// The outcome of [`Idempotency::begin`].
@@ -146,9 +224,167 @@ pub trait Idempotency: Send + Sync {
     fn abandon(&self, ticket: IdemTicket) -> BoxFuture<'_, ()>;
 }
 
+/// A gateway-issued request completion handle for mutations that must store their replay
+/// response on the same connection as their database changes.
+#[derive(Clone)]
+pub struct IdempotencyCompletion {
+    service: Arc<dyn Idempotency>,
+    ticket: Arc<tokio::sync::Mutex<Option<IdemTicket>>>,
+    completed: Arc<AtomicBool>,
+}
+
+impl IdempotencyCompletion {
+    /// Builds a handle for the gateway's active request ticket.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn new(service: Arc<dyn Idempotency>, ticket: IdemTicket) -> Self {
+        Self {
+            service,
+            ticket: Arc::new(tokio::sync::Mutex::new(Some(ticket))),
+            completed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Stores the response with the route's uncommitted database changes.
+    ///
+    /// # Errors
+    ///
+    /// `internal` if the response is too large, the ticket was already completed, or the
+    /// idempotency service cannot store the response on this transaction; `conflict` if a
+    /// newer request took over the ticket.
+    pub async fn complete(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        response: &StoredResponse,
+    ) -> Result<(), Problem> {
+        if response.body.len() > 1024 * 1024 {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        let response = response.for_replay()?;
+        let ticket = self.ticket.lock().await;
+        let Some(ticket) = ticket.as_ref() else {
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        if self.completed.load(Ordering::Acquire) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        self.service
+            .complete_in_transaction(ticket, conn, &response)
+            .await?;
+        self.completed.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Completes a non-transactional response after the handler returns.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response record cannot be stored or the ticket was already
+    /// consumed.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub async fn complete_after_response(&self, response: &StoredResponse) -> Result<(), Problem> {
+        if self.is_completed() {
+            return Ok(());
+        }
+        let response = response.for_replay()?;
+        let ticket = self.ticket.lock().await.take();
+        let Some(ticket) = ticket else {
+            return if self.is_completed() {
+                Ok(())
+            } else {
+                Err(Problem::core(CoreProblem::Internal))
+            };
+        };
+        self.service.complete(ticket, &response).await
+    }
+
+    /// Releases the active ticket after a failed request.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub async fn abandon(&self) {
+        if let Some(ticket) = self.ticket.lock().await.take() {
+            self.service.abandon(ticket).await;
+        }
+    }
+
+    /// Whether the route stored its response transactionally.
+    #[doc(hidden)]
+    #[must_use]
+    #[cfg(any(test, feature = "core-mint"))]
+    fn is_completed(&self) -> bool {
+        self.completed.load(Ordering::Acquire)
+    }
+}
+
+impl std::fmt::Debug for IdempotencyCompletion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdempotencyCompletion")
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_policy_keeps_only_gateway_headers_and_rejects_server_errors() {
+        let response = StoredResponse {
+            status: 201,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+                ("set-cookie".into(), "secret=1".into()),
+            ],
+            body: Bytes::from_static(b"created"),
+        };
+
+        let replay = response.for_replay().unwrap();
+
+        assert_eq!(
+            replay.headers,
+            vec![
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+            ]
+        );
+        assert!(
+            StoredResponse {
+                status: 503,
+                ..response
+            }
+            .for_replay()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn replay_policy_accepts_valid_non_server_status_boundaries() {
+        for status in [100, 201, 499, 600, 999] {
+            let response = StoredResponse {
+                status,
+                headers: vec![],
+                body: Bytes::new(),
+            };
+            assert_eq!(response.for_replay().unwrap().status, status);
+        }
+    }
+
+    #[test]
+    fn replay_policy_rejects_invalid_and_server_statuses() {
+        for status in [0, 500, 599, 1000, u16::MAX] {
+            let response = StoredResponse {
+                status,
+                headers: vec![],
+                body: Bytes::new(),
+            };
+            assert!(response.for_replay().is_err(), "status {status}");
+        }
+    }
 
     #[test]
     fn debug_leaves_out_secrets() {

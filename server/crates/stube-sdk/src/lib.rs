@@ -94,7 +94,9 @@ pub use exports::{
     Importer,
 };
 pub use http::HouseholdPrincipal;
-pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
+pub use idempotency::{
+    IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyCompletion, StoredResponse,
+};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome,
