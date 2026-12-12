@@ -1966,6 +1966,10 @@
               "null"
             ]
           },
+          "has_motion": {
+            "description": "True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.",
+            "type": "boolean"
+          },
           "height": {
             "format": "int32",
             "type": [
@@ -2082,6 +2086,7 @@
           "taken_at",
           "camera",
           "revision",
+          "has_motion",
           "sources",
           "account_state"
         ],
@@ -2332,6 +2337,10 @@
               "null"
             ]
           },
+          "has_motion": {
+            "description": "True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -2363,7 +2372,8 @@
           "taken_local",
           "kind",
           "favourite",
-          "thumb_v"
+          "thumb_v",
+          "has_motion"
         ],
         "type": "object"
       },

@@ -492,6 +492,11 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** a member who can view a photo requests its motion video but cannot view the video
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, the same as for a photo without a clip
 
+#### Scenario: has_motion is true only when the caller can play the motion
+
+- **WHEN** a member lists a month or reads an asset whose paired clip is ready, eligible and viewable by them and not hidden by them
+- **THEN** `has_motion` is true; it is false when the clip is not viewable, hidden by the caller, pending, trashed, without an etag or ineligible, for link principals, and on a clip listed to a viewer who cannot see its still, and the response never names the clip
+
 #### Scenario: Motion denied
 
 - **WHEN** a member without `view` on the photo requests its motion video
