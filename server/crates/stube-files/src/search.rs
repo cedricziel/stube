@@ -80,6 +80,18 @@ impl JobPayload for IndexRequest {
     const KIND: &'static str = INDEX_JOB;
 }
 
+/// The job that updates `id`'s search document at `revision`, one pending job per node.
+pub(crate) fn index_request(
+    id: &GlobalId,
+    revision: i64,
+) -> Result<EnqueueRequest, serde_json::Error> {
+    let request = IndexRequest {
+        id: id.clone(),
+        revision,
+    };
+    Ok(EnqueueRequest::typed(&request)?.dedup_key(format!("node:{}", id.uuid())))
+}
+
 #[derive(Debug)]
 struct IndexEvents(Slot);
 
@@ -99,17 +111,12 @@ impl EventHandler for IndexEvents {
             let Some(revision) = event.subject_version else {
                 return Err(error_code("missing-revision"));
             };
-            let request = IndexRequest {
-                id: event.subject.clone(),
-                revision,
-            };
             let jobs = ctx.jobs().map_err(|error| {
                 tracing::warn!(%error, "Files search job service unavailable");
                 error_code("jobs-unavailable")
             })?;
-            let enqueue = EnqueueRequest::typed(&request)
-                .map_err(|_| error_code("payload-invalid"))?
-                .dedup_key(format!("node:{}", request.id.uuid()));
+            let enqueue = index_request(&event.subject, revision)
+                .map_err(|_| error_code("payload-invalid"))?;
             jobs.enqueue(tx, enqueue).await.map_err(|error| {
                 tracing::warn!(%error, "Files search job enqueue failed");
                 error_code("enqueue-failed")
