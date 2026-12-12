@@ -8,7 +8,7 @@
     )
 )]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -125,6 +125,15 @@ pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
 /// their other group, and the rest stay unpaired. Whoever can write to the folder can
 /// thereby keep look-alikes from pairing by identifier or by stem, never hide one.
 pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
+    match_motion_excluding(candidates, &HashSet::new())
+}
+
+/// [`match_motion`] without the `(photo, video)` pairs in `excluded`, as if they were not
+/// eligible: the planner uses it to match again after refusing a pair.
+pub(crate) fn match_motion_excluding(
+    candidates: &[Candidate],
+    excluded: &HashSet<(Uuid, Uuid)>,
+) -> Vec<(Uuid, Uuid)> {
     let lower_names: Vec<String> = candidates
         .iter()
         .map(|c| c.file_name.to_lowercase())
@@ -175,6 +184,12 @@ pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
     }
     edges.sort_by_key(|edge| (edge.photo, edge.video, !edge.by_identifier));
     edges.dedup_by_key(|edge| (edge.photo, edge.video));
+    edges.retain(|edge| {
+        !excluded.contains(&(
+            candidates[edge.photo as usize].id,
+            candidates[edge.video as usize].id,
+        ))
+    });
     let priority = |edge: &Edge| {
         let (still, clip) = (edge.photo as usize, edge.video as usize);
         (

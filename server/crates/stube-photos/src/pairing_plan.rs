@@ -14,7 +14,7 @@
 //! member outside the weighed part fits better. Stale pairs still clear, since clearing
 //! never needs the rest of the group, and no step loads more than the cap plus one row.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use stube_sdk::HouseholdTx;
 use stube_sdk::authz::{Authz, AuthzError, ObjectRef, SubjectRef};
@@ -227,21 +227,22 @@ async fn plan_capped_guarded(
     }
 
     let candidates: Vec<Candidate> = closure.values().map(Row::candidate).collect();
-    let matched: BTreeSet<(Uuid, Uuid)> = pairing::match_motion(&candidates).into_iter().collect();
-    let mut set: Vec<(Uuid, Uuid)> = Vec::new();
-    for &(photo, video) in &matched {
-        if closure[&video].motion_of == Some(photo) {
-            continue;
-        }
-        if editors
-            .same(tx, closure[&photo].file_id, closure[&video].file_id)
-            .await
-            .map_err(PairError::Authz)?
-        {
-            set.push((photo, video));
-        }
-    }
-    release_unmatched(&closure, &matched, &mut set, &mut clear);
+    let matched = match_authorized(tx, &mut editors, &closure, &candidates).await?;
+    let set: Vec<(Uuid, Uuid)> = matched
+        .iter()
+        .copied()
+        .filter(|&(photo, video)| closure[&video].motion_of != Some(photo))
+        .collect();
+    clear.extend(
+        closure
+            .values()
+            .filter(|row| row.kind == "video")
+            .filter(|row| {
+                row.motion_of
+                    .is_some_and(|photo| !matched.contains(&(photo, row.id)))
+            })
+            .map(|row| row.id),
+    );
     let guards = guards_for(&set, &closure);
     let plan = Plan {
         set,
@@ -267,48 +268,36 @@ fn guards_for(set: &[(Uuid, Uuid)], closure: &HashMap<Uuid, Row>) -> Guards {
         .collect()
 }
 
-/// Adds to `clear` the videos the matching moved or dropped, and drops from `set` the pairs
-/// that would take a still another clip keeps. A video whose new pair was refused keeps the
-/// pair it had, so a refused pair never frees a clip.
-fn release_unmatched(
+/// Matches `candidates`, refuses the new pairs whose files have different editors and
+/// matches again without them, until no pair is refused. A refused better match therefore
+/// never releases the still or the clip it would have displaced.
+async fn match_authorized(
+    tx: &mut HouseholdTx,
+    editors: &mut Editors<'_>,
     closure: &HashMap<Uuid, Row>,
-    matched: &BTreeSet<(Uuid, Uuid)>,
-    set: &mut Vec<(Uuid, Uuid)>,
-    clear: &mut BTreeSet<Uuid>,
-) {
-    let mut released: BTreeSet<Uuid> = closure
-        .values()
-        .filter(|row| row.kind == "video" && !clear.contains(&row.id))
-        .filter(|row| {
-            row.motion_of
-                .is_some_and(|photo| !matched.contains(&(photo, row.id)))
-        })
-        .map(|row| row.id)
-        .collect();
-    for &(_, video) in matched {
-        if !set.iter().any(|&(_, kept)| kept == video) {
-            released.remove(&video);
-        }
-    }
+    candidates: &[Candidate],
+) -> Result<BTreeSet<(Uuid, Uuid)>, PairError> {
+    let mut excluded: HashSet<(Uuid, Uuid)> = HashSet::new();
     loop {
-        let holding: HashMap<Uuid, Uuid> = closure
-            .values()
-            .filter(|row| !clear.contains(&row.id) && !released.contains(&row.id))
-            .filter_map(|row| Some((row.motion_of?, row.id)))
-            .collect();
-        let before = set.len();
-        set.retain(|&(photo, video)| {
-            let free = holding.get(&photo).is_none_or(|&holder| holder == video);
-            if !free {
-                released.remove(&video);
+        let matched: BTreeSet<(Uuid, Uuid)> =
+            pairing::match_motion_excluding(candidates, &excluded)
+                .into_iter()
+                .collect();
+        let mut refused = false;
+        for &(photo, video) in &matched {
+            if closure[&video].motion_of != Some(photo)
+                && !editors
+                    .same(tx, closure[&photo].file_id, closure[&video].file_id)
+                    .await?
+            {
+                excluded.insert((photo, video));
+                refused = true;
             }
-            free
-        });
-        if set.len() == before {
-            break;
+        }
+        if !refused {
+            return Ok(matched);
         }
     }
-    clear.extend(released);
 }
 
 /// The accounts and links that can edit Files files, read once per file per plan.
@@ -1396,5 +1385,42 @@ pub(crate) mod tests {
         let plan = plan_with(&mut tx, &engine, &[still]).await;
 
         assert_eq!(plan, Plan::default());
+    }
+    #[tokio::test]
+    async fn plan_does_not_let_a_file_only_editor_of_another_clip_release_a_valid_pair() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "owner").await;
+        let editor = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..photo("IMG_1.HEIC", space)
+            },
+        )
+        .await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        let rival = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-1"),
+                ..clip("OTHER.MOV", space)
+            },
+        )
+        .await;
+        pair(&mut tx, still, video).await;
+        grant_file_editor(&mut tx, &owner, rival, &editor).await;
+
+        for seeds in [[rival], [still]] {
+            let plan = plan_for(&mut tx, &seeds).await;
+
+            assert_eq!(plan, Plan::default(), "{seeds:?}");
+            assert_eq!(motion_of(&mut tx, video).await, Some(still));
+            assert_eq!(motion_of(&mut tx, rival).await, None);
+        }
     }
 }
