@@ -83,6 +83,11 @@ A principal's timeline SHALL contain the assets on which it holds `library` (fro
 - **WHEN** a client requests bucket `2026-07` holding 1 200 visible assets
 - **THEN** the response has 1 200 items in order, each with `w`, `h` and `thumbhash`
 
+#### Scenario: Rotated photo keeps its display size
+
+- **WHEN** a bucket holds a photo with EXIF orientation 6 whose displayed size is 3024 × 4032
+- **THEN** its item has `w` 3024 and `h` 4032, the same as the asset read reports, with no second turn applied
+
 #### Scenario: Bucket unchanged
 
 - **WHEN** the client sends `If-None-Match` with the bucket's etag

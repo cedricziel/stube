@@ -189,3 +189,8 @@ Requires: client-architecture group 38 ("Public share page")
 - [x] SA-2: Thread `space_id` through ingestion, extraction and pairing; prove with `ingest::tests::space_id_set_on_snapshot`, `extract::tests::sidecar_in_different_space_not_paired`.
 - [x] SA-3: Pre-derivative sidecar identity guard in `photos.derive` and `fail_asset`; prove with `derive::tests::derive_stale_guard_success_path_preserves_derivatives_and_blob_refs` (success path: guard fires before derivative mutation, existing rows and blob hashes preserved, extract enqueued) and `derive::tests::fail_asset_stale_identity_guard_preserves_derivatives` (failure path: stale permanent failure suppressed, existing derivative rows preserved).
 - [x] SA-4: Split space hydration into snapshot backfill subscriber (`photos.space.hydration.v1`) and live restore subscriber (`photos.space.hydration.restore.v1`); durable stale-pending via `mark_stale_pending` with `SELECT … FOR UPDATE`; live-only enqueue via `enqueue_restored`; prove with `ingest::tests::trashed_contaminated_recovery_first_clears_stale_metadata` and `ingest::tests::trashed_contaminated_restore_first_clears_stale_metadata`.
+
+## Timeline rotated dimensions (#518)
+
+- [x] Stop turning the stored display-oriented width and height a second time for orientations 5–8 in bucket contents; prove with `http::tests::rotated_photo_keeps_display_dimensions_in_bucket`.
+- [x] Version the bucket etag so clients holding an etag from before the fix read the bucket again; prove with `timeline::tests::bucket_etags_change_with_the_item_format`.
