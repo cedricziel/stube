@@ -68,6 +68,21 @@ A member session SHALL offer a "Show" choice between "All photos" and "Favourite
 - **WHEN** a member switches between "All photos" and "Favourites" while a month list or month read for the view left behind is still running
 - **THEN** the running reads are aborted and any answer that still arrives is discarded, so only the view now shown is listed, and the months it needs are read again with its own `view`
 
+#### Scenario: Switching views starts from the top
+
+- **WHEN** a member scrolled deep into one view and switches to another
+- **THEN** the new view is shown from its first month with its first tiles rendered, no tile or viewer of the old view stays active, and the viewer is closed
+
+#### Scenario: The successor is the nearest remaining neighbour
+
+- **WHEN** a member's confirmed unfavourite takes the shown asset out of the Favourites view, and other assets left the list while the write was running
+- **THEN** the viewer shows the neighbour that followed the asset when the write was confirmed if it is still listed, else the one before it, else the asset now at its position or the one before that, else it closes
+
+#### Scenario: Only a change that takes the asset out of the view advances
+
+- **WHEN** the shown asset disappears from the list after a favourite write that did not take it out of the view (a favourite in All photos, or a favourite again in Favourites), for example because its month answered 403 or 404 or another device removed it
+- **THEN** the viewer closes instead of moving to a neighbour
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
