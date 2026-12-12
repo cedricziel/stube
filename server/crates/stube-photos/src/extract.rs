@@ -1651,6 +1651,71 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn extraction_prefers_full_filename_sidecar_over_lower_id_short_name() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let short_sidecar = Uuid::from_u128(1);
+        let full_sidecar = Uuid::from_u128(2);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        for (file_id, stem, full_name) in [
+            (short_sidecar, "IMG_1", "IMG_1.xmp"),
+            (full_sidecar, "IMG_1.JPG", "IMG_1.JPG.xmp"),
+        ] {
+            sqlx::query(
+                "INSERT INTO m_photos.sidecar_files \
+                 (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+                 VALUES ($1, $2, 1, 'Camera', $3, $4, $5)",
+            )
+            .bind(home)
+            .bind(file_id)
+            .bind(stem)
+            .bind(full_name)
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("Full filename sidecar".to_owned());
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecar: Some((full_sidecar, stube_xmp::render(&metadata).into_bytes())),
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Complete), "{outcome:?}");
+
+        let mut tx = begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(description.as_deref(), Some("Full filename sidecar"));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn sets_metadata_and_enqueues_derive() {
         let test_db = migrated().await;
         let db = test_db.db();

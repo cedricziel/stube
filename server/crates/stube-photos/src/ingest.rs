@@ -1588,6 +1588,118 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn full_filename_sidecar_prefers_jpeg_over_same_stem_png_in_any_arrival_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, sidecar_first) in [("SidecarFirst", true), ("ImagesFirst", false)] {
+            let jpeg = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let png = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let mut jpeg_event = file_event(
+                home,
+                &jpeg,
+                "image/jpeg",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            jpeg_event.data["name"] = json!("IMG_1.JPG");
+            jpeg_event.data["path"] = json!(format!("{folder}/IMG_1.JPG"));
+            let mut png_event = file_event(
+                home,
+                &png,
+                "image/png",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            png_event.data["name"] = json!("IMG_1.JPG.PNG");
+            png_event.data["path"] = json!(format!("{folder}/IMG_1.JPG.PNG"));
+            let mut sidecar_event = sidecar_event(home, &sidecar);
+            sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+            sidecar_event.data["path"] = json!(format!("{folder}/IMG_1.JPG.xmp"));
+
+            if sidecar_first {
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+                deliver(db, handler.as_ref(), &jpeg_event).await;
+                deliver(db, handler.as_ref(), &png_event).await;
+            } else {
+                deliver(db, handler.as_ref(), &png_event).await;
+                deliver(db, handler.as_ref(), &jpeg_event).await;
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+            }
+
+            let mut tx = begin(db, home).await;
+            let paired: Option<Uuid> = sqlx::query_scalar(
+                "SELECT asset_id FROM m_photos.sidecar_files \
+                 WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(sidecar.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            let expected: Uuid = sqlx::query_scalar(
+                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(jpeg.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(paired, Some(expected), "folder {folder}");
+            tx.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn video_sidecar_stays_unpaired_in_any_arrival_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, sidecar_first) in [("SidecarFirst", true), ("VideoFirst", false)] {
+            let video = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+            let mut video_event = file_event(
+                home,
+                &video,
+                "video/mp4",
+                "managed",
+                "dev.stube.files.file.created",
+            );
+            video_event.data["name"] = json!("clip.mp4");
+            video_event.data["path"] = json!(format!("{folder}/clip.mp4"));
+            let mut sidecar_event = sidecar_event(home, &sidecar);
+            sidecar_event.data["name"] = json!("clip.mp4.xmp");
+            sidecar_event.data["path"] = json!(format!("{folder}/clip.mp4.xmp"));
+
+            if sidecar_first {
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+                deliver(db, handler.as_ref(), &video_event).await;
+            } else {
+                deliver(db, handler.as_ref(), &video_event).await;
+                deliver(db, handler.as_ref(), &sidecar_event).await;
+            }
+
+            let mut tx = begin(db, home).await;
+            let paired: Option<Uuid> = sqlx::query_scalar(
+                "SELECT asset_id FROM m_photos.sidecar_files \
+                 WHERE household_id = $1 AND file_id = $2",
+            )
+            .bind(home)
+            .bind(sidecar.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert!(paired.is_none(), "folder {folder}");
+            tx.commit().await.unwrap();
+        }
+    }
+
     #[test]
     fn snapshot_backfill_is_separate_from_live_file_events() {
         let context = Arc::new(OnceLock::new());
