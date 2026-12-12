@@ -876,6 +876,213 @@ mod tests {
         assert_ne!(etag(&app, "favourites").await, before);
     }
 
+    /// The backend that runs a write for `id`'s first state row waits on the lock another
+    /// uncommitted first write holds. This watches `pg_stat_activity` until exactly that
+    /// statement (an `INSERT` into the state table, not the holder's `pid`) is in a lock wait,
+    /// so no test relies on timing.
+    async fn wait_for_blocked_insert(db: &stube_db::Db, home: HouseholdId, holder: i32) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let mut tx = begin(db, home).await;
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE pid <> $1 AND wait_event_type = 'Lock' \
+                   AND query LIKE 'INSERT INTO m_photos.asset_account_state%'",
+            )
+            .bind(holder)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            if blocked > 0 {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the second write never blocked on the first"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Two members of one account write the first state row of one asset at once: A sets
+    /// `favourite` and holds its transaction open, B sets `archived` through the real route.
+    /// The test proves B is blocked on A's uncommitted row (a lock wait on an `INSERT` into
+    /// the state table seen in `pg_stat_activity`), commits A, and then expects B to have
+    /// merged into A's row instead of dropping its flag.
+    #[tokio::test]
+    async fn concurrent_first_writes_keep_both_flags() {
+        let db = migrated().await;
+        let home = household(db.db(), "State concurrent").await;
+        let alice = member(db.db(), home, "owner").await;
+        let id = mine(db.db(), home, &alice).await;
+        let app = gateway_app(db.db(), alice.clone());
+        let account = alice.account_id().unwrap().uuid();
+        let mut a = begin(db.db(), home).await;
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(a.conn())
+            .await
+            .unwrap();
+        let favourite = super::PhotosSetStateRequest {
+            assets: Vec::new(),
+            favourite: Some(true),
+            archived: None,
+        };
+        super::write(&mut a, account, &[id], &favourite)
+            .await
+            .unwrap();
+        let second = app.clone();
+        let b = tokio::spawn(async move {
+            post(
+                &second,
+                serde_json::json!({"assets": [global(id)], "archived": true}),
+            )
+            .await
+        });
+
+        wait_for_blocked_insert(db.db(), home, holder).await;
+        assert!(!b.is_finished(), "B finished while A held the row");
+        a.commit().await.unwrap();
+        let (status, _, body) = b.await.unwrap();
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(statuses(&body), [(global(id), "updated".to_owned())]);
+        assert_eq!(
+            row(db.db(), home, &alice, id).await,
+            Some((true, true, false, 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn omitted_flag_is_preserved_on_update() {
+        let db = migrated().await;
+        let home = household(db.db(), "State omitted").await;
+        let alice = member(db.db(), home, "owner").await;
+        let id = mine(db.db(), home, &alice).await;
+        let app = gateway_app(db.db(), alice.clone());
+        post(
+            &app,
+            serde_json::json!({"assets": [global(id)], "favourite": true}),
+        )
+        .await;
+        assert_eq!(
+            row(db.db(), home, &alice, id).await,
+            Some((true, false, false, 1))
+        );
+
+        let (status, _, body) = post(
+            &app,
+            serde_json::json!({"assets": [global(id)], "archived": true}),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            row(db.db(), home, &alice, id).await,
+            Some((true, true, false, 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn noop_write_keeps_version_and_creates_no_row() {
+        let db = migrated().await;
+        let home = household(db.db(), "State noop").await;
+        let alice = member(db.db(), home, "owner").await;
+        let (fresh, set) = (
+            mine(db.db(), home, &alice).await,
+            mine(db.db(), home, &alice).await,
+        );
+        let app = gateway_app(db.db(), alice.clone());
+        post(
+            &app,
+            serde_json::json!({"assets": [global(set)], "archived": true}),
+        )
+        .await;
+        let before = etag(&app, "timeline").await;
+
+        let (status, _, body) = post(
+            &app,
+            serde_json::json!({
+                "assets": [global(fresh), global(set)], "favourite": false
+            }),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            statuses(&body),
+            [
+                (global(fresh), "updated".to_owned()),
+                (global(set), "updated".to_owned())
+            ]
+        );
+        assert_eq!(row(db.db(), home, &alice, fresh).await, None);
+        assert_eq!(
+            row(db.db(), home, &alice, set).await,
+            Some((false, true, false, 1))
+        );
+        assert_eq!(etag(&app, "timeline").await, before);
+    }
+
+    /// Batches over the same assets in opposite orders, repeated on fresh assets so each
+    /// round starts from missing rows, all finish: rows are always locked in one order.
+    #[tokio::test]
+    async fn concurrent_batches_do_not_deadlock() {
+        let db = migrated().await;
+        let home = household(db.db(), "State deadlock").await;
+        let alice = member(db.db(), home, "owner").await;
+        let app = gateway_app(db.db(), alice.clone());
+        for round in 0..15 {
+            let mut ids = Vec::new();
+            for _ in 0..3 {
+                ids.push(mine(db.db(), home, &alice).await);
+            }
+            let forward: Vec<String> = ids.iter().map(|id| global(*id)).collect();
+            let backward: Vec<String> = forward.iter().rev().cloned().collect();
+            let (a, b) = (app.clone(), app.clone());
+            let first = tokio::spawn(async move {
+                post(
+                    &a,
+                    serde_json::json!({"assets": forward, "favourite": true}),
+                )
+                .await
+            });
+            let second = tokio::spawn(async move {
+                post(
+                    &b,
+                    serde_json::json!({"assets": backward, "archived": true}),
+                )
+                .await
+            });
+
+            let both = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                (first.await.unwrap(), second.await.unwrap())
+            })
+            .await
+            .expect("the batches deadlocked");
+
+            assert_eq!(
+                both.0.0,
+                http::StatusCode::OK,
+                "round {round}: {}",
+                both.0.2
+            );
+            assert_eq!(
+                both.1.0,
+                http::StatusCode::OK,
+                "round {round}: {}",
+                both.1.2
+            );
+            for id in ids {
+                assert_eq!(
+                    row(db.db(), home, &alice, id).await.map(|r| (r.0, r.1)),
+                    Some((true, true)),
+                    "round {round}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn validation_problems() {
         let db = migrated().await;
