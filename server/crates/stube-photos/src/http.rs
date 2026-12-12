@@ -500,6 +500,9 @@ async fn motion_route(
     stream_file(&ctx, &scope, &headers, clip.id, clip.file_id, stored_etag).await
 }
 
+/// The CSP of every streamed file: the bytes are a document no origin may run.
+const SANDBOX: &str = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'";
+
 /// `GET /assets/{id}/original`: the asset's own file, with byte ranges.
 ///
 /// There is no MCP tool: the counterpart is the `photos/asset` resource (task 18.2).
@@ -524,15 +527,47 @@ async fn original_route(
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let mut response = stream_file(&ctx, &scope, &headers, id, source.file, stored_etag).await?;
+    let inline = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|media_type| media_type.to_str().ok())
+        .is_some_and(inline_allowed);
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        inline_disposition(&source.name)?,
+        content_disposition(inline, &source.name)?,
     );
     Ok(response)
 }
 
-/// `inline` with the file's name as an RFC 8187 `filename*`; only the name, never a path.
-fn inline_disposition(file_name: &str) -> Result<HeaderValue, Problem> {
+/// The media types a browser may show inline from the shell's origin, as Files allows them
+/// (files design D7); everything else, HEIC, SVG, HTML and XML included, is a download.
+/// Promoting this to the SDK is a follow-up.
+fn inline_allowed(media_type: &str) -> bool {
+    let essence = media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        essence.as_str(),
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/avif"
+    ) || essence.starts_with("video/")
+        || essence.starts_with("audio/")
+}
+
+/// The RFC 6266 `Content-Disposition` with the file's name only, never a path: an ASCII
+/// `filename` fallback and the RFC 8187 `filename*` percent-encoded.
+fn content_disposition(inline: bool, file_name: &str) -> Result<HeaderValue, Problem> {
+    let kind = if inline { "inline" } else { "attachment" };
+    let fallback: String = file_name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' => '_',
+            c if c.is_ascii() && !c.is_ascii_control() => c,
+            _ => '_',
+        })
+        .collect();
     let encoded: String = file_name
         .bytes()
         .map(|byte| {
@@ -543,8 +578,10 @@ fn inline_disposition(file_name: &str) -> Result<HeaderValue, Problem> {
             }
         })
         .collect();
-    let value = format!("inline; filename*=UTF-8''{encoded}");
-    HeaderValue::from_str(&value).map_err(|error| Problem::internal(&error))
+    HeaderValue::from_str(&format!(
+        "{kind}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+    ))
+    .map_err(|error| Problem::internal(&error))
 }
 
 /// Streams the file of asset `asset_id` with the range and validators of the request.
@@ -612,6 +649,16 @@ async fn stream_file(
     target.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-cache"),
+    );
+    // The bytes are user content on the shell's origin: no sniffing and no script, as Files
+    // serves them (files design D7).
+    target.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    target.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SANDBOX),
     );
     Ok(response)
 }
@@ -1490,6 +1537,15 @@ pub(crate) mod tests {
     /// The `(object, via)` of every `read_for`; ids are random per test, so tests do not mix.
     static VIA_SEEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
+    /// The media type `ClipContent` reports per file (global id); a clip's file is not in it.
+    static SERVED_AS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+    fn serve_as(file: Uuid, media_type: &str) {
+        let mut served = SERVED_AS.lock().unwrap();
+        served.retain(|(object, _)| *object != format!("stube:files:file:{file}"));
+        served.push((format!("stube:files:file:{file}"), media_type.to_owned()));
+    }
+
     /// What `Content::read_for` guarantees a module: the principal views `via`, which
     /// holds a direct relation to `object`.
     struct ClipContent {
@@ -1555,9 +1611,18 @@ pub(crate) mod tests {
                 let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(
                     Bytes::from_static(&CLIP_BYTES[start..end]),
                 )]));
+                let media_type = SERVED_AS
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(file, _)| *file == object.to_string())
+                    .map_or_else(
+                        || "video/quicktime".to_owned(),
+                        |(_, served)| served.clone(),
+                    );
                 let meta = ContentMeta::new(
                     size,
-                    Some("video/quicktime".to_owned()),
+                    Some(media_type),
                     "\"clip\"".to_owned(),
                     time::OffsetDateTime::UNIX_EPOCH,
                 );
@@ -2355,6 +2420,7 @@ pub(crate) mod tests {
         assert_eq!(headers[http::header::CONTENT_TYPE], "video/quicktime");
         assert_eq!(headers[http::header::ACCEPT_RANGES], "bytes");
         assert_eq!(headers[http::header::CONTENT_LENGTH], "17");
+        assert_safe_headers(&headers);
     }
 
     #[tokio::test]
@@ -2716,6 +2782,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        serve_as(file, "image/jpeg");
         (id, file)
     }
 
@@ -2732,6 +2799,15 @@ pub(crate) mod tests {
             None,
         )
         .await
+    }
+
+    /// The headers that keep stored bytes out of the shell's origin (files design D7).
+    fn assert_safe_headers(headers: &http::HeaderMap) {
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(
+            headers[http::header::CONTENT_SECURITY_POLICY],
+            "sandbox; default-src 'none'; img-src 'self'; media-src 'self'"
+        );
     }
 
     fn problem_type(response: &(http::StatusCode, http::HeaderMap, Bytes)) -> String {
@@ -2783,11 +2859,31 @@ pub(crate) mod tests {
         assert_eq!(&body[..], CLIP_BYTES);
         assert_eq!(
             headers[http::header::CONTENT_DISPOSITION],
-            "inline; filename*=UTF-8''Caf%C3%A9%20100%25.jpg"
+            "inline; filename=\"Caf_ 100%.jpg\"; filename*=UTF-8''Caf%C3%A9%20100%25.jpg"
         );
+        assert_safe_headers(&headers);
         assert_eq!(headers[http::header::ACCEPT_RANGES], "bytes");
         assert_eq!(headers[http::header::ETAG], "\"clip\"");
         assert_eq!(headers[http::header::CACHE_CONTROL], "private, no-cache");
+    }
+
+    #[tokio::test]
+    async fn original_svg_is_attachment() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original svg").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (id, file) = original_photo(db.db(), home, &owner).await;
+        serve_as(file, "image/svg+xml");
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, _) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(
+            headers[http::header::CONTENT_DISPOSITION],
+            "attachment; filename=\"Caf_ 100%.jpg\"; filename*=UTF-8''Caf%C3%A9%20100%25.jpg"
+        );
+        assert_safe_headers(&headers);
     }
 
     #[tokio::test]
