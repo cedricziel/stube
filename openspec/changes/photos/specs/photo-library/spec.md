@@ -98,6 +98,57 @@ A video SHALL become the motion partner of a photo when both are in the same fol
 - **WHEN** a member without `view` on the photo requests its motion video
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: XMP sidecars belong to one photo, whatever the arrival order
+
+Photos SHALL pair an XMP sidecar with at most one photo in its folder, by an order that ignores arrival order and never picks a video. When an arrival changes an owner, the losing and the gaining asset SHALL be extracted again; an unchanged owner and version SHALL cause no extraction. Pairings from earlier releases SHALL be repaired once per sidecar after an upgrade, in bounded steps inside one household, without a re-upload. The order is in design D3.
+
+#### Scenario: Short-name tie is resolved the same way in every order
+
+- **WHEN** `IMG_1.HEIC`, `IMG_1.JPG`, `IMG_1.MOV` and `IMG_1.xmp` are indexed in any of the 24 arrival orders
+- **THEN** `IMG_1.xmp` belongs to the asset of `IMG_1.HEIC` and to no other asset
+
+#### Scenario: Full file name beats a look-alike
+
+- **WHEN** `IMG_1.JPG.xmp` is indexed next to `IMG_1.JPG` and `IMG_1.JPG.PNG`, in either arrival order
+- **THEN** the sidecar belongs to `IMG_1.JPG`, and the PNG, if it had imported the sidecar first, is extracted again without its values
+
+#### Scenario: Video never owns a sidecar
+
+- **WHEN** `clip.mp4.xmp` is indexed next to `clip.mp4`, before or after it
+- **THEN** the sidecar stays unpaired and the video imports nothing from it
+
+#### Scenario: A new owner displaces the old one
+
+- **WHEN** `IMG_1.xmp` belongs to `IMG_1.JPG` and `IMG_1.HEIC` is then indexed
+- **THEN** `IMG_1.xmp` belongs to `IMG_1.HEIC` and both the JPEG and the HEIC are extracted again
+- **WHEN** `IMG_1.HEIC.xmp` is then indexed
+- **THEN** only the HEIC is extracted again
+
+#### Scenario: A known sidecar changes content
+
+- **WHEN** Files delivers a snapshot or `file.updated` with a new version of an `IMG_1.xmp` that already belongs to `IMG_1.HEIC`
+- **THEN** only the HEIC is extracted again, once per version
+
+#### Scenario: Redelivery extracts nothing
+
+- **WHEN** the same photo and sidecar events, or snapshots at the same versions, are delivered again
+- **THEN** no extraction job is enqueued
+
+#### Scenario: Upgrade moves a sidecar held by a video
+
+- **WHEN** an upgraded household has `IMG_1.xmp` paired with `IMG_1.MOV`, which carries the caption it imported, and `IMG_1.HEIC` has none
+- **THEN** the pairing recovery moves the sidecar to the HEIC, extracts both again without any re-upload, the HEIC shows the caption and the MOV shows none
+
+#### Scenario: Recovery runs once per sidecar
+
+- **WHEN** the recovery delivers the same sidecar snapshot a second time
+- **THEN** the pairing, the assets and the job queue are unchanged
+
+#### Scenario: Recovery stays in its household
+
+- **WHEN** the recovery handles a sidecar of one household while another household has the same file ids and the same video-held pairing, or the household has Photos disabled
+- **THEN** the other household's pairing, assets and jobs are untouched, and the disabled household changes nothing
+
 ### Requirement: Metadata is extracted with a defined precedence
 
 Photos SHALL extract capture time and offset, GPS, dimensions, orientation, duration, camera and description from EXIF, embedded XMP, XMP sidecar files and video containers. Per field the first available source SHALL win: user override, sidecar file, embedded XMP, EXIF, video container, file name pattern, file time (capture time only). Ordering SHALL use local wall-clock time; the API SHALL also expose absolute time and whether the offset is known.
