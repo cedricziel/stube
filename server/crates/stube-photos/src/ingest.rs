@@ -118,20 +118,55 @@ fn etag_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscribe
         ["dev.stube.files.file.snapshot"],
         Arc::new(EtagRecovery(context)),
     )
+    .backfill()
 }
 
-/// Placeholder until the lane's handler lands.
+/// Queues one `photos.identify` job for each ready video without a stored etag that the
+/// identify lane (`photos.identify.recovery.v1`) skips because it cannot carry a Live Photo
+/// identifier, such as an MP4. The job reads one byte for the etag and writes nothing else.
 #[derive(Debug)]
 struct EtagRecovery(Arc<OnceLock<ModuleCtx>>);
 
 impl EventHandler for EtagRecovery {
     fn handle<'a>(
         &'a self,
-        _: &'a mut DeliveryTx,
-        _: &'a EventEnvelope,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
-        let _ = &self.0;
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let asset: Option<(Uuid, i64, String, String, String)> = sqlx::query_as(
+                "SELECT id, content_version, kind, media_type, file_name \
+                 FROM m_photos.assets \
+                 WHERE household_id = $1 AND file_id = $2 \
+                   AND kind = 'video' AND file_etag IS NULL \
+                   AND state = 'ready' AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version, kind, media_type, file_name)) = asset
+                && !crate::identify::eligible(&kind, &media_type, &file_name)
+            {
+                crate::identify::enqueue_identify(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
     }
 }
 

@@ -3090,8 +3090,11 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        for (media_type, name) in [("image/png", "a.png"), ("video/mp4", "a.mp4")] {
-            let (asset, _) = insert_asset(db, home, None, media_type, name, 8).await;
+        for (media_type, name, etag) in [
+            ("image/png", "a.png", None),
+            ("video/mp4", "a.mp4", Some("etag-old")),
+        ] {
+            let (asset, _) = insert_asset(db, home, etag, media_type, name, 8).await;
             update_asset(db, home, asset, MAKE_READY).await;
 
             let run = run_identify(

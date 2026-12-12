@@ -176,7 +176,8 @@ async fn identify(
     let Some(row) = row else {
         return finish(job, tx).await;
     };
-    if !eligible(&row.kind, &row.media_type, &row.file_name) {
+    let eligible = eligible(&row.kind, &row.media_type, &row.file_name);
+    if !eligible && !row.lacks_etag() {
         record(&mut tx, payload, None, None).await?;
         return finish(job, tx).await;
     }
@@ -185,23 +186,31 @@ async fn identify(
     let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
         .map_err(|_| permanent("invalid-file-id"))?;
     let content = ctx.content().map_err(|_| retry("content-unavailable"))?;
-    let read = content
-        .read(
+    if !eligible {
+        // The Content API has no metadata-only call and no content version in its
+        // metadata, so one byte yields the etag; the guard in `record` on the asset's
+        // content version is the only version check, as for a QuickTime video.
+        let read = read_range(
+            content,
             &scope,
             &file,
-            ByteRange::Bounded {
-                first: 0,
-                last: HEADER_BYTES.saturating_sub(1),
-            },
+            ByteRange::Bounded { first: 0, last: 0 },
         )
-        .await
-        .map_err(|problem| {
-            if problem.status().is_server_error() {
-                retry("source-unavailable")
-            } else {
-                permanent("source-missing")
-            }
-        })?;
+        .await?;
+        let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+        record(&mut tx, payload, None, Some(&read.meta.etag)).await?;
+        return finish(job, tx).await;
+    }
+    let read = read_range(
+        content,
+        &scope,
+        &file,
+        ByteRange::Bounded {
+            first: 0,
+            last: HEADER_BYTES.saturating_sub(1),
+        },
+    )
+    .await?;
     if row
         .file_etag
         .as_deref()
@@ -226,6 +235,21 @@ async fn identify(
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     record(&mut tx, payload, identifier.as_deref(), Some(&etag)).await?;
     finish(job, tx).await
+}
+
+async fn read_range(
+    content: &dyn stube_sdk::Content,
+    scope: &TxScope,
+    file: &stube_sdk::GlobalId,
+    range: ByteRange,
+) -> Result<stube_sdk::ContentRead, JobOutcome> {
+    content.read(scope, file, range).await.map_err(|problem| {
+        if problem.status().is_server_error() {
+            retry("source-unavailable")
+        } else {
+            permanent("source-missing")
+        }
+    })
 }
 
 async fn load(
