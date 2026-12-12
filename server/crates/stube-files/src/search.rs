@@ -343,10 +343,13 @@ async fn index_node(
     request: IndexRequest,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    // FOR SHARE waits for a writer that bumped the version but has not committed: its
+    // enqueue found this job pending and added none, so a read of the old version would
+    // lose the wake-up.
     let row = stube_sdk::db::sqlx::query_as::<_, SearchRow>(
         "SELECT id, kind, name, version, space_id, origin, size, media_type, blob_hash, \
                 created_at, modified_at FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1",
+         WHERE household_id = core.current_household() AND id = $1 FOR SHARE",
     )
     .bind(request.id.uuid())
     .fetch_optional(tx.conn())
