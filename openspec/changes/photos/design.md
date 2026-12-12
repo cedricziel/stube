@@ -101,6 +101,8 @@ External mounts: files on mounts arrive through the same events with `data.origi
 
 User-triggered `reprocess` enqueues `photos.extract` at priority 1. A permanent failure sets `state = 'failed'` with `error_code` (`unsupported-format`, `decode-failed`, `too-large`, `timeout`, `source-missing`); the asset still appears in the timeline (with its file-derived date) and the UI shows a generic tile.
 
+`photos.extract` writes an asset's metadata only if the asset's effective sidecar, meaning the file and content version of the sidecar it imports, is still the one the attempt read; an asset with no sidecar must still have none. Otherwise the attempt completes without a write and without a `photos.derive` job. Whatever changed the pairing or the sidecar's version enqueued a newer extraction in its own transaction (the dedup key only collapses jobs that are still queued, so that job runs next to the old attempt), and that extraction reads the sidecar as it is then. An older attempt that commits last can therefore no longer leave an asset with metadata from a sidecar it has lost or from an older version.
+
 ### D4. Metadata and precedence
 
 Extracted per asset (`meta/`):

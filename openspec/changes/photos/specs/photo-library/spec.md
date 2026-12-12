@@ -192,6 +192,11 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** `IMG_1.xmp` is uploaded after `IMG_1.JPG` was indexed
 - **THEN** the image's asset is re-extracted and reflects the sidecar's values
 
+#### Scenario: An extraction that read a replaced sidecar writes nothing
+
+- **WHEN** an extraction read `IMG_1.xmp`, and before it writes, the asset's effective sidecar becomes `IMG_1.JPG.xmp` or a newer version of `IMG_1.xmp`, appears where there was none, or disappears
+- **THEN** that extraction completes without changing the asset or enqueuing `photos.derive`, and the extraction the change enqueued writes the values of the sidecar as it is then
+
 #### Scenario: No metadata at all
 
 - **WHEN** a PNG without metadata named `Screenshot_20250102-081500.png` is indexed
