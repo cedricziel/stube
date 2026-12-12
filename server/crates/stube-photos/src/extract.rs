@@ -3346,4 +3346,112 @@ pub(crate) mod tests {
         let after = identified(db, home, asset).await;
         assert_eq!((after.identifier, after.version), (None, Some(1)));
     }
+
+    async fn set_columns(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        set: &'static str,
+    ) {
+        update_asset(db, home, asset, set).await;
+    }
+
+    async fn etag_and_identifier(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> (Option<String>, Option<String>) {
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query_as(
+            "SELECT file_etag, content_identifier FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn identify_backfills_a_missing_etag_for_the_same_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let bytes = live_video_mov(LIVE_IDENTIFIER);
+        let (asset, _) =
+            insert_asset(db, home, None, "video/quicktime", "IMG_1.MOV", bytes.len()).await;
+        set_columns(
+            db,
+            home,
+            asset,
+            "UPDATE m_photos.assets SET state = 'ready', identifier_version = 1, \
+             content_identifier = 'KEEP' WHERE household_id = $1 AND id = $2",
+        )
+        .await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(bytes, "video/quicktime"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!(etag.as_deref(), Some("etag-v1"));
+        assert_eq!(
+            identifier.as_deref(),
+            Some("KEEP"),
+            "the read version keeps its identifier"
+        );
+    }
+
+    #[tokio::test]
+    async fn identify_never_overwrites_a_present_etag() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let bytes = live_video_mov(LIVE_IDENTIFIER);
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "video/quicktime",
+            "IMG_1.MOV",
+            bytes.len(),
+        )
+        .await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(bytes, "video/quicktime"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!(etag.as_deref(), Some("etag-v1"));
+        assert_eq!(identifier.as_deref(), Some(LIVE_IDENTIFIER));
+
+        // Marked and tagged: nothing left to do, so nothing is read.
+        let again = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_video_mov(LIVE_IDENTIFIER), "video/quicktime"),
+            all_modules(),
+        )
+        .await;
+        assert_eq!(again.reads, 0);
+    }
 }

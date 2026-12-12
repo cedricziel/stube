@@ -141,9 +141,16 @@ impl AssetRow {
         self.trashed_at.is_none()
             && self.state == "ready"
             && self.content_version == payload.content_version
-            && self
+            && (self
                 .identifier_version
                 .is_none_or(|version| version < payload.content_version)
+                || self.lacks_etag())
+    }
+
+    /// A ready video without the validator extraction stores cannot be tied to its bytes,
+    /// so the motion read refuses it until this job records one.
+    fn lacks_etag(&self) -> bool {
+        self.kind == "video" && self.file_etag.is_none()
     }
 }
 
@@ -170,7 +177,7 @@ async fn identify(
         return finish(job, tx).await;
     };
     if !eligible(&row.kind, &row.media_type, &row.file_name) {
-        record(&mut tx, payload, None).await?;
+        record(&mut tx, payload, None, None).await?;
         return finish(job, tx).await;
     }
     drop(tx);
@@ -217,7 +224,7 @@ async fn identify(
     };
 
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    record(&mut tx, payload, identifier.as_deref()).await?;
+    record(&mut tx, payload, identifier.as_deref(), Some(&etag)).await?;
     finish(job, tx).await
 }
 
@@ -275,23 +282,29 @@ async fn load(
     ))
 }
 
-/// Stores `identifier` and marks `payload`'s version as read, unless the asset moved on:
-/// no revision bump, no state change, no other column.
+/// Stores `identifier` and marks `payload`'s version as read, and stores `etag` where none
+/// is stored, unless the asset moved on: no revision bump, no state change, no other
+/// column. A version already read keeps its identifier, and a stored etag is never replaced.
 async fn record(
     tx: &mut stube_sdk::HouseholdTx,
     payload: IdentifyPayload,
     identifier: Option<&str>,
+    etag: Option<&str>,
 ) -> Result<(), JobOutcome> {
     sqlx::query(
-        "UPDATE m_photos.assets SET content_identifier = $3, identifier_version = $4 \
+        "UPDATE m_photos.assets SET \
+             content_identifier = CASE WHEN identifier_version IS NULL OR identifier_version < $4 \
+                                       THEN $3 ELSE content_identifier END, \
+             identifier_version = $4, file_etag = COALESCE(file_etag, $5) \
          WHERE household_id = $1 AND id = $2 AND content_version = $4 \
            AND trashed_at IS NULL \
-           AND (identifier_version IS NULL OR identifier_version < $4)",
+           AND (identifier_version IS NULL OR identifier_version < $4 OR file_etag IS NULL)",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(identifier)
     .bind(payload.content_version)
+    .bind(etag)
     .execute(tx.conn())
     .await
     .map_err(|_| retry("database"))?;

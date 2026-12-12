@@ -174,7 +174,8 @@ impl EventHandler for PairingRecovery {
 }
 
 /// Queues one `photos.identify` job for each ready asset whose Live Photo identifier was
-/// never read (design D3, "Live Photos"). It only enqueues; the job writes.
+/// never read, and for each ready video without a stored etag (design D3, "Live Photos").
+/// It only enqueues; the job writes.
 #[derive(Debug)]
 struct IdentifyRecovery(Arc<OnceLock<ModuleCtx>>);
 
@@ -202,7 +203,8 @@ impl EventHandler for IdentifyRecovery {
             let asset: Option<(Uuid, i64, String, String, String)> = sqlx::query_as(
                 "SELECT id, content_version, kind, media_type, file_name \
                  FROM m_photos.assets \
-                 WHERE household_id = $1 AND file_id = $2 AND identifier_version IS NULL \
+                 WHERE household_id = $1 AND file_id = $2 \
+                   AND (identifier_version IS NULL OR (kind = 'video' AND file_etag IS NULL)) \
                    AND state = 'ready' AND trashed_at IS NULL",
             )
             .bind(tx.household())
@@ -4406,5 +4408,52 @@ pub(crate) mod tests {
         let keys: BTreeSet<_> = identify.iter().map(|(_, key)| key.clone()).collect();
         assert_eq!(keys, BTreeSet::from([format!("identify:{asset}:1")]));
         assert_eq!(untouched_columns(db, home, asset).await.1, "ready");
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_enqueues_ready_video_without_etag() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(true, Arc::clone(&jobs));
+        let cases: [(&str, &str, &'static str, bool); 3] = [
+            (
+                "marked video without an etag",
+                "IMG_1.MOV",
+                "UPDATE m_photos.assets SET identifier_version = 1, file_etag = NULL \
+                 WHERE household_id = $1 AND id = $2",
+                true,
+            ),
+            (
+                "marked video with an etag",
+                "IMG_2.MOV",
+                "UPDATE m_photos.assets SET identifier_version = 1, file_etag = '\"e\"' \
+                 WHERE household_id = $1 AND id = $2",
+                false,
+            ),
+            (
+                "marked photo without an etag",
+                "IMG_3.HEIC",
+                "UPDATE m_photos.assets SET identifier_version = 1, file_etag = NULL \
+                 WHERE household_id = $1 AND id = $2",
+                false,
+            ),
+        ];
+
+        for (why, name, adjust, expected) in cases {
+            let file = new_file();
+            let asset = seed_ready(db, home, &file, name, Some(adjust)).await;
+            let start = jobs.0.lock().unwrap().len();
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            let queued = jobs.0.lock().unwrap().len() - start;
+            assert_eq!(queued, usize::from(expected), "{why}");
+            if expected {
+                let (identify, _) = identify_jobs(&jobs);
+                assert!(identify.iter().any(|(id, _)| *id == asset), "{why}");
+            }
+        }
     }
 }
