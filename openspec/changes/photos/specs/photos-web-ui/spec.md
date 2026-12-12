@@ -49,6 +49,40 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 - **WHEN** a tile's thumbnail fails to load, with or without a ThumbHash
 - **THEN** the tile keeps its size and shows a neutral "Preview unavailable" tile with no retry control, and a later refresh that delivers a new thumbnail version shows the thumbnail
 
+### Requirement: Favourites view of the timeline
+
+A member session SHALL offer a "Show" choice between "All photos" and "Favourites" that sets `?view=favourites` on the route (and removes `view` for all photos), so the timeline lists only the caller's favourites through the same bucket requests with `view=favourites`; a link session SHALL not offer it.
+
+#### Scenario: Switch to favourites
+
+- **WHEN** a member chooses "Favourites"
+- **THEN** the route becomes `?view=favourites`, the buckets and months are requested with `view=favourites`, and only the favourites are listed, with "No favourites yet" when there are none
+
+#### Scenario: Unfavourite in the favourites view
+
+- **WHEN** a member unfavourites the asset shown in the viewer while the favourites view is open
+- **THEN** once the timeline is read again the viewer shows the next favourite, else the previous one, else closes, and focus stays in the dialog or, with nothing left to show, moves to the view choice
+
+#### Scenario: Switching views discards responses for the previous view
+
+- **WHEN** a member switches between "All photos" and "Favourites" while a month list or month read for the view left behind is still running
+- **THEN** the running reads are aborted and any answer that still arrives is discarded, so only the view now shown is listed, and the months it needs are read again with its own `view`
+
+#### Scenario: Switching views starts from the top
+
+- **WHEN** a member scrolled deep into one view and switches to another
+- **THEN** the new view is shown from its first month with its first tiles rendered, no tile or viewer of the old view stays active, and the viewer is closed
+
+#### Scenario: The successor is the nearest remaining neighbour
+
+- **WHEN** a member's confirmed unfavourite takes the shown asset out of the Favourites view, and other assets left the list while the write was running
+- **THEN** the viewer shows the neighbour that followed the asset when the write was confirmed if it is still listed, else the one before it, else the asset now at its position or the one before that, else it closes
+
+#### Scenario: Only a change that takes the asset out of the view advances
+
+- **WHEN** the shown asset disappears from the list after a favourite write that did not take it out of the view (a favourite in All photos, or a favourite again in Favourites), for example because its month answered 403 or 404 or another device removed it
+- **THEN** the viewer closes instead of moving to a neighbour
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.

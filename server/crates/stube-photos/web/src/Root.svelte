@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
-  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
   import {
     assetLabel,
@@ -46,6 +46,37 @@
 
   const view = $derived(route.query.get("view") ?? "timeline");
   const kind = $derived(route.query.get("kind"));
+  const favourites = $derived(view === "favourites");
+  /** The view filter lists the caller's own favourites, which a share link has none of. */
+  const members = $derived(ctx.session.kind !== "link");
+  let views: HTMLElement | undefined = $state();
+
+  function showView(next: string): void {
+    const query = new SvelteURLSearchParams(route.query);
+    if (next === "favourites") query.set("view", "favourites");
+    else query.delete("view");
+    const text = query.toString();
+    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+  }
+
+  let hadBuckets = false;
+  // With nothing left to show there is no viewer and the grid is gone, so a focus the page just
+  // lost goes to the view filter instead of the document.
+  $effect(() => {
+    const some = buckets.length > 0;
+    if (some) {
+      hadBuckets = true;
+      return;
+    }
+    if (!hadBuckets) return;
+    hadBuckets = false;
+    viewerOpen = false;
+    void tick().then(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body)
+        views?.querySelector<HTMLElement>("input:checked")?.focus();
+    });
+  });
   const activeBucket = $derived(buckets[activeIndex]);
   const columns = $derived(Math.max(1, Math.floor(viewportWidth / targetRowHeight)));
   const headerHeight = $derived(targetRowHeight / 3);
@@ -93,9 +124,21 @@
     if (viewerOpen && activeEntry) activeIndex = activeEntry.monthIndex;
   });
 
+  // Everything read for one view belongs to one generation. Switching views starts the next one,
+  // aborts what is running and drops what waits, so an answer for the view left behind can not
+  // land on the one now shown.
+  let generation = 0;
+  let loads = new AbortController();
+  const combine = () => AbortSignal.any([ctx.signal, loads.signal]);
+  let loadSignal = combine();
+
   const pending: {
     bucket: TimelineBucket;
     previous: MonthState | undefined;
+    view: string;
+    generation: number;
+    signal: AbortSignal;
+    request?: Promise<void>;
     resolve: () => void;
   }[] = [];
   const inFlight = new SvelteMap<string, Promise<void>>();
@@ -103,6 +146,16 @@
   const refetching = new SvelteMap<string, Promise<void>>();
   const failedThumbnails = new SvelteSet<string>();
   let activeRequests = 0;
+
+  function discardLoads(): void {
+    generation += 1;
+    loads.abort();
+    loads = new AbortController();
+    loadSignal = combine();
+    inFlight.clear();
+    refetching.clear();
+    for (const job of pending.splice(0)) job.resolve();
+  }
 
   $effect(() => {
     const node = viewport;
@@ -112,6 +165,8 @@
       viewportWidth = node.clientWidth;
     };
     measure();
+    // A viewport that mounts later (after a view switch) is where it is, not where the last one was.
+    scrollTop = node.scrollTop;
     window.addEventListener("resize", measure);
     const observer =
       typeof ResizeObserver === "undefined"
@@ -142,12 +197,13 @@
       void fetchBucketContents(
         ctx.api,
         job.bucket,
-        view,
+        job.view,
         kind,
         job.previous?.etag ?? null,
-        ctx.signal,
+        job.signal,
       )
         .then((response) => {
+          if (job.generation !== generation) return;
           const current = contents[job.bucket.key];
           if (response.unchanged) {
             contents = {
@@ -173,7 +229,7 @@
           if (current?.problem) problem = null;
         })
         .catch((error: unknown) => {
-          if (ctx.signal.aborted) return;
+          if (ctx.signal.aborted || job.generation !== generation) return;
           const failure =
             error instanceof ProblemError
               ? error
@@ -195,7 +251,7 @@
         })
         .finally(() => {
           activeRequests -= 1;
-          inFlight.delete(job.bucket.key);
+          if (inFlight.get(job.bucket.key) === job.request) inFlight.delete(job.bucket.key);
           job.resolve();
           pump();
         });
@@ -214,7 +270,9 @@
       let after = refetching.get(bucket.key);
       if (!after) {
         const key = bucket.key;
+        const started = generation;
         after = running.then(() => {
+          if (started !== generation) return;
           refetching.delete(key);
           const latest = buckets.find((candidate) => candidate.key === key);
           return latest ? loadMonth(latest, true) : Promise.resolve();
@@ -233,8 +291,18 @@
         sourceEtag: current?.sourceEtag ?? null,
       },
     };
+    let settle!: () => void;
     const request = new Promise<void>((resolve) => {
-      pending.push({ bucket, previous: current, resolve });
+      settle = resolve;
+    });
+    pending.push({
+      bucket,
+      previous: current,
+      view,
+      generation,
+      signal: loadSignal,
+      request,
+      resolve: settle,
     });
     inFlight.set(bucket.key, request);
     pump();
@@ -249,16 +317,20 @@
     );
   }
 
-  async function refreshList(): Promise<void> {
+  /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
+  async function refreshList(): Promise<boolean> {
+    const started = generation;
     try {
-      const response = await fetchBuckets(ctx.api, view, kind, listEtag, ctx.signal);
-      if (response.unchanged) return;
+      const response = await fetchBuckets(ctx.api, view, kind, listEtag, loadSignal);
+      if (started !== generation) return false;
+      if (response.unchanged) return true;
       buckets = response.value ?? [];
       listEtag = response.etag;
       activeIndex = Math.min(activeIndex, Math.max(0, buckets.length - 1));
       problem = null;
+      return true;
     } catch (error) {
-      if (ctx.signal.aborted) return;
+      if (ctx.signal.aborted || started !== generation) return false;
       problem =
         error instanceof ProblemError
           ? error
@@ -266,13 +338,14 @@
               { title: "The timeline could not be loaded", status: 500 },
               new Response(null, { status: 500 }),
             );
+      return true;
     } finally {
-      loading = false;
+      if (started === generation) loading = false;
     }
   }
 
   async function initialize(): Promise<void> {
-    await refreshList();
+    if (!(await refreshList())) return;
     await loadAround(activeIndex);
   }
 
@@ -284,7 +357,7 @@
     // The viewer arrows through every loaded month, so the asset on screen may sit outside the
     // ones the grid is scrolled to.
     const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
-    await refreshList();
+    if (!(await refreshList())) return;
     const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
     const bucket = buckets[at];
     await Promise.all([
@@ -407,11 +480,17 @@
     });
     const stopRoute = ctx.onRouteChange((next) => {
       if (next.query.toString() !== route.query.toString()) {
+        discardLoads();
         buckets = [];
         contents = {};
         failedThumbnails.clear();
         listEtag = null;
         loading = true;
+        // The new view starts from the top, whatever the old one was scrolled to.
+        scrollTop = 0;
+        activeIndex = 0;
+        activeAssetId = null;
+        viewerOpen = false;
       }
       route = next;
       void initialize();
@@ -432,6 +511,20 @@
 <main class="photos" aria-label="Photos" data-route={route.path}>
   <header class="topbar">
     <h1>Photos</h1>
+    {#if members}
+      <div class="views" bind:this={views}>
+        <RadioGroup
+          legend="Show"
+          options={[
+            { value: "timeline", label: "All photos" },
+            { value: "favourites", label: "Favourites" },
+          ]}
+          value={favourites ? "favourites" : "timeline"}
+          name="photos-view"
+          onchange={showView}
+        />
+      </div>
+    {/if}
     {#if buckets.length > 0}
       <label class="scrubber">
         <span>Jump to month</span>
@@ -462,7 +555,11 @@
       void initialize();
     }} /></div>
   {:else if buckets.length === 0}
-    <div class="state"><EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." /></div>
+    <div class="state">{#if favourites}
+        <EmptyState icon="photos" title="No favourites yet" description="Favourite a photo and it will appear here." />
+      {:else}
+        <EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." />
+      {/if}</div>
   {:else}
     <div
       bind:this={viewport}
@@ -550,6 +647,7 @@
       bind:open={viewerOpen}
       bind:assetId={activeAssetId}
       items={viewerAssets}
+      {view}
       api={ctx.api}
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
@@ -580,6 +678,16 @@
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6);
     border-bottom: 1px solid var(--line);
+  }
+  .views :global(.group) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .views :global(legend) {
+    float: inline-start;
+    margin: 0 var(--space-3) 0 0;
   }
   h1 {
     margin: 0;

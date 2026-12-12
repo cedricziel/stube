@@ -24,11 +24,13 @@
     type TimelineAsset,
   } from "./timeline.ts";
   import { filenameFrom, saveBlob } from "./save.ts";
+  import { leavesView } from "./state.ts";
 
   let {
     open = $bindable(false),
     assetId = $bindable(null),
     items,
+    view = "timeline",
     api,
     refresh = 0,
     openFile,
@@ -43,6 +45,8 @@
     assetId?: string | null;
     /** The loaded assets in timeline order. */
     items: readonly TimelineAsset[];
+    /** The timeline view the items come from: `timeline` or `favourites`. */
+    view?: string;
     api: ApiAccess;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
     refresh?: number;
@@ -218,6 +222,8 @@
   });
 
   let root = $state<HTMLElement | null>(null);
+  /** The dialog the viewer last showed in, which outlives the stage while the list changes. */
+  let hostDialog: HTMLElement | null = null;
   let lastShape: string | undefined;
   /**
    * A control or region the member was on can disappear: Zoom with a video next, the zoomed
@@ -237,11 +243,12 @@
       lastShape = undefined;
       return;
     }
+    const dialog = root.closest("dialog");
+    hostDialog = dialog;
     const first = lastShape === undefined;
     const changed = shape !== lastShape;
     lastShape = shape;
     if (first || !changed) return;
-    const dialog = root.closest("dialog");
     void tick().then(() => {
       if (!open) return;
       const active = document.activeElement;
@@ -259,8 +266,28 @@
     if (next) assetId = next.id;
   }
 
+  // An asset that left the list closes the viewer, unless the member's own change took it out of
+  // the view: then the nearest neighbour still listed takes its place, the one that followed it
+  // when the change was confirmed first, else the one before it.
   $effect(() => {
-    if (open && !asset) open = false;
+    if (!open || asset) return;
+    const gone = untrack(() => leaving);
+    const listed = (id: string | undefined) =>
+      id === undefined ? undefined : items.find((candidate) => candidate.id === id);
+    const successor =
+      gone?.id === assetId
+        ? (listed(gone.next) ?? listed(gone.prev) ?? items[gone.index] ?? items[gone.index - 1])
+        : undefined;
+    if (successor) {
+      assetId = successor.id;
+      // The stage and its controls went with the asset, and with them the focus.
+      const dialog = hostDialog;
+      void tick().then(() => {
+        const active = document.activeElement;
+        if (open && dialog && (!active || active === document.body || !dialog.contains(active)))
+          dialog.focus();
+      });
+    } else open = false;
   });
 
   /** What the open panel reads; a new `refresh` makes it a new read of the same asset. */
@@ -354,6 +381,16 @@
     { readonly value: boolean; readonly write: number; readonly settled: boolean }
   >();
   let writes = 0;
+  /**
+   * The asset a confirmed write took out of the view, with the neighbours it had and where it
+   * sat then, so a list that drops it moves on from there.
+   */
+  let leaving: {
+    id: string;
+    next: string | undefined;
+    prev: string | undefined;
+    index: number;
+  } | null = null;
   const pressed = $derived(
     asset === undefined ? false : (confirmed.get(asset.id)?.value ?? asset.favourite),
   );
@@ -377,6 +414,7 @@
     favouriting.clear();
     favouriteFailed = null;
     confirmed.clear();
+    leaving = null;
   }
 
   /** Sets the shown asset's favourite through the state route; the flag flips only on success. */
@@ -405,6 +443,10 @@
       if (saved) {
         write = ++writes;
         confirmed.set(id, { value, write, settled: false });
+        const at = items.findIndex((candidate) => candidate.id === id);
+        if (assetId === id && at >= 0 && leavesView(view, { flag: "favourite", value }))
+          leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
+        else if (leaving?.id === id) leaving = null;
       }
     } catch {
       if (current() && open && assetId === id) favouriteFailed = id;
@@ -418,6 +460,8 @@
         const entry = confirmed.get(id);
         if (entry?.write === write) confirmed.set(id, { ...entry, settled: true });
       }
+      await tick();
+      if (leaving?.id === id) leaving = null;
     }
   }
 
