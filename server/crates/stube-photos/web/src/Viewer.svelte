@@ -58,12 +58,22 @@
     asset?.kind === "photo" && previewSrc !== undefined && !failed.has(previewSrc),
   );
   const zoomed = $derived(canZoom && zoomedId === asset?.id);
-  /** One request for the original: an asset, and the timeline revalidation it was asked under. */
-  const zoomKey = $derived(asset ? `${asset.id}:${String(refresh)}` : undefined);
-  /** How the original of one `key` ended; absent while it loads. */
-  let original = $state<{ key: string; status: "ready" | "failed" } | null>(null);
+  /** One original per content version: the asset and what its derivatives were made from. */
+  const originalKey = $derived(
+    asset ? `${asset.id}:${asset.thumb_v}:${String(asset.w)}x${String(asset.h)}` : "",
+  );
+  /** The original whose pixels are decoded and shown; a revalidation leaves it be. */
+  let decoded = $state<string | null>(null);
+  /** Originals that could not be shown, not asked for again while this viewer lives. */
+  const unshowable = new SvelteSet<string>();
   const originalStatus = $derived(
-    zoomed && original !== null && original.key === zoomKey ? original.status : "loading",
+    !zoomed
+      ? "none"
+      : unshowable.has(originalKey)
+        ? "failed"
+        : decoded === originalKey
+          ? "ready"
+          : "loading",
   );
 
   $effect(() => {
@@ -71,23 +81,27 @@
   });
 
   $effect(() => {
-    if (!zoomed) original = null;
+    if (!zoomed) decoded = null;
   });
 
   function zoomTo(on: boolean): void {
-    if (canZoom && asset) zoomedId = on ? asset.id : null;
+    if (!canZoom || !asset) return;
+    decoded = null;
+    zoomedId = on ? asset.id : null;
   }
 
-  /** Records how the original of `key` ended, unless another request has replaced it. */
+  /** Records how the original of `key` ended, unless the content has changed since. */
   async function settled(image: Element, key: string, loaded: boolean): Promise<void> {
-    let status: "ready" | "failed" = loaded ? "ready" : "failed";
+    let shown = loaded;
     // Decode before the swap, so the preview is not removed ahead of the pixels.
-    if (loaded && image instanceof HTMLImageElement && "decode" in image) {
+    if (shown && image instanceof HTMLImageElement && "decode" in image) {
       await image.decode().catch(() => {
-        status = "failed";
+        shown = false;
       });
     }
-    if (key === zoomKey) original = { key, status };
+    if (key !== originalKey) return;
+    if (shown) decoded = key;
+    else unshowable.add(key);
   }
 
   /** Drops the original's source when its element goes, so nothing keeps downloading. */
@@ -115,6 +129,35 @@
   $effect(() => {
     if (!open || !playing || shownId === undefined) return;
     void tick().then(leavePlayer);
+  });
+
+  let root = $state<HTMLElement | null>(null);
+  let lastShape: string | undefined;
+  /**
+   * A control or region the member was on can disappear: Zoom with a video next, the zoomed
+   * region when zoom ends. Focus then falls to the page, so it goes back to the dialog.
+   */
+  $effect(() => {
+    const shape = `${shownId ?? ""}|${String(canZoom)}|${originalStatus}`;
+    if (!open || !root) {
+      lastShape = undefined;
+      return;
+    }
+    const first = lastShape === undefined;
+    const changed = shape !== lastShape;
+    lastShape = shape;
+    if (first || !changed) return;
+    const dialog = root.closest("dialog");
+    void tick().then(() => {
+      if (!open) return;
+      const active = document.activeElement;
+      const stranded =
+        !active ||
+        active === document.body ||
+        !dialog?.contains(active) ||
+        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0);
+      if (stranded) dialog?.focus();
+    });
   });
 
   function move(delta: number): void {
@@ -175,10 +218,25 @@
     };
   }
 
+  const PANNING = new Set([
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowDown",
+    "PageUp",
+    "PageDown",
+    "Home",
+    "End",
+  ]);
+
   function onkeydown(event: KeyboardEvent): void {
     if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
     // The player's own controls take the arrow keys, to seek.
     if (event.target instanceof Element && event.target.closest("video")) return;
+    // The zoomed photo's scroller pans with the arrow keys and the page keys, natively.
+    if (event.target instanceof Element && event.target.closest(".canvas.actual")) {
+      if (PANNING.has(event.key)) return;
+    }
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
     else if ((event.key === "+" || event.key === "=") && canZoom) zoomTo(true);
@@ -199,9 +257,8 @@
 >
   {#if asset}
     {@const src = previewUrl(api, asset)}
-    {@const key = zoomKey ?? ""}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
-    <div class="viewer" class:withInfo={infoOpen}>
+    <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
       <div class="stage">
         {#if playing}
           {#key asset.id}
@@ -223,11 +280,17 @@
             ></video>
           {/key}
         {:else}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <div
             class="canvas"
-            class:zoomed
+            class:actual={originalStatus === "ready"}
             style:--zoom-w={asset.w}
             style:--zoom-h={asset.h}
+            role={originalStatus === "ready" ? "region" : undefined}
+            aria-label={originalStatus === "ready"
+              ? "Zoomed photo, use arrow keys to pan"
+              : undefined}
+            tabindex={originalStatus === "ready" ? 0 : undefined}
           >
             {#if failed.has(src)}
               <div class="unavailable">
@@ -247,7 +310,8 @@
                 />
               {/if}
               {#if zoomed && originalStatus !== "failed"}
-                {#key key}
+                {#key originalKey}
+                  {@const key = originalKey}
                   <img
                     class="original"
                     hidden={originalStatus !== "ready"}
@@ -268,7 +332,7 @@
           {/if}
           {#if unplayable === asset.id}
             <p class="notice" role="status">This video can't be played here</p>
-          {:else if zoomed && originalStatus === "failed"}
+          {:else if originalStatus === "failed"}
             <p class="notice" role="status">The original can't be shown here; showing the preview</p>
           {/if}
         {/if}
@@ -386,13 +450,13 @@
     filter: blur(var(--space-2));
   }
   /* Actual size: the image at its own pixels, scrolled inside the stage. */
-  .canvas.zoomed {
+  .canvas.actual {
     position: absolute;
     inset: 0;
     display: flex;
     overflow: auto;
   }
-  .canvas.zoomed img {
+  .canvas.actual img {
     position: static;
     flex: none;
     margin: auto;
@@ -401,7 +465,7 @@
     max-width: none;
     object-fit: fill;
   }
-  .canvas.zoomed .placeholder {
+  .canvas.actual .placeholder {
     display: none;
   }
   .notice {
