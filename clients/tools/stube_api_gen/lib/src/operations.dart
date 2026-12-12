@@ -238,7 +238,7 @@ _Body? _body(
     _map(requestBody, '$pointer/requestBody'),
     'content',
   );
-  final media = objectAt(content, 'application/json');
+  final media = _jsonMedia(content);
   final schema = media['schema'];
   if (schema == null) return null;
   final type = _bodyType(
@@ -297,7 +297,7 @@ _Response _response(
         }
       }
     }
-    final media = objectAt(content, 'application/json');
+    final media = _jsonMedia(content);
     final schema = media['schema'];
     if (schema == null) return const _Response(isVoid: true);
     final map = _schema(schema, '$pointer/responses/$status');
@@ -344,7 +344,7 @@ String? _pageItem(ApiDocument document, Map<String, Object?> operation) {
       continue;
     }
     final response = _map(responses[status], '#/responses/$status');
-    final media = objectAt(objectAt(response, 'content'), 'application/json');
+    final media = _jsonMedia(objectAt(response, 'content'));
     final schema = media['schema'];
     if (schema is! Map) continue;
     final map = _map(schema, '#/responses/$status');
@@ -362,6 +362,13 @@ String? _pageItem(ApiDocument document, Map<String, Object?> operation) {
   }
   return null;
 }
+
+Map<String, Object?> _jsonMedia(Map<String, Object?> content) => _map(
+  content['application/json'] ??
+      content['application/activity+json'] ??
+      const <String, Object?>{},
+  '#/content/application/json',
+);
 
 bool _hasEtagHeader(Map<String, Object?> operation) {
   final responses = objectAt(operation, 'responses');

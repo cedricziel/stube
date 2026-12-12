@@ -88,6 +88,10 @@ mod http {
 
             assert_eq!(response.status, 200, "{}", response.text);
             assert_eq!(
+                response.headers["content-type"],
+                "application/activity+json"
+            );
+            assert_eq!(
                 response.body["@context"][0],
                 "https://www.w3.org/ns/activitystreams"
             );
@@ -100,6 +104,61 @@ mod http {
             assert_eq!(response.body["orderedItems"][0]["type"], "Update");
             assert!(response.body["next_cursor"].as_str().is_some());
             assert!(response.body["next"].as_str().unwrap().contains("cursor="));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_hidden_scan_cursor_reaches_older_visible_activity_opaquely() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Older visible activity");
+            let object = activity_object(&item);
+            f.seed_hidden_photo_activities(20_000).await;
+            f.seed_activity("Create", &object, activity_time(50_000))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]));
+            let cursor = first.body["next_cursor"].as_str().unwrap();
+            assert!(!cursor.contains("00000000-0000-7000-8000-000000020000"));
+            assert!(first.body["next"].as_str().unwrap().contains("cursor="));
+            assert!(
+                !first.body["next"]
+                    .as_str()
+                    .unwrap()
+                    .contains("00000000-0000-7000-8000-000000020000")
+            );
+
+            let second = f.rest(
+                &user(&f),
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            assert_eq!(second.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                second.body["orderedItems"][0]["object"]["id"],
+                object.to_string()
+            );
+            assert!(second.body["next"].is_null());
+            assert!(second.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_exhausted_hidden_scan_has_no_continuation() {
+            let f = Fixture::new().await;
+            f.seed_hidden_photo_activities(20_000).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["orderedItems"], json!([]));
+            assert!(response.body["next"].is_null());
+            assert!(response.body["next_cursor"].is_null());
             f.stop().await;
         }
 

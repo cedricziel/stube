@@ -68,10 +68,14 @@ pub(crate) async fn feed(
         household,
         after,
         query.object.as_ref(),
-        PAGE_SCAN_LIMIT,
+        PAGE_SCAN_LIMIT + 1,
     )
     .await?;
-    let visible = filter_visible(service, &mut tx, principal, &enabled, &rows).await?;
+    let has_older_candidates = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE_SCAN_LIMIT;
+    let scanned_rows = &rows[..rows
+        .len()
+        .min(usize::try_from(PAGE_SCAN_LIMIT).unwrap_or(usize::MAX))];
+    let visible = filter_visible(service, &mut tx, principal, &enabled, scanned_rows).await?;
     let actor_names = account_names(&mut tx, household, &visible).await?;
     tx.commit().await?;
 
@@ -84,16 +88,18 @@ pub(crate) async fn feed(
     }
     let grouped = crate::aggregate::aggregate(activities);
     let limit = query.limit.unwrap_or(20).clamp(1, 100) as usize;
-    let has_more =
-        grouped.len() > limit || i64::try_from(rows.len()).unwrap_or(i64::MAX) == PAGE_SCAN_LIMIT;
+    let visible_groups_remain = grouped.len() > limit;
+    let has_more = visible_groups_remain || has_older_candidates;
     let mut page: Vec<_> = grouped.into_iter().take(limit).collect();
     enrich_summaries(service, &scope, &mut page).await?;
     let next_cursor = if has_more {
-        page.last()
-            .map(crate::aggregate::keyset)
-            .or_else(|| rows.last().map(|row| (row.published, row.id)))
-            .map(|keyset| seal_cursor(cursors, principal, fingerprint, keyset))
-            .transpose()?
+        if visible_groups_remain {
+            page.last().map(crate::aggregate::keyset)
+        } else {
+            scanned_rows.last().map(|row| (row.published, row.id))
+        }
+        .map(|keyset| seal_cursor(cursors, principal, fingerprint, keyset))
+        .transpose()?
     } else {
         None
     };

@@ -74,6 +74,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 ## 14. Activity REST and MCP
 
 - [x] 14.1 Register `GET /api/v1/activity` returning an `OrderedCollectionPage`, and `core_activity` with a `ParityCase`; prove with `http::tests::activity_feed_is_ordered_collection_page`, `activity_unauthenticated_is_401_problem`, `activity_cursor_of_other_user_is_invalid_cursor_problem`, `parity::core_activity_matches_rest`, `mcp::tests::core_activity_invisible_object_is_404_problem`, then regenerate the Dart client and verify `make dart-check` passes.
+- [x] 14.2 Preserve collection rendering for Delete bursts, test MCP denial against an existing private object, align the ActivityStreams media type with OpenAPI and Dart generation, and prove capped hidden-row continuation behavior with `core_activity_delete_burst_renders_collection`, `mcp::tests::core_activity_invisible_object_is_404_problem`, `activity_hidden_scan_cursor_reaches_older_visible_activity_opaquely`, and `activity_exhausted_hidden_scan_has_no_continuation`.
 
 ## 15. Integration
 

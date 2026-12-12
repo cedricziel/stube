@@ -116,7 +116,7 @@ Objects, targets and origins SHALL be rendered from their modules' object resolv
 
 ### Requirement: Feed items are filtered by authorization and scopes
 
-The feed SHALL contain only visible activities, only of modules for which the token holds `<module>:read` and that are enabled for the household, and requires `core:read`. Hidden activities SHALL NOT affect returned items, aggregates, cursors or any count.
+The feed SHALL contain only visible activities, only of modules for which the token holds `<module>:read` and that are enabled for the household, and requires `core:read`. Hidden activities SHALL NOT affect returned items, aggregates or counts. When a bounded scan finds older candidates, an encrypted opaque continuation MAY advance past hidden rows; its presence signals only that more candidates exist and MUST NOT disclose a hidden row's identifier or timestamp.
 
 #### Scenario: Private activity hidden
 
@@ -142,6 +142,18 @@ The feed SHALL contain only visible activities, only of modules for which the to
 
 - **WHEN** Photos is disabled for the household
 - **THEN** the feed contains no Photos activities until it is re-enabled
+
+#### Scenario: Hidden capped scan continues to older visible activity
+
+- **WHEN** a capped scan encounters 20,000 hidden activities and an older visible activity exists beyond the scan boundary
+- **THEN** the empty page has an encrypted opaque `next_cursor` and a `next` link, neither exposes hidden row identifiers or timestamps, and following the cursor reaches the older visible activity
+
+#### Scenario: Exhausted hidden scan has no continuation
+
+- **WHEN** a scan encounters exactly 20,000 hidden activities and no older candidate exists
+- **THEN** the empty page has no `next` link and `next_cursor` is null
+
+The continuation's presence indicates that additional candidates exist, even if the current page contains no visible activities.
 
 ### Requirement: Per-object feed
 

@@ -283,13 +283,7 @@ fn render_activity(activity: &ActivityRecord) -> Result<ActivityEntry, Problem> 
         },
         name: activity.actor_name.clone(),
     };
-    let object = if activity.object_tombstone {
-        ActivityObject {
-            type_name: "Tombstone".to_owned(),
-            id: Some(activity.object.to_string()),
-            ..ActivityObject::default()
-        }
-    } else if let Some(aggregate) = &activity.aggregate {
+    let object = if let Some(aggregate) = &activity.aggregate {
         let items: Vec<_> = aggregate
             .item_summaries
             .iter()
@@ -299,6 +293,12 @@ fn render_activity(activity: &ActivityRecord) -> Result<ActivityEntry, Problem> 
             type_name: "Collection".to_owned(),
             total_items: Some(aggregate.total_items),
             items: Some(items),
+            ..ActivityObject::default()
+        }
+    } else if activity.object_tombstone {
+        ActivityObject {
+            type_name: "Tombstone".to_owned(),
+            id: Some(activity.object.to_string()),
             ..ActivityObject::default()
         }
     } else if let Some(summary) = &activity.object_summary {
@@ -391,10 +391,6 @@ pub(crate) fn contribute(
         let mut response = Response::new("The visible ActivityStreams household page");
         response.content.insert(
             "application/activity+json".to_owned(),
-            Content::new(Some(RefOr::Ref(Ref::from_schema_name("ActivityPage")))).into(),
-        );
-        response.content.insert(
-            "application/json".to_owned(),
             Content::new(Some(RefOr::Ref(Ref::from_schema_name("ActivityPage")))).into(),
         );
         let mut object = Parameter::new("object");

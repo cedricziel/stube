@@ -281,8 +281,10 @@ async fn no_search_admin_tools_listed() {
 
 mod mcp {
     mod tests {
-        use super::super::parity::{Fixture, SearchNotes};
+        use super::super::parity::{Fixture, SearchNotes, create_item, item_id};
         use serde_json::json;
+        use stube_sdk::time::Duration;
+        use stube_sdk::time::OffsetDateTime;
 
         #[tokio::test(flavor = "multi_thread")]
         async fn core_search_invalid_limit_is_validation_problem() {
@@ -305,14 +307,25 @@ mod mcp {
         async fn core_activity_invisible_object_is_404_problem() {
             let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
             let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
-            let object =
-                stube_sdk::GlobalId::from_parts("notes", "note", uuid::Uuid::now_v7()).unwrap();
-
-            let response = f.mcp_call(
+            let object = f
+                .seed_search_note("Private", "not visible to other member")
+                .await;
+            let authorized = f.mcp_call(
                 &token,
                 "core_activity",
                 &json!({"object": object.to_string()}),
             );
+            let other = f
+                .other_member_agent_token("core:read notes:read", "/mcp")
+                .await;
+
+            let response = f.mcp_call(
+                &other,
+                "core_activity",
+                &json!({"object": object.to_string()}),
+            );
+
+            assert_eq!(authorized.status, 200, "{}", authorized.text);
 
             assert_eq!(
                 response.body["result"]["isError"], true,
@@ -324,6 +337,41 @@ mod mcp {
                 "urn:stube:problem:not-found"
             );
             assert_eq!(response.tool_problem()["status"], 404);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn core_activity_delete_burst_renders_collection() {
+            let f = Fixture::new().await;
+            let actor = f.token("user", "core:read demo:read demo:write", "/api", f.home);
+            let mcp_agent = f.token("agent", "core:read demo:read", "/mcp", f.home);
+            let first = item_id(&create_item(&f, &actor, "First"));
+            let second = item_id(&create_item(&f, &actor, "Second"));
+            let now = OffsetDateTime::now_utc();
+            f.seed_delete_activity_from(&first, &first, now).await;
+            f.seed_delete_activity_from(&second, &first, now - Duration::seconds(1))
+                .await;
+
+            let rest = f.rest(&actor, "GET", "/api/v1/activity", None);
+            let mcp = f.mcp_call(&mcp_agent, "core_activity", &json!({}));
+
+            assert_eq!(
+                rest.body["orderedItems"][0]["object"]["type"], "Collection",
+                "{}",
+                rest.text
+            );
+            assert_eq!(rest.body["orderedItems"][0]["object"]["totalItems"], 2);
+            assert_eq!(
+                rest.body["orderedItems"][0]["object"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            assert_eq!(
+                mcp.structured()["orderedItems"][0]["object"]["type"],
+                "Collection"
+            );
             f.stop().await;
         }
     }
