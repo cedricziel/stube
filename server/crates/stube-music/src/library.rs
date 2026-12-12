@@ -548,6 +548,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_response_includes_last_index_time() {
+        let fixture = fixture().await;
+        let owner = common::member(fixture.db.db(), fixture.household, "owner").await;
+        let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
+        seed(&fixture, &owner, &viewer).await;
+
+        let response = serde_json::to_value(status(&fixture, &viewer).await).unwrap();
+
+        assert!(response.get("last_indexed_at").is_some());
+    }
+
+    #[tokio::test]
     async fn rescan_reenqueues_every_track_once() {
         let fixture = fixture().await;
         let owner = common::member(fixture.db.db(), fixture.household, "owner").await;
