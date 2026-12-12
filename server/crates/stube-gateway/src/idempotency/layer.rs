@@ -166,22 +166,7 @@ async fn execute(
             return timed_out();
         }
     };
-    let headers = parts
-        .headers
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_owned(), value.to_owned()))
-        })
-        .collect();
-    let stored = StoredResponse {
-        status: parts.status.as_u16(),
-        headers,
-        body: body.clone(),
-    }
-    .for_replay();
+    let stored = StoredResponse::from_response(parts.status, &parts.headers, body.clone());
     // The request ran: its response goes out even when it cannot be stored.
     match stored {
         Ok(stored) => {
@@ -296,5 +281,31 @@ mod tests {
             HeaderValue::from_static("\"b\""),
         ];
         assert_eq!(parse_key(two.iter()), None);
+    }
+
+    #[test]
+    fn response_capture_ignores_invalid_first_duplicate_and_keeps_allowed_header() {
+        let mut headers = http::HeaderMap::new();
+        headers.append(
+            http::header::ETAG,
+            HeaderValue::from_bytes(b"\xff").unwrap(),
+        );
+        headers.append(http::header::ETAG, HeaderValue::from_static("\"later\""));
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        let stored = StoredResponse::from_response(
+            StatusCode::CREATED,
+            &headers,
+            Bytes::from_static(b"created"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            stored.headers,
+            [("content-type".into(), "application/json".into())]
+        );
     }
 }

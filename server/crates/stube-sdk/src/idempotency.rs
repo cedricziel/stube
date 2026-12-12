@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
 use http::header::{CONTENT_TYPE, ETAG, LOCATION};
-use http::{HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 use crate::BoxFuture;
 use crate::principal::Principal;
@@ -58,6 +58,41 @@ impl std::fmt::Debug for StoredResponse {
 }
 
 impl StoredResponse {
+    /// Captures a response using the replay policy shared with transactional completion.
+    ///
+    /// Only the first value of each replayable header is considered, and only visible
+    /// ASCII values are retained.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response has a 5xx status.
+    pub fn from_response(
+        status: StatusCode,
+        response_headers: &HeaderMap,
+        body: Bytes,
+    ) -> Result<Self, Problem> {
+        let status_code = status.as_u16();
+        if (500..600).contains(&status_code) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+
+        let mut headers = Vec::new();
+        for allowed in replay_header_names() {
+            let Some(value) = response_headers.get(&allowed) else {
+                continue;
+            };
+            if let Ok(value) = value.to_str() {
+                headers.push((allowed.as_str().to_owned(), value.to_owned()));
+            }
+        }
+
+        Ok(Self {
+            status: status_code,
+            headers,
+            body,
+        })
+    }
+
     /// Applies the response policy shared by gateway capture and transactional completion.
     ///
     /// Server errors cannot be replayed. Only `Content-Type`, `Location` and `ETag` are
@@ -72,13 +107,13 @@ impl StoredResponse {
         }
 
         let mut headers = Vec::new();
-        for allowed in [CONTENT_TYPE, LOCATION, ETAG] {
+        for allowed in replay_header_names() {
             let Some((_, value)) = self.headers.iter().find(|(name, _)| {
                 HeaderName::try_from(name.as_str()).is_ok_and(|name| name == allowed)
             }) else {
                 continue;
             };
-            if HeaderValue::try_from(value.as_str()).is_ok() {
+            if HeaderValue::try_from(value.as_str()).is_ok_and(|value| value.to_str().is_ok()) {
                 headers.push((allowed.as_str().to_owned(), value.clone()));
             }
         }
@@ -89,6 +124,10 @@ impl StoredResponse {
             body: self.body.clone(),
         })
     }
+}
+
+fn replay_header_names() -> [HeaderName; 3] {
+    [CONTENT_TYPE, LOCATION, ETAG]
 }
 
 /// The outcome of [`Idempotency::begin`].
