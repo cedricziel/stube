@@ -160,6 +160,181 @@ impl Fixture {
         global_id
     }
 
+    /// Inserts one activity for an object visible to the fixture account.
+    pub async fn seed_activity(
+        &self,
+        kind: &str,
+        object: &GlobalId,
+        published: stube_sdk::time::OffsetDateTime,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
+                origin_kind, origin_id, published) \
+             VALUES ($1, $2, $3, 'core/account', $4, $5, $6, \
+                     CASE WHEN $3 = 'Delete' THEN $5 END, \
+                     CASE WHEN $3 = 'Delete' THEN $6 END, $7)",
+        )
+        .bind(self.home)
+        .bind(Uuid::now_v7())
+        .bind(kind)
+        .bind(self.account)
+        .bind(format!("{}/{}", object.module(), object.type_name()))
+        .bind(object.uuid())
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Inserts a Delete whose shared origin is visible to the fixture account.
+    pub async fn seed_delete_activity_from(
+        &self,
+        object: &GlobalId,
+        origin: &GlobalId,
+        published: stube_sdk::time::OffsetDateTime,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
+                origin_kind, origin_id, published) \
+             VALUES ($1, $2, 'Delete', 'core/account', $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(self.home)
+        .bind(Uuid::now_v7())
+        .bind(self.account)
+        .bind(format!("{}/{}", object.module(), object.type_name()))
+        .bind(object.uuid())
+        .bind(format!("{}/{}", origin.module(), origin.type_name()))
+        .bind(origin.uuid())
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Inserts hidden Photos activity candidates with stable IDs for cursor tests.
+    pub async fn seed_hidden_photo_activities(&self, count: i64) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             SELECT $1, \
+                    ('00000000-0000-7000-8000-' || lpad(sequence::text, 12, '0'))::uuid, \
+                    'Create', 'core/account', $2, 'photos/photo', $3, \
+                    transaction_timestamp() - sequence * interval '1 second' \
+             FROM generate_series(1, $4::bigint) AS generated(sequence)",
+        )
+        .bind(tx.household())
+        .bind(self.account)
+        .bind(Uuid::now_v7())
+        .bind(count)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Inserts `count` hidden Photos activities one millisecond apart, older than `newest`.
+    pub async fn seed_dense_hidden_photo_activities(
+        &self,
+        newest: stube_sdk::time::OffsetDateTime,
+        count: i64,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             SELECT $1, \
+                    ('00000000-0000-7000-8000-' || lpad(sequence::text, 12, '0'))::uuid, \
+                    'Create', 'core/account', $2, 'photos/photo', $3, \
+                    $4::timestamptz - sequence * interval '1 millisecond' \
+             FROM generate_series(1, $5::bigint) AS generated(sequence)",
+        )
+        .bind(tx.household())
+        .bind(self.account)
+        .bind(Uuid::now_v7())
+        .bind(newest)
+        .bind(count)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Creates a second household member and returns a user token for it.
+    pub async fn other_member_token(&self, scopes: &str, audience: &str) -> String {
+        let account = AccountId::new();
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, 'Other', now())",
+        )
+        .bind(account)
+        .bind(format!("parity-{}", Uuid::now_v7()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, 'member', now())",
+        )
+        .bind(self.home)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        token(
+            &self.key, &self.addr, account, self.home, scopes, "user", audience,
+        )
+    }
+
+    /// Creates an approved agent account for MCP authorization tests.
+    pub async fn other_member_agent_token(&self, scopes: &str, audience: &str) -> String {
+        let account = AccountId::new();
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, 'Other agent', now())",
+        )
+        .bind(account)
+        .bind(format!("parity-agent-{}", Uuid::now_v7()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, 'member', now())",
+        )
+        .bind(self.home)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        self.approve_account(account).await;
+        token(
+            &self.key, &self.addr, account, self.home, scopes, "agent", audience,
+        )
+    }
+
     /// Stops the server.
     pub async fn stop(mut self) {
         if let Some(running) = self.running.take() {
@@ -181,6 +356,10 @@ impl Fixture {
 
     /// Records the approval every MCP call in these tests runs under.
     async fn approve(&self) {
+        self.approve_account(self.account).await;
+    }
+
+    async fn approve_account(&self, account: AccountId) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
             .begin(&TxScope::for_job(self.home, "parity"))
@@ -193,7 +372,7 @@ impl Fixture {
         )
         .bind(Uuid::now_v7())
         .bind(self.home)
-        .bind(self.account)
+        .bind(account)
         .bind(CLIENT)
         .bind(vec![
             "core:read".to_owned(),
@@ -532,6 +711,9 @@ impl stube_sdk::search::DocumentSource for BlockingNotes {
     }
 }
 
+/// A note the fixture resolver cannot read, as for a deleted or unavailable object.
+pub const UNAVAILABLE_NOTE: Uuid = Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_dead);
+
 struct NoteResolver;
 
 impl stube_sdk::ObjectResolver for NoteResolver {
@@ -546,6 +728,9 @@ impl stube_sdk::ObjectResolver for NoteResolver {
         ids: &'a [GlobalId],
     ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
         Box::pin(async move {
+            if ids.iter().any(|id| id.uuid() == UNAVAILABLE_NOTE) {
+                return Err(stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady));
+            }
             Ok(ids
                 .iter()
                 .map(|id| {
@@ -571,6 +756,8 @@ pub struct Reply {
     pub body: Value,
     /// The body as text.
     pub text: String,
+    /// Response headers, lowercased by name.
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 impl Reply {
@@ -675,6 +862,10 @@ fn split_response(raw: &[u8]) -> Reply {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|status| status.parse().ok())
         .unwrap();
+    let headers = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
+        .collect();
     let body = raw[end + 4..].to_vec();
     let text = String::from_utf8_lossy(&body).into_owned();
     let body = if text.is_empty() {
@@ -682,7 +873,12 @@ fn split_response(raw: &[u8]) -> Reply {
     } else {
         serde_json::from_str(&text).unwrap_or(Value::Null)
     };
-    Reply { status, body, text }
+    Reply {
+        status,
+        body,
+        text,
+        headers,
+    }
 }
 
 /// The contributions of the compiled-in modules, for the coverage tests.

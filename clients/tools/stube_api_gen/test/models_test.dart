@@ -59,6 +59,43 @@ void main() {
     expect(source, isNot(contains('All({})')));
   });
 
+  test('activity streams response media type generates its response model', () {
+    final document = <String, Object?>{
+      'openapi': '3.1.0',
+      'info': {'title': 'test', 'version': '0.0.0'},
+      'paths': {
+        '/api/v1/activity': {
+          'get': {
+            'operationId': 'activity',
+            'tags': ['activity'],
+            'responses': {
+              '200': {
+                'content': {
+                  'application/activity+json': {
+                    'schema': {r'$ref': '#/components/schemas/ActivityPage'},
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      'components': {
+        'schemas': {
+          'ActivityPage': {
+            'type': 'object',
+            'properties': {
+              'type': {'type': 'string'},
+            },
+          },
+        },
+      },
+    };
+    final source = emitOperations(document)['activity.dart']!;
+
+    expect(source, contains('Future<ActivityPage> activity()'));
+  });
+
   test('models_import_is_omitted_without_models', () {
     final files = emitOperations(primitiveOperationsDocument);
     final source = files['files.dart']!;

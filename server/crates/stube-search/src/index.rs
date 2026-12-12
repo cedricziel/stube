@@ -12,6 +12,7 @@ use std::time::Duration;
 use prometheus_client::metrics::counter::Counter;
 use stube_db::{Db, ModuleTxSource};
 use stube_jobs::{KindRegistry, ModuleJobs};
+use stube_sdk::activity::{Activity, FeedPage, FeedQuery};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
@@ -75,6 +76,19 @@ impl ApiHandle {
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         service.execute_query(principal, query).await
+    }
+
+    /// Reads the caller's authorization-filtered activity feed.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the service starts, or the feed authorization, cursor or
+    /// database problem.
+    pub async fn feed(&self, principal: &Principal, query: FeedQuery) -> Result<FeedPage, Problem> {
+        let service = self
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        Activity::feed(service.as_ref(), principal, query).await
     }
 
     /// Reads the calling household's search language.

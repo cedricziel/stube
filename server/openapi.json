@@ -1,6 +1,267 @@
 {
   "components": {
     "schemas": {
+      "ActivityActor": {
+        "description": "One `ActivityStreams` actor.",
+        "properties": {
+          "id": {
+            "description": "Global actor ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Current account name, omitted when unavailable.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "`Person` for an account, otherwise `Service`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ActivityEntry": {
+        "description": "One `ActivityStreams` activity entry.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ActivityActor",
+            "description": "Actor."
+          },
+          "id": {
+            "description": "Stable activity or aggregate ID.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ActivityObject",
+            "description": "Object, collection, or tombstone."
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActivityObject",
+                "description": "Origin, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published": {
+            "description": "Publication time.",
+            "type": "string"
+          },
+          "startTime": {
+            "description": "Oldest time represented by an aggregate.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActivityObject",
+                "description": "Destination, when present."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "description": "`ActivityStreams` activity type.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "actor",
+          "object",
+          "published"
+        ],
+        "type": "object"
+      },
+      "ActivityObject": {
+        "description": "An `ActivityStreams` object, tombstone, or aggregate collection.",
+        "properties": {
+          "id": {
+            "description": "Global object ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "Sampled items in an aggregate collection.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityObject"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Current object title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stube:summary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActivitySummary",
+                "description": "Stube's typed summary for clients."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalItems": {
+            "description": "Number of activities represented by a collection.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "`ActivityStreams` object type.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Current absolute object URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "ActivityPage": {
+        "description": "One `ActivityStreams` collection page.",
+        "properties": {
+          "@context": {
+            "description": "`ActivityStreams` context and Stube extension context.",
+            "items": {},
+            "type": "array"
+          },
+          "id": {
+            "description": "URL of this page.",
+            "type": "string"
+          },
+          "next": {
+            "description": "URL for the next page, when more entries exist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "description": "Opaque cursor for generic client pagination.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orderedItems": {
+            "description": "Visible activities, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntry"
+            },
+            "type": "array"
+          },
+          "partOf": {
+            "description": "URL of the whole activity collection.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Always `OrderedCollectionPage`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "@context",
+          "type",
+          "id",
+          "partOf",
+          "orderedItems"
+        ],
+        "type": "object"
+      },
+      "ActivitySummary": {
+        "description": "Typed Stube metadata attached to an `ActivityStreams` object.",
+        "properties": {
+          "deep_link": {
+            "description": "Client route.",
+            "type": "string"
+          },
+          "icon": {
+            "description": "Shared icon name.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Global object ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "Optional content media type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "Optional secondary line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Current title.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Module object type.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "Last update timestamp.",
+            "type": "string"
+          },
+          "web_url": {
+            "description": "Absolute web URL, when available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "icon",
+          "updated_at",
+          "deep_link"
+        ],
+        "type": "object"
+      },
       "AdminJobItem": {
         "description": "A safe instance-admin summary. It includes the owning household, never the payload.",
         "properties": {
@@ -5247,6 +5508,93 @@
         ],
         "tags": [
           "photos"
+        ]
+      }
+    },
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "activity",
+        "parameters": [
+          {
+            "description": "Only activities about a visible global object ID",
+            "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum activities in this page",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor from the preceding page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/activity+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPage"
+                }
+              }
+            },
+            "description": "The visible ActivityStreams household page"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read",
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
         ]
       }
     },

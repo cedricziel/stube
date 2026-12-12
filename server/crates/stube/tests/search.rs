@@ -14,10 +14,26 @@ mod net;
 
 mod http {
     mod tests {
-        use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
-        use serde_json::json;
+        use super::super::fixture::{
+            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, UNAVAILABLE_NOTE,
+        };
+        use serde_json::{Value, json};
         use std::sync::Arc;
         use stube_sdk::db::sqlx;
+        use stube_sdk::time::OffsetDateTime;
+        use stube_sdk::{GlobalId, time};
+
+        fn user(f: &Fixture) -> String {
+            f.token("user", "core:read demo:read demo:write", "/api", f.home)
+        }
+
+        fn activity_time(seconds_ago: i64) -> OffsetDateTime {
+            OffsetDateTime::now_utc() - time::Duration::seconds(seconds_ago)
+        }
+
+        fn activity_object(item: &Value) -> GlobalId {
+            item["id"].as_str().unwrap().parse().unwrap()
+        }
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_returns_visible_items() {
@@ -52,10 +68,256 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn activity_unauthenticated_is_401_problem() {
+            let f = Fixture::new().await;
+
+            let response = f.rest("invalid", "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 401, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:unauthenticated");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_feed_is_ordered_collection_page() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.headers["content-type"],
+                "application/activity+json"
+            );
+            assert_eq!(
+                response.body["@context"][0],
+                "https://www.w3.org/ns/activitystreams"
+            );
+            assert_eq!(response.body["type"], "OrderedCollectionPage");
+            assert_eq!(
+                response.body["partOf"],
+                format!("http://{}/api/v1/activity", f.addr)
+            );
+            assert_eq!(response.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(response.body["orderedItems"][0]["type"], "Update");
+            assert!(response.body["next_cursor"].as_str().is_some());
+            assert!(response.body["next"].as_str().unwrap().contains("cursor="));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_hidden_scan_cursor_reaches_older_visible_activity_opaquely() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Older visible activity");
+            let object = activity_object(&item);
+            f.seed_hidden_photo_activities(20_000).await;
+            f.seed_activity("Create", &object, activity_time(50_000))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]));
+            let cursor = first.body["next_cursor"].as_str().unwrap();
+            assert!(!cursor.contains("00000000-0000-7000-8000-000000020000"));
+            assert!(first.body["next"].as_str().unwrap().contains("cursor="));
+            assert!(
+                !first.body["next"]
+                    .as_str()
+                    .unwrap()
+                    .contains("00000000-0000-7000-8000-000000020000")
+            );
+
+            let second = f.rest(
+                &user(&f),
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            assert_eq!(second.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                second.body["orderedItems"][0]["object"]["id"],
+                object.to_string()
+            );
+            assert!(second.body["next"].is_null());
+            assert!(second.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_withheld_burst_at_maximum_carry_follows_the_next_url() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Burst object");
+            let object = activity_object(&item);
+            let newest = OffsetDateTime::now_utc() - time::Duration::hours(1);
+            // 999 members, 19,001 hidden rows, then the member that fills the group.
+            for index in 0..999_i64 {
+                f.seed_activity("Create", &object, newest - time::Duration::seconds(index))
+                    .await;
+            }
+            f.seed_dense_hidden_photo_activities(newest - time::Duration::seconds(998), 19_001)
+                .await;
+            f.seed_activity("Create", &object, newest - time::Duration::seconds(1_020))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=20", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]), "the burst waits");
+            let next = first.body["next"].as_str().unwrap();
+            let target = next.strip_prefix(&format!("http://{}", f.addr)).unwrap();
+            assert!(
+                target.len() < 32 * 1024,
+                "a maximum carry keeps the request target under 32 KiB, got {}",
+                target.len()
+            );
+
+            let second = f.rest(&user(&f), "GET", target, None);
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            let items = second.body["orderedItems"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["object"]["totalItems"], 1_000);
+            assert!(second.body["next"].is_null());
+            f.stop().await;
+        }
+
+        /// A Delete burst whose origin the caller may view, over objects the resolver
+        /// either describes (as if they still existed) or cannot read at all.
+        async fn delete_burst(f: &Fixture, deleted: &[GlobalId]) -> GlobalId {
+            let origin = f.seed_search_note("Folder", "visible origin").await;
+            let now = OffsetDateTime::now_utc();
+            for (index, object) in deleted.iter().enumerate() {
+                f.seed_delete_activity_from(
+                    object,
+                    &origin,
+                    now - time::Duration::seconds(i64::try_from(index).unwrap()),
+                )
+                .await;
+            }
+            origin
+        }
+
+        fn notes_user(f: &Fixture) -> String {
+            f.token("user", "core:read notes:read", "/api", f.home)
+        }
+
+        fn note(uuid: uuid::Uuid) -> GlobalId {
+            GlobalId::from_parts("notes", "note", uuid).unwrap()
+        }
+
+        fn assert_id_only_tombstones(items: &Value, expected: &[GlobalId]) {
+            let items = items.as_array().unwrap();
+            assert_eq!(items.len(), expected.len(), "{items:?}");
+            for (item, id) in items.iter().zip(expected) {
+                assert_eq!(item, &json!({"type": "Tombstone", "id": id.to_string()}));
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_samples_are_id_only_tombstones() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(uuid::Uuid::now_v7())];
+            let origin = delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            let entry = &response.body["orderedItems"][0];
+            assert_eq!(entry["object"]["type"], "Collection");
+            assert_eq!(entry["object"]["totalItems"], 2);
+            assert_id_only_tombstones(
+                &entry["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            assert_eq!(entry["origin"]["id"], origin.to_string());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_delete_burst_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(uuid::Uuid::now_v7()), note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_id_only_tombstones(
+                &response.body["orderedItems"][0]["object"]["items"],
+                &[deleted[0].clone(), deleted[1].clone()],
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_single_delete_ignores_an_unavailable_deleted_target() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let deleted = [note(UNAVAILABLE_NOTE)];
+            delete_burst(&f, &deleted).await;
+
+            let response = f.rest(&notes_user(&f), "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["orderedItems"][0]["object"],
+                json!({"type": "Tombstone", "id": deleted[0].to_string()})
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_exhausted_hidden_scan_has_no_continuation() {
+            let f = Fixture::new().await;
+            f.seed_hidden_photo_activities(20_000).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["orderedItems"], json!([]));
+            assert!(response.body["next"].is_null());
+            assert!(response.body["next_cursor"].is_null());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_cursor_of_other_user_is_invalid_cursor_problem() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let cursor = response.body["next_cursor"].as_str().unwrap();
+            let other = f.other_member_token("core:read demo:read", "/api").await;
+
+            let response = f.rest(
+                &other,
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(response.status, 400, "{}", response.text);
+            assert_eq!(
+                response.problem(),
+                "urn:stube:problem:search:invalid-cursor"
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn link_principal_settings_is_403_problem() {
             let f = Fixture::new().await;
             let link_uuid = uuid::Uuid::now_v7();
-            let link_id = stube_sdk::GlobalId::from_parts("core", "link", link_uuid).unwrap();
+            let link_id = GlobalId::from_parts("core", "link", link_uuid).unwrap();
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
                 "INSERT INTO core.share_links \

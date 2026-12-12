@@ -15,6 +15,18 @@ class CoreApi {
   Future<void> acceptInvitation() =>
       _client.post<void>('/api/v1/invitations/accept');
 
+  /// activity
+  Future<ActivityPage> activity({String? object, int? limit, String? cursor}) =>
+      _client.get<ActivityPage>(
+        '/api/v1/activity',
+        query: {
+          'object': object?.toString(),
+          'limit': limit?.toString(),
+          'cursor': cursor?.toString(),
+        },
+        decode: (json) => ActivityPage.fromJson(json as Map<String, dynamic>),
+      );
+
   /// appendUpload
   Future<void> appendUpload({required String uploadId}) =>
       _client.patch<void>('/api/v1/uploads/${uploadId}');
