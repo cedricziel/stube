@@ -541,12 +541,15 @@ async fn handle_lifecycle(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
             let trashed = event.type_ == FOLDER_TRASHED;
-            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+            let rows: Vec<(Uuid, i64, bool, bool, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
                  WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
                    AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
-                 RETURNING id, content_version, state = 'pending'",
+                 RETURNING id, content_version, state = 'pending', state = 'ready', \
+                   (motion_of IS NOT NULL OR EXISTS ( \
+                      SELECT 1 FROM m_photos.assets clip \
+                      WHERE clip.household_id = $1 AND clip.motion_of = m_photos.assets.id))",
             )
             .bind(tx.household())
             .bind(path)
@@ -554,7 +557,24 @@ async fn handle_lifecycle(
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            enqueue_restored(ctx, tx, changed, trashed).await
+            // Trashing frees a partner only for an asset in a stored pair, so only those
+            // are seeds and the cost follows the number of pairs. Restoring can create
+            // pairs for any ready asset, in jobs of at most 64 seeds each; a pending one
+            // is seeded by derive once it is ready.
+            let seeds: Vec<Uuid> = rows
+                .iter()
+                .filter(|(_, _, _, ready, paired)| if trashed { *paired } else { *ready })
+                .map(|(asset, ..)| *asset)
+                .collect();
+            let changed = rows
+                .into_iter()
+                .map(|(asset, version, pending, ..)| (asset, version, pending))
+                .collect();
+            enqueue_restored(ctx, tx, changed, trashed).await?;
+            if !seeds.is_empty() {
+                crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+            }
+            Ok(())
         }
         FOLDER_DELETED => {
             let path = event
