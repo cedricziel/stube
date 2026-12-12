@@ -493,8 +493,14 @@ async fn load_sidecar(
 ) -> Result<Option<stube_xmp::Metadata>, JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
     let file_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT file_id FROM m_photos.sidecar_files \
-         WHERE household_id = $1 AND asset_id = $2 ORDER BY file_id LIMIT 1",
+        "SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
+         JOIN m_photos.assets AS asset \
+           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+           AND sidecar.folder_path = asset.folder_path \
+         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                  sidecar.file_id \
+         LIMIT 1",
     )
     .bind(tx.household())
     .bind(asset)
@@ -849,7 +855,7 @@ pub(crate) mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "video/mp4".to_owned(),
                 offline: false,
-                sidecar: None,
+                sidecars: vec![],
             },
             Arc::new(JobsRecorder::default()),
             Arc::new(EventRecorder::default()),
@@ -1063,7 +1069,7 @@ pub(crate) mod tests {
         etag: String,
         media_type: String,
         offline: bool,
-        sidecar: Option<(Uuid, Vec<u8>)>,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
     }
 
     impl Content for FixtureContent {
@@ -1078,9 +1084,9 @@ pub(crate) mod tests {
                     return Err(Problem::core(stube_sdk::CoreProblem::NotReady));
                 }
                 let (bytes, media_type) = self
-                    .sidecar
-                    .as_ref()
-                    .filter(|(id, _)| *id == file.uuid())
+                    .sidecars
+                    .iter()
+                    .find(|(id, _)| *id == file.uuid())
                     .map_or((&self.bytes, self.media_type.clone()), |(_, bytes)| {
                         (bytes, "application/rdf+xml".to_owned())
                     });
@@ -1459,7 +1465,7 @@ pub(crate) mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
-                sidecar: None,
+                sidecars: vec![],
             },
             jobs,
             events,
@@ -1643,7 +1649,7 @@ pub(crate) mod tests {
                 etag: "ingest-reextract".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
-                sidecar: Some((sidecar_file, stube_xmp::render(&metadata).into_bytes())),
+                sidecars: vec![(sidecar_file, stube_xmp::render(&metadata).into_bytes())],
             },
             Arc::new(JobsRecorder::default()),
         )
@@ -1657,8 +1663,8 @@ pub(crate) mod tests {
         let home = household(db, "Photos").await;
         let (asset, _) =
             insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
-        let short_sidecar = Uuid::from_u128(1);
-        let full_sidecar = Uuid::from_u128(2);
+        let short_sidecar = Uuid::parse_str("018f0000-0000-7000-8000-000000000001").unwrap();
+        let full_sidecar = Uuid::parse_str("018f0000-0000-7000-8000-000000000002").unwrap();
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
             .begin(&TxScope::for_job(home, "photos.test"))
@@ -1684,8 +1690,10 @@ pub(crate) mod tests {
         }
         tx.commit().await.unwrap();
 
-        let mut metadata = stube_xmp::Metadata::default();
-        metadata.description = Some("Full filename sidecar".to_owned());
+        let mut short_metadata = stube_xmp::Metadata::default();
+        short_metadata.description = Some("Short filename sidecar".to_owned());
+        let mut full_metadata = stube_xmp::Metadata::default();
+        full_metadata.description = Some("Full filename sidecar".to_owned());
         let outcome = run_job(
             db,
             home,
@@ -1695,7 +1703,13 @@ pub(crate) mod tests {
                 etag: "etag-sidecar".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
-                sidecar: Some((full_sidecar, stube_xmp::render(&metadata).into_bytes())),
+                sidecars: vec![
+                    (
+                        short_sidecar,
+                        stube_xmp::render(&short_metadata).into_bytes(),
+                    ),
+                    (full_sidecar, stube_xmp::render(&full_metadata).into_bytes()),
+                ],
             },
             Arc::new(JobsRecorder::default()),
         )
@@ -1826,7 +1840,7 @@ pub(crate) mod tests {
             etag: "v1".into(),
             media_type: "video/quicktime".into(),
             offline: false,
-            sidecar: None,
+            sidecars: vec![],
         };
         let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
         assert!(matches!(outcome, JobOutcome::Done));
@@ -1862,7 +1876,7 @@ pub(crate) mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: true,
-                sidecar: None,
+                sidecars: vec![],
             },
             jobs.clone(),
         )
@@ -1892,7 +1906,7 @@ pub(crate) mod tests {
                 etag: "new-etag".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
-                sidecar: None,
+                sidecars: vec![],
             },
             jobs.clone(),
         )
@@ -1925,7 +1939,7 @@ pub(crate) mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
-                sidecar: None,
+                sidecars: vec![],
             },
             jobs,
         )
@@ -1979,7 +1993,7 @@ pub(crate) mod tests {
                 etag: "png-etag".to_owned(),
                 media_type: "application/octet-stream".to_owned(),
                 offline: false,
-                sidecar: None,
+                sidecars: vec![],
             },
             jobs,
         )
