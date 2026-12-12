@@ -100,7 +100,13 @@ fn pairing_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscr
 fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     EventSubscriber::new(
         SPACE_HYDRATION_SUBSCRIBER,
-        ["dev.stube.files.file.snapshot"],
+        [
+            "dev.stube.files.file.snapshot",
+            // `file.restored` events are not replayed by backfill, but a trashed-then-restored
+            // asset might have space_id = NULL if it was trashed before the backfill ran and
+            // the original snapshot event is outside the retention window.
+            "dev.stube.files.file.restored",
+        ],
         Arc::new(SpaceHydration(context)),
     )
     .backfill()
@@ -191,7 +197,8 @@ impl EventHandler for SpaceHydration {
                 .ok_or_else(|| error_code("invalid-event"))?;
             let data: FileData = serde_json::from_value(event.data.clone())
                 .map_err(|_| error_code("invalid-event"))?;
-            if media_kind(&data.media_type, &data.name) != Some("photo") {
+            let kind = media_kind(&data.media_type, &data.name);
+            if kind.is_none() {
                 return Ok(());
             }
             sidecar::lock_pairing(tx)
@@ -212,18 +219,23 @@ impl EventHandler for SpaceHydration {
             let Some(asset) = hydrated else {
                 return Ok(());
             };
-            let moves = sidecar::assign_owners(
-                tx,
-                sidecar::Scope::Media {
-                    folder: &folder,
-                    file_name: &data.name,
-                    stem: &stem,
-                    space_id,
-                },
-            )
-            .await
-            .map_err(|error| storage_error(&error))?;
-            let mut stale = sidecar::touched(&moves);
+            // Only photos can own sidecars; skip sidecar re-pairing for videos.
+            let mut stale = if kind == Some("photo") {
+                let moves = sidecar::assign_owners(
+                    tx,
+                    sidecar::Scope::Media {
+                        folder: &folder,
+                        file_name: &data.name,
+                        stem: &stem,
+                        space_id,
+                    },
+                )
+                .await
+                .map_err(|error| storage_error(&error))?;
+                sidecar::touched(&moves)
+            } else {
+                BTreeSet::new()
+            };
             stale.insert(asset);
             for id in stale {
                 requeue_extraction(ctx, tx, id).await?;
@@ -1058,7 +1070,7 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
-        pairing_recovery_subscriber,
+        pairing_recovery_subscriber, space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 

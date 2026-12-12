@@ -170,10 +170,13 @@ pub(super) async fn recover(
     space_id: Uuid,
 ) -> Result<BTreeSet<Uuid>, sqlx::Error> {
     lock_pairing(tx).await?;
-    // Phase 1: hydrate space_id; bail if already settled.
+    // Phase 1: hydrate space_id.  Also handles sidecars that old code settled
+    // (pairing_revision = 1) before migration 0004 added the space_id column; those rows
+    // have pairing_revision = 1 AND space_id IS NULL and need re-pairing.
     let marked: Option<(String, String, String, Option<Uuid>)> = sqlx::query_as(
         "UPDATE m_photos.sidecar_files SET space_id = $3 \
-         WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1 \
+         WHERE household_id = $1 AND file_id = $2 \
+           AND (pairing_revision < 1 OR (pairing_revision = 1 AND space_id IS NULL)) \
          RETURNING folder_path, full_name, stem, asset_id",
     )
     .bind(tx.household())

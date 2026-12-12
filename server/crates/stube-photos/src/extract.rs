@@ -1844,6 +1844,20 @@ pub(crate) mod tests {
         file: Uuid,
         (name, version): (&str, i64),
     ) {
+        // Use Uuid::nil() as the space_id to match insert_asset's default.  This ensures
+        // the effective_sidecar! guard (`sidecar.space_id = asset.space_id IS NOT NULL`)
+        // actually fires for positive-branch tests instead of silently falling through NULL.
+        pair_sidecar_in_space(db, home, asset, file, (name, version), Uuid::nil()).await;
+    }
+
+    async fn pair_sidecar_in_space(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file: Uuid,
+        (name, version): (&str, i64),
+        space_id: Uuid,
+    ) {
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         let mut tx = ModuleTxSource::new(db.clone(), "photos")
             .unwrap()
@@ -1852,8 +1866,9 @@ pub(crate) mod tests {
             .unwrap();
         sqlx::query(
             "INSERT INTO m_photos.sidecar_files \
-             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-             VALUES ($1, $2, $3, 'Camera', $4, $5, $6)",
+             (household_id, file_id, content_version, folder_path, stem, full_name, \
+              asset_id, space_id, pairing_revision) \
+             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1)",
         )
         .bind(home)
         .bind(file)
@@ -1861,6 +1876,7 @@ pub(crate) mod tests {
         .bind(stem)
         .bind(name)
         .bind(asset)
+        .bind(space_id)
         .execute(tx.conn())
         .await
         .unwrap();
@@ -2116,23 +2132,33 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let cases = [
-            ("its content version moved", "content_version = 2"),
-            ("it was trashed", "trashed_at = now()"),
-            ("it is no longer pending", "state = 'ready'"),
+            (
+                "its content version moved",
+                "UPDATE m_photos.assets SET content_version = 2 \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "it was trashed",
+                "UPDATE m_photos.assets SET trashed_at = now() \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "it is no longer pending",
+                "UPDATE m_photos.assets SET state = 'ready' \
+                 WHERE household_id = $1 AND id = $2",
+            ),
         ];
-        for (name, change) in cases {
+        for (name, sql) in cases {
             let home = household(db, name).await;
             let (asset, _) =
                 insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
             let mut tx = crate::test_support::begin(db, home).await;
-            sqlx::query(&format!(
-                "UPDATE m_photos.assets SET {change} WHERE household_id = $1 AND id = $2"
-            ))
-            .bind(home)
-            .bind(asset)
-            .execute(tx.conn())
-            .await
-            .unwrap();
+            sqlx::query(sql)
+                .bind(home)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             let (revision, _) = revision_and_description(db, home, asset).await;
             let stale = super::SidecarRead {
