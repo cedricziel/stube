@@ -388,10 +388,9 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
         )],
         Vec::new(),
     ));
-    let video_bytes = movie(&Movie {
-        duration: 12_000,
-        ..Movie::default()
-    });
+    let mut existing_movie = Movie::default();
+    existing_movie.duration = 12_000;
+    let video_bytes = movie(&existing_movie);
     for (file, name, media_type, kind, asset, content) in [
         (
             photo_file,
