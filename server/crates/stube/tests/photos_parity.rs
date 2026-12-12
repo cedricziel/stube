@@ -725,10 +725,10 @@ fn assert_same_statuses(surfaces: &Surfaces) -> Vec<String> {
     assert_eq!(rest.status, 200, "{}", rest.text);
     assert_eq!(mcp.status, 200, "{}", mcp.text);
     assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert!(mcp.body["error"].is_null(), "{}", mcp.text);
     assert_eq!(statuses(mcp.structured()), statuses(&rest.body));
     statuses(&rest.body)
 }
-
 
 #[tokio::test(flavor = "multi_thread")]
 async fn photos_set_state_matches_rest() {
@@ -933,16 +933,28 @@ async fn photos_set_state_validation_matches_rest() {
     );
     let foreign = json!("stube:files:file:01a26be9-a96f-76ae-8455-91726f14ae4c");
 
-    for (body, want) in [
-        (json!({"assets": many, "favourite": true}), vec!["/assets"]),
-        (json!({"assets": [], "favourite": true}), vec!["/assets"]),
-        (json!({"assets": [one.clone()]}), vec![""]),
+    // The host checks the tool's input schema first, so a stray field is named at the root over
+    // MCP while REST names it; every other fault carries the same pointer on both.
+    for (body, rest_want, mcp_want) in [
+        (
+            json!({"assets": many, "favourite": true}),
+            vec!["/assets"],
+            vec!["/assets"],
+        ),
+        (
+            json!({"assets": [], "favourite": true}),
+            vec!["/assets"],
+            vec!["/assets"],
+        ),
+        (json!({"assets": [one.clone()]}), vec![""], vec![""]),
         (
             json!({"assets": [one.clone()], "hidden": true}),
             vec!["/hidden"],
+            vec![""],
         ),
         (
             json!({"assets": [one.clone(), foreign], "favourite": true}),
+            vec!["/assets/1"],
             vec!["/assets/1"],
         ),
     ] {
@@ -962,8 +974,8 @@ async fn photos_set_state_validation_matches_rest() {
             mcp.text
         );
         assert_eq!(problem["status"], 400);
-        assert_eq!(pointers(&rest.body), want, "rest {body}");
-        assert_eq!(pointers(problem), want, "mcp {body}");
+        assert_eq!(pointers(&rest.body), rest_want, "rest {body}");
+        assert_eq!(pointers(problem), mcp_want, "mcp {body}");
     }
     f.stop().await;
 }
@@ -1031,14 +1043,14 @@ async fn photos_set_state_needs_write_scope() {
 
     let denied = f.mcp_call(&read_only, "photos_set_state", &body);
 
-    // The host does not offer a write tool to a token without the write scope.
-    assert_ne!(denied.status, 0, "{}", denied.text);
-    assert!(
-        denied.body["result"]["structuredContent"].is_null(),
+    // The host's header gate refuses a write tool to a token without the write scope.
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(
+        denied.problem(),
+        "urn:stube:problem:forbidden",
         "{}",
         denied.text
     );
-    assert!(denied.body["error"].is_object(), "{}", denied.text);
     let listed = f.mcp_list(&read_only);
     assert!(!listed.text.contains("photos_set_state"), "{}", listed.text);
     assert_eq!(
