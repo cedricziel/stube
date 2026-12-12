@@ -107,17 +107,20 @@ describe("Photos Archive in a real browser", () => {
     await userEvent.keyboard("{ArrowRight}{ArrowRight}{Enter}");
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => {
-      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain("000000000002");
+      expect(dialog.textContent).toContain("2 of 3 loaded");
     });
     await tabTo(screen.getByRole("button", { name: "Archive" }));
 
     await userEvent.keyboard(" ");
 
+    // The member's own archive took the second photo out: the third is now the second of two.
     await waitFor(() => {
-      expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain("000000000003");
+      expect(dialog.textContent).toContain("2 of 2 loaded");
     });
     expect(screen.queryByRole("dialog")).toBe(dialog);
-    expect(screen.getByRole("status").textContent).toBe("Archived");
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("Archived");
+    });
     await waitFor(() => {
       expect(dialog.contains(document.activeElement)).toBe(true);
     });
@@ -142,7 +145,9 @@ describe("Photos Archive in a real browser", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
     });
-    expect(screen.getByRole("status").textContent).toBe("Archived");
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("Archived");
+    });
     expect(screen.getByText("No photos yet")).not.toBeNull();
   });
 });
