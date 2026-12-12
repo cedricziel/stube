@@ -94,6 +94,7 @@ External mounts: files on mounts arrive through the same events with `data.origi
 | kind                      | does                                                                                           | lease / attempts |
 | ------------------------- | ---------------------------------------------------------------------------------------------- | ---------------- |
 | `photos.extract`          | read header bytes (≤ 4 MiB, more for MP4 `moov` at end via ranged reads), parse metadata (D4), pair, update asset, geocode, enqueue `photos.derive`, set `state` | 2 min / 8       |
+| `photos.identify`         | header-only: read the file head (and the tail of a QuickTime video), parse only the Live Photo content identifier, write it with `identifier_version = content_version` under a guard on the version, trash state and marker; no derive, no revision bump, no state change, no pairing; dedup `identify:<asset>:<content_version>`; skips assets that are missing, trashed, not `ready`, at another version or already read, and households without Photos | 2 min / 8        |
 | `photos.derive`           | full read, sandboxed decode (D6), store derivatives, ThumbHash, set `state = 'ready'`, call the intelligence hook (D13), submit search document | 10 min / 5     |
 | `photos.sidecar`          | write the Stube XMP sidecar blob (D5); dedup `sidecar:<asset>`, `run_at` +30 s debounce          | 1 min / 8        |
 | `photos.reindex-folder`, `photos.folder-lifecycle` | batch work from folder events                                         | 5 min / 8        |
@@ -359,6 +360,7 @@ CREATE TABLE assets (
   camera_make text, camera_model text, lens text, f_number real, exposure_s real, iso integer, focal_mm real,
   description text, rating smallint CHECK (rating BETWEEN 0 AND 5), motion_of uuid, thumbhash bytea,
   content_identifier text CHECK (char_length(content_identifier) BETWEEN 1 AND 64), -- added by migration 5; Live Photo pairing key, never exposed
+  identifier_version bigint, -- added by migration 7; content_version at which the identifier was last read, NULL = never read
   revision bigint NOT NULL DEFAULT 1,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id), UNIQUE (household_id, file_id));
@@ -406,7 +408,7 @@ CREATE INDEX album_items_asset ON album_items (household_id, asset_id);
 -- every table above: SELECT core.enable_tenant_isolation('<table>');
 ```
 
-Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). 0005 `content_identifier` on assets (task 6.2). Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
+Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). 0005 `content_identifier` on assets (task 6.2). 0006 the partial `assets_motion_of` index for the motion partner lookup; 0007 `identifier_version` on assets (task 6.2): assets extracted before 0005 cannot tell "no identifier" from "never read". Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
 
 Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = asset global id.
 

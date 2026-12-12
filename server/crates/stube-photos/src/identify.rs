@@ -1,0 +1,296 @@
+//! `photos.identify`: reads one asset's Live Photo content identifier from the file header.
+//!
+//! Assets extracted before migration 5 have `content_identifier = NULL` whether or not the
+//! file carries one. This job answers that from the header alone and records the content
+//! version it read in `identifier_version`, so no asset is read twice. It never derives,
+//! bumps the revision, changes the state or pairs anything.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::blobs::ByteRange;
+use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
+};
+use stube_sdk::scope::TxScope;
+use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::extract::{
+    HEADER_BYTES, HEADER_LIMIT, collect, parse_video, permanent, read_video_tail, retry,
+};
+
+const IDENTIFY_KIND: &str = "photos.identify";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct IdentifyPayload {
+    asset: Uuid,
+    content_version: i64,
+}
+
+impl JobPayload for IdentifyPayload {
+    const KIND: &'static str = IDENTIFY_KIND;
+}
+
+pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(
+        JobKind::new(IDENTIFY_KIND, Arc::new(IdentifyJob(context)))
+            .queue("photos")
+            .lease(Duration::from_secs(120))
+            .max_attempts(8),
+    );
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the identifier recovery lane enqueues it")
+)]
+pub(crate) async fn enqueue_identify(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    asset: Uuid,
+    content_version: i64,
+) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed(&IdentifyPayload {
+        asset,
+        content_version,
+    })
+    .map_err(|_| ErrorCode::PAYLOAD_INVALID)?
+    .dedup_key(format!("identify:{asset}:{content_version}"));
+    ctx.jobs()
+        .map_err(|_| error_code("jobs-unavailable"))?
+        .enqueue(tx, request)
+        .await
+        .map(|_| ())
+        .map_err(|_| error_code("identify-enqueue"))
+}
+
+fn error_code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+pub(crate) struct IdentifyJob(Arc<OnceLock<ModuleCtx>>);
+
+impl IdentifyJob {
+    #[cfg(test)]
+    pub(crate) fn new(context: Arc<OnceLock<ModuleCtx>>) -> Self {
+        Self(context)
+    }
+}
+
+impl JobHandler for IdentifyJob {
+    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.0.clone();
+        Box::pin(async move {
+            let Ok(payload) = serde_json::from_str::<IdentifyPayload>(&payload) else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return permanent("wrong-scope");
+            };
+            match identify(ctx, &job, scope, payload).await {
+                Ok(()) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            }
+        })
+    }
+}
+
+struct AssetRow {
+    file_id: Uuid,
+    kind: String,
+    media_type: String,
+    state: String,
+    content_version: i64,
+    file_etag: Option<String>,
+    identifier_version: Option<i64>,
+    trashed_at: Option<OffsetDateTime>,
+}
+
+impl AssetRow {
+    /// Whether `payload` still describes work this asset needs.
+    fn needs_identifying(&self, payload: IdentifyPayload) -> bool {
+        self.trashed_at.is_none()
+            && self.state == "ready"
+            && self.content_version == payload.content_version
+            && self
+                .identifier_version
+                .is_none_or(|version| version < payload.content_version)
+    }
+
+    /// Whether the file can carry a Live Photo identifier.
+    fn can_carry_identifier(&self) -> bool {
+        let media_type = self.media_type.to_ascii_lowercase();
+        match self.kind.as_str() {
+            "photo" => matches!(
+                media_type.as_str(),
+                "image/jpeg" | "image/heic" | "image/heif"
+            ),
+            "video" => media_type == "video/quicktime",
+            _ => false,
+        }
+    }
+}
+
+async fn identify(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: TxScope,
+    payload: IdentifyPayload,
+) -> Result<(), JobOutcome> {
+    let enabled = ctx
+        .household_modules()
+        .is_enabled(scope.household(), crate::MODULE_ID)
+        .await
+        .map_err(|_| retry("module-state"))?;
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    let row = if enabled {
+        load(&mut tx, payload.asset)
+            .await?
+            .filter(|row| row.needs_identifying(payload))
+    } else {
+        None
+    };
+    let Some(row) = row else {
+        return finish(job, tx).await;
+    };
+    if !row.can_carry_identifier() {
+        record(&mut tx, payload, None).await?;
+        return finish(job, tx).await;
+    }
+    drop(tx);
+
+    let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
+        .map_err(|_| permanent("invalid-file-id"))?;
+    let content = ctx.content().map_err(|_| retry("content-unavailable"))?;
+    let read = content
+        .read(
+            &scope,
+            &file,
+            ByteRange::Bounded {
+                first: 0,
+                last: HEADER_BYTES.saturating_sub(1),
+            },
+        )
+        .await
+        .map_err(|problem| {
+            if problem.status().is_server_error() {
+                retry("source-unavailable")
+            } else {
+                permanent("source-missing")
+            }
+        })?;
+    if row
+        .file_etag
+        .as_deref()
+        .is_some_and(|etag| etag != read.meta.etag)
+    {
+        return Err(retry("source-changed"));
+    }
+    let etag = read.meta.etag.clone();
+    let size = read.meta.size;
+    let head = collect(read.body, HEADER_LIMIT)
+        .await
+        .map_err(|_| retry("source-unavailable"))?;
+    let identifier = if row.kind == "video" {
+        let tail = read_video_tail(content, &scope, &file, &etag, size).await?;
+        parse_video(&head, &tail, size).and_then(|meta| meta.content_identifier)
+    } else {
+        crate::meta::exif::parse(&head)
+            .ok()
+            .and_then(|meta| meta.content_identifier)
+    };
+
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    record(&mut tx, payload, identifier.as_deref()).await?;
+    finish(job, tx).await
+}
+
+async fn load(
+    tx: &mut stube_sdk::HouseholdTx,
+    asset: Uuid,
+) -> Result<Option<AssetRow>, JobOutcome> {
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<i64>,
+            Option<OffsetDateTime>,
+        ),
+    >(
+        "SELECT file_id, kind, media_type, state, content_version, file_etag, \
+                identifier_version, trashed_at \
+         FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    Ok(row.map(
+        |(
+            file_id,
+            kind,
+            media_type,
+            state,
+            content_version,
+            file_etag,
+            identifier_version,
+            trashed_at,
+        )| {
+            AssetRow {
+                file_id,
+                kind,
+                media_type,
+                state,
+                content_version,
+                file_etag,
+                identifier_version,
+                trashed_at,
+            }
+        },
+    ))
+}
+
+/// Stores `identifier` and marks `payload`'s version as read, unless the asset moved on:
+/// no revision bump, no state change, no other column.
+async fn record(
+    tx: &mut stube_sdk::HouseholdTx,
+    payload: IdentifyPayload,
+    identifier: Option<&str>,
+) -> Result<(), JobOutcome> {
+    sqlx::query(
+        "UPDATE m_photos.assets SET content_identifier = $3, identifier_version = $4 \
+         WHERE household_id = $1 AND id = $2 AND content_version = $4 \
+           AND trashed_at IS NULL \
+           AND (identifier_version IS NULL OR identifier_version < $4)",
+    )
+    .bind(tx.household())
+    .bind(payload.asset)
+    .bind(identifier)
+    .bind(payload.content_version)
+    .execute(tx.conn())
+    .await
+    .map_err(|_| retry("database"))?;
+    Ok(())
+}
+
+async fn finish(job: &JobCtx, mut tx: stube_sdk::HouseholdTx) -> Result<(), JobOutcome> {
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| retry("lease-lost"))?;
+    tx.commit().await.map_err(|_| retry("database"))
+}

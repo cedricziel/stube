@@ -35,6 +35,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "motion-lookup",
         sql: include_str!("../migrations/0006_motion_lookup.sql"),
     },
+    Migration {
+        version: 7,
+        name: "identifier-version",
+        sql: include_str!("../migrations/0007_identifier_version.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -167,6 +172,33 @@ mod tests {
                     .await;
             assert_eq!(result.is_ok(), accepted, "{}", identifier.len());
         }
+    }
+
+    #[tokio::test]
+    async fn identifier_version_starts_unread() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+
+        let unread: Option<i64> =
+            sqlx::query_scalar("SELECT identifier_version FROM m_photos.assets WHERE id = $1")
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(unread, None);
+
+        let read: i64 = sqlx::query_scalar(
+            "UPDATE m_photos.assets SET identifier_version = 3 WHERE id = $1 \
+             RETURNING identifier_version",
+        )
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(read, 3);
     }
 
     #[tokio::test]

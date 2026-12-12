@@ -7,6 +7,7 @@ pub mod config;
 mod derive;
 mod extract;
 pub mod http;
+mod identify;
 pub mod ingest;
 mod lifecycle;
 pub mod manifest;
@@ -44,6 +45,7 @@ impl Module for Photos {
         }
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
+        identify::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
