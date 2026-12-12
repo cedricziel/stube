@@ -101,15 +101,25 @@ The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel wit
 - **WHEN** the asset read returns no `location`, `place` or `file_path`
 - **THEN** the panel shows no place, coordinates or path rows, and a response with them shows each
 
-#### Scenario: Link or album-only viewer sees no path or location
+#### Scenario: Link viewer sees the file name only
 
-- **WHEN** a share-link principal, or a member who sees the asset only through an album, opens the panel
-- **THEN** it shows the file name but no path, place or coordinates, because the asset read omitted them
+- **WHEN** a share-link principal opens the panel
+- **THEN** it shows the file name and no path, place or coordinates, because the asset read omitted them
+
+#### Scenario: Album-only member sees no path
+
+- **WHEN** a member who sees the asset only through an album, without `view` on the file, opens the panel
+- **THEN** it shows no path, and shows place and coordinates when the asset read returned them
 
 #### Scenario: Navigation without stale metadata
 
 - **WHEN** the panel is open and the member moves to the next asset while its read is pending
 - **THEN** the previous asset's values disappear at once, the panel shows a loading state, and a late answer for the previous asset is never shown
+
+#### Scenario: Details refresh with the timeline
+
+- **WHEN** the timeline revalidates while the panel is open on the same asset
+- **THEN** the details are read again without clearing the shown ones first, a field the new read omits is no longer shown, and a failed read shows the unavailable state with no metadata
 
 #### Scenario: Details unavailable
 
