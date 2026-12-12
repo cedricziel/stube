@@ -1948,6 +1948,15 @@ mod tests {
     }
 
     #[test]
+    fn library_status_route_is_registered() {
+        let route = super::routes()
+            .into_iter()
+            .find(|route| route.method == http::Method::GET && route.path == "/library")
+            .expect("library status route is registered");
+        assert_eq!(route.op.operation_id.as_deref(), Some("getLibraryStatus"));
+    }
+
+    #[test]
     fn synced_lyrics_parse_multiple_lrc_timestamps() {
         let lines = super::parse_synced_lyrics("[00:00.05][01:02.345]Line").unwrap();
         assert_eq!(lines.len(), 2);
