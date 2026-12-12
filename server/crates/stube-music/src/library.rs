@@ -58,6 +58,7 @@ pub struct LibraryStatus {
     /// The household's failed indexes, by error code.
     pub failed: Vec<FailedIndex>,
     /// The latest successful index time among tracks visible to the caller.
+    #[schema(value_type = Option<String>, format = "date-time")]
     pub last_indexed_at: Option<OffsetDateTime>,
 }
 
@@ -306,6 +307,7 @@ mod tests {
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;
     use stube_sdk::scope::TxScope;
+    use stube_sdk::time::OffsetDateTime;
     use stube_sdk::{HouseholdId, Principal};
     use uuid::Uuid;
 
