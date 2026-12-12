@@ -15,6 +15,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "timeline-cache-revisions",
         sql: include_str!("../migrations/0002_timeline_cache_revisions.sql"),
     },
+    Migration {
+        version: 3,
+        name: "sidecar-pairing-revision",
+        sql: include_str!("../migrations/0003_sidecar_pairing_revision.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "space-id",
+        sql: include_str!("../migrations/0004_space_id.sql"),
+    },
 ];
 
 #[cfg(test)]

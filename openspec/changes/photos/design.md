@@ -49,7 +49,7 @@ Photos never references or reads Files' blobs directly.
 
 ### D3. Ingestion
 
-`photos.files` matches only `dev.stube.files.file.snapshot` and has `backfill: true`; `photos.files.live` matches live Files lifecycle events without backfill. Both use the ingestion handler. `photos.extract.recovery` is a second snapshot backfill subscriber introduced with group 6: it has its own lane, so an upgrade still sees existing Photos rows after the original `photos.files` lane has completed. The `photos.extract.recovery.v2` lane repeats the snapshot on upgrade. It requeues pending assets and returns a live, version-matched QuickTime-family video to pending when its container capture time is exactly the zero header epoch and it has no member date override. Extraction uses the modification time from the validated Files content read as its last candidate. Content access comes from the manifest's `content_reads` (D1). Ingestion runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
+`photos.files` matches only `dev.stube.files.file.snapshot` and has `backfill: true`; `photos.files.live` matches live Files lifecycle events without backfill. Both use the ingestion handler. `photos.extract.recovery` is a second snapshot backfill subscriber introduced with group 6 (`photos.sidecar.pairing.recovery.v1` is a third, described under "Sidecar ownership"): it has its own lane, so an upgrade still sees existing Photos rows after the original `photos.files` lane has completed. The `photos.extract.recovery.v2` lane repeats the snapshot on upgrade. It requeues pending assets and returns a live, version-matched QuickTime-family video to pending when its container capture time is exactly the zero header epoch and it has no member date override. Extraction uses the modification time from the validated Files content read as its last candidate. Content access comes from the manifest's `content_reads` (D1). Ingestion runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
 
 Accepted files (by `data.media_type`, falling back to the extension when the type is `application/octet-stream`):
 
@@ -63,7 +63,7 @@ Event data is Files' (`id, space, parent, name, path, media_type, size, modified
 
 | event                                   | effect                                                                                                                                                                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `file.created`, `file.snapshot`         | media file: upsert `assets` (`state = 'pending'`, new UUIDv7, `revision = 1`, `content_blake3` from `data.blake3` for managed files), write the `source` tuple (D7) in the delivery's event scope (reconciliation F3), and publish `photos.asset.created` for a new asset. Sidecar file: upsert `sidecar_files` and pair it with a known image. A snapshot of a known file with the same version is a no-op. New assets enqueue `photos.extract`. The extraction recovery lane handles existing assets as described above. |
+| `file.created`, `file.snapshot`         | media file: upsert `assets` (`state = 'pending'`, new UUIDv7, `revision = 1`, `content_blake3` from `data.blake3` for managed files), write the `source` tuple (D7) in the delivery's event scope (reconciliation F3), and publish `photos.asset.created` for a new asset. Sidecar file: upsert `sidecar_files` (stamping `pairing_revision = 1`), recompute its owner by the order under "Sidecar ownership" and extract again every asset that gained or lost it; a known sidecar arriving with a new version also re-extracts its owner. A snapshot of a known file with the same version is a no-op, and so is the same sidecar at the same version. New assets enqueue `photos.extract`. The extraction recovery lane handles existing assets as described above. |
 | `file.updated` with `changed` containing `content` (new version) | set `state = 'pending'` keeping overrides and per-account state, enqueue `photos.extract`.                                                                                                                                                                              |
 | `file.moved`, and `file.updated` with `changed` containing `name` (rename) | update `file_name`, `file_path`, `folder_path`; re-pair sidecars and Live Photo partners; re-submit the search document; no re-extraction.                                                                                                                                            |
 | `file.trashed` / `file.restored`        | set or clear `trashed_at`; trashed assets are invisible everywhere except to the exporter of the owner (they are still the user's data until purged).                                                                                                                       |
@@ -71,6 +71,19 @@ Event data is Files' (`id, space, parent, name, path, media_type, size, modified
 | `folder.moved`, and `folder.updated` with `changed` containing `name` or `path` (rename) | rewrite the `folder_path` prefix `data.old_path` → `data.path` for assets and sidecar files (one statement), re-submit search documents in a job (`photos.reindex-folder`, dedup by folder).                                                                                             |
 | `folder.trashed`/`restored`/`deleted`   | same as the file events for every asset under the folder path, batched in a job (`photos.folder-lifecycle`, 1 000 assets per transaction).                                                                                                                                |
 | other media types                       | ignored (no row).                                                                                                                                                                                                                                                        |
+
+**Sidecar ownership.** A sidecar belongs to at most one asset, and the owner is a pure function of the photos and sidecars the folder holds now, so every arrival order (sidecar first, photo first, interleaved) ends in the same pairing:
+
+0. Sidecar and asset must share the same Files space (`space_id`). A sidecar with `space_id = NULL` (unknown legacy scope) never pairs with anything; pairing and sidecar loading fail closed until a Files snapshot hydrates the value. A sidecar from one private home never pairs with an asset from a different private home even when their relative folder paths collide.
+1. Only photos own sidecars; a video never does, even when its name matches (`clip.mp4.xmp` stays unpaired).
+2. A photo whose file name plus `.xmp` equals the sidecar's name, ignoring case, beats every photo that only shares the sidecar's stem (`IMG_1.JPG.xmp` belongs to `IMG_1.JPG`, never to `IMG_1.JPG.PNG` while `IMG_1.JPG` exists).
+3. Within a tier the lowest lower-cased file name wins, then the lowest file name in byte order, then the lowest asset id. So with `IMG_1.HEIC`, `IMG_1.JPG` and `IMG_1.MOV`, `IMG_1.xmp` belongs to `IMG_1.HEIC`; the asset id only matters for names that cannot coexist in one Files folder.
+
+An asset that has several sidecars imports the one named `<file name>.xmp` first, then the lowest file id. Whenever a photo or sidecar arrival changes an owner, Photos extracts the losing and the gaining asset again in the same transaction (extraction reads the pairing as it is then, so the loser drops everything it imported from the sidecar). It does not extract anything again when the owner and the sidecar's version are unchanged, which makes redelivery and snapshot replays free. Rename and move events do not re-evaluate pairing yet; that gap is tracked separately.
+
+Every transaction that pairs or deletes (a photo arrival, a sidecar arrival or upsert, a file deletion, the pairing recovery) takes a household-scoped transaction advisory lock (`stube/photos/sidecar-pairing/<household>`) before its first write to assets or sidecar rows. Owner computation therefore sees the committed rows of every other arrival, so concurrent lanes end in the pairing a sequential run would, and no transaction waits for the lock while holding a row its holder needs, so no lock cycle forms. The lock is per household because a sidecar's upsert can change its folder, which a folder-scoped key would not cover.
+
+**Pairing recovery.** Releases before this one paired sidecars by arrival order and let videos hold them, so existing rows can name the wrong asset, and an asset can still carry fields it imported from a sidecar it has since lost. The snapshot backfill subscriber `photos.sidecar.pairing.recovery.v1` repairs that without a re-upload: for each sidecar snapshot it settles the sidecar's row at most once (`pairing_revision` goes from 0 to 1 in the same transaction, so a replay finds nothing to do), recomputes the owner, and extracts again the owner even when it does not change (it may have chosen its metadata before the full file name took priority), the previous owner when it did change, and every other asset in the folder that matches the sidecar by full name or stem, whatever its kind, because it may have imported the sidecar while it held it. The work is bounded: one sidecar and one household transaction per event, at most 64 look-alike assets per sidecar, and nothing outside the event's household. When a folder holds more than 64 assets matching one legacy sidecar, the assets beyond the first 64 by id are not extracted again by the recovery and keep any fields imported from that sidecar until their next extraction (a content change or a reprocess); a bounded continuation would need its own job kind with a persisted keyset cursor and is left as a follow-up. Extraction clears or replaces what a lost sidecar had provided. Recovery uses a two-phase approach: Phase 1 sets `space_id` on the sidecar from the event; Phase 2 checks whether a scoped candidate asset exists before settling (`pairing_revision` 0→1). A sidecar whose `space_id` is not yet known is not settled, preventing premature settlement when the sidecar snapshot arrives before the asset snapshot hydrates `assets.space_id`. Migration 3 adds `sidecar_files.pairing_revision smallint NOT NULL DEFAULT 0`; it rewrites no row and is rolled back with `ALTER TABLE sidecar_files DROP COLUMN pairing_revision`. Migration 4 adds `space_id uuid` to both `assets` and `sidecar_files`; rows from before the migration keep `space_id = NULL` (unknown scope) and pair with nothing until a Files snapshot hydrates them; rolled back with `ALTER TABLE m_photos.assets DROP COLUMN space_id; ALTER TABLE m_photos.sidecar_files DROP COLUMN space_id`.
 
 External mounts: files on mounts arrive through the same events with `data.origin = "external"` and `blake3: null`; Photos computes BLAKE3 during `photos.derive`'s full read. Photos treats them identically, except: reads may fail with `files:mount-unavailable` → job `Retry` with backoff up to 6 h, asset keeps its last good derivatives; Stube XMP sidecars are written to Photos' blob space as for managed files (mounts are read-only).
 
@@ -87,6 +100,8 @@ External mounts: files on mounts arrive through the same events with `data.origi
 | `photos.member-removed`   | per-account cleanup and album ownership transfer (D20)                                          | 5 min / 8        |
 
 User-triggered `reprocess` enqueues `photos.extract` at priority 1. A permanent failure sets `state = 'failed'` with `error_code` (`unsupported-format`, `decode-failed`, `too-large`, `timeout`, `source-missing`); the asset still appears in the timeline (with its file-derived date) and the UI shows a generic tile.
+
+`photos.extract` writes an asset's metadata only if the asset's effective sidecar, meaning the file and content version of the sidecar it imports, is still the one the attempt read; an asset with no sidecar must still have none. Otherwise the attempt completes without a write and without a `photos.derive` job. Most changes of the pairing or of the sidecar's version enqueue a newer extraction in their own transaction (the dedup key only collapses jobs that are still queued, so that job runs next to the old attempt), but not all do: deleting a sidecar that has no owner, or renaming or moving a sidecar or its asset, changes the effective sidecar without one. So an attempt that drops its write while the asset is still pending, untrashed and at the same content version enqueues a fresh `photos.extract` of that version itself, under the same dedup key, so it collapses with a newer extraction that is already queued. Each attempt reads the sidecar as it is then, so extractions repeat only while the pairing keeps changing, and the asset never stays `pending`. An older attempt that commits last can therefore no longer leave an asset with metadata from a sidecar it has lost or from an older version. An attempt whose asset has a newer content version, is trashed or is no longer pending enqueues nothing.
 
 ### D4. Metadata and precedence
 
@@ -332,6 +347,7 @@ CREATE TABLE assets (
   kind text NOT NULL CHECK (kind IN ('photo','video')),
   media_type text NOT NULL, size bigint NOT NULL CHECK (size >= 0),
   file_name text NOT NULL, folder_path text NOT NULL,
+  space_id uuid,                                 -- added by migration 4; NULL = unknown legacy scope
   content_blake3 bytea CHECK (octet_length(content_blake3) = 32),
   state text NOT NULL CHECK (state IN ('pending','ready','failed')), error_code text,
   trashed_at timestamptz,
@@ -367,6 +383,8 @@ CREATE TABLE derivatives (household_id uuid NOT NULL, asset_id uuid NOT NULL,
   PRIMARY KEY (household_id, asset_id, variant, format), FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE);
 CREATE TABLE sidecar_files (household_id uuid NOT NULL, file_id uuid NOT NULL, content_version bigint NOT NULL,
   folder_path text NOT NULL, stem text NOT NULL, full_name text NOT NULL, asset_id uuid,
+  pairing_revision smallint NOT NULL DEFAULT 0, -- 0: paired by an older rule, 1: paired by the ownership order
+  space_id uuid,                                 -- added by migration 4; NULL = unknown legacy scope
   PRIMARY KEY (household_id, file_id));
 CREATE INDEX sidecar_files_pair ON sidecar_files (household_id, folder_path, stem);
 CREATE TABLE stube_sidecars (household_id uuid NOT NULL, asset_id uuid NOT NULL, blob_hash text NOT NULL, revision bigint NOT NULL,
@@ -387,7 +405,7 @@ CREATE INDEX album_items_asset ON album_items (household_id, asset_id);
 -- every table above: SELECT core.enable_tenant_isolation('<table>');
 ```
 
-Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 albums and items. Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` from version 0003.
+Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
 
 Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = asset global id.
 
@@ -500,3 +518,37 @@ No `Module` trait or `ModuleCtx` change is made by this change; the SDK addition
 
 1. The status route: reconciliation F2 writes `GET /api/v1/photos/status`; module routes live under `/api/<module>/v1/` (api-gateway D2), so this change uses `GET /api/photos/v1/status` as the one status endpoint.
 2. Whether the `scratch` groups move from music to a core change; Photos' `Requires:` lines follow wherever they land.
+
+## Spec amendments
+
+### SA-1: Space-scoped XMP sidecar pairing (D3)
+
+Sidecar ownership and pairing are now scoped to `household_id + Files space_id + folder_path`. A sidecar with `space_id = NULL` (unknown legacy scope, pre-migration-4 row) never pairs and its XMP is never loaded, so metadata from one private home can never leak to an asset in a different private home that happens to share the same relative folder path. The fail-closed rule applies to both the `ASSIGN_OWNERS` pairing query and the `load_sidecar` extraction read.
+
+Pairing recovery (`photos.sidecar.pairing.recovery.v1`) uses a two-phase approach: Phase 1 sets `space_id` on the sidecar from the event data; Phase 2 checks for a scoped candidate asset before settling (`pairing_revision` 0→1). A sidecar whose `space_id` is not yet hydrated defers settlement to prevent premature pairing against unscoped rows.
+
+Cross-space file moves: when a file's `space_id` changes (detected via CTE in `update_file`), the asset's `state` is set to `pending` and re-extraction is enqueued, so metadata imported from the former space's sidecars is cleared.
+
+### SA-2: Migration 4 — `space_id` columns (D18)
+
+Migration `0004_space_id.sql` adds `space_id uuid` (nullable) to both `m_photos.assets` and `m_photos.sidecar_files`. Existing rows get `NULL` (unknown legacy scope) and become unreadable for XMP until a Files snapshot hydrates the value. Forward-only. Rollback: `ALTER TABLE m_photos.assets DROP COLUMN space_id; ALTER TABLE m_photos.sidecar_files DROP COLUMN space_id`.
+
+### SA-3: Derive-extract race guard (D3)
+
+The `DerivePayload` carries the sidecar identity (`sidecar_file_id`, `sidecar_content_version`) that extraction observed when enqueueing the derive job. Both the extraction write transaction and the derive commit transaction acquire `pg_advisory_xact_lock` via `sidecar::lock_pairing` before writing, serializing pairing changes against metadata writes within the same household. The derive dedup key includes the sidecar identity so a re-enqueue after a pairing change produces a distinct job entry.
+
+**Success-path guard**: `photos.derive` acquires the advisory lock and reads the current effective same-space sidecar identity before touching any derivative rows or blob references. If the effective sidecar no longer matches the payload identity, the guard fires and the function returns early, leaving all existing rows in `m_photos.derivatives` and all associated blob references intact. If the asset is still `pending` with the same `content_version`, a fresh `photos.extract` job is enqueued under the same dedup key (collapsing with any already-queued extraction) before the obsolete derive job is marked complete. An asset that is already `ready`, has a newer `content_version`, or is trashed enqueues nothing.
+
+**Failure-path guard**: `fail_asset` acquires the same `pg_advisory_xact_lock` and reads the current effective sidecar before the `state = 'failed'` UPDATE. If the sidecar no longer matches, the permanent failure is suppressed and a fresh `photos.extract` is enqueued instead — the asset is re-extracted rather than marked failed. `NULL IS NOT DISTINCT FROM NULL` matches when neither the payload nor the current effective sidecar carries a sidecar file_id, so assets with no sidecar can still be permanently failed.
+
+### SA-4: Space hydration subscribers (D3)
+
+Two subscribers handle space hydration for existing installs where `photos.files` has already completed and legacy photo and video assets remain with `space_id = NULL`:
+
+- **`photos.space.hydration.v1`** (backfill only): processes historical `dev.stube.files.file.snapshot` events. For a **photo** asset it sets `space_id` via CAS, calls `assign_owners(Scope::Media { space_id })` to re-pair any sidecar already scoped to that space, and enqueues re-extraction for the hydrated asset and any displaced sidecar owners. For a **video** asset it only sets `space_id` and enqueues re-extraction.
+
+- **`photos.space.hydration.restore.v1`** (live restore): processes `dev.stube.files.file.restored` events for files trashed before the backfill ran and later restored. Applies the same hydration logic as the snapshot subscriber, restricted to live (non-trashed) assets.
+
+Both subscribers call `mark_stale_pending` when pairing reveals stale metadata. `mark_stale_pending` marks the asset `pending` at detection time even while trashed, using `SELECT ... FOR UPDATE` to acquire a row lock that serializes with concurrent restore transactions. `enqueue_restored` (called by the live-restore handler) enqueues extraction only for assets already in `pending` state, so a healthy `ready` asset restored after the backfill completes is not needlessly re-transcoded.
+
+The pairing recovery subscriber (`photos.sidecar.pairing.recovery.v1`) is amended in two ways: (1) When no scoped replacement candidate exists and the sidecar was previously attributed to a cross-space asset, it now detaches the sidecar immediately (sets `pairing_revision = 1`, runs `assign_owners`, re-extracts the previous owner to clear contaminating metadata) rather than deferring indefinitely. (2) The Phase 1 guard now also processes sidecars with `pairing_revision = 1 AND space_id IS NULL` — sidecars settled before migration 4 added the `space_id` column — so they are re-recovered and their `space_id` is hydrated.

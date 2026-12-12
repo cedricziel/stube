@@ -98,6 +98,81 @@ A video SHALL become the motion partner of a photo when both are in the same fol
 - **WHEN** a member without `view` on the photo requests its motion video
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: XMP sidecars belong to one photo, whatever the arrival order
+
+Photos SHALL pair an XMP sidecar with at most one photo in its folder, by an order that ignores arrival order and never picks a video. When an arrival changes an owner, the losing and the gaining asset SHALL be extracted again; an unchanged owner and version SHALL cause no extraction. Pairings from earlier releases SHALL be repaired once per sidecar after an upgrade, in bounded steps inside one household, without a re-upload. The order is in design D3.
+
+#### Scenario: Short-name tie is resolved the same way in every order
+
+- **WHEN** `IMG_1.HEIC`, `IMG_1.JPG`, `IMG_1.MOV` and `IMG_1.xmp` are indexed in any of the 24 arrival orders
+- **THEN** `IMG_1.xmp` belongs to the asset of `IMG_1.HEIC` and to no other asset
+
+#### Scenario: Full file name beats a look-alike
+
+- **WHEN** `IMG_1.JPG.xmp` is indexed next to `IMG_1.JPG` and `IMG_1.JPG.PNG`, in either arrival order
+- **THEN** the sidecar belongs to `IMG_1.JPG`, and the PNG, if it had imported the sidecar first, is extracted again without its values
+
+#### Scenario: Video never owns a sidecar
+
+- **WHEN** `clip.mp4.xmp` is indexed next to `clip.mp4`, before or after it
+- **THEN** the sidecar stays unpaired and the video imports nothing from it
+
+#### Scenario: A new owner displaces the old one
+
+- **WHEN** `IMG_1.xmp` belongs to `IMG_1.JPG` and `IMG_1.HEIC` is then indexed
+- **THEN** `IMG_1.xmp` belongs to `IMG_1.HEIC` and both the JPEG and the HEIC are extracted again
+- **WHEN** `IMG_1.HEIC.xmp` is then indexed
+- **THEN** only the HEIC is extracted again
+
+#### Scenario: A known sidecar changes content
+
+- **WHEN** Files delivers a snapshot or `file.updated` with a new version of an `IMG_1.xmp` that already belongs to `IMG_1.HEIC`
+- **THEN** only the HEIC is extracted again, once per version
+
+#### Scenario: Redelivery extracts nothing
+
+- **WHEN** the same photo and sidecar events, or snapshots at the same versions, are delivered again
+- **THEN** no extraction job is enqueued
+
+#### Scenario: Upgrade moves a sidecar held by a video
+
+- **WHEN** an upgraded household has `IMG_1.xmp` paired with `IMG_1.MOV`, which carries the caption it imported, and `IMG_1.HEIC` has none
+- **THEN** the pairing recovery moves the sidecar to the HEIC, extracts both again without any re-upload, the HEIC shows the caption and the MOV shows none
+
+#### Scenario: Recovery extracts an owner that does not change
+
+- **WHEN** an upgraded household has `IMG_1.JPG` paired with both `IMG_1.xmp` and `IMG_1.JPG.xmp`, the asset still shows the caption of the short-name sidecar, and the recovery handles either sidecar
+- **THEN** `IMG_1.JPG` is extracted again, and once extracted it shows the caption of `IMG_1.JPG.xmp`
+
+#### Scenario: Recovery runs once per sidecar
+
+- **WHEN** the recovery delivers the same sidecar snapshot a second time
+- **THEN** the pairing, the assets and the job queue are unchanged
+
+#### Scenario: Recovery stays in its household
+
+- **WHEN** the recovery handles a sidecar of one household while another household has the same file ids and the same video-held pairing, or the household has Photos disabled
+- **THEN** the other household's pairing, assets and jobs are untouched, and the disabled household changes nothing
+
+### Requirement: Concurrent pairing ends as a sequential run would
+
+Photos SHALL serialize the transactions of one household that pair or delete, so overlapping arrivals end in the pairing a sequential run would and never deadlock. The lock is in design D3.
+
+#### Scenario: Overlapping photo arrivals pair as if sequential
+
+- **WHEN** `IMG_1.xmp` is indexed and `IMG_1.AVIF` and `IMG_1.HEIC` then arrive in two overlapping transactions, in either commit order
+- **THEN** the second transaction waits for the first and `IMG_1.xmp` belongs to `IMG_1.AVIF`
+
+#### Scenario: A sidecar and its photo arrive together
+
+- **WHEN** `IMG_1.JPG` and `IMG_1.xmp` arrive in two overlapping transactions, in either commit order
+- **THEN** `IMG_1.xmp` belongs to `IMG_1.JPG`
+
+#### Scenario: Deleting an owner while its sidecar moves away does not deadlock
+
+- **WHEN** `IMG_1.xmp` belongs to `IMG_1.JPG`, and `IMG_1.HEIC` is indexed while `IMG_1.JPG` is deleted in overlapping transactions
+- **THEN** both transactions complete and `IMG_1.xmp` belongs to `IMG_1.HEIC`
+
 ### Requirement: Metadata is extracted with a defined precedence
 
 Photos SHALL extract capture time and offset, GPS, dimensions, orientation, duration, camera and description from EXIF, embedded XMP, XMP sidecar files and video containers. Per field the first available source SHALL win: user override, sidecar file, embedded XMP, EXIF, video container, file name pattern, file time (capture time only). Ordering SHALL use local wall-clock time; the API SHALL also expose absolute time and whether the offset is known.
@@ -116,6 +191,16 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 
 - **WHEN** `IMG_1.xmp` is uploaded after `IMG_1.JPG` was indexed
 - **THEN** the image's asset is re-extracted and reflects the sidecar's values
+
+#### Scenario: An extraction that read a replaced sidecar writes nothing
+
+- **WHEN** an extraction read `IMG_1.xmp`, and before it writes, the asset's effective sidecar becomes `IMG_1.JPG.xmp` or a newer version of `IMG_1.xmp`, appears where there was none, or disappears
+- **THEN** that extraction completes without changing the asset or enqueuing `photos.derive`, and enqueues a fresh extraction of the same content version, so the asset never stays pending; the extractions run until one writes the values of the sidecar as it is then
+
+#### Scenario: An extraction that no longer matches its asset enqueues nothing
+
+- **WHEN** an extraction drops its write and the asset has a newer content version, is trashed, or is no longer pending
+- **THEN** it completes without enqueuing another extraction
 
 #### Scenario: No metadata at all
 

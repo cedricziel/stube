@@ -18,6 +18,35 @@ const EXTRACT_KIND: &str = "photos.extract";
 const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
+/// The sidecar an asset imports, as `(file_id, content_version)`: the one named
+/// `<file name>.xmp` first, then the lowest file id. `$1` is the household and `$2` the
+/// asset. A macro so the read and the write guard splice in the same text.
+macro_rules! effective_sidecar {
+    () => {
+        "SELECT sidecar.file_id, sidecar.content_version \
+         FROM m_photos.sidecar_files AS sidecar \
+         JOIN m_photos.assets AS asset \
+           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+           AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                  sidecar.file_id \
+         LIMIT 1"
+    };
+}
+
+/// A sidecar's file id and content version.
+type SidecarIdentity = (Uuid, i64);
+
+/// The effective sidecar of an asset as one extraction saw it.
+struct SidecarRead {
+    /// What the XMP held; `None` when there is no sidecar or it does not parse.
+    metadata: Option<stube_xmp::Metadata>,
+    /// Which sidecar it was, even when it does not parse; `None` when none is paired.
+    identity: Option<SidecarIdentity>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct ExtractPayload {
     asset: Uuid,
@@ -87,7 +116,16 @@ impl JobHandler for ExtractJob {
                     code: ErrorCode::new("wrong-scope").unwrap_or(ErrorCode::PANICKED),
                 };
             };
-            match extract(ctx, &job, scope, payload.asset, payload.content_version).await {
+            match extract(
+                ctx,
+                &job,
+                scope,
+                payload.asset,
+                payload.content_version,
+                None,
+            )
+            .await
+            {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -104,6 +142,12 @@ struct AssetRow {
     file_etag: Option<String>,
 }
 
+/// Extracts one asset. The metadata write is dropped, and the job completes, when the
+/// asset's effective sidecar is no longer the one this attempt read. If the asset is
+/// still pending at this content version, the attempt enqueues a fresh extraction itself,
+/// because not every change of the pairing enqueues one. `sidecar_read` stands in for the
+/// sidecar the attempt read, so tests can run the write with an observation that has
+/// since gone stale.
 #[expect(
     clippy::too_many_lines,
     reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
@@ -114,6 +158,7 @@ async fn extract(
     scope: TxScope,
     asset: Uuid,
     expected_version: i64,
+    sidecar_read: Option<SidecarRead>,
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
@@ -217,7 +262,14 @@ async fn extract(
         None
     };
     let embedded_xmp = embedded_xmp(&original);
-    let sidecar = load_sidecar(ctx, &scope, asset).await?;
+    let SidecarRead {
+        metadata: sidecar,
+        identity: observed,
+    } = if let Some(read) = sidecar_read {
+        read
+    } else {
+        load_sidecar(ctx, &scope, asset).await?
+    };
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let override_row = sqlx::query_as::<
         _,
@@ -275,14 +327,22 @@ async fn extract(
     } else {
         None
     };
-    let revision: Option<i64> = sqlx::query_scalar(
+    crate::sidecar::lock_pairing(&mut tx)
+        .await
+        .map_err(|_| retry("database"))?;
+    let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
          altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
          camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
          iso = $22, focal_mm = $23, rating = $24, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $25 \
-           AND state = 'pending' AND trashed_at IS NULL RETURNING revision",
+           AND state = 'pending' AND trashed_at IS NULL \
+           AND (SELECT effective.file_id FROM (", effective_sidecar!(), ") AS effective) \
+               IS NOT DISTINCT FROM $26 \
+           AND (SELECT effective.content_version FROM (", effective_sidecar!(), ") AS effective) \
+               IS NOT DISTINCT FROM $27 \
+         RETURNING revision"),
     )
     .bind(tx.household())
     .bind(asset)
@@ -357,21 +417,49 @@ async fn extract(
             .map(i16::from),
     )
     .bind(expected_version)
+    .bind(observed.map(|(file, _)| file))
+    .bind(observed.map(|(_, version)| version))
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
     let Some(revision) = revision else {
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+               AND state = 'pending' AND trashed_at IS NULL)",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(expected_version)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?;
+        if still_pending {
+            enqueue_extract(ctx, &mut tx, asset, expected_version)
+                .await
+                .map_err(|_| retry("extract-enqueue"))?;
+        }
         job.complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| retry("database"))?;
         return Ok(());
     };
-    let derive = EnqueueRequest::new(
-        crate::derive::DERIVE_KIND,
-        serde_json::json!({"asset": asset, "content_version": row.content_version}).to_string(),
-    )
-    .dedup_key(format!("derive:{asset}:{}:{etag}", row.content_version));
+    let mut derive_payload = serde_json::json!({
+        "asset": asset,
+        "content_version": row.content_version,
+    });
+    if let Some((f, v)) = observed {
+        derive_payload["sidecar_file_id"] = serde_json::json!(f);
+        derive_payload["sidecar_content_version"] = serde_json::json!(v);
+    }
+    let derive = EnqueueRequest::new(crate::derive::DERIVE_KIND, derive_payload.to_string())
+        .dedup_key(format!(
+            "derive:{asset}:{}:{etag}:{}:{}",
+            row.content_version,
+            observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+            observed.map_or(0, |(_, v)| v),
+        ));
     ctx.jobs()
         .map_err(|_| retry("jobs-unavailable"))?
         .enqueue(&mut tx, derive)
@@ -490,20 +578,20 @@ async fn load_sidecar(
     ctx: &ModuleCtx,
     scope: &TxScope,
     asset: Uuid,
-) -> Result<Option<stube_xmp::Metadata>, JobOutcome> {
+) -> Result<SidecarRead, JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
-    let file_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT file_id FROM m_photos.sidecar_files \
-         WHERE household_id = $1 AND asset_id = $2 ORDER BY file_id LIMIT 1",
-    )
-    .bind(tx.household())
-    .bind(asset)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|_| retry("database"))?;
+    let identity: Option<SidecarIdentity> = sqlx::query_as(effective_sidecar!())
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
-    let Some(file_id) = file_id else {
-        return Ok(None);
+    let Some((file_id, _)) = identity else {
+        return Ok(SidecarRead {
+            metadata: None,
+            identity: None,
+        });
     };
     let file = stube_sdk::GlobalId::from_parts("files", "file", file_id)
         .map_err(|_| permanent("invalid-sidecar-id"))?;
@@ -529,7 +617,10 @@ async fn load_sidecar(
     let bytes = collect(read.body, 1 << 20)
         .await
         .map_err(|_| retry("sidecar-unavailable"))?;
-    Ok(stube_xmp::parse(&bytes).ok())
+    Ok(SidecarRead {
+        metadata: stube_xmp::parse(&bytes).ok(),
+        identity,
+    })
 }
 
 fn embedded_xmp(bytes: &[u8]) -> Option<stube_xmp::Metadata> {
@@ -576,7 +667,7 @@ fn to_f32(value: f64) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::io::Cursor;
     use std::path::Path;
@@ -849,6 +940,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "video/mp4".to_owned(),
                 offline: false,
+                sidecars: vec![],
             },
             Arc::new(JobsRecorder::default()),
             Arc::new(EventRecorder::default()),
@@ -1062,27 +1154,35 @@ mod tests {
         etag: String,
         media_type: String,
         offline: bool,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
     }
 
     impl Content for FixtureContent {
         fn read<'a>(
             &'a self,
             _: &'a TxScope,
-            _: &'a GlobalId,
+            file: &'a GlobalId,
             range: ByteRange,
         ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
             Box::pin(async move {
                 if self.offline {
                     return Err(Problem::core(stube_sdk::CoreProblem::NotReady));
                 }
-                let selected = range.resolve(self.bytes.len() as u64).unwrap();
+                let (bytes, media_type) = self
+                    .sidecars
+                    .iter()
+                    .find(|(id, _)| *id == file.uuid())
+                    .map_or((&self.bytes, self.media_type.clone()), |(_, bytes)| {
+                        (bytes, "application/rdf+xml".to_owned())
+                    });
+                let selected = range.resolve(bytes.len() as u64).unwrap();
                 let range = usize::try_from(selected.start)
                     .and_then(|start| usize::try_from(selected.end).map(|end| start..end))
                     .map_err(|error| Problem::internal(&error))?;
-                let body = Bytes::copy_from_slice(&self.bytes[range.clone()]);
+                let body = Bytes::copy_from_slice(&bytes[range.clone()]);
                 let meta = ContentMeta::new(
-                    self.bytes.len() as u64,
-                    Some(self.media_type.clone()),
+                    bytes.len() as u64,
+                    Some(media_type),
                     self.etag.clone(),
                     time::macros::datetime!(2026-03-04 05:06 UTC),
                 );
@@ -1450,6 +1550,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecars: vec![],
             },
             jobs,
             events,
@@ -1496,6 +1597,14 @@ mod tests {
     }
 
     fn exif_jpeg() -> Vec<u8> {
+        exif_jpeg_with_datetime("2026:07:04 10:15:00")
+    }
+
+    fn exif_jpeg_2019() -> Vec<u8> {
+        exif_jpeg_with_datetime("2019:01:01 00:00:00")
+    }
+
+    fn exif_jpeg_with_datetime(datetime: &str) -> Vec<u8> {
         use stube_testkit::media::{TiffValue, jpeg_with_exif, tiff};
 
         let ifd0 = vec![
@@ -1511,7 +1620,7 @@ mod tests {
         let exif = vec![
             (
                 stube_testkit::media::tag::DATE_TIME_ORIGINAL,
-                TiffValue::Ascii("2026:07:04 10:15:00".to_owned()),
+                TiffValue::Ascii(datetime.to_owned()),
             ),
             (
                 stube_testkit::media::tag::OFFSET_TIME_ORIGINAL,
@@ -1546,10 +1655,11 @@ mod tests {
             .unwrap();
         sqlx::query(
             "INSERT INTO m_photos.assets \
-             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
-              file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
+             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+              size, file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source, \
+              space_id) \
              VALUES ($1, $2, $3, 1, $4, 'managed', $10, $5, $6, \
-                     $7, 'Camera', 'pending', $8, $9, false, 'file-time')",
+                     $7, 'Camera', 'pending', $8, $9, false, 'file-time', $11)",
         )
         .bind(home)
         .bind(asset)
@@ -1564,6 +1674,7 @@ mod tests {
         ))
         .bind(OffsetDateTime::UNIX_EPOCH)
         .bind(crate::ingest::media_kind(media_type, file_name).unwrap())
+        .bind(Uuid::nil())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -1603,6 +1714,542 @@ mod tests {
                 .unwrap(),
             )
             .await
+    }
+
+    pub(crate) async fn extract_ingest_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        sidecar_file: Uuid,
+    ) -> JobOutcome {
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.date_time_original = Some(stube_xmp::Timestamp {
+            local: time::macros::datetime!(2014-05-05 14:00:00),
+            offset: Some(time::UtcOffset::from_hms(1, 0, 0).unwrap()),
+        });
+        run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg_2019(),
+                etag: "ingest-reextract".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![(sidecar_file, stube_xmp::render(&metadata).into_bytes())],
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await
+    }
+
+    pub(crate) async fn extract_ingest_asset_with_content(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        bytes: Vec<u8>,
+        media_type: &str,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
+    ) -> JobOutcome {
+        run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes,
+                etag: "ingest-reextract".to_owned(),
+                media_type: media_type.to_owned(),
+                offline: false,
+                sidecars,
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await
+    }
+
+    pub(crate) fn test_png_bytes() -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(RgbImage::new(13, 9))
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[tokio::test]
+    async fn legacy_video_sidecar_association_does_not_import_xmp() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let mut movie = stube_testkit::media::Movie::default();
+        movie.creation = 0;
+        let bytes = stube_testkit::media::movie(&movie);
+        let (asset, _) = insert_asset(db, home, None, "video/mp4", "clip.mp4", bytes.len()).await;
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, 1, 'Camera', 'clip.mp4', 'clip.mp4.xmp', $3)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("legacy video XMP".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            bytes,
+            "video/mp4",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None);
+    }
+
+    fn caption(text: &str) -> stube_xmp::Metadata {
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some(text.to_owned());
+        metadata
+    }
+
+    /// Pairs the sidecar `file` named `name` at `version` with `asset`.
+    async fn pair_sidecar(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file: Uuid,
+        (name, version): (&str, i64),
+    ) {
+        // Use Uuid::nil() as the space_id to match insert_asset's default.  This ensures
+        // the effective_sidecar! guard (`sidecar.space_id = asset.space_id IS NOT NULL`)
+        // actually fires for positive-branch tests instead of silently falling through NULL.
+        pair_sidecar_in_space(db, home, asset, file, (name, version), Uuid::nil()).await;
+    }
+
+    async fn pair_sidecar_in_space(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file: Uuid,
+        (name, version): (&str, i64),
+        space_id: Uuid,
+    ) {
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, \
+              asset_id, space_id, pairing_revision) \
+             VALUES ($1, $2, $3, 'Camera', $4, $5, $6, $7, 1)",
+        )
+        .bind(home)
+        .bind(file)
+        .bind(version)
+        .bind(stem)
+        .bind(name)
+        .bind(asset)
+        .bind(space_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Runs one extraction attempt of `asset`, with `sidecar_read` standing in for what it
+    /// read of the sidecar when given, and returns its outcome and the jobs it enqueued.
+    async fn run_extract(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
+        sidecar_read: Option<super::SidecarRead>,
+    ) -> (JobOutcome, Vec<EnqueueRequest>) {
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = context_with_content(
+            db,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars,
+            },
+            Arc::clone(&jobs),
+            Arc::new(EventRecorder::default()),
+            Arc::new(UnusedBlobs),
+        );
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.extract",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let scope = job.scope().unwrap();
+        let outcome = match super::extract(&ctx, &job, scope, asset, 1, sidecar_read).await {
+            Ok(()) => JobOutcome::Done,
+            Err(outcome) => outcome,
+        };
+        let enqueued = jobs.0.lock().unwrap().clone();
+        (outcome, enqueued)
+    }
+
+    fn kinds(jobs: &[EnqueueRequest]) -> Vec<&str> {
+        jobs.iter().map(|job| job.kind.as_str()).collect()
+    }
+
+    /// Whether `jobs` is exactly one `photos.extract` of `asset` at content version 1,
+    /// deduplicated against any other such job.
+    fn is_one_extraction_of(jobs: &[EnqueueRequest], asset: Uuid) -> bool {
+        let payload = serde_json::to_string(&ExtractPayload {
+            asset,
+            content_version: 1,
+        })
+        .unwrap();
+        matches!(
+            jobs,
+            [job] if job.kind == "photos.extract"
+                && job.payload == payload
+                && job.dedup_key.as_deref() == Some(format!("extract:{asset}:1").as_str())
+        )
+    }
+
+    async fn revision_and_description(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> (i64, Option<String>) {
+        let mut tx = crate::test_support::begin(db, home).await;
+        let row = sqlx::query_as(
+            "SELECT revision, description FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    struct SidecarCase {
+        name: &'static str,
+        /// The sidecars paired with the asset when the attempt writes: file, name, version.
+        paired: Vec<(Uuid, &'static str, i64)>,
+        /// What the attempt read earlier; `None` lets it read the sidecar itself.
+        read: Option<super::SidecarRead>,
+        writes: bool,
+    }
+
+    #[tokio::test]
+    async fn extraction_writes_only_while_its_sidecar_observation_is_current() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (old, new) = (Uuid::now_v7(), Uuid::now_v7());
+        let read = |identity| super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity,
+        };
+        let cases = [
+            SidecarCase {
+                name: "another sidecar owns the asset now",
+                paired: vec![(new, "IMG_1.JPG.xmp", 1)],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the same sidecar has a newer version",
+                paired: vec![(old, "IMG_1.xmp", 2)],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "a sidecar was paired after the attempt found none",
+                paired: vec![(old, "IMG_1.xmp", 1)],
+                read: Some(read(None)),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the sidecar is gone",
+                paired: vec![],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the same sidecar at the same version",
+                paired: vec![(old, "IMG_1.xmp", 1)],
+                read: None,
+                writes: true,
+            },
+            SidecarCase {
+                name: "no sidecar before and after",
+                paired: vec![],
+                read: None,
+                writes: true,
+            },
+        ];
+
+        for case in cases {
+            let home = household(db, case.name).await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            for (file, name, version) in case.paired {
+                pair_sidecar(db, home, asset, file, (name, version)).await;
+            }
+            let (revision, _) = revision_and_description(db, home, asset).await;
+            let served = vec![
+                (old, stube_xmp::render(&caption("current")).into_bytes()),
+                (new, stube_xmp::render(&caption("current")).into_bytes()),
+            ];
+
+            let (outcome, enqueued) = run_extract(db, home, asset, served, case.read).await;
+
+            assert!(
+                matches!(outcome, JobOutcome::Done),
+                "{}: {outcome:?}",
+                case.name
+            );
+            let (after, description) = revision_and_description(db, home, asset).await;
+            if case.writes {
+                assert_eq!(
+                    (after, kinds(&enqueued)),
+                    (revision + 1, vec!["photos.derive"]),
+                    "{}",
+                    case.name
+                );
+            } else {
+                assert_eq!(
+                    (after, description),
+                    (revision, None),
+                    "{}: the job completes without a write",
+                    case.name
+                );
+                assert!(
+                    is_one_extraction_of(&enqueued, asset),
+                    "{}: it enqueues a fresh extraction and no derive job: {enqueued:?}",
+                    case.name
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_newer_extraction_writes_what_the_dropped_attempt_would_not() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (old, new) = (Uuid::now_v7(), Uuid::now_v7());
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        pair_sidecar(db, home, asset, new, ("IMG_1.JPG.xmp", 1)).await;
+        let served = vec![(new, stube_xmp::render(&caption("fresh")).into_bytes())];
+
+        let stale = super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity: Some((old, 1)),
+        };
+        let (outcome, _) = run_extract(db, home, asset, served.clone(), Some(stale)).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(revision_and_description(db, home, asset).await.1, None);
+
+        let (outcome, enqueued) = run_extract(db, home, asset, served, None).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(
+            revision_and_description(db, home, asset).await.1.as_deref(),
+            Some("fresh")
+        );
+        assert_eq!(kinds(&enqueued), ["photos.derive"]);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_extraction_enqueues_the_one_that_reads_the_current_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let old = Uuid::now_v7();
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let (revision, _) = revision_and_description(db, home, asset).await;
+        let observed_before_the_sidecar_was_deleted = super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity: Some((old, 1)),
+        };
+
+        let (outcome, enqueued) = run_extract(
+            db,
+            home,
+            asset,
+            vec![],
+            Some(observed_before_the_sidecar_was_deleted),
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(revision_and_description(db, home, asset).await.0, revision);
+        assert!(is_one_extraction_of(&enqueued, asset), "{enqueued:?}");
+
+        let (outcome, enqueued) = run_extract(db, home, asset, vec![], None).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(
+            revision_and_description(db, home, asset).await,
+            (revision + 1, None),
+            "the fresh attempt writes metadata without the deleted sidecar's caption"
+        );
+        assert_eq!(kinds(&enqueued), ["photos.derive"]);
+    }
+
+    #[tokio::test]
+    async fn an_extraction_of_an_asset_that_moved_on_writes_nothing_and_enqueues_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let cases = [
+            (
+                "its content version moved",
+                "UPDATE m_photos.assets SET content_version = 2 \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "it was trashed",
+                "UPDATE m_photos.assets SET trashed_at = now() \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "it is no longer pending",
+                "UPDATE m_photos.assets SET state = 'ready' \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+        ];
+        for (name, sql) in cases {
+            let home = household(db, name).await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            let mut tx = crate::test_support::begin(db, home).await;
+            sqlx::query(sql)
+                .bind(home)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let (revision, _) = revision_and_description(db, home, asset).await;
+            let stale = super::SidecarRead {
+                metadata: Some(caption("stale")),
+                identity: Some((Uuid::now_v7(), 1)),
+            };
+
+            let (outcome, enqueued) = run_extract(db, home, asset, vec![], Some(stale)).await;
+
+            assert!(matches!(outcome, JobOutcome::Done), "{name}: {outcome:?}");
+            assert_eq!(
+                revision_and_description(db, home, asset).await,
+                (revision, None),
+                "{name}"
+            );
+            assert!(enqueued.is_empty(), "{name}: {enqueued:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn extraction_prefers_full_filename_sidecar_over_lower_id_short_name() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let short_sidecar = Uuid::parse_str("018f0000-0000-7000-8000-000000000001").unwrap();
+        let full_sidecar = Uuid::parse_str("018f0000-0000-7000-8000-000000000002").unwrap();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        for (file_id, stem, full_name) in [
+            (short_sidecar, "IMG_1", "IMG_1.xmp"),
+            (full_sidecar, "IMG_1.JPG", "IMG_1.JPG.xmp"),
+        ] {
+            sqlx::query(
+                "INSERT INTO m_photos.sidecar_files \
+                 (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+                  space_id) \
+                 VALUES ($1, $2, 1, 'Camera', $3, $4, $5, $6)",
+            )
+            .bind(home)
+            .bind(file_id)
+            .bind(stem)
+            .bind(full_name)
+            .bind(asset)
+            .bind(Uuid::nil())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let mut short_metadata = stube_xmp::Metadata::default();
+        short_metadata.description = Some("Short filename sidecar".to_owned());
+        let mut full_metadata = stube_xmp::Metadata::default();
+        full_metadata.description = Some("Full filename sidecar".to_owned());
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![
+                    (
+                        short_sidecar,
+                        stube_xmp::render(&short_metadata).into_bytes(),
+                    ),
+                    (full_sidecar, stube_xmp::render(&full_metadata).into_bytes()),
+                ],
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(description.as_deref(), Some("Full filename sidecar"));
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
@@ -1716,6 +2363,7 @@ mod tests {
             etag: "v1".into(),
             media_type: "video/quicktime".into(),
             offline: false,
+            sidecars: vec![],
         };
         let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
         assert!(matches!(outcome, JobOutcome::Done));
@@ -1751,6 +2399,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: true,
+                sidecars: vec![],
             },
             jobs.clone(),
         )
@@ -1780,6 +2429,7 @@ mod tests {
                 etag: "new-etag".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecars: vec![],
             },
             jobs.clone(),
         )
@@ -1812,6 +2462,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecars: vec![],
             },
             jobs,
         )
@@ -1865,6 +2516,7 @@ mod tests {
                 etag: "png-etag".to_owned(),
                 media_type: "application/octet-stream".to_owned(),
                 offline: false,
+                sidecars: vec![],
             },
             jobs,
         )
@@ -1908,5 +2560,115 @@ mod tests {
 
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].name.as_deref(), Some("Alice"));
+    }
+
+    /// A sidecar with `space_id = NULL` (unknown legacy scope) must never be loaded,
+    /// even when it is paired with the asset and all other conditions match.
+    #[tokio::test]
+    async fn extraction_ignores_null_scope_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.JPG", 1).await;
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_1', 'IMG_1.JPG.xmp', $3)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("null scope xmp".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            exif_jpeg_2019(),
+            "image/jpeg",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None, "null-scope sidecar must not be loaded");
+    }
+
+    /// A sidecar whose `space_id` differs from the asset's `space_id` must never be
+    /// loaded, even when it is paired via `asset_id`. This prevents cross-space metadata
+    /// leakage when the pairing row is stale (e.g. from before the space fix).
+    #[tokio::test]
+    async fn extraction_ignores_cross_space_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_2.JPG", 1).await;
+        let other_space = Uuid::now_v7();
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+              space_id) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_2', 'IMG_2.JPG.xmp', $3, $4)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .bind(other_space)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("cross space xmp".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            exif_jpeg_2019(),
+            "image/jpeg",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None, "cross-space sidecar must not be loaded");
     }
 }
