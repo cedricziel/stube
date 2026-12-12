@@ -1,3 +1,191 @@
+//! Content-hash lookup for device backup (photos design D7, task 10.2b): the service
+//! `POST /assets/lookup` calls, and that `photos_lookup` will call, so both surfaces share one
+//! authorization path.
+//!
+//! A phone hashes its camera roll with BLAKE3 and asks which hashes the member already has in
+//! the library. "Has" is the `library` permission (`source->view`): an asset visible only
+//! through an album or a direct share is not the member's backup, and its hash is not
+//! revealed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::ModuleCtx;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::principal::{Principal, PrincipalKind};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
+use stube_sdk::scope::TxScope;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// The most hashes one lookup takes.
+pub(crate) const MAX_HASHES: usize = 1000;
+
+/// The hashes a device asks about.
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct PhotosLookupRequest {
+    /// At most 1000 BLAKE3 hashes, 64 hexadecimal characters each, in any letter case.
+    blake3: Vec<String>,
+}
+
+/// The library assets that hold the asked-for content.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosLookupResult {
+    /// The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the oldest asset
+    /// with that content in the caller's library; hashes without a match are absent.
+    found: BTreeMap<String, String>,
+}
+
+pub(crate) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosLookupRequest", PhotosLookupRequest::schema()),
+        ("PhotosLookupResult", PhotosLookupResult::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// Links see no library, so they cannot ask what it holds.
+pub(crate) fn ensure_member(principal: &Principal) -> Result<(), Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
+}
+
+fn nibble(digit: u8) -> Option<u8> {
+    char::from(digit)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
+}
+
+/// The 32 bytes of a 64-digit hexadecimal hash.
+fn decode(hash: &str) -> Option<Vec<u8>> {
+    if hash.len() != 64 {
+        return None;
+    }
+    hash.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[high, low]| Some(nibble(*high)? << 4 | nibble(*low)?))
+        .collect()
+}
+
+/// The distinct hashes of the request as bytes, or a validation problem naming each bad entry.
+fn normalise(request: &PhotosLookupRequest) -> Result<Vec<Vec<u8>>, Problem> {
+    if request.blake3.len() > MAX_HASHES {
+        return Err(Problem::validation([FieldError::new(
+            "/blake3",
+            format!(
+                "{} hashes given; at most {MAX_HASHES} are allowed",
+                request.blake3.len()
+            ),
+        )]));
+    }
+    let mut distinct = BTreeSet::new();
+    let mut invalid = Vec::new();
+    for (index, hash) in request.blake3.iter().enumerate() {
+        match decode(hash) {
+            Some(bytes) => {
+                distinct.insert(bytes);
+            }
+            None => invalid.push(FieldError::new(
+                format!("/blake3/{index}"),
+                "not a BLAKE3 hash: expected 64 hexadecimal characters",
+            )),
+        }
+    }
+    if invalid.is_empty() {
+        Ok(distinct.into_iter().collect())
+    } else {
+        Err(Problem::validation(invalid))
+    }
+}
+
+/// The oldest live asset of the caller's library for each hash in `request`.
+///
+/// Candidates are the live, non-clip assets with the content that the caller has not hidden
+/// for themselves; each is kept only if the caller holds `library` on it, so album and share
+/// access never count and other households are out of sight through the row security.
+pub(crate) async fn lookup(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    request: &PhotosLookupRequest,
+) -> Result<PhotosLookupResult, Problem> {
+    ensure_member(principal)?;
+    let hashes = normalise(request)?;
+    let mut found = BTreeMap::new();
+    if hashes.is_empty() {
+        return Ok(PhotosLookupResult { found });
+    }
+    let authz = ctx.authz()?;
+    let mut tx = ctx.begin(scope).await?;
+    let candidates: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, encode(a.content_blake3, 'hex') \
+         FROM m_photos.assets a \
+         LEFT JOIN m_photos.asset_account_state s \
+           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
+           AND a.trashed_at IS NULL AND a.motion_of IS NULL \
+           AND NOT COALESCE(s.hidden, false) \
+         ORDER BY a.content_blake3, a.id",
+    )
+    .bind(tx.household())
+    .bind(&hashes)
+    .bind(principal.account_id().map(|account| account.uuid()))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    // Candidates come in (hash, id) order, so the first visible one of a hash is the oldest.
+    let mut pending: Vec<(Uuid, String)> = Vec::new();
+    for candidate in candidates {
+        if found.contains_key(&candidate.1) {
+            continue;
+        }
+        pending.push(candidate);
+        if pending.len() == MAX_BATCH {
+            keep_library(authz, &mut tx, principal, &mut pending, &mut found).await?;
+        }
+    }
+    keep_library(authz, &mut tx, principal, &mut pending, &mut found).await?;
+    tx.rollback().await?;
+    Ok(PhotosLookupResult { found })
+}
+
+/// Moves the candidates the caller holds `library` on into `found`, oldest first.
+async fn keep_library(
+    authz: &dyn stube_sdk::authz::Authz,
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    principal: &Principal,
+    pending: &mut Vec<(Uuid, String)>,
+    found: &mut BTreeMap<String, String>,
+) -> Result<(), Problem> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let objects: Vec<ObjectRef> = pending
+        .iter()
+        .map(|(id, _)| ObjectRef::new("photos/asset", *id))
+        .collect();
+    let visible = authz
+        .check_batch(tx, principal, "library", &objects)
+        .await?;
+    for ((id, hash), library) in pending.drain(..).zip(visible) {
+        if library && !found.contains_key(&hash) {
+            let global = stube_sdk::GlobalId::from_parts("photos", "asset", id)
+                .map_err(|error| Problem::internal(&error))?;
+            found.insert(hash, global.to_string());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
