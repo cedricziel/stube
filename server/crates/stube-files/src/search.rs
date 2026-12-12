@@ -11,7 +11,9 @@ use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
 };
 use stube_sdk::scope::TxScope;
-use stube_sdk::search::{DocumentPage, DocumentSource, Facet, IndexDocument, SearchSource};
+use stube_sdk::search::{
+    DocumentPage, DocumentSource, Facet, IndexDocument, SearchHit, SearchPage, SearchSource,
+};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{BoxFuture, CoreProblem, GlobalId, ModuleCtx, Problem};
 use uuid::Uuid;
@@ -28,6 +30,17 @@ const MAX_INDEX_BYTES: i64 = 1 << 20;
 const INDEX_TEXT_BYTES: u64 = 256 * 1024;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
+/// The most core search hits one folder query scans before reporting truncation: the core
+/// serves at most this many ranked hits per query, so a scan that reaches it may have
+/// missed descendants.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Files search route in the next layer calls it"
+    )
+)]
+const MAX_FOLDER_SCAN: usize = 200;
 
 /// Adds Files search sources, the index job, and its event subscriber, all bound to `slot`.
 pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Slot) {
@@ -73,6 +86,88 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
         ],
         Arc::new(IndexEvents(Arc::clone(slot))),
     ));
+}
+
+/// What a search request reads from the core and keeps of it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Files search route in the next layer calls it"
+    )
+)]
+trait ScanSource: Sync {
+    /// Whether the hits are restricted to one folder's descendants.
+    fn scoped(&self) -> bool;
+
+    /// One core page of at most `limit` hits.
+    fn fetch(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<SearchPage, Problem>>;
+
+    /// The hits of a fetched page that belong in the response.
+    fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>>;
+}
+
+/// The hits a scan kept and how it ended.
+#[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Files search route in the next layer calls it"
+    )
+)]
+struct Scan {
+    hits: Vec<SearchHit>,
+    next_cursor: Option<String>,
+    truncated: bool,
+}
+
+/// Reads core pages from `cursor`. An unscoped request is one page. A scoped one keeps
+/// paging while it has budget: it never requests more than the `MAX_FOLDER_SCAN` core hits
+/// in total, however short the pages the core returns are, and reports `truncated` with the
+/// core's cursor once the budget is spent.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Files search route in the next layer calls it"
+    )
+)]
+async fn scan_core(source: &impl ScanSource, mut cursor: Option<String>) -> Result<Scan, Problem> {
+    if !source.scoped() {
+        let page = source.fetch(cursor, u32::from(PAGE_SIZE)).await?;
+        return Ok(Scan {
+            hits: source.keep(page.items).await?,
+            next_cursor: page.next_cursor,
+            truncated: false,
+        });
+    }
+    let mut hits = Vec::new();
+    let mut scanned = 0;
+    loop {
+        let remaining = MAX_FOLDER_SCAN.saturating_sub(scanned);
+        let limit = remaining.min(usize::from(PAGE_SIZE));
+        let page = source
+            .fetch(cursor.take(), u32::try_from(limit).unwrap_or(u32::MAX))
+            .await?;
+        scanned = scanned.saturating_add(page.items.len());
+        let empty_page = page.items.is_empty();
+        hits.extend(source.keep(page.items).await?);
+        let truncated = scanned >= MAX_FOLDER_SCAN;
+        // An empty page with a cursor would never spend the budget.
+        if truncated || empty_page || page.next_cursor.is_none() {
+            return Ok(Scan {
+                hits,
+                next_cursor: page.next_cursor,
+                truncated,
+            });
+        }
+        cursor = page.next_cursor;
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -414,5 +509,185 @@ mod tests {
     fn invalid_utf8_bytes_are_dropped_without_replacing_valid_text() {
         assert_eq!(drop_invalid_utf8(b"one\xfftwo\xe2\x82"), "onetwo");
         assert_eq!(drop_invalid_utf8("ok💿".as_bytes()), "ok💿");
+    }
+
+    /// A core that serves `available` hits in pages of at most `page_len`, whatever limit
+    /// it is asked for, and records every request as `(hits served before it, limit)`.
+    struct FakeCore {
+        scoped: bool,
+        available: usize,
+        page_len: usize,
+        keep_hits: bool,
+        endless_empty_pages: bool,
+        requests: std::sync::Mutex<Vec<(usize, u32)>>,
+    }
+
+    impl FakeCore {
+        fn new(available: usize, page_len: usize) -> Self {
+            Self {
+                scoped: true,
+                available,
+                page_len,
+                keep_hits: true,
+                endless_empty_pages: false,
+                requests: std::sync::Mutex::default(),
+            }
+        }
+
+        fn requests(&self) -> Vec<(usize, u32)> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl ScanSource for FakeCore {
+        fn scoped(&self) -> bool {
+            self.scoped
+        }
+
+        fn fetch(
+            &self,
+            cursor: Option<String>,
+            limit: u32,
+        ) -> BoxFuture<'_, Result<SearchPage, Problem>> {
+            Box::pin(async move {
+                let start = cursor.map_or(0, |cursor| cursor.parse().unwrap());
+                self.requests.lock().unwrap().push((start, limit));
+                if self.endless_empty_pages {
+                    return Ok(SearchPage::new(
+                        Vec::new(),
+                        Some("again".to_owned()),
+                        vec![],
+                        true,
+                    ));
+                }
+                let served = usize::try_from(limit)
+                    .unwrap()
+                    .min(self.page_len)
+                    .min(self.available - start);
+                let items = (start..start + served)
+                    .map(|n| {
+                        SearchHit::new(
+                            GlobalId::from_parts("files", "file", v7_id(n)).unwrap(),
+                            "",
+                            0.0,
+                            OffsetDateTime::UNIX_EPOCH,
+                        )
+                    })
+                    .collect();
+                let next = (start + served < self.available).then(|| (start + served).to_string());
+                Ok(SearchPage::new(items, next, vec![], true))
+            })
+        }
+
+        fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>> {
+            Box::pin(async move { Ok(if self.keep_hits { hits } else { Vec::new() }) })
+        }
+    }
+
+    /// A deterministic, distinct v7 uuid per `n` (version 7, RFC 4122 variant).
+    fn v7_id(n: usize) -> Uuid {
+        const VERSION_7: u128 = 0x7 << 76;
+        const VARIANT_RFC_4122: u128 = 0b10 << 62;
+        Uuid::from_u128(u128::try_from(n).unwrap() | VERSION_7 | VARIANT_RFC_4122)
+    }
+
+    fn assert_budget_respected(requests: &[(usize, u32)]) {
+        for &(served, limit) in requests {
+            assert!(
+                served + usize::try_from(limit).unwrap() <= MAX_FOLDER_SCAN,
+                "asked for {limit} hits after {served}: past the {MAX_FOLDER_SCAN} budget"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn short_core_pages_with_a_cursor_never_fetch_past_the_budget() {
+        let core = FakeCore::new(1_000, 7);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert_eq!(scan.next_cursor, Some(MAX_FOLDER_SCAN.to_string()));
+        assert_eq!(core.requests().last(), Some(&(196, 4)));
+    }
+
+    #[tokio::test]
+    async fn full_core_pages_stop_at_the_budget() {
+        let core = FakeCore::new(1_000, usize::MAX);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests(), [(0, 100), (100, 100)]);
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert!(scan.next_cursor.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_budget_counts_hits_the_folder_filter_drops() {
+        let mut core = FakeCore::new(1_000, 7);
+        core.keep_hits = false;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert_eq!(scan.hits, vec![]);
+        assert!(scan.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_scan_that_exhausts_the_core_below_the_budget_is_not_truncated() {
+        let core = FakeCore::new(120, 50);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(scan.hits.len(), 120);
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor, None);
+    }
+
+    /// The core cannot tell exactly the budget from more, so a scan that reaches it is
+    /// truncated even when the core has no cursor left.
+    #[tokio::test]
+    async fn a_core_with_exactly_the_budget_is_truncated_without_a_cursor() {
+        let core = FakeCore::new(MAX_FOLDER_SCAN, 50);
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_budget_respected(&core.requests());
+        assert_eq!(
+            core.requests(),
+            [(0, 100), (50, 100), (100, 100), (150, 50)]
+        );
+        assert_eq!(scan.hits.len(), MAX_FOLDER_SCAN);
+        assert!(scan.truncated);
+        assert_eq!(scan.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn an_empty_core_page_with_a_cursor_ends_the_scan() {
+        let mut core = FakeCore::new(0, 50);
+        core.endless_empty_pages = true;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests().len(), 1);
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor.as_deref(), Some("again"));
+    }
+
+    #[tokio::test]
+    async fn an_unscoped_query_is_one_core_page_with_its_cursor() {
+        let mut core = FakeCore::new(1_000, usize::MAX);
+        core.scoped = false;
+
+        let scan = scan_core(&core, None).await.unwrap();
+
+        assert_eq!(core.requests(), [(0, u32::from(PAGE_SIZE))]);
+        assert_eq!(scan.hits.len(), usize::from(PAGE_SIZE));
+        assert!(!scan.truncated);
+        assert_eq!(scan.next_cursor, Some(PAGE_SIZE.to_string()));
     }
 }
