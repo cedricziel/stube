@@ -144,7 +144,15 @@ fn named_regions(sources: &Sources<'_>) -> Vec<NamedRegion> {
             .iter()
             .filter_map(|region| {
                 let name = region.name.as_deref().filter(|name| !name.is_empty())?;
-                Some(NamedRegion {
+                let area = region.area;
+                let unit = 0.0..=1.0;
+                let valid = unit.contains(&area.x)
+                    && unit.contains(&area.y)
+                    && area.width > 0.0
+                    && unit.contains(&area.width)
+                    && area.height > 0.0
+                    && unit.contains(&area.height);
+                valid.then(|| NamedRegion {
                     name: name.to_owned(),
                     area: region.area,
                 })
@@ -485,5 +493,58 @@ mod tests {
             ..Sources::default()
         });
         assert_eq!(region_names(&none), Vec::<&str>::new());
+    }
+
+    fn face_at(x: &str, y: &str, w: &str, h: &str) -> Xmp {
+        let xml = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/" xmlns:stArea="http://ns.adobe.com/xmp/sType/Area#"><mwg-rs:Regions rdf:parseType="Resource"><mwg-rs:RegionList><rdf:Bag><rdf:li rdf:parseType="Resource"><mwg-rs:Type>Face</mwg-rs:Type><mwg-rs:Name>Alice</mwg-rs:Name><mwg-rs:Area stArea:x="{x}" stArea:y="{y}" stArea:w="{w}" stArea:h="{h}" stArea:unit="normalized"/></rdf:li></rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions></rdf:Description></rdf:RDF></x:xmpmeta>"#
+        );
+        stube_xmp::parse(xml.as_bytes()).unwrap()
+    }
+
+    fn names_from(sidecar: &Xmp) -> Vec<String> {
+        resolve(&Sources {
+            sidecar: Some(sidecar),
+            ..Sources::default()
+        })
+        .named_regions
+        .into_iter()
+        .map(|region| region.name)
+        .collect()
+    }
+
+    #[test]
+    fn invalid_region_areas_are_dropped() {
+        for (x, y, w, h) in [
+            ("NaN", "0.5", "0.1", "0.1"),
+            ("0.5", "inf", "0.1", "0.1"),
+            ("-0.1", "0.5", "0.1", "0.1"),
+            ("0.5", "1.5", "0.1", "0.1"),
+            ("0.5", "0.5", "0", "0.1"),
+            ("0.5", "0.5", "0.1", "0"),
+            ("0.5", "0.5", "1.5", "0.1"),
+            ("0.5", "0.5", "0.1", "-inf"),
+        ] {
+            let sidecar = face_at(x, y, w, h);
+            assert_eq!(sidecar.regions.len(), 1, "{x} {y} {w} {h}");
+            assert!(names_from(&sidecar).is_empty(), "{x} {y} {w} {h}");
+        }
+    }
+
+    #[test]
+    fn region_boundaries_are_valid() {
+        assert_eq!(names_from(&face_at("0", "1", "1", "1")), ["Alice"]);
+    }
+
+    #[test]
+    fn invalid_only_sidecar_falls_back_to_valid_embedded() {
+        let sidecar = face_at("NaN", "0.5", "0.1", "0.1");
+        let embedded = packet(&[("Face", Some("Bob"))]);
+        let resolved = resolve(&Sources {
+            sidecar: Some(&sidecar),
+            embedded: Some(&embedded),
+            ..Sources::default()
+        });
+        assert_eq!(region_names(&resolved), ["Bob"]);
     }
 }
