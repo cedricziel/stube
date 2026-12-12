@@ -174,6 +174,19 @@ async fn bucket_list_for_ids(
     Ok(result)
 }
 
+/// The SQL condition, over bucket query alias `a` and the visible ids in `$1`, that withholds
+/// a paired clip from a viewer who can see its untrashed still; any other clip lists as an
+/// ordinary video. The items and the counts share it, so they always agree.
+macro_rules! not_a_withheld_clip {
+    () => {
+        "NOT (a.motion_of IS NOT NULL AND EXISTS ( \
+             SELECT 1 FROM m_photos.assets still \
+             WHERE still.household_id = a.household_id AND still.id = a.motion_of \
+               AND still.trashed_at IS NULL AND still.id = ANY($1::uuid[])))"
+    };
+}
+pub(crate) use not_a_withheld_clip;
+
 async fn aggregate_buckets(
     tx: &mut HouseholdTx,
     ids: &[Uuid],
@@ -186,7 +199,7 @@ async fn aggregate_buckets(
     }
     #[cfg(test)]
     record_aggregate(tx.household().uuid());
-    sqlx::query_as::<_, (String, i64, String)>(
+    sqlx::query_as::<_, (String, i64, String)>(concat!(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
          string_agg(concat(a.id::text, ':', a.revision::text, ':', \
            COALESCE(s.version, 0)::text), ';' ORDER BY a.id) \
@@ -194,8 +207,9 @@ async fn aggregate_buckets(
          JOIN m_photos.assets a ON a.id = visible.id \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
-           AND ($3::text IS NULL OR a.kind = $3) \
+         WHERE a.trashed_at IS NULL AND ",
+        not_a_withheld_clip!(),
+        " AND ($3::text IS NULL OR a.kind = $3) \
            AND CASE $4::text \
              WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
              WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
@@ -203,8 +217,8 @@ async fn aggregate_buckets(
              WHEN 'hidden' THEN COALESCE(s.hidden, false) \
              ELSE false END \
          GROUP BY to_char(a.taken_local, 'YYYY-MM') \
-         ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",
-    )
+         ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC"
+    ))
     .bind(ids)
     .bind(account_id)
     .bind(kind_name)

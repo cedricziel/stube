@@ -1326,7 +1326,7 @@ async fn bucket_items(
         TimelineView::Archive => "archive",
         TimelineView::Hidden => "hidden",
     };
-    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
+    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(concat!(
         "SELECT a.id, a.taken_local, \
            a.width, a.height, \
            a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, a.thumbhash, \
@@ -1337,8 +1337,9 @@ async fn bucket_items(
          JOIN m_photos.assets a ON a.id = visible.id \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
-           AND to_char(a.taken_local, 'YYYY-MM') = $3 \
+         WHERE a.trashed_at IS NULL AND ",
+        crate::timeline::not_a_withheld_clip!(),
+        " AND to_char(a.taken_local, 'YYYY-MM') = $3 \
            AND ($4::text IS NULL OR a.kind = $4) \
            AND CASE $5::text \
              WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
@@ -1346,8 +1347,8 @@ async fn bucket_items(
              WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
              WHEN 'hidden' THEN COALESCE(s.hidden, false) \
              ELSE false END \
-         ORDER BY a.taken_local DESC, a.id DESC",
-    )
+         ORDER BY a.taken_local DESC, a.id DESC"
+    ))
     .bind(ids)
     .bind(account_id)
     .bind(key)
@@ -3259,5 +3260,310 @@ pub(crate) mod tests {
                 "/assets/{id}"
             ]
         );
+    }
+
+    struct SharedPair {
+        still: Uuid,
+        clip: Uuid,
+        clip_file: Uuid,
+    }
+
+    /// A live pair of `owner`'s that `friend` may view on the sides asked for.
+    async fn shared_pair(
+        db: &Db,
+        home: stube_sdk::HouseholdId,
+        owner: &Principal,
+        friend: &Principal,
+        on_still: bool,
+        on_clip: bool,
+    ) -> SharedPair {
+        let mut tx = begin(db, home).await;
+        let (still, still_file) = live_still(&mut tx, owner).await;
+        let (clip, clip_file) = clip_of(&mut tx, owner, still).await;
+        let shared = [(on_still, still_file), (on_clip, clip_file)]
+            .into_iter()
+            .filter(|(wanted, _)| *wanted)
+            .map(|(_, file)| {
+                TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("files/file", file),
+                    "viewer",
+                    account(friend),
+                ))
+            })
+            .collect::<Vec<_>>();
+        engine().write(&mut tx, owner, &shared, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        SharedPair {
+            still,
+            clip,
+            clip_file,
+        }
+    }
+
+    async fn flag(
+        db: &Db,
+        home: stube_sdk::HouseholdId,
+        who: &Principal,
+        asset: Uuid,
+        (hidden, archived): (bool, bool),
+    ) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+             hidden, archived) VALUES (core.current_household(), $1, $2, $3, $4)",
+        )
+        .bind(asset)
+        .bind(who.account_id().unwrap().uuid())
+        .bind(hidden)
+        .bind(archived)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The ids in July's bucket and its count in the bucket list, for `query` (`?view=..`).
+    async fn listing(db: &Db, who: &Principal, query: &str) -> (Vec<String>, u64) {
+        let recent = who.clone().with_auth_time(time::OffsetDateTime::now_utc());
+        let app = app(db, recent);
+        let items = get(&app, &format!("/timeline/buckets/2026-07{query}"), None).await;
+        assert_eq!(items.0, http::StatusCode::OK, "{query}: {}", items.2);
+        let ids = items.2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                item["id"]
+                    .as_str()
+                    .unwrap()
+                    .replace("stube:photos:asset:", "")
+            })
+            .collect();
+        let list = get(&app, &format!("/timeline/buckets{query}"), None).await;
+        let count = list.2["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|bucket| bucket["key"] == "2026-07")
+            .map_or(0, |bucket| bucket["count"].as_u64().unwrap());
+        (ids, count)
+    }
+
+    async fn clip_visibility_setup() -> (
+        stube_db::testing::TestDb,
+        stube_sdk::HouseholdId,
+        Principal,
+        Principal,
+    ) {
+        let db = migrated().await;
+        let home = household(db.db(), "Clip visibility").await;
+        let owner = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        (db, home, owner, friend)
+    }
+
+    #[tokio::test]
+    async fn clip_only_viewer_sees_the_clip_in_timeline_items_and_counts() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+
+        let (ids, count) = listing(db.db(), &friend, "").await;
+
+        assert_eq!(ids, [pair.clip.to_string()]);
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn viewer_of_both_sees_only_the_still() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+
+        for who in [&friend, &owner] {
+            let (ids, count) = listing(db.db(), who, "").await;
+            assert_eq!(ids, [pair.still.to_string()]);
+            assert_eq!(count, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn clip_of_a_trashed_still_is_listed() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+            pair.still,
+        )
+        .await;
+
+        for who in [&friend, &owner] {
+            let (ids, count) = listing(db.db(), who, "").await;
+            assert_eq!(ids, [pair.clip.to_string()]);
+            assert_eq!(count, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn videos_filter_lists_a_clip_only_when_the_still_is_not_visible() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let clip_only = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+
+        let (ids, count) = listing(db.db(), &friend, "?kind=video").await;
+        assert_eq!(ids, [clip_only.clip.to_string()]);
+        assert_eq!(count, 1);
+        let (ids, count) = listing(db.db(), &owner, "?kind=video").await;
+        assert_eq!((ids, count), (Vec::new(), 0), "the owner sees the still");
+    }
+
+    #[tokio::test]
+    async fn hidden_and_archive_views_follow_the_still_rule() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+        flag(db.db(), home, &friend, pair.clip, (true, false)).await;
+
+        let (ids, _) = listing(db.db(), &friend, "?view=hidden").await;
+        assert_eq!(
+            ids,
+            [pair.clip.to_string()],
+            "a hidden clip lists as hidden"
+        );
+        let (ids, _) = listing(db.db(), &friend, "").await;
+        assert!(ids.is_empty(), "and not in the timeline");
+
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+        flag(db.db(), home, &friend, pair.clip, (false, true)).await;
+        let (ids, _) = listing(db.db(), &friend, "?view=archive").await;
+        assert_eq!(
+            ids,
+            [pair.clip.to_string()],
+            "an archived clip lists as archived"
+        );
+
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        flag(db.db(), home, &friend, pair.clip, (true, true)).await;
+        for query in ["?view=hidden", "?view=archive"] {
+            let (ids, count) = listing(db.db(), &friend, query).await;
+            assert_eq!(
+                (ids, count),
+                (Vec::new(), 0),
+                "{query}: the still is visible"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_match_items_for_every_case() {
+        for (on_still, on_clip, trash_still) in [
+            (false, true, false),
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+        ] {
+            let (db, home, owner, friend) = clip_visibility_setup().await;
+            let pair = shared_pair(db.db(), home, &owner, &friend, on_still, on_clip).await;
+            if trash_still {
+                execute(
+                    db.db(),
+                    home,
+                    "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+                    pair.still,
+                )
+                .await;
+            }
+            for who in [&friend, &owner] {
+                for query in ["", "?kind=video", "?kind=photo"] {
+                    let (ids, count) = listing(db.db(), who, query).await;
+                    assert_eq!(
+                        count,
+                        u64::try_from(ids.len()).unwrap(),
+                        "{on_still} {on_clip} {trash_still} {query}"
+                    );
+                }
+            }
+        }
+    }
+
+    async fn asset_detail(
+        db: &Db,
+        who: &Principal,
+        id: Uuid,
+    ) -> (http::StatusCode, serde_json::Value) {
+        let response = get(&app(db, who.clone()), &format!("/assets/{id}"), None).await;
+        (response.0, response.2)
+    }
+
+    #[tokio::test]
+    async fn clip_only_viewer_can_open_the_clip_detail() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+
+        let (status, body) = asset_detail(db.db(), &friend, pair.clip).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["kind"], "video");
+        assert_eq!(body["id"], format!("stube:photos:asset:{}", pair.clip));
+    }
+
+    #[tokio::test]
+    async fn viewer_of_both_gets_404_for_the_clip_detail() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+
+        for who in [&friend, &owner] {
+            let (status, _) = asset_detail(db.db(), who, pair.clip).await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND);
+        }
+    }
+
+    #[tokio::test]
+    async fn clip_detail_never_reveals_the_still() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+
+        let (status, body) = asset_detail(db.db(), &friend, pair.clip).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert!(body.get("motion_of").is_none(), "{body}");
+        assert!(
+            !body.to_string().contains(&pair.still.to_string()),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn clip_only_viewer_can_fetch_the_clip_preview_and_original() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+        let hash = blake3::hash(b"usable preview bytes").to_hex().to_string();
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, \
+             blob_hash, width, height, bytes) VALUES (core.current_household(), $1, \
+             'thumb', 'webp', $2, 256, 192, 20)",
+        )
+        .bind(pair.clip)
+        .bind(&hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        serve_as(pair.clip_file, "video/quicktime");
+        let app = gateway_app(db.db(), friend);
+
+        let thumbnail = fetch(
+            &app,
+            &format!("/api/photos/v1/assets/{}/thumbnail/thumb", pair.clip),
+            None,
+            None,
+        )
+        .await;
+        let original = original(&app, pair.clip, "", None).await;
+
+        assert_eq!(thumbnail.0, http::StatusCode::OK, "thumbnail");
+        assert_eq!(original.0, http::StatusCode::OK, "original");
     }
 }

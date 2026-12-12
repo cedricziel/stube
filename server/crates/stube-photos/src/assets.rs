@@ -4,7 +4,7 @@
 use base64::Engine as _;
 use serde::Serialize;
 use stube_sdk::ModuleCtx;
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
@@ -258,6 +258,7 @@ struct AssetRow {
     rating: Option<i16>,
     revision: i64,
     thumbhash: Option<Vec<u8>>,
+    motion_of: Option<Uuid>,
     favourite: bool,
     archived: bool,
     hidden: bool,
@@ -266,9 +267,9 @@ struct AssetRow {
 }
 
 /// The library asset `id` the caller may see, with the transaction it was read in: `view`
-/// on the asset, a live row (not trashed, not a paired clip) and the hidden gate. Every
-/// refusal that could reveal the asset's existence is the same `404`. A paired Live Photo
-/// clip is not a library item: only `/motion` reaches it.
+/// on the asset, a live row (not trashed) and the hidden gate. Every refusal that could
+/// reveal the asset's existence is the same `404`. A paired Live Photo clip is a library
+/// item only for a caller who cannot view its live still; for the others `/motion` reaches it.
 async fn visible_asset(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -290,7 +291,7 @@ async fn visible_asset(
            a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
            a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
            a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
-           a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, \
+           a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, a.motion_of, \
            COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
            COALESCE(s.hidden, false) AS hidden, \
            CASE WHEN o.description IS NOT NULL THEN 'override' END AS description_source, \
@@ -301,7 +302,7 @@ async fn visible_asset(
          LEFT JOIN m_photos.asset_overrides o \
            ON o.household_id = a.household_id AND o.asset_id = a.id \
          WHERE a.household_id = $1 AND a.id = $2 \
-           AND a.trashed_at IS NULL AND a.motion_of IS NULL",
+           AND a.trashed_at IS NULL",
     )
     .bind(tx.household())
     .bind(id)
@@ -310,8 +311,41 @@ async fn visible_asset(
     .await
     .map_err(|error| Problem::internal(&error))?
     .ok_or_else(not_found)?;
+    if let Some(still) = row.motion_of
+        && still_is_visible(&mut tx, authz, principal, still).await?
+    {
+        return Err(not_found());
+    }
     check_hidden_access(principal, row.hidden, include_hidden, config.hidden_reauth)?;
     Ok((tx, row))
+}
+
+/// Whether `still` is a live asset the caller may view: only then is its paired clip
+/// withheld from the caller, who otherwise sees the clip as an ordinary video.
+async fn still_is_visible(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    still: Uuid,
+) -> Result<bool, Problem> {
+    let live: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2 AND trashed_at IS NULL)",
+    )
+    .bind(tx.household())
+    .bind(still)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(live
+        && authz
+            .check(
+                tx,
+                principal,
+                "view",
+                &ObjectRef::new("photos/asset", still),
+            )
+            .await?)
 }
 
 /// The asset `id` as the caller may see it; see [`visible_asset`] for the refusals.
