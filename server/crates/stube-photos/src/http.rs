@@ -1526,17 +1526,10 @@ pub(crate) mod tests {
         assert_eq!(selected.map(|row| row.0.as_str()), Some("webp"));
     }
 
-    struct AuthzTypes;
+    /// Accepts every contribution of a kind the gateway tests do not exercise.
+    struct Unchecked;
 
-    impl ContributionValidator for AuthzTypes {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
-
-    struct WebBundles;
-
-    impl ContributionValidator for WebBundles {
+    impl ContributionValidator for Unchecked {
         fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
             Ok(())
         }
@@ -1603,10 +1596,13 @@ pub(crate) mod tests {
         let mut validators = Validators::new();
         stube_gateway::register_validators(&mut validators);
         validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(Unchecked))
             .unwrap();
         validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .register::<stube_sdk::web::WebBundle>(Box::new(Unchecked))
+            .unwrap();
+        validators
+            .register::<stube_sdk::mcp::ToolSpec>(Box::new(Unchecked))
             .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();

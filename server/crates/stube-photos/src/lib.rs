@@ -25,7 +25,11 @@ pub mod timeline;
 
 use std::sync::{Arc, OnceLock};
 
-use stube_sdk::{BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError};
+use stube_sdk::mcp::ToolCallCtx;
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, Manifest, Migration, Module, ModuleCtx, ModuleError,
+    Problem,
+};
 
 pub use config::PhotosConfig;
 pub use manifest::MODULE_ID;
@@ -49,6 +53,7 @@ impl Module for Photos {
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
+        contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
@@ -60,6 +65,21 @@ impl Module for Photos {
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
         PhotosConfig::parse(section)?.validate()
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let module = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+            assets::call_tool(module, ctx, action, args).await
+        })
     }
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
