@@ -123,6 +123,10 @@ describe("Photos bulk state in a real browser", () => {
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
     expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
-    expect(options()).toHaveLength(3);
+    // The list is read again after the write, and a month shows its tiles only once it has been.
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
   });
 });
