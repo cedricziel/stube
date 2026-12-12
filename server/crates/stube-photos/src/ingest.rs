@@ -23,6 +23,7 @@ const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
+const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
@@ -49,6 +50,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
@@ -108,6 +110,29 @@ fn identify_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubsc
         Arc::new(IdentifyRecovery(context)),
     )
     .backfill()
+}
+
+fn etag_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        ETAG_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(EtagRecovery(context)),
+    )
+}
+
+/// Placeholder until the lane's handler lands.
+#[derive(Debug)]
+struct EtagRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for EtagRecovery {
+    fn handle<'a>(
+        &'a self,
+        _: &'a mut DeliveryTx,
+        _: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        let _ = &self.0;
+        Box::pin(async { Ok(()) })
+    }
 }
 
 fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
