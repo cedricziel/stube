@@ -598,6 +598,9 @@ async fn delete_file(
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
+    sidecar::lock_pairing(tx)
+        .await
+        .map_err(|error| storage_error(&error))?;
     let asset: Option<(Uuid, i64)> = sqlx::query_as(
         "SELECT id, revision FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
     )
@@ -723,6 +726,9 @@ async fn insert_file(
     let (folder, stem) = split_stem(&data.path);
     let modified_at = time::OffsetDateTime::parse(&data.modified_at, &Rfc3339)
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    if kind == "photo" {
+        sidecar::lock_pairing(tx).await?;
+    }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO m_photos.assets AS current \
          (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
@@ -780,6 +786,7 @@ async fn insert_sidecar(
     data: &FileData,
 ) -> Result<BTreeSet<Uuid>, sqlx::Error> {
     let (folder, stem) = split_stem(&data.path);
+    sidecar::lock_pairing(tx).await?;
     let known: Option<i64> = sqlx::query_scalar(
         "SELECT content_version FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
     )
@@ -868,10 +875,12 @@ fn extension_kind(name: &str) -> Option<&'static str> {
 pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
 
     use serde_json::json;
     use stube_sdk::GlobalId;
     use stube_sdk::authz::Authz;
+    use stube_sdk::blobs::Blobs;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::events::{EventId, Events, NewEvent};
     use stube_sdk::household_modules::HouseholdModules;
@@ -886,7 +895,7 @@ pub(crate) mod tests {
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
         pairing_recovery_subscriber,
     };
-    use crate::test_support::{begin, begin_event, household, migrated};
+    use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
     pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
@@ -988,27 +997,45 @@ pub(crate) mod tests {
         handler_from_context(test_context(enabled, events, jobs))
     }
 
-    fn test_context(
+    fn test_context(enabled: bool, events: Arc<dyn Events>, jobs: Arc<JobsRecorder>) -> ModuleCtx {
+        context(enabled, events, jobs, None)
+    }
+
+    /// A context that also declares `Blobs` when `blobs` is given, for handlers that
+    /// release them.
+    fn context(
         enabled: bool,
-        events: Arc<EventRecorder>,
+        events: Arc<dyn Events>,
         jobs: Arc<JobsRecorder>,
+        blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
-        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
-            Capability::Events,
-            Capability::Authz,
-            Capability::Jobs,
-        ]);
+        let capabilities: &'static [Capability] = if blobs.is_some() {
+            &[
+                Capability::Events,
+                Capability::Authz,
+                Capability::Blobs,
+                Capability::Jobs,
+            ]
+        } else {
+            &[Capability::Events, Capability::Authz, Capability::Jobs]
+        };
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
         ));
-        let events_service: Arc<dyn Events> = events;
         let jobs_service: Arc<dyn Jobs> = jobs;
-        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let mut builder = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .service(Capability::Authz, authz)
-            .service(Capability::Events, events_service)
-            .service(Capability::Jobs, jobs_service)
+            .service(Capability::Events, events)
+            .service(Capability::Jobs, jobs_service);
+        if let Some(blobs) = blobs {
+            builder = builder
+                .service(Capability::Blobs, blobs)
+                .content(Arc::new(NoContent));
+        }
+        builder
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(TestModules(enabled)))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -1085,10 +1112,103 @@ pub(crate) mod tests {
         handler: &dyn super::EventHandler,
         event: &EventEnvelope,
     ) {
+        commit(deliver_held(db, handler, event).await).await;
+    }
+
+    /// Runs `handler` on `event` and leaves the delivery transaction open.
+    async fn deliver_held(
+        db: &stube_db::Db,
+        handler: &dyn super::EventHandler,
+        event: &EventEnvelope,
+    ) -> stube_sdk::DeliveryTx {
         let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
         let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
         handler.handle(&mut delivery, event).await.unwrap();
+        delivery
+    }
+
+    async fn commit(delivery: stube_sdk::DeliveryTx) {
         delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    type Delivery = tokio::task::JoinHandle<Result<(), stube_sdk::jobs::ErrorCode>>;
+
+    /// Delivers `event` on its own connection in a task, which commits when the handler
+    /// returns.
+    fn spawn_deliver(
+        db: &stube_db::Db,
+        handler: &Arc<dyn super::EventHandler>,
+        event: &EventEnvelope,
+    ) -> Delivery {
+        let (db, handler, event) = (db.clone(), Arc::clone(handler), event.clone());
+        tokio::spawn(async move {
+            let (tx, scope) = begin_event(&db, event.household, &event.id.to_string()).await;
+            let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
+            handler.handle(&mut delivery, &event).await?;
+            commit(delivery).await;
+            Ok(())
+        })
+    }
+
+    /// Waits for a delivery task, so a lock cycle fails the test instead of hanging it.
+    async fn finished(delivery: Delivery) {
+        tokio::time::timeout(Duration::from_secs(20), delivery)
+            .await
+            .expect("the delivery never finished")
+            .expect("the delivery task panicked")
+            .expect("the handler failed");
+    }
+
+    /// Waits until a backend of this database waits for a lock whose wait event matches
+    /// `wait_event` (`advisory`, `transactionid`, `tuple`; `%` matches any).
+    async fn wait_for_lock_wait(db: &stube_db::Db, wait_event: &str) {
+        for _ in 0..500 {
+            let mut tx = db.instance_tx().await.unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock' AND wait_event LIKE $1",
+            )
+            .bind(wait_event)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            if waiting > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no backend waited for a {wait_event} lock");
+    }
+
+    /// Events whose first `publish` parks until released, to hold a handler in the middle
+    /// of its transaction.
+    #[derive(Debug, Default)]
+    struct GatedEvents {
+        reached: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl Events for GatedEvents {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: NewEvent,
+        ) -> BoxFuture<'a, Result<EventId, stube_sdk::events::EventError>> {
+            Box::pin(async move {
+                self.reached.notify_one();
+                self.release.notified().await;
+                Ok(EventId::new())
+            })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a stube_sdk::TxScope,
+            _: EventId,
+        ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+            Box::pin(async { Ok(true) })
+        }
     }
 
     #[tokio::test]
@@ -1986,6 +2106,7 @@ pub(crate) mod tests {
             .as_deref()
         {
             Some("heic") => "image/heic",
+            Some("avif") => "image/avif",
             Some("png") => "image/png",
             Some("mov") => "video/quicktime",
             _ => "image/jpeg",
@@ -2538,6 +2659,161 @@ pub(crate) mod tests {
 
         assert_eq!(sidecar_state(db, home, files.sidecar).await, (Some(mov), 0));
         assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn parallel_photo_arrivals_leave_the_preferred_owner_in_either_commit_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, first, second) in [
+            ("AvifCommitsFirst", "IMG_1.AVIF", "IMG_1.HEIC"),
+            ("HeicCommitsFirst", "IMG_1.HEIC", "IMG_1.AVIF"),
+        ] {
+            let (sidecar, first_file, second_file) = (new_file(), new_file(), new_file());
+            deliver(
+                db,
+                handler.as_ref(),
+                &xmp_event(home, &sidecar, folder, "IMG_1.xmp"),
+            )
+            .await;
+
+            let held = deliver_held(
+                db,
+                handler.as_ref(),
+                &media_event(home, &first_file, folder, first),
+            )
+            .await;
+            let waiting = spawn_deliver(
+                db,
+                &handler,
+                &media_event(home, &second_file, folder, second),
+            );
+            wait_for_lock_wait(db, "advisory").await;
+            assert!(!waiting.is_finished(), "folder {folder}");
+            commit(held).await;
+            finished(waiting).await;
+
+            let avif = if first == "IMG_1.AVIF" {
+                &first_file
+            } else {
+                &second_file
+            };
+            assert_eq!(
+                owner_of(db, home, &sidecar).await,
+                Some(asset_of_file(db, home, avif).await),
+                "folder {folder}: the lowest lower-cased name owns IMG_1.xmp"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sidecar_and_a_photo_arriving_together_pair_in_either_commit_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        for (folder, photo_commits_first) in [("PhotoFirst", true), ("SidecarFirst", false)] {
+            let (photo, sidecar) = (new_file(), new_file());
+            let photo_event = media_event(home, &photo, folder, "IMG_1.JPG");
+            let sidecar_event = xmp_event(home, &sidecar, folder, "IMG_1.xmp");
+            let (first, second) = if photo_commits_first {
+                (&photo_event, &sidecar_event)
+            } else {
+                (&sidecar_event, &photo_event)
+            };
+
+            let held = deliver_held(db, handler.as_ref(), first).await;
+            let waiting = spawn_deliver(db, &handler, second);
+            wait_for_lock_wait(db, "advisory").await;
+            assert!(!waiting.is_finished(), "folder {folder}");
+            commit(held).await;
+            finished(waiting).await;
+
+            assert_eq!(
+                owner_of(db, home, &sidecar).await,
+                Some(asset_of_file(db, home, &photo).await),
+                "folder {folder}"
+            );
+        }
+    }
+
+    /// Transaction A pairs `IMG_1.xmp` with a new HEIC and then extracts the JPEG it took
+    /// the sidecar from again; transaction D deletes that JPEG. Without a shared lock, D
+    /// holds the JPEG and waits for the sidecar row while A holds the row and waits for the
+    /// JPEG.
+    #[tokio::test]
+    async fn deleting_a_sidecars_old_owner_while_a_new_photo_takes_it_cannot_deadlock() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (jpeg_file, sidecar_file) = (new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let jpeg = seed_asset(
+            &mut tx,
+            home,
+            jpeg_file.uuid(),
+            ("Camera", "IMG_1.JPG"),
+            None,
+        )
+        .await;
+        seed_sidecar(
+            &mut tx,
+            home,
+            sidecar_file.uuid(),
+            ("Camera", "IMG_1.xmp"),
+            jpeg,
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let gate = Arc::new(GatedEvents::default());
+        let arriving = handler_from_context(test_context(
+            true,
+            gate.clone(),
+            Arc::new(JobsRecorder::default()),
+        ));
+        let deleting = handler_from_context(context(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::new(JobsRecorder::default()),
+            Some(Arc::new(ReferenceSet::default())),
+        ));
+        let heic_file = new_file();
+
+        let arrival = spawn_deliver(
+            db,
+            &arriving,
+            &media_event(home, &heic_file, "Camera", "IMG_1.HEIC"),
+        );
+        gate.reached.notified().await;
+        let deletion = spawn_deliver(
+            db,
+            &deleting,
+            &file_event(home, &jpeg_file, "image/jpeg", "managed", FILE_DELETED),
+        );
+        wait_for_lock_wait(db, "%").await;
+        gate.release.notify_one();
+        tokio::join!(finished(arrival), finished(deletion));
+
+        assert_eq!(
+            owner_of(db, home, &sidecar_file).await,
+            Some(asset_of_file(db, home, &heic_file).await),
+            "the sidecar stays with the HEIC that took it"
+        );
+        let mut tx = begin(db, home).await;
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(jpeg)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(remaining, 0, "the JPEG is deleted");
     }
 
     #[test]

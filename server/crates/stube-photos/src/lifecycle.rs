@@ -1,25 +1,21 @@
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use serde_json::json;
     use stube_sdk::authz::Authz;
-    use stube_sdk::blobs::{
-        BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
-    };
+    use stube_sdk::blobs::Blobs;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::db::sqlx;
     use stube_sdk::events::{EventId, Events};
     use stube_sdk::household_modules::HouseholdModules;
-    use stube_sdk::scope::{HouseholdTx, TxScope};
     use stube_sdk::{
-        BoxFuture, Capability, Content, ContentRead, EventEnvelope, GlobalId, Manifest, Principal,
-        Problem, time::OffsetDateTime,
+        BoxFuture, Capability, EventEnvelope, GlobalId, Manifest, Problem, time::OffsetDateTime,
     };
     use uuid::Uuid;
 
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{NoContent, ReferenceSet, begin, household, migrated};
 
     const FILE_CREATED: &str = "dev.stube.files.file.created";
     const FILE_UPDATED: &str = "dev.stube.files.file.updated";
@@ -29,88 +25,8 @@ mod tests {
     const FILE_DELETED: &str = "dev.stube.files.file.deleted";
     const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
 
-    #[derive(Debug, Default)]
-    struct ReferenceSet(Mutex<Vec<GlobalId>>);
-
-    impl ReferenceSet {
-        fn contains(&self, owner: &GlobalId) -> bool {
-            self.0.lock().unwrap().contains(owner)
-        }
-    }
-
-    impl Blobs for ReferenceSet {
-        fn put<'a>(
-            &'a self,
-            _: &'a TxScope,
-            _: ByteStream,
-            _: Option<BlobHash>,
-            _: Option<&'a str>,
-        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
-            Box::pin(async { Err(BlobError::NotFound) })
-        }
-
-        fn read<'a>(
-            &'a self,
-            _: &'a TxScope,
-            _: &'a GlobalId,
-            _: &'a BlobHash,
-            _: ByteRange,
-        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
-            Box::pin(async { Err(BlobError::NotFound) })
-        }
-
-        fn reference<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a BlobHash,
-            _: &'a GlobalId,
-            _: Grant<'a>,
-            _: Option<&'a str>,
-        ) -> BoxFuture<'a, Result<(), BlobError>> {
-            Box::pin(async { Err(BlobError::NotFound) })
-        }
-
-        fn release<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            owner: &'a GlobalId,
-            _: Option<&'a BlobHash>,
-        ) -> BoxFuture<'a, Result<u64, BlobError>> {
-            Box::pin(async move {
-                let mut refs = self.0.lock().unwrap();
-                let before = refs.len();
-                refs.retain(|referenced| referenced != owner);
-                Ok(u64::try_from(before - refs.len()).unwrap_or_default())
-            })
-        }
-    }
-
     #[derive(Debug, Clone, Copy)]
     struct Enabled;
-
-    struct NoContent;
-
-    impl Content for NoContent {
-        fn read<'a>(
-            &'a self,
-            _: &'a TxScope,
-            _: &'a GlobalId,
-            _: ByteRange,
-        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-            Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
-        }
-
-        fn read_for<'a>(
-            &'a self,
-            _: &'a TxScope,
-            _: &'a GlobalId,
-            _: &'a GlobalId,
-            _: ByteRange,
-        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-            Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
-        }
-    }
 
     impl HouseholdModules for Enabled {
         fn is_enabled<'a>(

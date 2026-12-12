@@ -149,6 +149,25 @@ Photos SHALL pair an XMP sidecar with at most one photo in its folder, by an ord
 - **WHEN** the recovery handles a sidecar of one household while another household has the same file ids and the same video-held pairing, or the household has Photos disabled
 - **THEN** the other household's pairing, assets and jobs are untouched, and the disabled household changes nothing
 
+### Requirement: Concurrent pairing ends as a sequential run would
+
+Photos SHALL serialize the transactions of one household that pair or delete, so overlapping arrivals end in the pairing a sequential run would and never deadlock. The lock is in design D3.
+
+#### Scenario: Overlapping photo arrivals pair as if sequential
+
+- **WHEN** `IMG_1.xmp` is indexed and `IMG_1.AVIF` and `IMG_1.HEIC` then arrive in two overlapping transactions, in either commit order
+- **THEN** the second transaction waits for the first and `IMG_1.xmp` belongs to `IMG_1.AVIF`
+
+#### Scenario: A sidecar and its photo arrive together
+
+- **WHEN** `IMG_1.JPG` and `IMG_1.xmp` arrive in two overlapping transactions, in either commit order
+- **THEN** `IMG_1.xmp` belongs to `IMG_1.JPG`
+
+#### Scenario: Deleting an owner while its sidecar moves away does not deadlock
+
+- **WHEN** `IMG_1.xmp` belongs to `IMG_1.JPG`, and `IMG_1.HEIC` is indexed while `IMG_1.JPG` is deleted in overlapping transactions
+- **THEN** both transactions complete and `IMG_1.xmp` belongs to `IMG_1.HEIC`
+
 ### Requirement: Metadata is extracted with a defined precedence
 
 Photos SHALL extract capture time and offset, GPS, dimensions, orientation, duration, camera and description from EXIF, embedded XMP, XMP sidecar files and video containers. Per field the first available source SHALL win: user override, sidecar file, embedded XMP, EXIF, video container, file name pattern, file time (capture time only). Ordering SHALL use local wall-clock time; the API SHALL also expose absolute time and whether the offset is known.

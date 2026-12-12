@@ -68,7 +68,28 @@ pub(super) enum Scope<'a> {
     },
 }
 
+/// Serializes every transaction of one household that pairs or deletes, until it ends.
+///
+/// The owner is computed from the rows a statement can see, so two transactions that each
+/// miss the other's uncommitted photo or sidecar would leave a non-preferred owner. Take
+/// this lock before the transaction's first write to `m_photos.assets` or
+/// `m_photos.sidecar_files`, so no transaction waits for it while holding a row the lock
+/// holder needs. The lock is per household because a sidecar's upsert can change its
+/// folder.
+pub(super) async fn lock_pairing(tx: &mut HouseholdTx) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "stube/photos/sidecar-pairing/{}",
+            tx.household().uuid()
+        ))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// Stores the deterministic owner of every sidecar in `scope` and returns the changes.
+///
+/// The caller must hold [`lock_pairing`].
 pub(super) async fn assign_owners(
     tx: &mut HouseholdTx,
     scope: Scope<'_>,
@@ -115,6 +136,7 @@ pub(super) async fn recover(
     tx: &mut HouseholdTx,
     file: Uuid,
 ) -> Result<BTreeSet<Uuid>, sqlx::Error> {
+    lock_pairing(tx).await?;
     let marked: Option<(String, String, String, Option<Uuid>)> = sqlx::query_as(
         "UPDATE m_photos.sidecar_files SET pairing_revision = 1 \
          WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1 \
