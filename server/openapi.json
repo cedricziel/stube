@@ -5116,7 +5116,7 @@
                 }
               }
             },
-            "description": "The caller-visible album data"
+            "description": "The caller's visible library counts and latest successful index time, plus the household's index progress"
           },
           "401": {
             "content": {
@@ -5166,7 +5166,7 @@
         "operationId": "rescanLibrary",
         "parameters": [
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5184,7 +5184,17 @@
                 }
               }
             },
-            "description": "The caller-visible album data"
+            "description": "The accepted rescan job"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The Idempotency-Key header is invalid"
           },
           "401": {
             "content": {
