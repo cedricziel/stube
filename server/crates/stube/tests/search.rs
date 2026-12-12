@@ -56,6 +56,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn text_file_is_found_by_content() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -104,6 +105,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn invisible_file_never_appears_in_search() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -144,6 +146,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn trashed_subtree_leaves_search() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -178,6 +181,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn hosts_in_one_process_index_their_own_files() {
             let first = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -218,6 +222,7 @@ mod http {
             second.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn empty_text_file_is_searchable_by_title() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -230,6 +235,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn nested_folders_leave_and_return_with_their_ancestor() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -251,6 +257,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn individually_trashed_descendant_stays_out_after_ancestor_restore() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -283,6 +290,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(feature = "files")]
         /// Folders `a` > `b` > `c`, each holding one markdown file.
         struct Tree {
             a: uuid::Uuid,
@@ -293,6 +301,7 @@ mod http {
             c_file: uuid::Uuid,
         }
 
+        #[cfg(feature = "files")]
         impl Tree {
             fn all(&self) -> [(&'static str, uuid::Uuid); 6] {
                 [
@@ -306,6 +315,7 @@ mod http {
             }
         }
 
+        #[cfg(feature = "files")]
         fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
             let (a, a_global) = create_folder(f, token, root, "a");
             let (b, b_global) = create_folder(f, token, &a_global, "b");
@@ -320,6 +330,7 @@ mod http {
             }
         }
 
+        #[cfg(feature = "files")]
         fn create_folder(
             f: &Fixture,
             token: &str,
@@ -338,11 +349,13 @@ mod http {
             (id, global)
         }
 
+        #[cfg(feature = "files")]
         fn trash(f: &Fixture, token: &str, id: uuid::Uuid) {
             let response = f.rest(token, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
             assert_eq!(response.status, 204, "{}", response.text);
         }
 
+        #[cfg(feature = "files")]
         fn restore(f: &Fixture, token: &str, id: uuid::Uuid) {
             let response = f.rest_with_idempotency(
                 token,
@@ -354,6 +367,7 @@ mod http {
             assert_eq!(response.status, 200, "{}", response.text);
         }
 
+        #[cfg(feature = "files")]
         /// A token that reads and writes Files, and the root of the first space.
         fn files_session(f: &Fixture) -> (String, String) {
             let token = f.token(
@@ -368,6 +382,7 @@ mod http {
             (token, root)
         }
 
+        #[cfg(feature = "files")]
         async fn document_exists(f: &Fixture, kind: &str, id: uuid::Uuid) -> bool {
             let mut tx = f.db().instance_tx().await.unwrap();
             let exists = sqlx::query_scalar(
@@ -384,6 +399,7 @@ mod http {
             exists
         }
 
+        #[cfg(feature = "files")]
         async fn wait_for_document(f: &Fixture, kind: &str, id: uuid::Uuid, present: bool) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
             while document_exists(f, kind, id).await != present {
@@ -396,6 +412,7 @@ mod http {
             }
         }
 
+        #[cfg(feature = "files")]
         async fn wait_for_hit(f: &Fixture, token: &str, query: &str, title: &str) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
@@ -416,6 +433,7 @@ mod http {
             }
         }
 
+        #[cfg(feature = "files")]
         fn create_markdown(
             f: &Fixture,
             token: &str,
