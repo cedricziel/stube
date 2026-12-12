@@ -31,6 +31,7 @@ const details = {
   place: { city: "Munich", region: "Bavaria", country: "Germany" },
   location: { latitude: 48.1, longitude: 11.5, altitude: null },
   file_path: "Photos/Holidays/2026/A very long folder name/IMG_1.jpg",
+  source: { file: "stube:files:file:00000000-0000-7000-8000-000000000101" },
 };
 
 const mounted: (() => void)[] = [];
@@ -44,11 +45,16 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 
 async function openInfo() {
+  const opened: unknown[][] = [];
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
   ctx.api.mediaUrl = (path) => `/__missing__${path}`;
+  ctx.objects.open = (...args) => {
+    opened.push(args);
+    return Promise.resolve();
+  };
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     if (pathname === "/api/photos/v1/timeline/buckets")
@@ -68,7 +74,7 @@ async function openInfo() {
   await userEvent.keyboard("{ArrowRight}{Enter}");
   const dialog = await screen.findByRole("dialog");
   const toggle = screen.getByRole("button", { name: "Info" });
-  return { dialog, toggle, stage: present(dialog.querySelector(".stage")) };
+  return { dialog, toggle, opened, stage: present(dialog.querySelector(".stage")) };
 }
 
 describe("Photos viewer info panel browser behavior", () => {
@@ -114,6 +120,38 @@ describe("Photos viewer info panel browser behavior", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await userEvent.keyboard("{Tab}");
     expect(present(toggle.closest("dialog")).contains(document.activeElement)).toBe(true);
+  });
+
+  it("show_in_files_from_info_panel", async () => {
+    await page.viewport(1280, 800);
+    const before = location.href;
+    const { dialog, toggle, opened } = await openInfo();
+    const reach = async (control: HTMLElement) => {
+      let tabs = 0;
+      while (document.activeElement !== control && tabs < 10) {
+        await userEvent.tab();
+        tabs++;
+      }
+      expect(document.activeElement).toBe(control);
+      return tabs;
+    };
+
+    toggle.blur();
+    document.body.focus();
+    expect(await reach(toggle)).toBeGreaterThanOrEqual(1);
+    await userEvent.keyboard("{Enter}");
+    const files = await screen.findByRole("button", { name: "Show in Files" });
+    expect(await reach(files)).toBeGreaterThanOrEqual(1);
+
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(" ");
+
+    const file = "stube:files:file:00000000-0000-7000-8000-000000000101";
+    expect(opened).toEqual([[file], [file]]);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(files);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(location.href).toBe(before);
   });
 });
 

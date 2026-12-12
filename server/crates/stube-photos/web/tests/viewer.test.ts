@@ -86,6 +86,7 @@ function open(
     };
   };
   return {
+    ctx,
     emit() {
       listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
     },
@@ -1078,6 +1079,164 @@ describe("Photos preview viewer", () => {
       expect(panel.getAttribute("tabindex")).toBe("0");
       await fireEvent.click(toggle);
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    describe("Show in Files", () => {
+      const fileOf = (n: number) => `stube:files:file:${assetId(n + 100)}`;
+      const withSource = (n: number) => detail(n, { source: { file: fileOf(n) } });
+      const BUTTON = "Show in Files";
+      const button = () => screen.queryByRole("button", { name: BUTTON });
+      const FAILED = "Files couldn't open this file";
+
+      function spyOpen(app: ReturnType<typeof open>, result: () => Promise<void> = () => Promise.resolve()) {
+        const spy = vi.fn((_id: string, ..._rest: unknown[]) => result());
+        app.ctx.objects.open = spy;
+        return spy;
+      }
+
+      it("show_in_files_opens_file", async () => {
+        const app = open(three(), byId({ [uuid(1)]: ok(withSource(1)) }));
+        const spy = spyOpen(app);
+        const { dialog } = await openInfo();
+
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        await fireEvent.click(present(button()));
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls[0]).toEqual([fileOf(1)]);
+        expect(screen.queryByRole("dialog")).toBe(dialog);
+        expect(dialog.textContent).toContain("1 of 3 loaded");
+        expect(dialog.querySelector("a, [download]")).toBeNull();
+      });
+
+      it("root_show_in_files_opens_object_without_mime", async () => {
+        const app = open(three(), byId({ [uuid(1)]: ok(withSource(1)) }));
+        const forwarded = app.ctx.objects.open.bind(app.ctx.objects);
+        const spy = vi.fn((...args: Parameters<typeof forwarded>) => forwarded(...args));
+        app.ctx.objects.open = spy;
+        await openInfo();
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+
+        await fireEvent.click(present(button()));
+
+        // No second argument: the shell then uses the file's own type to pick the handler.
+        expect(spy.mock.calls).toEqual([[fileOf(1)]]);
+        expect(app.ctx.calls.objects).toEqual([fileOf(1)]);
+      });
+
+      it("show_in_files_absent_without_source", async () => {
+        let late!: (response: Response) => void;
+        const held = new Promise<Response>((resolve) => {
+          late = resolve;
+        });
+        const answers: Record<string, () => Response | Promise<Response>> = {
+          [uuid(1)]: ok(withSource(1)),
+          [uuid(3)]: () => held,
+        };
+        const app = open(three(), byId(answers));
+        const { dialog, panel } = await openInfo();
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        answers[uuid(1)] = ok(detail(1));
+
+        const answer = app.hold();
+        window.dispatchEvent(new Event("focus"));
+        answer(new Response(null, { status: 304 }));
+        await waitFor(() => {
+          expect(button()).toBeNull();
+        });
+        expect(panel.textContent).toContain("IMG_1.jpg");
+
+        await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        await waitFor(() => {
+          expect(panel.textContent).toContain("Details are no longer available");
+        });
+        expect(button()).toBeNull();
+
+        await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        expect(panel.getAttribute("aria-busy")).toBe("true");
+        expect(button()).toBeNull();
+        late(json(withSource(3), '"d"'));
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        expect(panel.textContent).not.toContain("couldn't");
+      });
+
+      it("show_in_files_follows_navigation", async () => {
+        let late!: (response: Response) => void;
+        const held = new Promise<Response>((resolve) => {
+          late = resolve;
+        });
+        const app = open(
+          three(),
+          byId({ [uuid(1)]: () => held, [uuid(2)]: ok(withSource(2)) }),
+        );
+        const spy = spyOpen(app);
+        const { dialog, panel } = await openInfo();
+
+        await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        late(json(withSource(1), '"d"'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await fireEvent.click(present(button()));
+
+        expect(panel.textContent).toContain("IMG_2.jpg");
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls[0]).toEqual([fileOf(2)]);
+      });
+
+      it("show_in_files_failure_keeps_focus_with_status", async () => {
+        const app = open(three(), byId({ [uuid(1)]: ok(withSource(1)), [uuid(2)]: ok(withSource(2)) }));
+        spyOpen(app, () => Promise.reject(new Error("offline")));
+        const { dialog, panel } = await openInfo();
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+        present(button()).focus();
+
+        await fireEvent.click(present(button()));
+
+        await waitFor(() => {
+          expect(within(panel).getByRole("status").textContent).toBe(FAILED);
+        });
+        expect(document.activeElement).toBe(button());
+        expect(screen.queryByRole("dialog")).toBe(dialog);
+
+        await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        await waitFor(() => {
+          expect(panel.textContent).toContain("IMG_2.jpg");
+        });
+        expect(within(panel).queryByRole("status")).toBeNull();
+        expect(panel.textContent).not.toContain(FAILED);
+      });
+
+      it("show_in_files_is_keyboard_operable", async () => {
+        const app = open(three(), byId({ [uuid(1)]: ok(withSource(1)) }));
+        const spy = spyOpen(app);
+        await openInfo();
+        await waitFor(() => {
+          expect(button()).not.toBeNull();
+        });
+
+        const control = present(button());
+        expect(control.tagName).toBe("BUTTON");
+        expect(control.getAttribute("type")).toBe("button");
+        expect(control.hasAttribute("tabindex")).toBe(false);
+        expect(control.hasAttribute("disabled")).toBe(false);
+        control.focus();
+        expect(document.activeElement).toBe(control);
+        // jsdom does not turn Enter and Space into clicks; the browser test presses them.
+        await fireEvent.click(control);
+        expect(spy).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });
