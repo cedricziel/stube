@@ -605,11 +605,13 @@ async fn insert_file(
         let asset_id: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM m_photos.assets WHERE household_id = $1 AND folder_path = $2 \
              AND kind = 'photo' \
-             AND lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($3) \
+             AND (lower(file_name) = lower($3) \
+                  OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4)) \
              ORDER BY id LIMIT 1",
         )
         .bind(tx.household())
         .bind(folder)
+        .bind(stem)
         .bind(stem)
         .fetch_optional(tx.conn())
         .await?;
@@ -675,12 +677,14 @@ async fn insert_file(
         let (_, stem) = split_stem(&data.path);
         sqlx::query(
             "UPDATE m_photos.sidecar_files SET asset_id = $3 \
-             WHERE household_id = $1 AND folder_path = $2 AND lower(stem) = lower($4)",
+             WHERE household_id = $1 AND folder_path = $2 \
+               AND (lower(stem) = lower($4) OR lower(full_name) = lower($5 || '.xmp'))",
         )
         .bind(tx.household())
         .bind(folder)
         .bind(asset_id)
         .bind(stem)
+        .bind(&data.name)
         .execute(tx.conn())
         .await?;
     }
@@ -1519,7 +1523,10 @@ pub(crate) mod tests {
         let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let handler = handler(true, Arc::new(EventRecorder::default()));
 
-        deliver(db, handler.as_ref(), &sidecar_event(home, &sidecar)).await;
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_0001.jpg.xmp");
+        sidecar_event.data["path"] = json!("Camera/IMG_0001.jpg.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
         let image_event = file_event(
             home,
             &image,
@@ -1540,6 +1547,44 @@ pub(crate) mod tests {
         .await
         .unwrap();
         assert!(paired.is_some());
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sidecar_does_not_pair_across_image_extensions() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let image = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let mut image_event = file_event(
+            home,
+            &image,
+            "image/png",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        image_event.data["name"] = json!("IMG_1.PNG");
+        image_event.data["path"] = json!("Camera/IMG_1.PNG");
+        deliver(db, handler.as_ref(), &image_event).await;
+
+        let mut sidecar_event = sidecar_event(home, &sidecar);
+        sidecar_event.data["name"] = json!("IMG_1.JPG.xmp");
+        sidecar_event.data["path"] = json!("Camera/IMG_1.JPG.xmp");
+        deliver(db, handler.as_ref(), &sidecar_event).await;
+
+        let mut tx = begin(db, home).await;
+        let paired: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(paired.is_none());
         tx.commit().await.unwrap();
     }
 
