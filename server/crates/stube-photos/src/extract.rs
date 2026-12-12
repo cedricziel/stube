@@ -18,6 +18,34 @@ const EXTRACT_KIND: &str = "photos.extract";
 const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
+/// The sidecar an asset imports, as `(file_id, content_version)`: the one named
+/// `<file name>.xmp` first, then the lowest file id. `$1` is the household and `$2` the
+/// asset. A macro so the read and the write guard splice in the same text.
+macro_rules! effective_sidecar {
+    () => {
+        "SELECT sidecar.file_id, sidecar.content_version \
+         FROM m_photos.sidecar_files AS sidecar \
+         JOIN m_photos.assets AS asset \
+           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                  sidecar.file_id \
+         LIMIT 1"
+    };
+}
+
+/// A sidecar's file id and content version.
+type SidecarIdentity = (Uuid, i64);
+
+/// The effective sidecar of an asset as one extraction saw it.
+struct SidecarRead {
+    /// What the XMP held; `None` when there is no sidecar or it does not parse.
+    metadata: Option<stube_xmp::Metadata>,
+    /// Which sidecar it was, even when it does not parse; `None` when none is paired.
+    identity: Option<SidecarIdentity>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct ExtractPayload {
     asset: Uuid,
@@ -87,7 +115,16 @@ impl JobHandler for ExtractJob {
                     code: ErrorCode::new("wrong-scope").unwrap_or(ErrorCode::PANICKED),
                 };
             };
-            match extract(ctx, &job, scope, payload.asset, payload.content_version).await {
+            match extract(
+                ctx,
+                &job,
+                scope,
+                payload.asset,
+                payload.content_version,
+                None,
+            )
+            .await
+            {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -104,6 +141,10 @@ struct AssetRow {
     file_etag: Option<String>,
 }
 
+/// Extracts one asset. The metadata write is dropped, and the job completes, when the
+/// asset's effective sidecar is no longer the one this attempt read: whoever changed it
+/// enqueued a newer extraction. `sidecar_read` stands in for the sidecar the attempt read,
+/// so tests can run the write with an observation that has since gone stale.
 #[expect(
     clippy::too_many_lines,
     reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
@@ -114,6 +155,7 @@ async fn extract(
     scope: TxScope,
     asset: Uuid,
     expected_version: i64,
+    sidecar_read: Option<SidecarRead>,
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
@@ -217,7 +259,14 @@ async fn extract(
         None
     };
     let embedded_xmp = embedded_xmp(&original);
-    let sidecar = load_sidecar(ctx, &scope, asset).await?;
+    let SidecarRead {
+        metadata: sidecar,
+        identity: observed,
+    } = if let Some(read) = sidecar_read {
+        read
+    } else {
+        load_sidecar(ctx, &scope, asset).await?
+    };
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let override_row = sqlx::query_as::<
         _,
@@ -275,14 +324,19 @@ async fn extract(
     } else {
         None
     };
-    let revision: Option<i64> = sqlx::query_scalar(
+    let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
          altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
          camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
          iso = $22, focal_mm = $23, rating = $24, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $25 \
-           AND state = 'pending' AND trashed_at IS NULL RETURNING revision",
+           AND state = 'pending' AND trashed_at IS NULL \
+           AND (SELECT effective.file_id FROM (", effective_sidecar!(), ") AS effective) \
+               IS NOT DISTINCT FROM $26 \
+           AND (SELECT effective.content_version FROM (", effective_sidecar!(), ") AS effective) \
+               IS NOT DISTINCT FROM $27 \
+         RETURNING revision"),
     )
     .bind(tx.household())
     .bind(asset)
@@ -357,6 +411,8 @@ async fn extract(
             .map(i16::from),
     )
     .bind(expected_version)
+    .bind(observed.map(|(file, _)| file))
+    .bind(observed.map(|(_, version)| version))
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
@@ -490,26 +546,20 @@ async fn load_sidecar(
     ctx: &ModuleCtx,
     scope: &TxScope,
     asset: Uuid,
-) -> Result<Option<stube_xmp::Metadata>, JobOutcome> {
+) -> Result<SidecarRead, JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
-    let file_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
-         JOIN m_photos.assets AS asset \
-           ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
-         WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
-           AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
-         ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
-                  sidecar.file_id \
-         LIMIT 1",
-    )
-    .bind(tx.household())
-    .bind(asset)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|_| retry("database"))?;
+    let identity: Option<SidecarIdentity> = sqlx::query_as(effective_sidecar!())
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
-    let Some(file_id) = file_id else {
-        return Ok(None);
+    let Some((file_id, _)) = identity else {
+        return Ok(SidecarRead {
+            metadata: None,
+            identity: None,
+        });
     };
     let file = stube_sdk::GlobalId::from_parts("files", "file", file_id)
         .map_err(|_| permanent("invalid-sidecar-id"))?;
@@ -535,7 +585,10 @@ async fn load_sidecar(
     let bytes = collect(read.body, 1 << 20)
         .await
         .map_err(|_| retry("sidecar-unavailable"))?;
-    Ok(stube_xmp::parse(&bytes).ok())
+    Ok(SidecarRead {
+        metadata: stube_xmp::parse(&bytes).ok(),
+        identity,
+    })
 }
 
 fn embedded_xmp(bytes: &[u8]) -> Option<stube_xmp::Metadata> {
@@ -1740,6 +1793,221 @@ pub(crate) mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(description, None);
+    }
+
+    fn caption(text: &str) -> stube_xmp::Metadata {
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some(text.to_owned());
+        metadata
+    }
+
+    /// Pairs the sidecar `file` named `name` at `version` with `asset`.
+    async fn pair_sidecar(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file: Uuid,
+        (name, version): (&str, i64),
+    ) {
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, $3, 'Camera', $4, $5, $6)",
+        )
+        .bind(home)
+        .bind(file)
+        .bind(version)
+        .bind(stem)
+        .bind(name)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Runs one extraction attempt of `asset`, with `sidecar_read` standing in for what it
+    /// read of the sidecar when given, and returns its outcome and how many jobs it
+    /// enqueued.
+    async fn run_extract(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        sidecars: Vec<(Uuid, Vec<u8>)>,
+        sidecar_read: Option<super::SidecarRead>,
+    ) -> (JobOutcome, usize) {
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = context_with_content(
+            db,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars,
+            },
+            Arc::clone(&jobs),
+            Arc::new(EventRecorder::default()),
+            Arc::new(UnusedBlobs),
+        );
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.extract",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let scope = job.scope().unwrap();
+        let outcome = match super::extract(&ctx, &job, scope, asset, 1, sidecar_read).await {
+            Ok(()) => JobOutcome::Done,
+            Err(outcome) => outcome,
+        };
+        let enqueued = jobs.0.lock().unwrap().len();
+        (outcome, enqueued)
+    }
+
+    async fn revision_and_description(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> (i64, Option<String>) {
+        let mut tx = crate::test_support::begin(db, home).await;
+        let row = sqlx::query_as(
+            "SELECT revision, description FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    struct SidecarCase {
+        name: &'static str,
+        /// The sidecars paired with the asset when the attempt writes: file, name, version.
+        paired: Vec<(Uuid, &'static str, i64)>,
+        /// What the attempt read earlier; `None` lets it read the sidecar itself.
+        read: Option<super::SidecarRead>,
+        writes: bool,
+    }
+
+    #[tokio::test]
+    async fn extraction_writes_only_while_its_sidecar_observation_is_current() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (old, new) = (Uuid::now_v7(), Uuid::now_v7());
+        let read = |identity| super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity,
+        };
+        let cases = [
+            SidecarCase {
+                name: "another sidecar owns the asset now",
+                paired: vec![(new, "IMG_1.JPG.xmp", 1)],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the same sidecar has a newer version",
+                paired: vec![(old, "IMG_1.xmp", 2)],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "a sidecar was paired after the attempt found none",
+                paired: vec![(old, "IMG_1.xmp", 1)],
+                read: Some(read(None)),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the sidecar is gone",
+                paired: vec![],
+                read: Some(read(Some((old, 1)))),
+                writes: false,
+            },
+            SidecarCase {
+                name: "the same sidecar at the same version",
+                paired: vec![(old, "IMG_1.xmp", 1)],
+                read: None,
+                writes: true,
+            },
+            SidecarCase {
+                name: "no sidecar before and after",
+                paired: vec![],
+                read: None,
+                writes: true,
+            },
+        ];
+
+        for case in cases {
+            let home = household(db, case.name).await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            for (file, name, version) in case.paired {
+                pair_sidecar(db, home, asset, file, (name, version)).await;
+            }
+            let (revision, _) = revision_and_description(db, home, asset).await;
+            let served = vec![
+                (old, stube_xmp::render(&caption("current")).into_bytes()),
+                (new, stube_xmp::render(&caption("current")).into_bytes()),
+            ];
+
+            let (outcome, enqueued) = run_extract(db, home, asset, served, case.read).await;
+
+            assert!(
+                matches!(outcome, JobOutcome::Done),
+                "{}: {outcome:?}",
+                case.name
+            );
+            let (after, description) = revision_and_description(db, home, asset).await;
+            if case.writes {
+                assert_eq!((after, enqueued), (revision + 1, 1), "{}", case.name);
+            } else {
+                assert_eq!(
+                    (after, description, enqueued),
+                    (revision, None, 0),
+                    "{}: the job completes without a write or a derive job",
+                    case.name
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_newer_extraction_writes_what_the_dropped_attempt_would_not() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (old, new) = (Uuid::now_v7(), Uuid::now_v7());
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        pair_sidecar(db, home, asset, new, ("IMG_1.JPG.xmp", 1)).await;
+        let served = vec![(new, stube_xmp::render(&caption("fresh")).into_bytes())];
+
+        let stale = super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity: Some((old, 1)),
+        };
+        let (outcome, _) = run_extract(db, home, asset, served.clone(), Some(stale)).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(revision_and_description(db, home, asset).await.1, None);
+
+        let (outcome, enqueued) = run_extract(db, home, asset, served, None).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(
+            revision_and_description(db, home, asset).await.1.as_deref(),
+            Some("fresh")
+        );
+        assert_eq!(enqueued, 1);
     }
 
     #[tokio::test]
