@@ -2231,7 +2231,7 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
-        assert!(fixture.world.jobs.of_kind("music.rescan").is_empty());
+        assert_eq!(fixture.world.jobs.of_kind("music.rescan").len(), 0);
     }
 
     #[test]
