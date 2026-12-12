@@ -176,7 +176,7 @@ describe("Photos Download original in a real browser", () => {
     listbox.focus();
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("dialog");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
     expect(screen.getByRole("button", { name: "Download original" }).hasAttribute("aria-busy")).toBe(false);
   });
 });

@@ -137,7 +137,7 @@ describe("Photos Live Photo playback in a real browser", () => {
     );
     expect(dialog.querySelector("img.preview")).not.toBeNull();
     expect(button().getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
   });
 
   it("motion_404_falls_back_to_still", async () => {

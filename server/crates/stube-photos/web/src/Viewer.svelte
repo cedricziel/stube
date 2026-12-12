@@ -416,6 +416,18 @@
   const archivedNow = $derived(valueOf("archived"));
   /** What the last archive or unarchive did, for the viewer to show until the member moves on. */
   let note = $state<string | null>(null);
+  /** What the viewer says about the asset on screen: one message at a time, the newest news first. */
+  const statusText = $derived.by(() => {
+    if (!asset) return "";
+    if (writeFailed && writeError) return writeFailed.message;
+    if (note) return note;
+    if (downloadError) return "The original couldn't be downloaded";
+    if (unplayable === asset.id) return "This video can't be played here";
+    if (originalStatus === "failed") return "The original can't be shown here; showing the preview";
+    if (asset.kind === "photo" && motionFailed.has(motionKey))
+      return "The Live Photo can't be played here";
+    return "";
+  });
   const writeBusy = $derived(asset !== undefined && writing.has(asset.id));
   const writeError = $derived(writeFailed !== null && writeFailed.id === asset?.id);
 
@@ -694,22 +706,9 @@
               Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
             </span>
           {/if}
-          {#if unplayable === asset.id}
-            <p class="notice" role="status">This video can't be played here</p>
-          {:else if originalStatus === "failed"}
-            <p class="notice" role="status">The original can't be shown here; showing the preview</p>
-          {:else if asset.kind === "photo" && motionFailed.has(motionKey)}
-            <p class="notice" role="status">The Live Photo can't be played here</p>
-          {/if}
         {/if}
-        {#if downloadError}
-          <p class="notice download" role="status">The original couldn't be downloaded</p>
-        {/if}
-        {#if writeFailed && writeError}
-          <p class="notice favourite-failed" role="status">{writeFailed.message}</p>
-        {:else if note}
-          <p class="notice favourite-failed" role="status">{note}</p>
-        {/if}
+        <!-- Always rendered, so a screen reader that watches it announces each change of text. -->
+        <p class="notice state-notice" role="status">{statusText}</p>
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
@@ -897,8 +896,10 @@
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
   }
-  .notice.favourite-failed {
-    inset-block-start: calc(var(--space-3) + 2 * var(--control-md));
+  /* The one place the viewer says what happened; with nothing to say it shows no box. */
+  .state-notice:empty {
+    padding: 0;
+    background: none;
   }
   :global(.favourite[aria-pressed="true"]) {
     color: var(--ink);
@@ -908,9 +909,6 @@
   }
   :global(.favourite[aria-disabled="true"]) {
     cursor: progress;
-  }
-  .notice.download {
-    inset-block-start: calc(var(--space-3) + var(--control-md));
   }
   .unavailable {
     display: flex;

@@ -197,7 +197,7 @@ describe("Photos viewer info panel browser behavior", () => {
     expect(opened).toEqual([[file], [file]]);
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(document.activeElement).toBe(files);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
     expect(location.href).toBe(before);
   });
 });

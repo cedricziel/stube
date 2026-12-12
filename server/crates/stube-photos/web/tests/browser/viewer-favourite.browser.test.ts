@@ -97,6 +97,6 @@ describe("Photos Favourite in a real browser", () => {
     ]);
     expect(document.activeElement).toBe(button);
     expect(screen.queryByRole("dialog")).toBe(dialog);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status")?.textContent ?? "").toBe("");
   });
 });
