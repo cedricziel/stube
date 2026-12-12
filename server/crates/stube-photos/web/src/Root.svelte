@@ -152,11 +152,17 @@
     };
   }
   /**
-   * After tiles left the view: the active tile is the next neighbour still listed, else the
-   * previous, and the focus is in the grid, or on the view's radio when nothing is left.
+   * After tiles left the view: the active tile is the nearest neighbour of the old active tile that
+   * the write did not take (the next one, else the previous) and the focus is in the grid, or on the
+   * view's radio when the view has no months. It runs only while nothing newer happened and the
+   * member's focus is still where the write left it: on the action, the grid or nowhere.
    */
-  async function settleAfterRemoval(neighbours: Neighbours | undefined): Promise<void> {
+  async function settleAfterRemoval(
+    neighbours: Neighbours | undefined,
+    still: () => boolean,
+  ): Promise<void> {
     await tick();
+    if (!still()) return;
     const listed = (id: string | undefined) =>
       id !== undefined && gridEntries.some((entry) => entry.asset.id === id);
     if (activeAssetId !== null && !listed(activeAssetId)) {
@@ -165,7 +171,8 @@
       const entry = gridEntries.find((candidate) => candidate.asset.id === pick);
       if (entry) activeIndex = entry.monthIndex;
     }
-    if (gridEntries.length > 0) {
+    // Only a view without months is empty: months that are loading or failed are not.
+    if (buckets.length > 0) {
       viewport?.focus();
       await tick();
       revealActive();
@@ -180,7 +187,9 @@
     if (bulkBusy || selection.ids.size === 0) return;
     const ids = [...selection.ids];
     const started = generation;
-    const run = bulkRun;
+    // A newer write takes the run: what an older one still has to do after its answer is not done.
+    const run = ++bulkRun;
+    const origin = document.activeElement;
     const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
     // Tiles that leave the view are replaced under the member by the nearest one that stays.
     const leaving = leavesView(view, { flag, value });
@@ -225,9 +234,21 @@
         selection = left;
       }
     }
+    // What this write itself changed in the selection is not "newer" than it.
+    const settled = intent;
     void announce(bulkSummary(flag, value, counts.updated, counts.missing));
     await revalidate();
-    if (leaving && current()) await settleAfterRemoval(neighbours);
+    if (!leaving) return;
+    const still = (): boolean => {
+      const focus = document.activeElement;
+      return (
+        current() &&
+        intent === settled &&
+        !viewerOpen &&
+        (focus === null || focus === document.body || focus === origin || focus === viewport)
+      );
+    };
+    await settleAfterRemoval(neighbours, still);
   }
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
