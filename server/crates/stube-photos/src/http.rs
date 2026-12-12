@@ -212,6 +212,10 @@ fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
             ),
         )
         .response("416", ApiResponse::new("The range lies outside the clip"))
+        .response(
+            "503",
+            ApiResponse::new("The file source holding the clip is unavailable; retry later"),
+        )
         .build()
 }
 
@@ -342,7 +346,8 @@ async fn motion_route(
         .content()
         .map_err(|error| Problem::internal(&error))?
         .read_for(&scope, &file, &asset, range)
-        .await?;
+        .await
+        .map_err(source_unavailable)?;
     let (size, bytes) = (read.meta.size, read.range.clone());
     let mut response = Response::new(axum::body::Body::from_stream(read.body));
     *response.status_mut() = if ranged {
@@ -398,6 +403,7 @@ struct PairingRow {
     taken_at: OffsetDateTime,
     duration_ms: Option<i32>,
     content_identifier: Option<String>,
+    state: String,
     hidden: bool,
 }
 
@@ -424,7 +430,7 @@ macro_rules! pairing_select {
     ($filter:literal) => {
         concat!(
             "SELECT a.id, a.file_id, a.kind, a.space_id, a.folder_path, a.file_name, a.taken_at, \
-             a.duration_ms, a.content_identifier, COALESCE(s.hidden, false) AS hidden \
+             a.duration_ms, a.content_identifier, a.state, COALESCE(s.hidden, false) AS hidden \
              FROM m_photos.assets a LEFT JOIN m_photos.asset_account_state s \
                ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
              WHERE a.household_id = $1 AND a.trashed_at IS NULL AND ",
@@ -468,8 +474,11 @@ async fn paired_clip(
         include_hidden,
         config.hidden_reauth,
     )?;
+    if still.state != "ready" {
+        return Err(not_found());
+    }
     let clip = sqlx::query_as::<_, PairingRow>(pairing_select!(
-        "a.motion_of = $2 AND a.kind = 'video' \
+        "a.motion_of = $2 AND a.kind = 'video' AND a.state = 'ready' \
          AND a.space_id IS NOT NULL AND a.space_id = $4 ORDER BY a.id LIMIT 1"
     ))
     .bind(tx.household())
@@ -495,6 +504,32 @@ async fn paired_clip(
         id: clip.id,
         file_id: clip.file_id,
     })
+}
+
+/// The problem type Files answers for a file on an offline mount (files design D3). The
+/// comparison is exact, so a rename on Files' side would silently stop the mapping.
+const FILES_MOUNT_UNAVAILABLE: &str = "urn:stube:problem:files:mount-unavailable";
+
+/// How long a client waits before retrying a read from an unavailable source.
+const RETRY_AFTER_SECONDS: &str = "30";
+
+/// `problem`, or `photos:source-unavailable` with `Retry-After` for an offline mount. It
+/// maps only what `read_for` answers after its own access checks, so a denied caller
+/// never learns the source is offline.
+fn source_unavailable(problem: Problem) -> Problem {
+    if problem.type_uri() != FILES_MOUNT_UNAVAILABLE {
+        return problem;
+    }
+    Problem::module(
+        crate::MODULE_ID,
+        "source-unavailable",
+        StatusCode::SERVICE_UNAVAILABLE,
+        "The source is unavailable",
+    )
+    .with_header(
+        header::RETRY_AFTER,
+        HeaderValue::from_static(RETRY_AFTER_SECONDS),
+    )
 }
 
 fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
@@ -1109,6 +1144,10 @@ mod tests {
     }
 
     fn context(db: &Db) -> ModuleCtx {
+        context_with(db, false)
+    }
+
+    fn context_with(db: &Db, offline: bool) -> ModuleCtx {
         let manifest = Manifest::new("photos", env!("CARGO_PKG_VERSION")).capabilities(&[
             Capability::Db,
             Capability::Authz,
@@ -1123,7 +1162,10 @@ mod tests {
         .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
         .service::<dyn Authz>(Capability::Authz, authz)
         .service::<dyn Blobs>(Capability::Blobs, Arc::new(TestBlobs))
-        .content(Arc::new(ClipContent(db.clone())))
+        .content(Arc::new(ClipContent {
+            db: db.clone(),
+            offline,
+        }))
         .sealer(Arc::new(stube_testkit::fakes::NoSealer))
         .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
         .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -1195,7 +1237,10 @@ mod tests {
 
     /// What `Content::read_for` guarantees a module: the principal views `via`, which
     /// holds a direct relation to `object`.
-    struct ClipContent(Db);
+    struct ClipContent {
+        db: Db,
+        offline: bool,
+    }
 
     impl Content for ClipContent {
         fn read<'a>(
@@ -1219,7 +1264,7 @@ mod tests {
                     return Err(Problem::core(CoreProblem::Forbidden));
                 };
                 let via = ObjectRef::from(via);
-                let mut tx = ModuleTxSource::new(self.0.clone(), "photos")
+                let mut tx = ModuleTxSource::new(self.db.clone(), "photos")
                     .unwrap()
                     .begin(scope)
                     .await?;
@@ -1231,6 +1276,14 @@ mod tests {
                 tx.rollback().await?;
                 if !related {
                     return Err(Problem::core(CoreProblem::NotFound));
+                }
+                if self.offline {
+                    return Err(Problem::module(
+                        "files",
+                        "mount-unavailable",
+                        http::StatusCode::SERVICE_UNAVAILABLE,
+                        "This mount is unavailable",
+                    ));
                 }
                 let size = u64::try_from(CLIP_BYTES.len()).unwrap();
                 let bytes = range
@@ -1395,6 +1448,10 @@ mod tests {
     }
 
     fn gateway_app(db: &Db, principal: Principal) -> Router {
+        gateway_app_with(db, principal, false)
+    }
+
+    fn gateway_app_with(db: &Db, principal: Principal, offline: bool) -> Router {
         let manifest = crate::Photos::default().manifest();
         let mut registry = Registry::default();
         for capability in manifest.capabilities {
@@ -1435,7 +1492,7 @@ mod tests {
         );
         let idempotency: Arc<dyn Idempotency> = Arc::new(NoIdempotency);
         stube_gateway::with_error_rendering(table.router(
-            &|_| context(db),
+            &|_| context_with(db, offline),
             &verifiers,
             &binding,
             &limits,
@@ -2165,6 +2222,73 @@ mod tests {
             execute(db.db(), home, sql, if on_clip { clip } else { still }).await;
 
             not_found_problem(&motion(&app, still, "", None).await, why);
+        }
+    }
+
+    #[tokio::test]
+    async fn motion_source_unavailable_is_503_with_retry_after() {
+        let db = migrated().await;
+        let home = household(db.db(), "Offline motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app_with(db.db(), owner, true);
+
+        let (status, headers, body) = motion(&app, still, "", None).await;
+
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            problem["type"],
+            "urn:stube:problem:photos:source-unavailable"
+        );
+        assert_eq!(headers[http::header::RETRY_AFTER], "30");
+    }
+
+    #[tokio::test]
+    async fn denied_caller_with_offline_source_still_gets_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Offline denied").await;
+        let owner = member(db.db(), home, "owner").await;
+        let stranger = member(db.db(), home, "member").await;
+        let friend = member(db.db(), home, "member").await;
+        let (still, _, still_file) = live_photo(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        let share = [TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", still_file),
+            "viewer",
+            account(&friend),
+        ))];
+        engine().write(&mut tx, &owner, &share, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+
+        for (who, why) in [
+            (stranger, "no view on the photo"),
+            (friend, "view on the photo, none on the clip"),
+        ] {
+            let app = gateway_app_with(db.db(), who, true);
+            not_found_problem(&motion(&app, still, "", None).await, why);
+        }
+    }
+
+    #[tokio::test]
+    async fn unready_clip_is_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Unready clip").await;
+        let owner = member(db.db(), home, "owner").await;
+        let app = gateway_app(db.db(), owner.clone());
+
+        for (state, on_clip) in [("pending", true), ("failed", true), ("pending", false)] {
+            let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+            let mut tx = begin(db.db(), home).await;
+            sqlx::query("UPDATE m_photos.assets SET state = $2 WHERE id = $1")
+                .bind(if on_clip { clip } else { still })
+                .bind(state)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            not_found_problem(&motion(&app, still, "", None).await, state);
         }
     }
 

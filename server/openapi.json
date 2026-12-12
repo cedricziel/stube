@@ -5784,6 +5784,9 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "description": "The file source holding the clip is unavailable; retry later"
           }
         },
         "security": [
