@@ -218,17 +218,22 @@ While select mode holds a selection, a "Selection" toolbar SHALL offer Favourite
 
 ### Requirement: Bulk Archive and focus after removal
 
-The "Selection" toolbar SHALL also offer Archive, or Unarchive when every selected photo is archived, only when the list says the archived state of each. When an archive, unarchive or unfavourite takes tiles out of the view, the active tile SHALL become the nearest photo the change did not take, after the selection first and else before it, and the focus SHALL go to the grid, or to the view's radio when nothing is left.
+The "Selection" toolbar SHALL also offer Archive, or Unarchive when every selected photo is archived, only when the list says the archived state of each. When an archive, unarchive or unfavourite takes tiles out of the view, the active tile SHALL move to the nearest unselected neighbour of the active tile, the next one first and then the previous, and the focus SHALL go to the grid, or to the view's radio when the view has no months left.
 
 #### Scenario: Archive from the timeline
 
 - **WHEN** a member archives selected photos in All photos
-- **THEN** one write carries `archived: true`, the status says "Archived 2 photos", the tiles leave, the active tile is the nearest unselected photo after the old one (else before it) and the grid has the focus
+- **THEN** one write carries `archived: true`, the status says "Archived 2 photos", the tiles leave, the active tile is the nearest unselected neighbour of the old one, the next first and then the previous, and the grid has the focus
 
 #### Scenario: Removal that leaves nothing
 
 - **WHEN** an archive, unarchive or unfavourite takes the last tiles out of All photos, Archive or Favourites
-- **THEN** the view shows its empty state and the focus is on that view's checked radio
+- **THEN** the view shows its empty state and the focus is on that view's checked radio; months that are still loading or failed to load do not make a view empty, and the focus goes to the grid
+
+#### Scenario: Nothing newer has happened
+
+- **WHEN** a write takes tiles out of the view and, before the list is read again, the member starts another write, changes the selection, opens the viewer or moves the focus to another control
+- **THEN** the active tile and the focus are left as they are, and the summary is still said; removal focus moves only if nothing newer happened and the member's focus is still where the write left it
 
 #### Scenario: A change that keeps the tiles
 
