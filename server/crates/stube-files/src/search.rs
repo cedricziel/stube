@@ -216,9 +216,10 @@ async fn document(
     let id = GlobalId::from_parts("files", kind.segment(), row.id)
         .map_err(|error| Problem::internal(&error))?;
     let mut body = String::new();
+    // A zero-byte blob has no range to read; its document keeps the title alone.
     if kind == Kind::File
         && row.origin == "managed"
-        && u64::try_from(row.size).is_ok_and(|size| size <= max_index_bytes)
+        && u64::try_from(row.size).is_ok_and(|size| (1..=max_index_bytes).contains(&size))
         && row.media_type.as_deref().is_some_and(indexable_text)
         && let Some(hash) = row.blob_hash.as_deref()
     {
