@@ -311,8 +311,10 @@ mod http {
             f.stop().await;
         }
 
-        #[tokio::test(flavor = "multi_thread")]
-        async fn bounded_scan_marks_page_truncated() {
+        /// Seeds `hits` matching documents outside the `scope` folder and returns the
+        /// `truncated` flag of a search scoped to it. Nothing matches inside the folder, so
+        /// the flag reports only whether the scan budget was reached.
+        async fn scoped_scan_truncated(hits: usize) -> bool {
             let _files = FILES_SERIAL.lock().await;
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files)]).await;
             let token = f.token(
@@ -328,7 +330,7 @@ mod http {
             let folder = create_folder(&f, &token, root, "scope").await;
             let root_uuid = uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
             let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
-            let node_ids: Vec<_> = (0..250).map(|_| uuid::Uuid::now_v7()).collect();
+            let node_ids: Vec<_> = (0..hits).map(|_| uuid::Uuid::now_v7()).collect();
             let tuple_ids: Vec<_> = (0..node_ids.len()).map(|_| uuid::Uuid::now_v7()).collect();
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),
@@ -385,14 +387,33 @@ mod http {
                 None,
             );
             assert_eq!(response.status, 200, "{}", response.text);
-            assert_eq!(response.body["truncated"], true, "{}", response.text);
             assert_eq!(
                 response.body["items"].as_array().unwrap().len(),
                 0,
                 "{}",
                 response.text
             );
+            let truncated = response.body["truncated"].as_bool().unwrap();
             f.stop().await;
+            truncated
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn bounded_scan_marks_page_truncated() {
+            assert!(scoped_scan_truncated(250).await);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn scan_below_the_budget_is_not_truncated() {
+            assert!(!scoped_scan_truncated(199).await);
+        }
+
+        /// Reaching the budget is reported even when the hits were exhausted: the core gives no
+        /// way to tell exactly 200 matches from more, so `truncated` means "may be incomplete".
+        #[tokio::test(flavor = "multi_thread")]
+        async fn scan_at_the_budget_is_truncated() {
+            assert!(scoped_scan_truncated(200).await);
+            assert!(scoped_scan_truncated(201).await);
         }
 
         #[tokio::test(flavor = "multi_thread")]

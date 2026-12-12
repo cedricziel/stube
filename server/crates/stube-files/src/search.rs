@@ -90,6 +90,8 @@ struct SearchRequest {
 struct SearchResponse {
     items: Vec<SearchItem>,
     next_cursor: Option<String>,
+    /// The folder scan reached its budget, so descendants may be missing. It is a budget
+    /// flag, not proof of more matches: the core has no signal for that.
     truncated: bool,
 }
 
