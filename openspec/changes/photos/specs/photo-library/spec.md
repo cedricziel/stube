@@ -412,10 +412,15 @@ After a change to an asset's description, capture time, location or (as reported
 
 `GET /api/photos/v1/assets/{id}/motion` SHALL stream the photo's motion video with HTTP Range support only to principals with `view` on the photo, read through `Content::read_for` with the motion video's own asset as `via` (an exception to the originals requirement's `via`), so the caller also needs `view` on the video; every refusal, including a missing album download permission, SHALL be 404 `urn:stube:problem:not-found`, apart from the two scenarios below.
 
-#### Scenario: Link principal without companion permission
+#### Scenario: Link principal gets no motion today
 
-- **WHEN** a share-link principal with `view` on a still and on its clip requests the still's motion video
-- **THEN** the response is 404 `urn:stube:problem:not-found`, until link companions exist (task 13.3)
+- **WHEN** a share-link principal, even with `view` on a still and on its clip, requests the still's motion video
+- **THEN** the response is 404 `urn:stube:problem:not-found`, until scoped companion support exists (tasks 13.2 and 13.3)
+
+#### Scenario: Album link without download permission
+
+- **WHEN** a future album companion exists for a still but its album has no `link_allow_download`, and a link principal requests the still's motion video
+- **THEN** the response is 404 `urn:stube:problem:not-found`
 
 #### Scenario: Clip replaced during the read
 
@@ -558,7 +563,7 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Single assets are shared by link
 
-`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its motion video and its original, and never location, place names or faces.
+`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its original and, when the link carries it, its motion video, and never location, place names or faces.
 
 #### Scenario: Share one photo
 
@@ -579,3 +584,62 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 - **WHEN** the link creation is retried with the same `Idempotency-Key`
 - **THEN** one link exists
+
+### Requirement: Live Photo clips join new shares only when both files may be shared
+
+A new album addition or single-asset link of a still with a paired clip SHALL carry the clip, as a motion-only companion of that share entry, only when the sharer holds `share` on both assets; unpairing SHALL revoke it for good; otherwise the still SHALL be shared alone. Existing shares SHALL NOT change, and pairing SHALL NOT add a clip to a share.
+
+#### Scenario: Both files shareable
+
+- **WHEN** a member with `share` on a still and on its paired clip creates a single-asset link, or adds the still to an album
+- **THEN** the link principal or album viewer can request the still's motion video and gets the clip, subject to the download rules
+
+#### Scenario: Clip not shareable
+
+- **WHEN** a member with `share` on the still but not on its clip creates a single-asset link
+- **THEN** the still is shared alone and its motion request by the link principal is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Existing share after pairing
+
+- **WHEN** a still is shared by link or album before its clip is paired
+- **THEN** the share is unchanged after pairing and its motion request is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Companion stays out of lists and originals
+
+- **WHEN** an album viewer or link principal has a still with a companion clip
+- **THEN** the clip is not listed or counted in the album, not in timeline, map or search, and `GET /assets/{clip}`, its original and its thumbnails are 404; only the still's `/motion` returns it
+
+#### Scenario: Removing the still removes its companion
+
+- **WHEN** the still's album item is removed, the album is deleted, or the link is revoked or expires
+- **THEN** the still's motion request through that share is 404
+
+#### Scenario: Unpairing ends companion access
+
+- **WHEN** the still and its clip stop being a valid pair, or the still is re-paired with another clip
+- **THEN** existing shares do not serve the old or the new clip
+
+#### Scenario: Re-pairing does not restore a revoked companion
+
+- **WHEN** a companion was revoked by unpairing and the same or another clip is paired with the still later
+- **THEN** existing shares still return 404 for the still's motion; only a new share action creates a companion
+
+#### Scenario: Album still shared alone
+
+- **WHEN** a member who cannot share the clip adds the still to an album
+- **THEN** the album item has no companion and an album viewer's motion request is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Lost share right removes the companion
+
+- **WHEN** the curation recheck finds the adder no longer holds `share` on the clip, `share` on the still, or `curate` on the still
+- **THEN** the companion access ends, and the still is handled by the existing curation rule
+
+#### Scenario: Independent clip share survives
+
+- **WHEN** a companion is removed and the clip has its own album item, link or Files share
+- **THEN** those grants remain
+
+#### Scenario: Retried add carries one companion
+
+- **WHEN** an add or a link creation is retried, or the still is added again
+- **THEN** exactly one companion exists, and adding the clip independently keeps both provenances
