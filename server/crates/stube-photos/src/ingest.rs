@@ -370,6 +370,12 @@ impl EventHandler for FilesEvents {
                     }
                     return Ok(());
                 }
+                Ingested::Scoped(stale) => {
+                    for asset in stale {
+                        mark_stale_pending(ctx, tx, asset).await?;
+                    }
+                    return Ok(());
+                }
                 Ingested::Skipped => return Ok(()),
             };
             let tuple = TupleWrite::permanent(TupleKey::new(
@@ -872,6 +878,9 @@ enum Ingested {
     Sidecar(BTreeSet<Uuid>),
     /// A new asset, and the assets that lost a sidecar to it.
     Asset(Inserted),
+    /// A known asset just got its `space_id`; these assets must be extracted again,
+    /// the way space hydration would have.
+    Scoped(BTreeSet<Uuid>),
 }
 
 struct Inserted {
@@ -919,8 +928,8 @@ async fn insert_file(
     }
     // CTE detects three cases:
     // - new row (returned id == new_id): proceed with normal asset flow.
-    // - conflict, space hydrated (returned id != new_id, space_changed true): re-pair
-    //   nearby sidecars so they can now match against the newly scoped asset.
+    // - conflict, space filled (returned id != new_id, space_changed true): the asset had no
+    //   space, so hydration may no longer find it; extract it again and re-pair nearby sidecars.
     // - conflict, no change (returned id != new_id, space_changed false): skip.
     let new_id = Uuid::now_v7();
     let result: Option<(Uuid, bool)> = sqlx::query_as(
@@ -941,7 +950,7 @@ async fn insert_file(
            RETURNING id \
          ) \
          SELECT upserted.id, \
-                (before.id IS NULL OR before.space_id IS DISTINCT FROM $13::uuid) AS space_changed \
+                (before.id IS NULL OR before.space_id IS NULL) AS space_changed \
          FROM upserted LEFT JOIN before ON true",
     )
     .bind(tx.household())
@@ -963,8 +972,11 @@ async fn insert_file(
         return Ok(Ingested::Skipped);
     };
     if returned_id != new_id {
-        // Conflict: existing asset. Only re-pair if space_id was just hydrated.
-        if space_changed && kind == "photo" {
+        if !space_changed {
+            return Ok(Ingested::Skipped);
+        }
+        let mut stale = BTreeSet::from([returned_id]);
+        if kind == "photo" {
             let moves = sidecar::assign_owners(
                 tx,
                 sidecar::Scope::Media {
@@ -975,9 +987,9 @@ async fn insert_file(
                 },
             )
             .await?;
-            return Ok(Ingested::Sidecar(sidecar::touched(&moves)));
+            stale.extend(sidecar::touched(&moves));
         }
-        return Ok(Ingested::Skipped);
+        return Ok(Ingested::Scoped(stale));
     }
     let asset_id = new_id;
     let displaced = if kind == "photo" {
@@ -3992,5 +4004,112 @@ pub(crate) mod tests {
 
         // Step 3: actual extraction without the sidecar clears stale metadata.
         assert_stale_metadata_cleared(db, home, asset).await;
+    }
+
+    async fn clear_space(db: &stube_db::Db, home: stube_sdk::HouseholdId, assets: &[Uuid]) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET space_id = NULL \
+             WHERE household_id = $1 AND id = ANY($2)",
+        )
+        .bind(home)
+        .bind(assets)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The re-enable ordering: sidecar recovery and the `photos.files` snapshots reach
+    /// legacy assets (no `space_id`) before the space hydration backfill does.
+    #[tokio::test]
+    async fn files_snapshots_before_hydration_requeue_every_legacy_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let folder = "Camera";
+        let (jpg, png, heic, mov, xmp) =
+            (new_file(), new_file(), new_file(), new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let p1 = seed_asset(&mut tx, home, jpg.uuid(), (folder, "IMG_1.JPG"), None).await;
+        let p2 = seed_asset(&mut tx, home, png.uuid(), (folder, "IMG_1.png"), None).await;
+        let p3 = seed_asset(&mut tx, home, heic.uuid(), (folder, "IMG_1.heic"), None).await;
+        let video = seed_asset(&mut tx, home, mov.uuid(), (folder, "IMG_1.MOV"), None).await;
+        seed_sidecar(&mut tx, home, xmp.uuid(), (folder, "IMG_1.xmp"), p2).await;
+        tx.commit().await.unwrap();
+        let assets = [p1, p2, p3, video];
+        clear_space(db, home, &assets).await;
+
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+        let files = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        deliver(
+            db,
+            recovery.as_ref(),
+            &recovery_event(home, xmp.uuid(), "IMG_1.xmp"),
+        )
+        .await;
+        for (file, name) in [
+            (&jpg, "IMG_1.JPG"),
+            (&png, "IMG_1.png"),
+            (&heic, "IMG_1.heic"),
+            (&mov, "IMG_1.MOV"),
+        ] {
+            deliver(
+                db,
+                files.as_ref(),
+                &snapshot(media_event(home, file, folder, name), 1),
+            )
+            .await;
+        }
+        deliver(
+            db,
+            files.as_ref(),
+            &snapshot(xmp_event(home, &xmp, folder, "IMG_1.xmp"), 1),
+        )
+        .await;
+
+        assert_eq!(
+            owner_of(db, home, &xmp).await,
+            Some(p3),
+            "the lowest photo name owns IMG_1.xmp"
+        );
+        for asset in assets {
+            assert_eq!(state_of(db, home, asset).await, "pending", "{asset}");
+        }
+        let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
+        assert_eq!(queued, BTreeSet::from(assets));
+    }
+
+    /// More legacy assets than one backfill pass covers, with every `photos.files`
+    /// snapshot delivered first: hydration then finds no `NULL` `space_id` left to fill.
+    #[tokio::test]
+    async fn files_snapshots_before_hydration_requeue_assets_past_the_backfill_cap() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let files = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
+        let hydration = space_hydration(true, Arc::clone(&jobs));
+        let mut seeded = Vec::new();
+        let mut tx = begin(db, home).await;
+        for index in 0..66 {
+            let file = new_file();
+            let name = format!("IMG_{index}.JPG");
+            let asset = seed_asset(&mut tx, home, file.uuid(), ("Camera", &name), None).await;
+            seeded.push((file, name, asset));
+        }
+        tx.commit().await.unwrap();
+        let assets: Vec<Uuid> = seeded.iter().map(|(_, _, asset)| *asset).collect();
+        clear_space(db, home, &assets).await;
+
+        for (file, name, _) in &seeded {
+            let event = snapshot(media_event(home, file, "Camera", name), 1);
+            deliver(db, files.as_ref(), &event).await;
+            deliver(db, hydration.as_ref(), &event).await;
+        }
+
+        let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
+        assert_eq!(queued, assets.into_iter().collect::<BTreeSet<_>>());
     }
 }
