@@ -365,7 +365,7 @@ mod store {
     }
 
     #[tokio::test]
-    async fn transactional_completion_rejects_5xx_without_consuming_ticket() {
+    async fn transactional_completion_rejects_invalid_and_5xx_without_consuming_ticket() {
         let fx = Fixture::new().await;
         let ticket = fx.execute("transactional-5xx", 1).await;
         let completion = IdempotencyCompletion::new(Arc::new(fx.store.clone()), ticket);
@@ -373,6 +373,12 @@ mod store {
         let mut tx = TxSource::begin(&source, &TxScope::for_job(fx.household, "idempotency.test"))
             .await
             .unwrap();
+
+        let error = completion
+            .complete(tx.conn(), &response(0, b"invalid"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.type_uri(), CoreProblem::Internal.type_uri());
 
         let error = completion
             .complete(tx.conn(), &response(503, b"unavailable"))

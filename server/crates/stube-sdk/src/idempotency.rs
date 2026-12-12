@@ -65,7 +65,7 @@ impl StoredResponse {
     ///
     /// # Errors
     ///
-    /// `internal` when the response has a 5xx status.
+    /// `internal` when the response has an invalid HTTP status or a 5xx status.
     pub fn from_response(
         status: StatusCode,
         response_headers: &HeaderMap,
@@ -95,13 +95,14 @@ impl StoredResponse {
 
     /// Applies the response policy shared by gateway capture and transactional completion.
     ///
-    /// Server errors cannot be replayed. Only `Content-Type`, `Location` and `ETag` are
-    /// retained, matching the gateway's replay contract.
+    /// Invalid statuses and server errors cannot be replayed. Only `Content-Type`,
+    /// `Location` and `ETag` are retained, matching the gateway's replay contract.
     ///
     /// # Errors
     ///
-    /// `internal` when the response has a 5xx status.
+    /// `internal` when the response has an invalid HTTP status or a 5xx status.
     pub fn for_replay(&self) -> Result<Self, Problem> {
+        StatusCode::from_u16(self.status).map_err(|_| Problem::core(CoreProblem::Internal))?;
         if (500..600).contains(&self.status) {
             return Err(Problem::core(CoreProblem::Internal));
         }
@@ -359,6 +360,30 @@ mod tests {
             .for_replay()
             .is_err()
         );
+    }
+
+    #[test]
+    fn replay_policy_accepts_valid_non_server_status_boundaries() {
+        for status in [100, 201, 499, 600, 999] {
+            let response = StoredResponse {
+                status,
+                headers: vec![],
+                body: Bytes::new(),
+            };
+            assert_eq!(response.for_replay().unwrap().status, status);
+        }
+    }
+
+    #[test]
+    fn replay_policy_rejects_invalid_and_server_statuses() {
+        for status in [0, 500, 599, 1000, u16::MAX] {
+            let response = StoredResponse {
+                status,
+                headers: vec![],
+                body: Bytes::new(),
+            };
+            assert!(response.for_replay().is_err(), "status {status}");
+        }
     }
 
     #[test]
