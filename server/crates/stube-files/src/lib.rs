@@ -150,6 +150,9 @@ impl Module for Files {
         for route in scan::routes() {
             contributions.add(route);
         }
+        for route in search::routes() {
+            contributions.add(route);
+        }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
@@ -195,18 +198,7 @@ impl Module for Files {
             RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
                 .per_household(),
         );
-        contributions.add(mounts::recover_kind());
-        contributions.add(JobKind::new(
-            mounts::DETACH_KIND,
-            Arc::new(mounts::DetachJob),
-        ));
-        contributions.add(mounts::recover_schedule());
-        // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
-        // often enough that the longest interval is never late by much.
-        contributions.add(
-            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
-                .per_household(),
-        );
+        add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         Ok(())
     }
@@ -241,6 +233,20 @@ impl Module for Files {
     }
 }
 
+fn add_mount_jobs(contributions: &mut Contributions) {
+    contributions.add(mounts::recover_kind());
+    contributions.add(JobKind::new(
+        mounts::DETACH_KIND,
+        Arc::new(mounts::DetachJob),
+    ));
+    contributions.add(mounts::recover_schedule());
+    // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
+    // often enough that the longest interval is never late by much.
+    contributions.add(
+        RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *").per_household(),
+    );
+}
+
 fn add_copy_and_lock_jobs(contributions: &mut Contributions) {
     contributions.add(copy::job_kind());
     contributions.add(JobKind::new(
@@ -261,7 +267,6 @@ fn install_job_context(ctx: &ModuleCtx) {
     jobs::remember_context(ctx);
     copy::install(ctx);
     scan::install(ctx);
-    search::install(ctx);
 }
 
 #[cfg(test)]
