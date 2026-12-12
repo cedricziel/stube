@@ -800,6 +800,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn has_motion_is_false_for_a_link_principal() {
+        let db = migrated().await;
+        let home = household(db.db(), "Asset link motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let link = link_to(db.db(), home, &owner, still).await;
+        let mut tx = begin(db.db(), home).await;
+        let grant = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", clip),
+            "viewer",
+            SubjectRef::new("core/link", link.link_id().unwrap().uuid()),
+        ));
+        engine()
+            .write(&mut tx, &owner, &[grant], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let (_, _, as_link) = read(&gateway_app(db.db(), link), still, "").await;
+        let (_, _, as_owner) = read(&gateway_app(db.db(), owner), still, "").await;
+
+        assert_eq!(as_link["has_motion"], false, "{as_link}");
+        assert_eq!(as_owner["has_motion"], true, "{as_owner}");
+    }
+
+    #[tokio::test]
     async fn link_principal_other_asset_is_404_problem() {
         let db = migrated().await;
         let home = household(db.db(), "Asset link other").await;

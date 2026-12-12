@@ -375,7 +375,12 @@ mod tests {
     use stube_sdk::{Principal, Problem};
     use uuid::Uuid;
 
-    use super::{AssetKind, BucketList, TimelineView, aggregate_calls, bucket_list};
+    use super::{
+        AssetKind, BucketList, TimelineView, aggregate_buckets, aggregate_calls, bucket_list,
+    };
+    use crate::pairing_apply::{apply, reconcile};
+    use crate::pairing_plan::tests::{clip, insert, photo};
+    use crate::pairing_plan::{Guards, Plan};
     use crate::test_support::{begin, engine, household, member, migrated};
 
     fn account(principal: &Principal) -> SubjectRef {
@@ -797,5 +802,38 @@ mod tests {
             .unwrap();
 
         assert_eq!(favourites.buckets, Vec::<super::Bucket>::new());
+    }
+
+    async fn fingerprint_of(tx: &mut HouseholdTx, ids: &[Uuid]) -> Vec<String> {
+        aggregate_buckets(tx, ids, None, None, "timeline")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, _, members)| members)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn pairing_change_invalidates_the_stills_bucket_fingerprint() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+        let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+        let unpaired = fingerprint_of(&mut tx, &[still]).await;
+
+        reconcile(&mut tx, &engine(), &[still]).await.unwrap();
+        let paired = fingerprint_of(&mut tx, &[still]).await;
+        let clear = Plan {
+            clear: vec![video],
+            ..Plan::default()
+        };
+        apply(&mut tx, &clear, &Guards::new()).await.unwrap();
+        let cleared = fingerprint_of(&mut tx, &[still]).await;
+
+        assert_ne!(paired, unpaired, "setting the pair");
+        assert_ne!(cleared, paired, "clearing the pair");
     }
 }

@@ -3569,4 +3569,203 @@ pub(crate) mod tests {
         assert_eq!(thumbnail.0, http::StatusCode::OK, "thumbnail");
         assert_eq!(original.0, http::StatusCode::OK, "original");
     }
+
+    /// `has_motion` of `still` as the July timeline lists it and as its detail answers.
+    async fn has_motion(db: &Db, who: &Principal, still: Uuid) -> (bool, bool) {
+        let app = app(
+            db,
+            who.clone().with_auth_time(time::OffsetDateTime::now_utc()),
+        );
+        let items = get(&app, "/timeline/buckets/2026-07", None).await;
+        assert_eq!(items.0, http::StatusCode::OK, "{}", items.2);
+        let id = format!("stube:photos:asset:{still}");
+        let item = items.2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is listed: {}", items.2));
+        let (status, detail) = asset_detail(db, who, still).await;
+        assert_eq!(status, http::StatusCode::OK, "{detail}");
+        let flag = |body: &serde_json::Value| body["has_motion"].as_bool().expect("a boolean");
+        (flag(item), flag(&detail))
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_true_for_a_viewer_who_can_play_the_motion() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        let mut tx = begin(db.db(), home).await;
+        let plain_file = Uuid::now_v7();
+        let plain = asset(&mut tx, &owner, plain_file, "2026-07-13 10:00:00").await;
+        tx.commit().await.unwrap();
+
+        for who in [&friend, &owner] {
+            assert_eq!(has_motion(db.db(), who, pair.still).await, (true, true));
+        }
+        assert_eq!(has_motion(db.db(), &owner, plain).await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_false_when_the_viewer_cannot_see_the_clip() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, false).await;
+
+        assert_eq!(
+            has_motion(db.db(), &friend, pair.still).await,
+            (false, false)
+        );
+        assert_eq!(has_motion(db.db(), &owner, pair.still).await, (true, true));
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_false_for_an_ineligible_pending_trashed_etagless_or_cross_folder_clip() {
+        let cases = [
+            (
+                "pending",
+                "UPDATE m_photos.assets SET state = 'pending' WHERE id = $1",
+            ),
+            (
+                "trashed",
+                "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+            ),
+            (
+                "etagless",
+                "UPDATE m_photos.assets SET file_etag = NULL WHERE id = $1",
+            ),
+            (
+                "other folder",
+                "UPDATE m_photos.assets SET folder_path = 'Elsewhere' WHERE id = $1",
+            ),
+            (
+                "other space",
+                "UPDATE m_photos.assets SET space_id = '00000000-0000-0000-0000-00000000000b' WHERE id = $1",
+            ),
+            (
+                "too long",
+                "UPDATE m_photos.assets SET duration_ms = 9000 WHERE id = $1",
+            ),
+            (
+                "other stem",
+                "UPDATE m_photos.assets SET file_name = 'b.mov' WHERE id = $1",
+            ),
+        ];
+        for (why, sql) in cases {
+            let (db, home, owner, friend) = clip_visibility_setup().await;
+            let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+            assert_eq!(
+                has_motion(db.db(), &friend, pair.still).await,
+                (true, true),
+                "{why}: control"
+            );
+
+            execute(db.db(), home, sql, pair.clip).await;
+
+            for who in [&friend, &owner] {
+                assert_eq!(
+                    has_motion(db.db(), who, pair.still).await,
+                    (false, false),
+                    "{why}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_false_when_the_clip_is_hidden_for_this_account() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        flag(db.db(), home, &friend, pair.clip, (true, false)).await;
+
+        assert_eq!(
+            has_motion(db.db(), &friend, pair.still).await,
+            (false, false)
+        );
+        assert_eq!(has_motion(db.db(), &owner, pair.still).await, (true, true));
+    }
+
+    #[tokio::test]
+    async fn has_motion_is_false_on_a_clip_listed_to_a_clip_only_viewer() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, false, true).await;
+        let app = app(db.db(), friend.clone());
+
+        let items = get(&app, "/timeline/buckets/2026-07", None).await;
+        let (status, detail) = asset_detail(db.db(), &friend, pair.clip).await;
+
+        let listed = items.2["items"].as_array().unwrap();
+        assert_eq!(listed.len(), 1, "{}", items.2);
+        assert_eq!(listed[0]["has_motion"], false);
+        assert_eq!(status, http::StatusCode::OK, "{detail}");
+        assert_eq!(detail["has_motion"], false);
+    }
+
+    #[tokio::test]
+    async fn has_motion_never_reveals_the_clip() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        let app = app(db.db(), friend.clone());
+
+        let items = get(&app, "/timeline/buckets/2026-07", None).await;
+        let (_, detail) = asset_detail(db.db(), &friend, pair.still).await;
+
+        for body in [&items.2, &detail] {
+            let text = body.to_string();
+            assert!(!text.contains(&pair.clip.to_string()), "{text}");
+            assert!(!text.contains("motion_of"), "{text}");
+            assert!(!text.contains("clip"), "{text}");
+        }
+        assert_eq!(items.2["items"][0]["has_motion"], true);
+    }
+
+    #[tokio::test]
+    async fn has_motion_household_isolation() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        let other_home = household(db.db(), "Elsewhere").await;
+        let stranger = member(db.db(), other_home, "owner").await;
+        let mut tx = begin(db.db(), other_home).await;
+        let own = asset(&mut tx, &stranger, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+
+        assert_eq!(has_motion(db.db(), &stranger, own).await, (false, false));
+        let (status, _) = asset_detail(db.db(), &stranger, pair.still).await;
+        assert_eq!(status, http::StatusCode::NOT_FOUND);
+        assert_eq!(has_motion(db.db(), &owner, pair.still).await, (true, true));
+    }
+
+    async fn july_bucket_etag(db: &Db, who: &Principal) -> String {
+        let list = get(&app(db, who.clone()), "/timeline/buckets", None).await;
+        list.2["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|bucket| bucket["key"] == "2026-07")
+            .unwrap()["etag"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn gaining_view_of_the_clip_changes_the_stills_bucket_etag() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, false).await;
+        let before = july_bucket_etag(db.db(), &friend).await;
+
+        let mut tx = begin(db.db(), home).await;
+        let grant = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", pair.clip_file),
+            "viewer",
+            account(&friend),
+        ));
+        engine()
+            .write(&mut tx, &owner, &[grant], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_ne!(july_bucket_etag(db.db(), &friend).await, before);
+        assert_eq!(has_motion(db.db(), &friend, pair.still).await, (true, true));
+    }
 }
