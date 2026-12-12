@@ -52,6 +52,8 @@ pub struct ExifMeta {
     pub iso: Option<u32>,
     /// `FocalLengthIn35mmFilm`.
     pub focal_mm: Option<f64>,
+    /// The Apple `MakerNote` `ContentIdentifier` that pairs a Live Photo with its video.
+    pub content_identifier: Option<String>,
 }
 
 /// Reads an image's EXIF from the first bytes of the original (design D4's header limit).
@@ -103,7 +105,58 @@ fn extract(exif: &Exif) -> ExifMeta {
         exposure_s: decimal(exif, ExifTag::ExposureTime),
         iso: number::<u32>(exif, ExifTag::ISOSpeedRatings),
         focal_mm: decimal(exif, ExifTag::FocalLengthIn35mmFilm),
+        content_identifier: apple_content_identifier(exif),
     }
+}
+
+/// Where the IFD starts in an Apple `MakerNote`, after the 10-byte header, the version and the byte order.
+const IFD: usize = 14;
+
+/// The `ContentIdentifier` of an Apple `MakerNote`: `Apple iOS\0`, a two-byte version, the
+/// byte order mark, then an IFD whose offsets count from the start of the note (the
+/// `ExifTool` Apple tag table, tag 0x0011). Anything malformed states nothing.
+fn apple_content_identifier(exif: &Exif) -> Option<String> {
+    let value = exif.get(ExifTag::MakerNote)?;
+    let note = value.as_undefined().or_else(|| value.as_u8_slice())?;
+    let rest = note.strip_prefix(b"Apple iOS\0")?;
+    let big_endian = match rest.get(2..4)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| {
+        let bytes = note.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if big_endian {
+            u16::from_be_bytes(bytes)
+        } else {
+            u16::from_le_bytes(bytes)
+        })
+    };
+    let u32_at = |at: usize| {
+        let bytes = note.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if big_endian {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        })
+    };
+    let count = usize::from(u16_at(IFD)?);
+    note.get(IFD + 2..IFD + 2 + count.checked_mul(12)?)?;
+    (0..count).find_map(|index| {
+        let entry = IFD + 2 + index * 12;
+        if u16_at(entry)? != 0x0011 || u16_at(entry + 2)? != 2 {
+            return None;
+        }
+        let length = usize::try_from(u32_at(entry + 4)?).ok()?;
+        let start = if length <= 4 {
+            entry + 8
+        } else {
+            usize::try_from(u32_at(entry + 8)?).ok()?
+        };
+        let raw = note.get(start..start.checked_add(length)?)?;
+        let raw = raw.split(|byte| *byte == 0).next()?;
+        crate::meta::identifier(raw)
+    })
 }
 
 /// A text tag, trimmed; blank values state nothing.
@@ -347,6 +400,89 @@ mod tests {
     fn image_without_exif_is_no_exif() {
         assert_eq!(parse(&jpeg_with_exif(&[])).unwrap_err(), ParseError::NoExif);
         assert!(parse(b"not an image").is_err());
+    }
+
+    /// An Apple `MakerNote`: header, byte order, then two IFD entries; the second is the
+    /// `ContentIdentifier`, whose value is addressed from the start of the note.
+    fn apple_note(big_endian: bool, identifier: &[u8]) -> Vec<u8> {
+        let u16b = |value: u16| {
+            if big_endian {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let u32b = |value: u32| {
+            if big_endian {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let mut note = b"Apple iOS\0\0\x01".to_vec();
+        note.extend_from_slice(if big_endian { b"MM" } else { b"II" });
+        note.extend_from_slice(&u16b(2));
+        note.extend_from_slice(&u16b(0x0001));
+        note.extend_from_slice(&u16b(9));
+        note.extend_from_slice(&u32b(1));
+        note.extend_from_slice(&u32b(0));
+        note.extend_from_slice(&u16b(0x0011));
+        note.extend_from_slice(&u16b(2));
+        note.extend_from_slice(&u32b(u32::try_from(identifier.len() + 1).unwrap()));
+        note.extend_from_slice(&u32b(u32::try_from(note.len() + 8).unwrap()));
+        note.extend_from_slice(&u32b(0));
+        note.extend_from_slice(identifier);
+        note.push(0);
+        note
+    }
+
+    fn jpeg_with_note(note: Vec<u8>) -> Vec<u8> {
+        use stube_testkit::media::tag;
+        jpeg_with_exif(&tiff(
+            vec![(tag::MAKE, TiffValue::Ascii("Apple".into()))],
+            vec![(tag::MAKER_NOTE, TiffValue::Undefined(note))],
+            vec![],
+        ))
+    }
+
+    const IDENTIFIER: &str = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";
+
+    #[test]
+    fn apple_maker_note_content_identifier() {
+        for big_endian in [true, false] {
+            let jpeg = jpeg_with_note(apple_note(big_endian, IDENTIFIER.as_bytes()));
+            assert_eq!(
+                parse(&jpeg).unwrap().content_identifier.as_deref(),
+                Some(IDENTIFIER),
+                "big endian: {big_endian}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_maker_note_has_no_identifier() {
+        let good = apple_note(true, IDENTIFIER.as_bytes());
+        let mut wrong_header = good.clone();
+        wrong_header[0] = b'B';
+        let mut offset_past_end = good.clone();
+        offset_past_end[36..40].copy_from_slice(&0xffff_u32.to_be_bytes());
+        let mut entry_count_past_end = good.clone();
+        entry_count_past_end[14..16].copy_from_slice(&500_u16.to_be_bytes());
+        for note in [
+            good[..30].to_vec(),
+            good[..good.len() - 10].to_vec(),
+            wrong_header,
+            offset_past_end,
+            entry_count_past_end,
+            apple_note(true, &[b'a'; 65]),
+            apple_note(true, b"has space"),
+            apple_note(true, b"tab\there"),
+            apple_note(true, "caf\u{e9}".as_bytes()),
+            apple_note(true, b""),
+        ] {
+            let jpeg = jpeg_with_note(note.clone());
+            assert_eq!(parse(&jpeg).unwrap().content_identifier, None, "{note:?}");
+        }
     }
 
     #[test]

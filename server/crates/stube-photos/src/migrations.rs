@@ -25,6 +25,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "space-id",
         sql: include_str!("../migrations/0004_space_id.sql"),
     },
+    Migration {
+        version: 5,
+        name: "content-identifier",
+        sql: include_str!("../migrations/0005_content_identifier.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -134,5 +139,28 @@ mod tests {
             .and_then(|e| e.constraint())
             .unwrap_or_default();
         assert!(constraint.contains("file_id"), "{constraint}");
+    }
+
+    #[tokio::test]
+    async fn content_identifier_holds_one_to_sixty_four_characters() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        for (identifier, accepted) in [
+            ("a", true),
+            ("a".repeat(64).as_str(), true),
+            ("", false),
+            ("a".repeat(65).as_str(), false),
+        ] {
+            let mut tx = begin(db, home).await;
+            let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+            let result =
+                sqlx::query("UPDATE m_photos.assets SET content_identifier = $2 WHERE id = $1")
+                    .bind(asset)
+                    .bind(identifier)
+                    .execute(tx.conn())
+                    .await;
+            assert_eq!(result.is_ok(), accepted, "{}", identifier.len());
+        }
     }
 }

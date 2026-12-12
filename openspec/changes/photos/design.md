@@ -358,6 +358,7 @@ CREATE TABLE assets (
   altitude real, place_city text, place_region text, place_country text,
   camera_make text, camera_model text, lens text, f_number real, exposure_s real, iso integer, focal_mm real,
   description text, rating smallint CHECK (rating BETWEEN 0 AND 5), motion_of uuid, thumbhash bytea,
+  content_identifier text CHECK (char_length(content_identifier) BETWEEN 1 AND 64), -- added by migration 5; Live Photo pairing key, never exposed
   revision bigint NOT NULL DEFAULT 1,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id), UNIQUE (household_id, file_id));
@@ -405,7 +406,7 @@ CREATE INDEX album_items_asset ON album_items (household_id, asset_id);
 -- every table above: SELECT core.enable_tenant_isolation('<table>');
 ```
 
-Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
+Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). 0005 `content_identifier` on assets (task 6.2). Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
 
 Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = asset global id.
 

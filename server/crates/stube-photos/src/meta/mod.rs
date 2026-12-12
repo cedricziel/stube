@@ -170,6 +170,12 @@ fn signed(value: f64, negative: bool) -> f64 {
     if negative { -value } else { value }
 }
 
+/// A Live Photo content identifier: 1 to 64 bytes of printable ASCII without whitespace.
+pub(crate) fn identifier(raw: &[u8]) -> Option<String> {
+    let valid = (1..=64).contains(&raw.len()) && raw.iter().all(u8::is_ascii_graphic);
+    valid.then(|| String::from_utf8_lossy(raw).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
