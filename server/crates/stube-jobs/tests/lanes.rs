@@ -473,6 +473,33 @@ async fn lost_lane_lease_rolls_back_handler_writes() {
 }
 
 #[tokio::test]
+async fn lane_whose_target_moved_during_delivery_is_claimable_at_once() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (a, subs) = ready(&fx, Arc::new(Recorder::new())).await;
+    let claimed = claim(&fx, "files.indexer", 1).await;
+    assert_eq!(claimed.len(), 1);
+    // The router moves the target after the claim, as it does while a delivery runs.
+    publish(&fx, a, CREATED).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+    assert_eq!(lane(&fx, "files.indexer", a).await, (0, 2));
+
+    let info = subs.get("files.indexer").unwrap();
+    deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
+
+    assert_eq!(lane(&fx, "files.indexer", a).await, (1, 2));
+    let next = claim(&fx, "files.indexer", 1).await;
+    assert_eq!(
+        next.len(),
+        1,
+        "the delivery stopped at its old target and kept the lane leased"
+    );
+    deliver_lane(fx.db(), info, &[], &next[0]).await.unwrap();
+    assert_eq!(lane(&fx, "files.indexer", a).await, (2, 2));
+}
+
+#[tokio::test]
 async fn lease_renewed_per_event_for_long_backlog() {
     let _guard = SERIAL.lock().await;
     let fx = Fixture::new().await;
