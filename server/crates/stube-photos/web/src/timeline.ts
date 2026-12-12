@@ -120,6 +120,10 @@ export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 export const previewUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   mediaVariantUrl(api, asset, "preview");
 
+/** The asset's own file, which the browser streams with byte ranges. */
+export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string =>
+  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original`);
+
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
 
