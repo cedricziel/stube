@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Dialog, Icon, IconButton, Spinner } from "@stube/ui";
@@ -52,6 +53,22 @@
 
   $effect(() => {
     if (unplayable !== asset?.id) unplayable = null;
+  });
+
+  /**
+   * Moves focus off the player to the dialog itself. The dialog focuses its first control on
+   * open, which is the player, and arrow keys would then seek instead of navigate; from the
+   * dialog, `←` and `→` navigate and the next Tab reaches the player.
+   */
+  function leavePlayer(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLVideoElement) active.closest("dialog")?.focus();
+  }
+
+  const shownId = $derived(asset?.id);
+  $effect(() => {
+    if (!open || !playing || shownId === undefined) return;
+    void tick().then(leavePlayer);
   });
 
   function move(delta: number): void {
@@ -139,7 +156,7 @@
       <div class="stage">
         {#if playing}
           {#key asset.id}
-            <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one. -->
+            <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
             <!-- svelte-ignore a11y_media_has_caption -->
             <video
               tabindex="0"
@@ -149,7 +166,10 @@
               poster={src}
               src={originalUrl(api, asset)}
               aria-label={assetLabel(asset)}
-              onerror={() => (unplayable = asset.id)}
+              onerror={() => {
+                leavePlayer();
+                unplayable = asset.id;
+              }}
               {@attach release}
             ></video>
           {/key}
@@ -176,7 +196,7 @@
             </span>
           {/if}
           {#if unplayable === asset.id}
-            <p class="notice">This video can't be played here</p>
+            <p class="notice" role="status">This video can't be played here</p>
           {/if}
         {/if}
       </div>
