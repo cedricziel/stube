@@ -335,6 +335,471 @@ describe("Photos preview viewer", () => {
     });
   });
 
+  describe("photo zoom", () => {
+    async function openPhoto(n = 1) {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[n - 1]));
+      const dialog = await screen.findByRole("dialog");
+      return { dialog, zoom: () => screen.getByRole("button", { name: "Zoom" }) };
+    }
+    const originals = (dialog: HTMLElement) =>
+      [...dialog.querySelectorAll<HTMLImageElement>("img.original")];
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it("zoom_requests_original_only_on_demand", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      expect(dialog.querySelector('img[src*="/original"]')).toBeNull();
+      expect(zoom().getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(zoom());
+
+      const [original, ...rest] = originals(dialog);
+      expect(rest).toHaveLength(0);
+      expect(present(original).getAttribute("src")).toContain(`/assets/${assetId(1)}/original`);
+      expect(present(original).hasAttribute("hidden")).toBe(true);
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      await fireEvent.load(present(original));
+      await waitFor(() => {
+        expect(present(original).hasAttribute("hidden")).toBe(false);
+      });
+      expect(dialog.querySelector("img.preview")).toBeNull();
+      expect(zoom().getAttribute("aria-pressed")).toBe("true");
+
+      await fireEvent.keyDown(dialog, { key: "-" });
+      expect(originals(dialog)).toHaveLength(0);
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(zoom().getAttribute("aria-pressed")).toBe("false");
+      await fireEvent.keyDown(dialog, { key: "+" });
+      expect(originals(dialog)).toHaveLength(1);
+      await fireEvent.keyDown(dialog, { key: "-" });
+      await fireEvent.keyDown(dialog, { key: "=" });
+      expect(originals(dialog)).toHaveLength(1);
+    });
+
+    it("zoom_failure_keeps_preview_with_status", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      zoom().focus();
+      await fireEvent.click(zoom());
+
+      await fireEvent.error(present(originals(dialog)[0]));
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toContain("The original can't be shown here");
+      });
+      expect(originals(dialog)).toHaveLength(0);
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(document.activeElement).toBe(zoom());
+    });
+
+    it("late_original_of_previous_asset_is_ignored", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const stale = present(originals(dialog)[0]);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+      await fireEvent.load(stale);
+      await fireEvent.error(stale);
+      await wait(20);
+
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(originals(dialog)).toHaveLength(0);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(zoom().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("navigation_resets_zoom_and_releases_original", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const first = present(originals(dialog)[0]);
+      await fireEvent.load(first);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+
+      expect(first.hasAttribute("src")).toBe(false);
+      expect(originals(dialog)).toHaveLength(0);
+      expect(zoom().getAttribute("aria-pressed")).toBe("false");
+      expect(dialog.querySelector('img[src*="/original"]')).toBeNull();
+    });
+
+    /** Makes `decode()` of every image wait until the test settles it. */
+    const decodes: {
+      image: HTMLImageElement;
+      resolve: () => void;
+      reject: (error: Error) => void;
+    }[] = [];
+    function holdDecodes() {
+      Object.defineProperty(HTMLImageElement.prototype, "decode", {
+        configurable: true,
+        value(this: HTMLImageElement) {
+          return new Promise<void>((resolve, reject) => {
+            decodes.push({ image: this, resolve, reject });
+          });
+        },
+      });
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+      decodes.length = 0;
+    });
+    const abort = () => new DOMException("The source image cannot be decoded", "EncodingError");
+
+    /** A timeline revalidation that finds nothing changed, as on window focus. */
+    async function revalidate(app: ReturnType<typeof open>) {
+      const answer = app.hold();
+      window.dispatchEvent(new Event("focus"));
+      answer(new Response(null, { status: 304 }));
+      await wait(30);
+    }
+
+    it("refresh_keeps_loaded_original_without_new_request", async () => {
+      const reads: string[] = [];
+      const app = open(three(), (id) => {
+        reads.push(id);
+        return gone();
+      });
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(screen.getByRole("button", { name: "Info" }));
+      await waitFor(() => {
+        expect(reads).toHaveLength(1);
+      });
+      await fireEvent.click(zoom());
+      const shown = present(originals(dialog)[0]);
+      await fireEvent.load(shown);
+      await waitFor(() => {
+        expect(shown.hasAttribute("hidden")).toBe(false);
+      });
+
+      for (const reached of [2, 3]) {
+        app.replaceItems(three());
+        await waitFor(() => {
+          expect(reads.length).toBeGreaterThanOrEqual(reached);
+        });
+      }
+
+      expect(originals(dialog)).toEqual([shown]);
+      expect(shown.hasAttribute("hidden")).toBe(false);
+      expect(shown.getAttribute("src")).toContain("/original");
+      expect(dialog.querySelector("img.preview")).toBeNull();
+      expect(dialog.querySelector('img[src*="/original"]')).toBe(shown);
+    });
+
+    it("repeated_zoom_in_keeps_loaded_original", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const shown = present(originals(dialog)[0]);
+      await fireEvent.load(shown);
+      const region = await waitFor(() =>
+        present(dialog.querySelector<HTMLElement>(".canvas.actual")),
+      );
+
+      await fireEvent.keyDown(dialog, { key: "+" });
+      await fireEvent.keyDown(dialog, { key: "=" });
+      await wait(20);
+
+      expect(originals(dialog)).toEqual([shown]);
+      expect(shown.hasAttribute("hidden")).toBe(false);
+      expect(dialog.querySelector("img.preview")).toBeNull();
+      expect(dialog.querySelector(".canvas.actual")).toBe(region);
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(zoom().getAttribute("aria-pressed")).toBe("true");
+      region.focus();
+      expect(document.activeElement).toBe(region);
+    });
+
+    it("late_decode_rejection_after_zoom_out_does_not_poison_retry", async () => {
+      holdDecodes();
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const first = present(originals(dialog)[0]);
+      await fireEvent.load(first);
+      await fireEvent.keyDown(dialog, { key: "-" });
+      expect(originals(dialog)).toHaveLength(0);
+
+      present(decodes[0]).reject(abort());
+      await wait(20);
+      await fireEvent.keyDown(dialog, { key: "+" });
+
+      const second = present(originals(dialog)[0]);
+      expect(second).not.toBe(first);
+      expect(second.hasAttribute("hidden")).toBe(true);
+      expect(screen.queryByRole("status")).toBeNull();
+      await fireEvent.load(second);
+      present(decodes[1]).resolve();
+      await waitFor(() => {
+        expect(second.hasAttribute("hidden")).toBe(false);
+      });
+    });
+
+    it("late_decode_after_navigation_does_not_poison_same_content", async () => {
+      holdDecodes();
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      await fireEvent.load(present(originals(dialog)[0]));
+      await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+
+      present(decodes[0]).reject(abort());
+      await wait(20);
+      await fireEvent.click(zoom());
+
+      const fresh = present(originals(dialog)[0]);
+      expect(fresh.hasAttribute("hidden")).toBe(true);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+    });
+
+    it("late_decode_success_after_zoom_out_is_ignored", async () => {
+      holdDecodes();
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      await fireEvent.load(present(originals(dialog)[0]));
+      await fireEvent.keyDown(dialog, { key: "-" });
+      await fireEvent.keyDown(dialog, { key: "+" });
+      const fresh = present(originals(dialog)[0]);
+
+      present(decodes[0]).resolve();
+      await wait(20);
+
+      expect(fresh.hasAttribute("hidden")).toBe(true);
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(dialog.querySelector(".canvas.actual")).toBeNull();
+      await fireEvent.load(fresh);
+      present(decodes[1]).resolve();
+      await waitFor(() => {
+        expect(fresh.hasAttribute("hidden")).toBe(false);
+      });
+    });
+
+    it("original_url_carries_content_version", async () => {
+      const app = open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const before = present(originals(dialog)[0]);
+      expect(new URL(present(before.getAttribute("src"))).searchParams.get("v")).toBe("v1");
+
+      app.replaceItems([asset(1, { thumb_v: "v2" }), asset(2), asset(3)]);
+
+      await waitFor(() => {
+        expect(originals(dialog)[0]).not.toBe(before);
+      });
+      const after = present(originals(dialog)[0]);
+      expect(new URL(present(after.getAttribute("src"))).searchParams.get("v")).toBe("v2");
+    });
+
+    it("refresh_while_original_pending_keeps_same_request", async () => {
+      const app = open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const pending = present(originals(dialog)[0]);
+
+      await revalidate(app);
+
+      expect(originals(dialog)).toEqual([pending]);
+      expect(pending.hasAttribute("hidden")).toBe(true);
+      await fireEvent.load(pending);
+      await waitFor(() => {
+        expect(pending.hasAttribute("hidden")).toBe(false);
+      });
+      expect(dialog.querySelector("img.preview")).toBeNull();
+    });
+
+    it("failed_original_is_not_refetched_on_refresh_or_rezoom", async () => {
+      const app = open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      await fireEvent.error(present(originals(dialog)[0]));
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toContain("The original can't be shown here");
+      });
+
+      await revalidate(app);
+      expect(originals(dialog)).toHaveLength(0);
+      expect(screen.getByRole("status").textContent).toContain(
+        "The original can't be shown here",
+      );
+
+      await fireEvent.click(zoom());
+      await fireEvent.click(zoom());
+
+      expect(originals(dialog)).toHaveLength(0);
+      expect(dialog.querySelector('img[src*="/original"]')).toBeNull();
+      expect(screen.getByRole("status").textContent).toContain(
+        "The original can't be shown here",
+      );
+      expect(present(dialog.querySelector("img.preview"))).not.toBeNull();
+      expect(dialog.querySelector(".canvas.actual")).toBeNull();
+    });
+
+    it("changed_content_drops_old_original_and_requests_new", async () => {
+      const app = open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const old = present(originals(dialog)[0]);
+      await fireEvent.load(old);
+      await waitFor(() => {
+        expect(old.hasAttribute("hidden")).toBe(false);
+      });
+
+      app.replaceItems([asset(1, { thumb_v: "v2" }), asset(2), asset(3)]);
+
+      await waitFor(() => {
+        expect(old.hasAttribute("src")).toBe(false);
+      });
+      expect(originals(dialog)).toHaveLength(1);
+      const fresh = present(originals(dialog)[0]);
+      expect(fresh).not.toBe(old);
+      expect(fresh.hasAttribute("hidden")).toBe(true);
+      expect(
+        present(dialog.querySelector("img.preview")).getAttribute("src"),
+      ).toContain("v=v2");
+      await fireEvent.load(fresh);
+      await waitFor(() => {
+        expect(fresh.hasAttribute("hidden")).toBe(false);
+      });
+      expect(dialog.querySelector("img.preview")).toBeNull();
+    });
+
+    it("asset_removed_while_zoomed_closes_and_drops_original", async () => {
+      const app = open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      const shown = present(originals(dialog)[0]);
+      await fireEvent.load(shown);
+
+      app.replaceItems([asset(2), asset(3)]);
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(shown.hasAttribute("src")).toBe(false);
+      expect(document.querySelector("img.original")).toBeNull();
+    });
+
+    it("failed_original_keeps_preview_fitted", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      expect(dialog.querySelector(".canvas.actual")).toBeNull();
+
+      await fireEvent.click(zoom());
+      expect(dialog.querySelector(".canvas.actual")).toBeNull();
+      await fireEvent.error(present(originals(dialog)[0]));
+
+      await waitFor(() => {
+        expect(screen.getByRole("status")).not.toBeNull();
+      });
+      expect(dialog.querySelector(".canvas.actual")).toBeNull();
+      expect(dialog.querySelector(".canvas")?.hasAttribute("tabindex")).toBe(
+        false,
+      );
+      expect(zoom().getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("zoomed_region_is_focusable_and_keeps_arrows_for_panning", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      expect(dialog.querySelector(".canvas")?.hasAttribute("tabindex")).toBe(
+        false,
+      );
+      await fireEvent.load(present(originals(dialog)[0]));
+
+      const region = await waitFor(() =>
+        present(dialog.querySelector<HTMLElement>(".canvas.actual")),
+      );
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(region.getAttribute("role")).toBe("region");
+      expect(region.getAttribute("aria-label")).toBe(
+        "Zoomed photo, use arrow keys to pan",
+      );
+      for (const key of [
+        "ArrowRight",
+        "ArrowLeft",
+        "PageDown",
+        "PageUp",
+        "Home",
+        "End",
+      ]) {
+        const proceeded = await fireEvent.keyDown(region, { key });
+        expect(proceeded).toBe(true);
+      }
+      expect(dialog.textContent).toContain("1 of 3 loaded");
+
+      region.focus();
+      await fireEvent.keyDown(region, { key: "-" });
+      expect(originals(dialog)).toHaveLength(0);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(dialog);
+      });
+    });
+
+    it("focus_moves_to_dialog_when_zoom_button_disappears", async () => {
+      open([asset(1), asset(2, { kind: "video", duration_ms: 5_000 })]);
+      const { dialog, zoom } = await openPhoto();
+      zoom().focus();
+
+      await fireEvent.keyDown(zoom(), { key: "ArrowRight" });
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "Zoom" })).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(dialog);
+      });
+    });
+
+    it("zoom_is_absent_for_videos", async () => {
+      open([asset(1, { kind: "video", duration_ms: 5_000 }), asset(2)]);
+      const { dialog } = await openPhoto();
+
+      expect(screen.queryByRole("button", { name: "Zoom" })).toBeNull();
+      await fireEvent.keyDown(dialog, { key: "+" });
+      expect(originals(dialog)).toHaveLength(0);
+      expect(dialog.querySelector("video")).not.toBeNull();
+    });
+
+    it("zoom_is_absent_when_the_preview_failed", async () => {
+      open(three());
+      const { dialog } = await openPhoto();
+
+      await fireEvent.error(present(dialog.querySelector("img.preview")));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "Zoom" })).toBeNull();
+      });
+    });
+
+    it("arrows_navigate_while_zoomed", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+
+      await fireEvent.keyDown(dialog, { key: "ArrowRight" });
+
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(originals(dialog)).toHaveLength(0);
+    });
+
+    it("original_is_never_offered_as_link_or_download", async () => {
+      open(three());
+      const { dialog, zoom } = await openPhoto();
+      await fireEvent.click(zoom());
+      await fireEvent.load(present(originals(dialog)[0]));
+      await fireEvent.error(present(dialog.querySelector("img")));
+
+      expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
+      expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+    });
+  });
+
   it("end_button_keeps_focus_at_last_photo", async () => {
     open(three());
     const { options } = await tiles();

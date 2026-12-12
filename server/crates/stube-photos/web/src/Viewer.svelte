@@ -51,6 +51,74 @@
   const asset = $derived(items[index]);
   const playing = $derived(asset?.kind === "video" && unplayable !== asset.id);
 
+  const previewSrc = $derived(asset ? previewUrl(api, asset) : undefined);
+  /** The photo shown at actual size, by asset id; navigating to another asset resets it. */
+  let zoomedId = $state<string | null>(null);
+  const canZoom = $derived(
+    asset?.kind === "photo" && previewSrc !== undefined && !failed.has(previewSrc),
+  );
+  const zoomed = $derived(canZoom && zoomedId === asset?.id);
+  /** One original per content version: the asset and what its derivatives were made from. */
+  const originalKey = $derived(
+    asset ? `${asset.id}:${asset.thumb_v}:${String(asset.w)}x${String(asset.h)}` : "",
+  );
+  /** The original whose pixels are decoded and shown; a revalidation leaves it be. */
+  let decoded = $state<string | null>(null);
+  /** Originals that could not be shown, not asked for again while this viewer lives. */
+  const unshowable = new SvelteSet<string>();
+  const originalStatus = $derived(
+    !zoomed
+      ? "none"
+      : unshowable.has(originalKey)
+        ? "failed"
+        : decoded === originalKey
+          ? "ready"
+          : "loading",
+  );
+
+  $effect(() => {
+    if (zoomedId !== asset?.id) zoomedId = null;
+  });
+
+  function zoomTo(on: boolean): void {
+    if (!canZoom || !asset || on === zoomed) return;
+    zoomedId = on ? asset.id : null;
+  }
+
+  /** The original on screen now; a result for any other image belongs to a request that ended. */
+  let current: HTMLImageElement | null = null;
+
+  /**
+   * Records how the original of `key` ended. An image that was dropped, replaced or left
+   * behind by zooming out reports nothing: an abandoned request is not a failure.
+   */
+  async function settled(image: Element, key: string, loaded: boolean): Promise<void> {
+    const live = () => image === current && image.isConnected && zoomed && key === originalKey;
+    if (!live()) return;
+    let shown = loaded;
+    // Decode before the swap, so the preview is not removed ahead of the pixels.
+    if (shown && image instanceof HTMLImageElement && "decode" in image) {
+      await image.decode().catch(() => {
+        shown = false;
+      });
+      if (!live()) return;
+    }
+    if (shown) decoded = key;
+    else unshowable.add(key);
+  }
+
+  /** Tracks the original while it is mounted, and drops its source so nothing keeps downloading. */
+  function track(image: HTMLImageElement): () => void {
+    current = image;
+    return () => {
+      if (current === image) {
+        current = null;
+        decoded = null;
+      }
+      image.removeAttribute("src");
+    };
+  }
+
   $effect(() => {
     if (unplayable !== asset?.id) unplayable = null;
   });
@@ -69,6 +137,35 @@
   $effect(() => {
     if (!open || !playing || shownId === undefined) return;
     void tick().then(leavePlayer);
+  });
+
+  let root = $state<HTMLElement | null>(null);
+  let lastShape: string | undefined;
+  /**
+   * A control or region the member was on can disappear: Zoom with a video next, the zoomed
+   * region when zoom ends. Focus then falls to the page, so it goes back to the dialog.
+   */
+  $effect(() => {
+    const shape = `${shownId ?? ""}|${String(canZoom)}|${originalStatus}`;
+    if (!open || !root) {
+      lastShape = undefined;
+      return;
+    }
+    const first = lastShape === undefined;
+    const changed = shape !== lastShape;
+    lastShape = shape;
+    if (first || !changed) return;
+    const dialog = root.closest("dialog");
+    void tick().then(() => {
+      if (!open) return;
+      const active = document.activeElement;
+      const stranded =
+        !active ||
+        active === document.body ||
+        !dialog?.contains(active) ||
+        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0);
+      if (stranded) dialog?.focus();
+    });
   });
 
   function move(delta: number): void {
@@ -129,12 +226,29 @@
     };
   }
 
+  const PANNING = new Set([
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowDown",
+    "PageUp",
+    "PageDown",
+    "Home",
+    "End",
+  ]);
+
   function onkeydown(event: KeyboardEvent): void {
     if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
     // The player's own controls take the arrow keys, to seek.
     if (event.target instanceof Element && event.target.closest("video")) return;
+    // The zoomed photo's scroller pans with the arrow keys and the page keys, natively.
+    if (event.target instanceof Element && event.target.closest(".canvas.actual")) {
+      if (PANNING.has(event.key)) return;
+    }
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
+    else if ((event.key === "+" || event.key === "=") && canZoom) zoomTo(true);
+    else if (event.key === "-" && canZoom) zoomTo(false);
     else return;
     event.preventDefault();
   }
@@ -152,7 +266,7 @@
   {#if asset}
     {@const src = previewUrl(api, asset)}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
-    <div class="viewer" class:withInfo={infoOpen}>
+    <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
       <div class="stage">
         {#if playing}
           {#key asset.id}
@@ -174,22 +288,51 @@
             ></video>
           {/key}
         {:else}
-          {#if failed.has(src)}
-            <div class="unavailable">
-              <Icon name="photos" size="lg" />
-              <span>{PREVIEW_UNAVAILABLE}</span>
-            </div>
-          {:else}
-            {#if placeholder}
-              <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div
+            class="canvas"
+            class:actual={originalStatus === "ready"}
+            style:--zoom-w={asset.w}
+            style:--zoom-h={asset.h}
+            role={originalStatus === "ready" ? "region" : undefined}
+            aria-label={originalStatus === "ready"
+              ? "Zoomed photo, use arrow keys to pan"
+              : undefined}
+            tabindex={originalStatus === "ready" ? 0 : undefined}
+          >
+            {#if failed.has(src)}
+              <div class="unavailable">
+                <Icon name="photos" size="lg" />
+                <span>{PREVIEW_UNAVAILABLE}</span>
+              </div>
+            {:else}
+              {#if placeholder}
+                <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+              {/if}
+              {#if originalStatus !== "ready"}
+                <img
+                  class="preview"
+                  {src}
+                  alt={assetLabel(asset)}
+                  onerror={() => failed.add(src)}
+                />
+              {/if}
+              {#if zoomed && originalStatus !== "failed"}
+                {#key originalKey}
+                  {@const key = originalKey}
+                  <img
+                    class="original"
+                    hidden={originalStatus !== "ready"}
+                    src={originalUrl(api, asset)}
+                    alt={assetLabel(asset)}
+                    onload={(event) => void settled(event.currentTarget, key, true)}
+                    onerror={(event) => void settled(event.currentTarget, key, false)}
+                    {@attach track}
+                  />
+                {/key}
+              {/if}
             {/if}
-            <img
-              class="preview"
-              {src}
-              alt={assetLabel(asset)}
-              onerror={() => failed.add(src)}
-            />
-          {/if}
+          </div>
           {#if asset.kind === "video"}
             <span class="badge">
               Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
@@ -197,6 +340,8 @@
           {/if}
           {#if unplayable === asset.id}
             <p class="notice" role="status">This video can't be played here</p>
+          {:else if originalStatus === "failed"}
+            <p class="notice" role="status">The original can't be shown here; showing the preview</p>
           {/if}
         {/if}
       </div>
@@ -225,6 +370,14 @@
       aria-controls={panelId}
       onclick={() => (infoOpen = !infoOpen)}
     />
+    {#if canZoom}
+      <IconButton
+        label="Zoom"
+        icon={zoomed ? "minimize" : "maximize"}
+        aria-pressed={zoomed}
+        onclick={() => { zoomTo(!zoomed); }}
+      />
+    {/if}
     <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
     <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
     <IconButton label="Close" icon="close" onclick={() => (open = false)} />
@@ -303,6 +456,25 @@
   }
   .placeholder {
     filter: blur(var(--space-2));
+  }
+  /* Actual size: the image at its own pixels, scrolled inside the stage. */
+  .canvas.actual {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: auto;
+  }
+  .canvas.actual img {
+    position: static;
+    flex: none;
+    margin: auto;
+    width: calc(var(--zoom-w) * 1px);
+    height: calc(var(--zoom-h) * 1px);
+    max-width: none;
+    object-fit: fill;
+  }
+  .canvas.actual .placeholder {
+    display: none;
   }
   .notice {
     position: absolute;

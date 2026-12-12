@@ -120,9 +120,14 @@ export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 export const previewUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   mediaVariantUrl(api, asset, "preview");
 
-/** The asset's own file, which the browser streams with byte ranges. */
-export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string =>
-  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original`);
+/**
+ * The asset's own file, which the browser streams with byte ranges. `v` names the content
+ * version, so a changed file is a new URL and never the browser's cached decode of the old one.
+ */
+export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string => {
+  const path = `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original`;
+  return api.mediaUrl(`${path}?v=${encodeURIComponent(asset.thumb_v)}`);
+};
 
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;

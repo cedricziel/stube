@@ -121,6 +121,60 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 - **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
 - **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, with no download link; if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
 
+### Requirement: Photo zoom in the viewer
+
+The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original?v=<thumb_v>` once per content version, keep the fitted preview until it loads, then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. Only the current request's result SHALL count, a real failure SHALL be remembered per content, and a revalidation SHALL leave the original alone unless the content changed.
+
+#### Scenario: Original is requested on demand
+
+- **WHEN** a member opens a photo and later zooms
+- **THEN** no original is requested before the zoom, the preview stays fitted while it loads, and once loaded the original replaces it at its pixel size
+
+#### Scenario: Zooming in again
+
+- **WHEN** the original is shown and a member presses `+` or `=` again
+- **THEN** nothing changes: the same image stays shown, the preview does not return, and the panning region stays focusable
+
+#### Scenario: Abandoned request
+
+- **WHEN** a member zooms out, or leaves the asset and returns, before the original finished decoding
+- **THEN** the late result of that request is ignored, a later zoom requests the original afresh, and the content is not marked as failed
+
+#### Scenario: Revalidation keeps the original
+
+- **WHEN** the timeline revalidates while the original is loading or shown and the asset's content is unchanged
+- **THEN** no new request is made, the same image keeps loading or stays shown, and the preview does not return
+
+#### Scenario: Changed content
+
+- **WHEN** a revalidation gives the shown asset a new content version
+- **THEN** the old original is dropped at once, the new preview shows, and a zoomed viewer requests the new original, under a new `v`, with the preview kept until it loads
+
+#### Scenario: Removal or access loss
+
+- **WHEN** a revalidation no longer lists the shown asset
+- **THEN** the viewer closes and the original's source is released
+
+#### Scenario: Original cannot be shown
+
+- **WHEN** the original fails to load or decode, such as a HEIC in a browser that cannot display it
+- **THEN** the fitted preview stays with the status "The original can't be shown here; showing the preview", with no download or link, and neither a revalidation nor zooming again requests it for that content
+
+#### Scenario: Keyboard panning
+
+- **WHEN** the original is shown and a member tabs to the zoomed region and presses an arrow or page key
+- **THEN** the region scrolls and the asset stays, while the arrows navigate when focus is elsewhere, `Esc` closes, and `Tab` leaves the region
+
+#### Scenario: Focus stays in the dialog
+
+- **WHEN** the focused control or region disappears, such as `-` on the zoomed region, or `→` from Zoom onto a video
+- **THEN** focus moves to the dialog and not to the page
+
+#### Scenario: Navigation and videos
+
+- **WHEN** a member navigates, or the asset is a video or has no preview
+- **THEN** navigation returns to the fitted preview and releases the original, and videos and failed previews offer no zoom
+
 ### Requirement: Viewer info panel
 
 The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview.
@@ -167,7 +221,7 @@ The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel wit
 
 ### Requirement: Viewer
 
-The viewer SHALL show the preview first and the original when zoomed past 100 % if displayable, play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
+The viewer SHALL show the preview first and the original when zoomed to actual size if displayable (see "Photo zoom in the viewer"), play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
 
 #### Scenario: Open and close
 
@@ -177,7 +231,7 @@ The viewer SHALL show the preview first and the original when zoomed past 100 % 
 #### Scenario: HEIC original
 
 - **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
-- **THEN** the viewer keeps showing the preview and offers the original as download
+- **THEN** the viewer keeps showing the preview with a status message; offering the original as a download stays with the downloads and links tasks
 
 #### Scenario: Read-only viewer
 
