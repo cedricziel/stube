@@ -85,6 +85,8 @@ struct PhotosTimelineBucketItem {
     favourite: bool,
     thumbhash: Option<String>,
     thumb_v: String,
+    /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
+    has_motion: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1373,6 +1375,7 @@ async fn bucket_items(
                     .thumbhash
                     .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
                 thumb_v: row.thumb_v,
+                has_motion: false,
             })
         })
         .collect()

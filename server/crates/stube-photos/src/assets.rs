@@ -47,6 +47,8 @@ pub(crate) struct PhotosAsset {
     revision: i64,
     /// A base64 `ThumbHash` for a blurred placeholder.
     thumbhash: Option<String>,
+    /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
+    has_motion: bool,
     sources: PhotosAssetSources,
     /// The caller's own flags; all false for a caller without an account.
     account_state: PhotosAssetAccountState,
@@ -465,6 +467,7 @@ fn view(id: Uuid, row: AssetRow, is_link: bool, library: bool) -> Result<PhotosA
         thumbhash: row
             .thumbhash
             .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
+        has_motion: false,
         sources: PhotosAssetSources {
             taken: row.taken_source,
             description: row.description_source,
