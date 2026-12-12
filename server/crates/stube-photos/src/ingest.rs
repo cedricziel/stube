@@ -540,11 +540,13 @@ async fn handle_lifecycle(
                 .get("path")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
+            let space = event_space(event)?;
             let trashed = event.type_ == FOLDER_TRASHED;
             let rows: Vec<(Uuid, i64, bool, bool, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
-                 WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
+                 WHERE household_id = $1 AND space_id = $4 \
+                   AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
                    AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
                  RETURNING id, content_version, state = 'pending', state = 'ready', \
                    (motion_of IS NOT NULL OR EXISTS ( \
@@ -554,6 +556,7 @@ async fn handle_lifecycle(
             .bind(tx.household())
             .bind(path)
             .bind(trashed)
+            .bind(space)
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
@@ -582,12 +585,14 @@ async fn handle_lifecycle(
                 .get("path")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
+            let space = event_space(event)?;
             let files: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT file_id FROM m_photos.assets WHERE household_id = $1 \
+                "SELECT file_id FROM m_photos.assets WHERE household_id = $1 AND space_id = $3 \
                  AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') ORDER BY id",
             )
             .bind(tx.household())
             .bind(path)
+            .bind(space)
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
@@ -598,8 +603,8 @@ async fn handle_lifecycle(
                 child.subject = subject;
                 delete_file(ctx, tx, scope, &child).await?;
             }
-            sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
-                .bind(tx.household()).bind(path).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
+            sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND space_id = $3 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
+                .bind(tx.household()).bind(path).bind(space).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
             Ok(())
         }
         _ => Ok(()),
@@ -824,6 +829,17 @@ async fn mark_stale_pending(
     Ok(())
 }
 
+/// Folder paths are relative to a space, so two spaces of one household can share a path. Rows
+/// without a space never match (fail closed): a destructive event must not widen to them.
+fn event_space(event: &EventEnvelope) -> Result<Uuid, ErrorCode> {
+    event
+        .data
+        .get("space")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|space| Uuid::parse_str(space).ok())
+        .ok_or_else(|| error_code("invalid-event"))
+}
+
 async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
     let changed = event
         .data
@@ -848,23 +864,28 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
         .get("path")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| error_code("invalid-event"))?;
+    let space = event_space(event)?;
     sqlx::query(
         "UPDATE m_photos.assets SET folder_path = $3 || substring(folder_path from length($2) + 1) \
-         WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+         WHERE household_id = $1 AND space_id = $4 \
+           AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
     )
     .bind(tx.household())
     .bind(old)
     .bind(path)
+    .bind(space)
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     sqlx::query(
         "UPDATE m_photos.sidecar_files SET folder_path = $3 || substring(folder_path from length($2) + 1) \
-         WHERE household_id = $1 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
+         WHERE household_id = $1 AND space_id = $4 \
+           AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')",
     )
     .bind(tx.household())
     .bind(old)
     .bind(path)
+    .bind(space)
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
@@ -1663,7 +1684,7 @@ pub(crate) mod tests {
                 "files",
                 kind,
                 folder.clone(),
-                json!({"path": "Camera"}),
+                json!({"path": "Camera", "space": Uuid::nil()}),
                 OffsetDateTime::now_utc(),
             );
             deliver(db, handler.as_ref(), &folder_event).await;
@@ -4838,7 +4859,11 @@ pub(crate) mod tests {
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(home, FOLDER_TRASHED, json!({"path": "Camera"}));
+        let event = folder_event(
+            home,
+            FOLDER_TRASHED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
         deliver(db, handler.as_ref(), &event).await;
 
         assert_eq!(pair_seeds(&jobs), vec![sorted(vec![pair.still, pair.clip])]);
@@ -4869,7 +4894,11 @@ pub(crate) mod tests {
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(home, FOLDER_RESTORED, json!({"path": "Camera"}));
+        let event = folder_event(
+            home,
+            FOLDER_RESTORED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
         deliver(db, handler.as_ref(), &event).await;
 
         let expected = sorted([vec![pair.still, pair.clip], ready].concat());
@@ -4894,7 +4923,11 @@ pub(crate) mod tests {
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(home, FOLDER_RESTORED, json!({"path": "Camera"}));
+        let event = folder_event(
+            home,
+            FOLDER_RESTORED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
         deliver(db, handler.as_ref(), &event).await;
 
         let sizes: Vec<usize> = pair_seeds(&jobs).iter().map(Vec::len).collect();
@@ -4913,7 +4946,7 @@ pub(crate) mod tests {
         let event = folder_event(
             home,
             FOLDER_MOVED,
-            json!({"old_path": "Camera", "path": "Archive/Camera"}),
+            json!({"old_path": "Camera", "path": "Archive/Camera", "space": Uuid::nil()}),
         );
         deliver(db, handler.as_ref(), &event).await;
 
@@ -4962,7 +4995,11 @@ pub(crate) mod tests {
         let jobs = Arc::new(JobsRecorder::default());
         let handler = gated_handler(true, jobs.clone());
 
-        let event = folder_event(home, FOLDER_DELETED, json!({"path": "Camera"}));
+        let event = folder_event(
+            home,
+            FOLDER_DELETED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
         deliver(db, handler.as_ref(), &event).await;
 
         assert_eq!(pair_seeds(&jobs), vec![vec![clip]]);
@@ -4978,9 +5015,21 @@ pub(crate) mod tests {
         let handler = gated_handler(false, jobs.clone());
 
         for event in [
-            folder_event(home, FOLDER_TRASHED, json!({"path": "Camera"})),
-            folder_event(home, FOLDER_RESTORED, json!({"path": "Camera"})),
-            folder_event(home, FOLDER_DELETED, json!({"path": "Camera"})),
+            folder_event(
+                home,
+                FOLDER_TRASHED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
+            folder_event(
+                home,
+                FOLDER_RESTORED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
+            folder_event(
+                home,
+                FOLDER_DELETED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
         ] {
             deliver(db, handler.as_ref(), &event).await;
         }
@@ -5015,7 +5064,7 @@ pub(crate) mod tests {
 
         for (kind, expected) in [(FOLDER_TRASHED, None), (FOLDER_RESTORED, Some(pair.still))] {
             jobs.0.lock().unwrap().clear();
-            let event = folder_event(home, kind, json!({"path": "Camera"}));
+            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
             deliver(db, handler.as_ref(), &event).await;
             let payloads: Vec<String> = jobs
                 .0
@@ -5034,5 +5083,369 @@ pub(crate) mod tests {
             }
             assert_eq!(stored(db.clone()).await, expected, "{kind}");
         }
+    }
+
+    struct TwoSpaces {
+        space_a: Uuid,
+        asset_a: Uuid,
+        asset_b: Uuid,
+        sidecar_a: Uuid,
+        sidecar_b: Uuid,
+    }
+
+    /// One household, two spaces, the same folder path with a photo and a sidecar in each.
+    async fn seed_two_spaces(db: &stube_db::Db, home: stube_sdk::HouseholdId) -> TwoSpaces {
+        let (space_a, space_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let (file_a, file_b) = (new_file(), new_file());
+        let (sidecar_a, sidecar_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let mut ids = Vec::new();
+        for (file, space, sidecar) in [(&file_a, space_a, sidecar_a), (&file_b, space_b, sidecar_b)]
+        {
+            let asset = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO m_photos.assets \
+                 (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+                  file_name, folder_path, state, taken_local, taken_at, taken_source, space_id) \
+                 VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, 'IMG_1.JPG', \
+                         'Trips/2024', 'ready', now(), now(), 'exif', $4)",
+            )
+            .bind(home)
+            .bind(asset)
+            .bind(file.uuid())
+            .bind(space)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO m_photos.sidecar_files \
+                 (household_id, file_id, content_version, folder_path, stem, full_name, \
+                  asset_id, space_id) \
+                 VALUES ($1, $2, 1, 'Trips/2024', 'IMG_1', 'IMG_1.xmp', $3, $4)",
+            )
+            .bind(home)
+            .bind(sidecar)
+            .bind(asset)
+            .bind(space)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            ids.push(asset);
+        }
+        tx.commit().await.unwrap();
+        TwoSpaces {
+            space_a,
+            asset_a: ids[0],
+            asset_b: ids[1],
+            sidecar_a,
+            sidecar_b,
+        }
+    }
+
+    fn space_folder_event(
+        home: stube_sdk::HouseholdId,
+        kind: &str,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        EventEnvelope::new(
+            EventId::new(),
+            home,
+            "files",
+            kind,
+            folder,
+            data,
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    fn folder_handler(blobs: Arc<ReferenceSet>) -> Arc<dyn super::EventHandler> {
+        handler_from_context(context(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::new(JobsRecorder::default()),
+            Some(blobs),
+        ))
+    }
+
+    /// `(trashed, folder_path)` of an asset, `None` once it is gone.
+    async fn asset_state(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> Option<(bool, String)> {
+        let mut tx = begin(db, home).await;
+        sqlx::query_as(
+            "SELECT trashed_at IS NOT NULL, folder_path FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    async fn sidecar_exists(db: &stube_db::Db, home: stube_sdk::HouseholdId, file: Uuid) -> bool {
+        let mut tx = begin(db, home).await;
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2)",
+        )
+        .bind(home)
+        .bind(file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn folder_trash_changes_only_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let handler = folder_handler(Arc::default());
+
+        let event = space_folder_event(
+            home,
+            FOLDER_TRASHED,
+            json!({"path": "Trips/2024", "space": two.space_a}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(
+            asset_state(db, home, two.asset_a).await,
+            Some((true, "Trips/2024".to_owned()))
+        );
+        assert_eq!(
+            asset_state(db, home, two.asset_b).await,
+            Some((false, "Trips/2024".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_restore_changes_only_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE household_id = $1")
+            .bind(home)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let handler = folder_handler(Arc::default());
+
+        let event = space_folder_event(
+            home,
+            FOLDER_RESTORED,
+            json!({"path": "Trips/2024", "space": two.space_a}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(
+            asset_state(db, home, two.asset_a).await,
+            Some((false, "Trips/2024".to_owned()))
+        );
+        assert_eq!(
+            asset_state(db, home, two.asset_b).await,
+            Some((true, "Trips/2024".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_move_rewrites_paths_only_in_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let handler = folder_handler(Arc::default());
+
+        let event = space_folder_event(
+            home,
+            FOLDER_MOVED,
+            json!({"old_path": "Trips/2024", "path": "Archive/2024", "space": two.space_a}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(
+            asset_state(db, home, two.asset_a).await,
+            Some((false, "Archive/2024".to_owned()))
+        );
+        assert_eq!(
+            asset_state(db, home, two.asset_b).await,
+            Some((false, "Trips/2024".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_delete_removes_only_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let blobs = Arc::new(ReferenceSet::default());
+        let owner = |asset| GlobalId::from_parts("photos", "asset", asset).unwrap();
+        blobs
+            .0
+            .lock()
+            .unwrap()
+            .extend([owner(two.asset_a), owner(two.asset_b)]);
+        let handler = folder_handler(blobs.clone());
+
+        let event = space_folder_event(
+            home,
+            FOLDER_DELETED,
+            json!({"path": "Trips/2024", "space": two.space_a}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(asset_state(db, home, two.asset_a).await, None);
+        assert!(!sidecar_exists(db, home, two.sidecar_a).await);
+        assert!(!blobs.contains(&owner(two.asset_a)));
+        assert!(asset_state(db, home, two.asset_b).await.is_some());
+        assert!(sidecar_exists(db, home, two.sidecar_b).await);
+        assert!(blobs.contains(&owner(two.asset_b)));
+    }
+
+    #[tokio::test]
+    async fn folder_event_without_a_space_changes_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let handler = folder_handler(Arc::default());
+
+        for (kind, data) in [
+            (FOLDER_TRASHED, json!({"path": "Trips/2024"})),
+            (FOLDER_RESTORED, json!({"path": "Trips/2024"})),
+            (FOLDER_DELETED, json!({"path": "Trips/2024"})),
+            (
+                FOLDER_MOVED,
+                json!({"old_path": "Trips/2024", "path": "Archive/2024"}),
+            ),
+            (
+                FOLDER_TRASHED,
+                json!({"path": "Trips/2024", "space": "not-a-uuid"}),
+            ),
+        ] {
+            let event = space_folder_event(home, kind, data);
+            let (tx, scope) = begin_event(db, home, &event.id.to_string()).await;
+            let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
+            let result = handler.handle(&mut delivery, &event).await;
+            assert_eq!(
+                result
+                    .as_ref()
+                    .err()
+                    .map(stube_sdk::jobs::ErrorCode::as_str),
+                Some("invalid-event"),
+                "{kind}"
+            );
+            drop(delivery);
+        }
+
+        for asset in [two.asset_a, two.asset_b] {
+            assert_eq!(
+                asset_state(db, home, asset).await,
+                Some((false, "Trips/2024".to_owned()))
+            );
+        }
+        assert!(sidecar_exists(db, home, two.sidecar_a).await);
+        assert!(sidecar_exists(db, home, two.sidecar_b).await);
+    }
+
+    #[tokio::test]
+    async fn folder_events_leave_unknown_space_assets_alone() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let two = seed_two_spaces(db, home).await;
+        let legacy = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, 'OLD.JPG', \
+                     'Trips/2024', 'ready', now(), now(), 'exif')",
+        )
+        .bind(home)
+        .bind(legacy)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let handler = folder_handler(Arc::default());
+
+        for (kind, data) in [
+            (
+                FOLDER_TRASHED,
+                json!({"path": "Trips/2024", "space": two.space_a}),
+            ),
+            (
+                FOLDER_MOVED,
+                json!({"old_path": "Trips/2024", "path": "Archive/2024", "space": two.space_a}),
+            ),
+            (
+                FOLDER_DELETED,
+                json!({"path": "Archive/2024", "space": two.space_a}),
+            ),
+        ] {
+            deliver(db, handler.as_ref(), &space_folder_event(home, kind, data)).await;
+        }
+
+        assert_eq!(asset_state(db, home, two.asset_a).await, None);
+        assert_eq!(
+            asset_state(db, home, legacy).await,
+            Some((false, "Trips/2024".to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_trash_and_restore_seed_pairing_only_in_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let in_a = seed_live_pair(db, home).await;
+        let in_b = seed_live_pair(db, home).await;
+        let space_b = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $2 WHERE id = ANY($1)")
+            .bind([in_b.still, in_b.clip])
+            .bind(space_b)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+        let mut expected = vec![in_a.still, in_a.clip];
+        expected.sort();
+
+        for kind in [FOLDER_TRASHED, FOLDER_RESTORED] {
+            jobs.0.lock().unwrap().clear();
+            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
+            deliver(db, handler.as_ref(), &event).await;
+
+            let mut seeds: Vec<Uuid> = pair_seeds(&jobs).into_iter().flatten().collect();
+            seeds.sort();
+            assert_eq!(seeds, expected, "{kind}");
+        }
+
+        let mut tx = begin(db, home).await;
+        let (trashed, paired): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE trashed_at IS NOT NULL), \
+                    count(*) FILTER (WHERE motion_of IS NOT NULL) \
+             FROM m_photos.assets WHERE space_id = $1",
+        )
+        .bind(space_b)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!((trashed, paired), (0, 1));
     }
 }
