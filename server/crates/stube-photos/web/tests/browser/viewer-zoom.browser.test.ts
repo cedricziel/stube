@@ -7,16 +7,17 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
-const items = [1, 2].map((n) => ({
-  id: `stube:photos:asset:${assetId(n)}`,
-  taken_local: `2026-07-12T10:00:0${String(n)}`,
-  w: 1600,
-  h: 1200,
-  kind: "photo",
-  favourite: false,
-  thumbhash: null,
-  thumb_v: "v1",
-}));
+const photos = (w: number, h: number) =>
+  [1, 2].map((n) => ({
+    id: `stube:photos:asset:${assetId(n)}`,
+    taken_local: `2026-07-12T10:00:0${String(n)}`,
+    w,
+    h,
+    kind: "photo",
+    favourite: false,
+    thumbhash: null,
+    thumb_v: "v1",
+  }));
 
 const mounted: (() => void)[] = [];
 const urls: string[] = [];
@@ -50,7 +51,11 @@ async function png(width: number, height: number, colour: string): Promise<strin
  * Mounts the timeline with `original` served for every `/original` and a small preview for
  * the rest, then opens the first photo with the keyboard.
  */
-async function openPhoto(original: string) {
+async function openPhoto(
+  original: string,
+  size: [number, number] = [1600, 1200],
+) {
+  const items = photos(...size);
   const preview = await png(80, 60, "#c33");
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -78,6 +83,31 @@ async function openPhoto(original: string) {
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("1 of 2 loaded");
   return { listbox, dialog, zoom: () => screen.getByRole("button", { name: "Zoom" }) };
+}
+
+/** Tabs, at most `limit` times, until `target` has focus; returns how many presses it took. */
+async function tabTo(target: Element, limit = 10): Promise<number> {
+  for (let presses = 1; presses <= limit; presses++) {
+    await userEvent.tab();
+    if (document.activeElement === target) return presses;
+  }
+  throw new Error("Tab never reached the element");
+}
+
+/** Zooms into a 4000 × 3000 original and returns the focused-able scrolling region. */
+async function openZoomed() {
+  const opened = await openPhoto(await png(4000, 3000, "#36c"), [4000, 3000]);
+  await userEvent.click(opened.zoom());
+  const region = await waitFor(() => {
+    const found = present(
+      opened.dialog.querySelector<HTMLElement>(".canvas.actual"),
+    );
+    expect(
+      present(found.querySelector<HTMLImageElement>("img.original")).hidden,
+    ).toBe(false);
+    return found;
+  });
+  return { ...opened, region };
 }
 
 describe("Photos zoom in a real browser", () => {
@@ -139,6 +169,82 @@ describe("Photos zoom in a real browser", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(document.activeElement).toBe(listbox);
+  });
+});
+
+describe("Photos zoom keyboard and revalidation in a real browser", () => {
+  it("keyboard_pans_actual_size_photo", async () => {
+    const { listbox, dialog, region } = await openZoomed();
+    expect(region.scrollWidth).toBeGreaterThan(region.clientWidth);
+    expect(region.scrollTop).toBe(0);
+    expect(region.scrollLeft).toBe(0);
+
+    const presses = await tabTo(region);
+    expect(presses).toBeGreaterThanOrEqual(1);
+    await userEvent.keyboard("{ArrowRight}{ArrowDown}");
+
+    await waitFor(() => {
+      expect(region.scrollLeft).toBeGreaterThan(0);
+      expect(region.scrollTop).toBeGreaterThan(0);
+    });
+    expect(dialog.textContent).toContain("1 of 2 loaded");
+
+    await userEvent.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(region);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(dialog.textContent).toContain("2 of 2 loaded");
+    expect(dialog.querySelector("img.original")).toBeNull();
+    expect(dialog.querySelector(".canvas.actual")).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(listbox);
+  });
+
+  it("unzoom_from_focused_region_keeps_focus_in_dialog", async () => {
+    const { dialog, region, zoom } = await openZoomed();
+    await tabTo(region);
+
+    await userEvent.keyboard("-");
+
+    await waitFor(() => {
+      expect(dialog.querySelector("img.original")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog);
+    });
+    expect(zoom().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("refresh_does_not_refetch_original", async () => {
+    const { dialog, region } = await openZoomed();
+    const shown = present(
+      region.querySelector<HTMLImageElement>("img.original"),
+    );
+    const added: Node[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) added.push(...record.addedNodes);
+    });
+    watch.observe(dialog, { childList: true, subtree: true });
+
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    watch.disconnect();
+
+    expect(dialog.querySelectorAll("img.original")).toHaveLength(1);
+    expect(dialog.querySelector("img.original")).toBe(shown);
+    expect(shown.hidden).toBe(false);
+    expect(shown.complete).toBe(true);
+    expect(
+      added.filter(
+        (node) => node instanceof Element && node.matches("img.original"),
+      ),
+    ).toHaveLength(0);
+    expect(dialog.querySelector("img.preview")).toBeNull();
   });
 });
 
