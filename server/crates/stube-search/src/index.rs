@@ -304,6 +304,24 @@ impl SearchService {
         self
     }
 
+    pub(crate) fn activity_cursors(&self) -> Option<&dyn Cursors> {
+        self.query_runtime
+            .get()
+            .map(|runtime| runtime.cursors.as_ref())
+    }
+
+    pub(crate) async fn resolve_activity_summaries(
+        &self,
+        scope: &TxScope,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let runtime = self
+            .query_runtime
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        self.resolve_summaries(runtime, scope, ids).await
+    }
+
     /// Registers the started module context needed by its object resolver.
     pub fn register_context(&self, ctx: &ModuleCtx) {
         let Some(runtime) = self.query_runtime.get() else {

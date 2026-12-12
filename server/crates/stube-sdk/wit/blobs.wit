@@ -2,7 +2,7 @@
 // that modules reference from their own objects. The calling module, the transaction
 // and the principal are implicit in the host call context, so a WASM module cannot
 // act for another module or household.
-package stube:core@1.4.0;
+package stube:core@1.5.0;
 
 interface blobs-types {
   use wasi:io/streams@0.2.0.{input-stream};

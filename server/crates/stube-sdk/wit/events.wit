@@ -1,4 +1,4 @@
-package stube:core@1.4.0;
+package stube:core@1.5.0;
 
 interface event-types {
   resource household-tx;

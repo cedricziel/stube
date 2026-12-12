@@ -5,6 +5,15 @@ use stube_sdk::{GlobalId, ObjectSummary};
 
 use crate::query::Candidate;
 
+pub(crate) fn activity_actor_name(
+    actor: &GlobalId,
+    names: &BTreeMap<uuid::Uuid, String>,
+) -> Option<String> {
+    (actor.module() == "core" && actor.type_name() == "account")
+        .then(|| names.get(&actor.uuid()).cloned())
+        .flatten()
+}
+
 #[derive(Clone)]
 pub(crate) struct RenderCandidate {
     pub(crate) candidate: Candidate,
@@ -54,11 +63,27 @@ pub(crate) fn render_page(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use stube_sdk::ObjectSummary;
     use stube_sdk::time::OffsetDateTime;
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn former_member_actor_has_no_name() {
+        let actor = GlobalId::from_parts(
+            "core",
+            "account",
+            Uuid::parse_str("00000000-0000-7000-8000-000000000001").unwrap(),
+        )
+        .unwrap();
+
+        let name = activity_actor_name(&actor, &BTreeMap::new());
+
+        assert_eq!(name, None);
+    }
 
     fn candidate(id: u128) -> RenderCandidate {
         RenderCandidate {

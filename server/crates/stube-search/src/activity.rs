@@ -3,7 +3,7 @@
 use serde_json::json;
 use stube_sdk::activity::{Activity, ActivityError, FeedPage, FeedQuery, NewActivity};
 use stube_sdk::events::{EventType, NewEvent};
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, Principal, Problem};
+use stube_sdk::{BoxFuture, Contributions, GlobalId, Principal, Problem};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
@@ -131,10 +131,10 @@ impl Activity for SearchService {
 
     fn feed<'a>(
         &'a self,
-        _principal: &'a Principal,
-        _query: FeedQuery,
+        principal: &'a Principal,
+        query: FeedQuery,
     ) -> BoxFuture<'a, Result<FeedPage, Problem>> {
-        Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+        Box::pin(crate::feed::feed(self, principal, query))
     }
 }
 
@@ -147,7 +147,7 @@ fn storage(error: sqlx::Error) -> ActivityError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use serde_json::Value;
@@ -160,8 +160,10 @@ mod tests {
     use stube_sdk::activity::{Activity as _, ActivityError, ActivityType, NewActivity};
     use stube_sdk::contributions::{self, Validators};
     use stube_sdk::events::EventType;
+    use stube_sdk::page::Cursors;
     use stube_sdk::{
-        Capability, GlobalId, ModulesConfig, Registry, SharedMetrics, TxScope, TxSource,
+        Capability, GlobalId, Jti, ModulesConfig, Principal, PrincipalKind, Problem, Registry,
+        Scopes, SharedMetrics, TxScope, TxSource,
     };
     use time::OffsetDateTime;
     use time::format_description::well_known::Rfc3339;
@@ -171,23 +173,31 @@ mod tests {
 
     const CREATED: &str = "dev.stube.core.activity.created";
 
-    struct Fixture {
+    pub(crate) struct Fixture {
         _test_db: TestDb,
         tx_source: ModuleTxSource,
         household: stube_sdk::HouseholdId,
-        service: SearchService,
+        pub(crate) service: SearchService,
+        pub(crate) authz: Arc<crate::testing::Grants>,
     }
 
     impl Fixture {
-        async fn new() -> Self {
-            Self::with_created_event(true).await
+        pub(crate) async fn new() -> Self {
+            Self::with_created_event_and_modules(true, &["files", "photos"]).await
         }
 
         async fn without_created_event() -> Self {
-            Self::with_created_event(false).await
+            Self::with_created_event_and_modules(false, &["files", "photos"]).await
         }
 
-        async fn with_created_event(register_created_event: bool) -> Self {
+        pub(crate) async fn with_enabled_modules(modules: &[&str]) -> Self {
+            Self::with_created_event_and_modules(true, modules).await
+        }
+
+        async fn with_created_event_and_modules(
+            register_created_event: bool,
+            enabled_modules: &[&str],
+        ) -> Self {
             let test_db = TestDb::with_max_connections(5).await.unwrap();
             migrate(
                 test_db.db(),
@@ -197,6 +207,21 @@ mod tests {
                     crate::migrations(),
                 ],
             )
+            .await
+            .unwrap();
+            sqlx::query(
+                "CREATE TABLE IF NOT EXISTS core.accounts \
+                 (id uuid PRIMARY KEY, display_name text NOT NULL)",
+            )
+            .execute(test_db.db().pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "CREATE TABLE IF NOT EXISTS core.memberships \
+                 (household_id uuid NOT NULL, account_id uuid NOT NULL, \
+                  PRIMARY KEY (household_id, account_id))",
+            )
+            .execute(test_db.db().pool())
             .await
             .unwrap();
             let household = Households::new(test_db.db().clone())
@@ -214,24 +239,27 @@ mod tests {
             if register_created_event {
                 event_types.register(stube_sdk::CORE_ID, EventType::new(CREATED));
             }
+            let authz = Arc::new(crate::testing::Grants::default());
             let service = SearchService::new(
                 test_db.db().clone(),
                 Arc::new(KindRegistry::default()),
                 &contributions,
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
-                Arc::new(crate::testing::Grants::default()),
-                Arc::new(crate::testing::EnabledModules::default()),
+                authz.clone(),
+                Arc::new(crate::testing::EnabledModules::with_ids(enabled_modules)),
             )
             .with_events(Arc::new(ModuleEvents::new(
                 stube_sdk::CORE_ID,
                 Arc::new(event_types),
-            )));
+            )))
+            .with_query_services(Arc::new(contributions), Arc::new(NoCursors::default()));
             Self {
                 tx_source: ModuleTxSource::core(test_db.db().clone()),
                 _test_db: test_db,
                 household,
                 service,
+                authz,
             }
         }
 
@@ -242,12 +270,48 @@ mod tests {
                 .unwrap()
         }
 
-        fn sample() -> NewActivity {
+        pub(crate) fn sample() -> NewActivity {
             NewActivity::new(
                 ActivityType::Create,
                 GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
                 GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap(),
             )
+        }
+
+        pub(crate) fn principal(&self, scopes: &[&str]) -> Principal {
+            Principal::mint(
+                PrincipalKind::User,
+                Jti::new("activity-feed-test"),
+                scopes.iter().copied().collect::<Scopes>(),
+            )
+            .with_household_id(self.household)
+        }
+
+        pub(crate) async fn record(&self, activity: NewActivity) {
+            let mut tx = self.begin().await;
+            self.service.record(&mut tx, activity).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        pub(crate) async fn seed_hidden_photo_activities(&self, count: i64) {
+            let mut tx = self.begin().await;
+            sqlx::query(
+                "INSERT INTO core.activities \
+                 (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+                 SELECT $1, \
+                        ('00000000-0000-7000-8000-' || lpad(sequence::text, 12, '0'))::uuid, \
+                        'Create', 'core/account', $2, 'photos/photo', $3, \
+                        transaction_timestamp() - sequence * interval '1 second' \
+                 FROM generate_series(1, $4::bigint) AS generated(sequence)",
+            )
+            .bind(tx.household())
+            .bind(Uuid::now_v7())
+            .bind(Uuid::now_v7())
+            .bind(count)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
         }
 
         async fn counts(&self) -> (i64, i64) {
@@ -268,6 +332,44 @@ mod tests {
             .unwrap();
             tx.commit().await.unwrap();
             (activities, events)
+        }
+    }
+
+    #[derive(Default)]
+    struct NoCursors(std::sync::Mutex<Option<(Principal, [u8; 32], Value)>>);
+
+    impl Cursors for NoCursors {
+        fn seal(
+            &self,
+            principal: &Principal,
+            _: &str,
+            fingerprint: [u8; 32],
+            value: &Value,
+        ) -> Result<String, Problem> {
+            *self.0.lock().unwrap() = Some((principal.clone(), fingerprint, value.clone()));
+            Ok("cursor".to_owned())
+        }
+
+        fn open(
+            &self,
+            principal: &Principal,
+            _: &str,
+            fingerprint: [u8; 32],
+            token: &str,
+        ) -> Result<Value, Problem> {
+            if token == "cursor"
+                && let Some((bound, bound_fingerprint, value)) = self.0.lock().unwrap().as_ref()
+                && bound == principal
+                && *bound_fingerprint == fingerprint
+            {
+                return Ok(value.clone());
+            }
+            Err(Problem::module(
+                "search",
+                "invalid-cursor",
+                http::StatusCode::BAD_REQUEST,
+                "Invalid test cursor",
+            ))
         }
     }
 

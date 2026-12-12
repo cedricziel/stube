@@ -68,8 +68,8 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 13. Activity feed reads
 
-- [ ] 13.1 Implement visibility (object/target/origin; Delete via origin), pre/post-filter, scopes and enablement, and `?object=`; prove with `feed::tests::hidden_activity_not_returned`, `add_to_private_album_hidden`, `delete_visible_through_origin_as_tombstone`, `moved_file_history_follows_new_place`, `object_feed_includes_target_and_origin`, `invisible_object_is_404`.
-- [ ] 13.2 Implement resolver rendering, aggregation with minted IDs, and sealed keyset cursors; prove with `aggregate::tests::forty_adds_become_one_collection_with_own_id`, `partial_visibility_counts_visible_only`, `fifteen_minute_gap_splits_burst`, `aggregate_never_repeats_across_pages`, `render::tests::former_member_actor_has_no_name`.
+- [x] 13.1 Implement visibility (object/target/origin; Delete via origin), pre/post-filter, scopes and enablement, and `?object=`; prove with `feed::tests::hidden_activity_not_returned`, `add_to_private_album_hidden`, `delete_visible_through_origin_as_tombstone`, `moved_file_history_follows_new_place`, `object_feed_includes_target_and_origin`, `invisible_object_is_404`, `activity_source_without_module_scope_is_hidden`, `activity_from_disabled_module_is_hidden`.
+- [x] 13.2 Implement resolver rendering, aggregation with minted IDs, and sealed keyset cursors; prove with `aggregate::tests::forty_adds_become_one_collection_with_own_id`, `partial_visibility_counts_visible_only`, `fifteen_minute_gap_splits_burst`, `aggregate_never_repeats_across_pages`, `render::tests::former_member_actor_has_no_name`.
 
 ## 14. Activity REST and MCP
 
