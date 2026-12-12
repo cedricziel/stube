@@ -153,6 +153,10 @@ function open(
     emit() {
       listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
     },
+    /** Changes what the next read lists, without telling the module. */
+    setItems(next: readonly Record<string, unknown>[]) {
+      items = next;
+    },
     replaceItems(next: readonly Record<string, unknown>[]) {
       items = next;
       this.emit();
@@ -1488,6 +1492,196 @@ describe("Photos preview viewer", () => {
         expect(document.activeElement).toBe(radio("Favourites"));
       });
       expect(screen.getByText("No favourites yet")).not.toBeNull();
+    });
+
+    it("deep_scroll_then_favourites_renders_first_tiles", async () => {
+      // Twenty-four months, only the newest holds a favourite.
+      const months = Array.from(
+        { length: 24 },
+        (_, n) => `${String(2026 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+      );
+      open(
+        months.map((key, n) => asset(n + 1, { taken_local: `${key}-12T10:00:01`, favourite: n === 0 })),
+      );
+      await tiles();
+      const timeline = screen.getByRole("listbox", { name: "Photo timeline" });
+      let top = 0;
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      top = 5000;
+      await fireEvent.scroll(timeline);
+
+      await fireEvent.click(radio("Favourites"));
+
+      await waitFor(() => {
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+      });
+      const fresh = screen.getByRole("listbox", { name: "Photo timeline" });
+      expect(fresh).not.toBe(timeline);
+      const described = fresh.getAttribute("aria-activedescendant");
+      expect(document.getElementById(described ?? "")).not.toBeNull();
+      expect(document.querySelector(`[data-month-key="${months[0] ?? ""}"] [role="option"]`)).not.toBeNull();
+    });
+
+    const states = (app: ReturnType<typeof open>) => {
+      const answers: (() => void)[] = [];
+      app.answerState(
+        (init) =>
+          new Promise<Response>((resolve) => {
+            const body = JSON.parse(bodyOf(init)) as { assets: string[] };
+            answers.push(() => {
+              resolve(json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'));
+            });
+          }),
+      );
+      return answers;
+    };
+    const favouritesOf = (ids: number[]) => ids.map((n) => asset(n, { favourite: true }));
+    const shownAsset = (dialog: HTMLElement) => dialog.querySelector("img.preview")?.getAttribute("src") ?? "";
+
+    it("unfavourite_after_earlier_removal_selects_previous_neighbour", async () => {
+      const app = open(favouritesOf([1, 2, 3, 4]), gone, { kind: "user" }, "/?view=favourites");
+      const answers = states(app);
+      const { options } = await tiles();
+      await fireEvent.click(present(options[3]));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("4 of 4 loaded");
+      screen.getByRole("button", { name: "Favourite" }).focus();
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+      await waitFor(() => {
+        expect(answers).toHaveLength(1);
+      });
+
+      // The first photo is removed while the write is on its way: the shown one is now third of three.
+      app.replaceItems(favouritesOf([2, 3, 4]));
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("3 of 3 loaded");
+      });
+      app.setItems(favouritesOf([2, 3]));
+      answers[0]?.();
+
+      await waitFor(() => {
+        expect(shownAsset(dialog)).toContain(assetId(3));
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
+    });
+
+    it("unfavourite_after_earlier_removal_selects_next_neighbour", async () => {
+      const app = open(favouritesOf([1, 2, 3, 4]), gone, { kind: "user" }, "/?view=favourites");
+      const answers = states(app);
+      const { options } = await tiles();
+      await fireEvent.click(present(options[1]));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("2 of 4 loaded");
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+      await waitFor(() => {
+        expect(answers).toHaveLength(1);
+      });
+
+      app.replaceItems(favouritesOf([2, 3, 4]));
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("1 of 3 loaded");
+      });
+      app.setItems(favouritesOf([3, 4]));
+      answers[0]?.();
+
+      await waitFor(() => {
+        expect(shownAsset(dialog)).toContain(assetId(3));
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+    });
+
+    // Two months, so other assets stay loaded when the shown one goes.
+    const twoMonths = () => [
+      asset(1, { taken_local: "2026-07-12T10:00:01" }),
+      asset(2, { taken_local: "2026-06-12T10:00:01" }),
+      asset(3, { taken_local: "2026-06-12T10:00:02" }),
+    ];
+
+    it("favourite_in_all_photos_then_403_closes_viewer", async () => {
+      const app = open(twoMonths());
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      await screen.findByRole("dialog");
+      app.failNext(403);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    });
+
+    it("favourite_in_all_photos_then_unrelated_removal_closes", async () => {
+      const app = open(twoMonths());
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      await screen.findByRole("dialog");
+      // Another device removes the photo while the member's write is read back.
+      const release = app.hold();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      await waitFor(() => {
+        expect(monthLoaded()).toBe(false);
+      });
+      release(json({ items: [] }, '"gone"'));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("refavourite_then_removal_closes", async () => {
+      const app = open(
+        favouritesOf([1, 2, 3]).map((item, n) =>
+          n === 0 ? { ...item, taken_local: "2026-07-12T10:00:01" } : { ...item, taken_local: "2026-06-12T10:00:0" + String(n) },
+        ),
+        gone,
+        { kind: "user" },
+        "/?view=favourites",
+      );
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      const dialog = await screen.findByRole("dialog");
+      const release = app.holdList();
+
+      // Unfavourite, then favourite again before the read after the first write answers.
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Favourite" }).getAttribute("aria-busy")).toBeNull();
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(2);
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(1).id], favourite: true });
+      await waitFor(() => {
+        expect(
+          app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?")).length,
+        ).toBeGreaterThan(2);
+      });
+      // The photo vanishes for another reason: the held answer no longer lists its month.
+      release(json({ buckets: [{ key: "2026-06", count: 2, etag: '"june"' }] }, '"gone-list"'));
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(dialog.isConnected).toBe(true);
     });
   });
 
