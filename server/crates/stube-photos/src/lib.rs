@@ -2,6 +2,7 @@
 //! bytes Files holds. It stores metadata, never originals, and reads every original
 //! through the core's content service (design D2).
 
+mod assets;
 pub mod authz;
 pub mod config;
 mod derive;
