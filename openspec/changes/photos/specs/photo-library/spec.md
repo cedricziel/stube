@@ -412,10 +412,15 @@ After a change to an asset's description, capture time, location or (as reported
 
 `GET /api/photos/v1/assets/{id}/motion` SHALL stream the photo's motion video with HTTP Range support only to principals with `view` on the photo, read through `Content::read_for` with the motion video's own asset as `via` (an exception to the originals requirement's `via`), so the caller also needs `view` on the video; every refusal, including a missing album download permission, SHALL be 404 `urn:stube:problem:not-found`, apart from the two scenarios below.
 
-#### Scenario: Link principal without companion permission
+#### Scenario: Link principal gets no motion today
 
-- **WHEN** a share-link principal with `view` on a still and on its clip requests the still's motion video
-- **THEN** the response is 404 `urn:stube:problem:not-found`, until link companions exist (task 13.3)
+- **WHEN** a share-link principal, even with `view` on a still and on its clip, requests the still's motion video
+- **THEN** the response is 404 `urn:stube:problem:not-found`, until scoped companion support exists (tasks 13.2 and 13.3)
+
+#### Scenario: Album link without download permission
+
+- **WHEN** a future album companion exists for a still but its album has no `link_allow_download`, and a link principal requests the still's motion video
+- **THEN** the response is 404 `urn:stube:problem:not-found`
 
 #### Scenario: Clip replaced during the read
 
