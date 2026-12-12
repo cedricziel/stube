@@ -155,14 +155,13 @@ mod http {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
-            let f = Fixture::with_modules(vec![Box::new(stube_music::Music)]).await;
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files),
+                Box::new(stube_music::Music),
+            ])
+            .await;
             let token = f.token("user", "core:read music:write", "/api", f.home);
-            let before: i64 = stube_sdk::db::sqlx::query_scalar(
-                "SELECT count(*) FROM core.jobs WHERE kind = 'music.rescan'",
-            )
-            .fetch_one(f.db().pool())
-            .await
-            .unwrap();
+            let before = music_rescan_count(&f).await;
 
             let response = f.rest_with_idempotency(
                 &token,
@@ -172,16 +171,30 @@ mod http {
                 "member-music-rescan",
             );
 
-            let after: i64 = stube_sdk::db::sqlx::query_scalar(
-                "SELECT count(*) FROM core.jobs WHERE kind = 'music.rescan'",
-            )
-            .fetch_one(f.db().pool())
-            .await
-            .unwrap();
+            let after = music_rescan_count(&f).await;
             assert_eq!(response.status, 403, "{}", response.text);
             assert_eq!(response.problem(), "urn:stube:problem:forbidden");
             assert_eq!(after, before, "forbidden request must not enqueue a rescan");
             f.stop().await;
+        }
+
+        async fn music_rescan_count(f: &Fixture) -> i64 {
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let count = sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs \
+                 WHERE household_id = $1 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            count
         }
 
         #[tokio::test(flavor = "multi_thread")]
