@@ -186,6 +186,17 @@ struct AlbumCursor {
     year_key: i16,
 }
 
+impl AlbumCursor {
+    /// The keyset of `album`, read from the same scanned row as its summary.
+    fn of(album: &AlbumRow) -> Self {
+        Self {
+            title_key: album.title_key.clone(),
+            id: album.id,
+            year_key: album.year.unwrap_or(UNKNOWN_YEAR_KEY),
+        }
+    }
+}
+
 /// Sorts albums without a year after every dated album; the album query's
 /// `COALESCE(a.year,32767::smallint)` must use the same value.
 const UNKNOWN_YEAR_KEY: i16 = i16::MAX;
@@ -1899,11 +1910,7 @@ pub async fn list_in(
                 compilation,
             })
             .collect();
-        scan_after = albums.last().map(|album| AlbumCursor {
-            title_key: album.title_key.clone(),
-            id: album.id,
-            year_key: album.year.unwrap_or(UNKNOWN_YEAR_KEY),
-        });
+        scan_after = albums.last().map(AlbumCursor::of);
         let summaries = visible_summaries(ctx, tx, principal, &albums).await?;
         visible.extend(summaries);
         if albums.len() < MAX_BATCH {
@@ -1912,31 +1919,20 @@ pub async fn list_in(
     }
     let next_cursor = if visible.len() > limit {
         visible.truncate(limit);
-        let last = visible
+        let (last, _) = visible
             .last()
             .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-        let id = Uuid::parse_str(last.id.rsplit(':').next().unwrap_or_default())
-            .map_err(|error| Problem::internal(&error))?;
-        let key = sqlx::query_scalar::<_, String>("SELECT title_key FROM m_music.albums WHERE household_id=core.current_household() AND id=$1")
-            .bind(id).fetch_one(tx.conn()).await.map_err(|error| Problem::internal(&error))?;
-        Some(
-            ctx.cursors().seal(
-                principal,
-                ALBUMS_OP,
-                fingerprint,
-                &serde_json::to_value(AlbumCursor {
-                    title_key: key,
-                    id,
-                    year_key: last.year.unwrap_or(UNKNOWN_YEAR_KEY),
-                })
-                .map_err(|error| Problem::internal(&error))?,
-            )?,
-        )
+        Some(ctx.cursors().seal(
+            principal,
+            ALBUMS_OP,
+            fingerprint,
+            &serde_json::to_value(last).map_err(|error| Problem::internal(&error))?,
+        )?)
     } else {
         None
     };
     Ok(AlbumPage {
-        items: visible,
+        items: visible.into_iter().map(|(_, summary)| summary).collect(),
         next_cursor,
     })
 }
@@ -2026,7 +2022,7 @@ async fn visible_summaries(
     tx: &mut stube_sdk::HouseholdTx,
     principal: &Principal,
     albums: &[AlbumRow],
-) -> Result<Vec<AlbumSummary>, Problem> {
+) -> Result<Vec<(AlbumCursor, AlbumSummary)>, Problem> {
     let ids: Vec<_> = albums.iter().map(|album| album.id).collect();
     let tracks = sqlx::query_as::<_, (Uuid, Uuid, Option<i32>)>(
         "SELECT album_id,id,duration_ms FROM m_music.tracks \
@@ -2045,13 +2041,16 @@ async fn visible_summaries(
     Ok(albums
         .iter()
         .filter_map(|album| {
-            counts.get(&album.id).map(|(count, duration)| AlbumSummary {
-                id: global_id("album", album.id),
-                title: album.title.clone(),
-                year: album.year,
-                compilation: album.compilation,
-                track_count: *count,
-                duration_ms: *duration,
+            counts.get(&album.id).map(|(count, duration)| {
+                let summary = AlbumSummary {
+                    id: global_id("album", album.id),
+                    title: album.title.clone(),
+                    year: album.year,
+                    compilation: album.compilation,
+                    track_count: *count,
+                    duration_ms: *duration,
+                };
+                (AlbumCursor::of(album), summary)
             })
         })
         .collect())
@@ -2164,9 +2163,9 @@ mod tests {
     use stube_sdk::query_fingerprint;
 
     use super::{
-        ALBUMS_OP, AlbumSort, AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, album_sort,
-        albums_fingerprint, detail_artist_in, detail_in, detail_track_in, get_lyrics_in,
-        list_artists_in, list_genres_in, list_in, list_tracks_in,
+        ALBUMS_OP, AlbumCursor, AlbumRow, AlbumSort, AlbumsQuery, ArtistsQuery, GenresQuery,
+        TracksQuery, UNKNOWN_YEAR_KEY, album_sort, albums_fingerprint, detail_artist_in, detail_in,
+        detail_track_in, get_lyrics_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
     };
     use crate::music_test_common as common;
 
@@ -3239,6 +3238,48 @@ mod tests {
         let omitted = query_fingerprint(&AlbumsQuery::default()).unwrap();
         assert_eq!(albums_fingerprint(AlbumSort::Title).unwrap(), omitted);
         assert_ne!(albums_fingerprint(AlbumSort::Year).unwrap(), omitted);
+    }
+
+    #[test]
+    fn album_cursor_keys_come_from_the_scanned_row() {
+        let row = |year| AlbumRow {
+            id: Uuid::now_v7(),
+            title: "Title".to_owned(),
+            title_key: "scanned-key".to_owned(),
+            year,
+            compilation: false,
+        };
+        let dated = row(Some(1999));
+        let cursor = AlbumCursor::of(&dated);
+        assert_eq!(cursor.title_key, "scanned-key");
+        assert_eq!(cursor.id, dated.id);
+        assert_eq!(cursor.year_key, 1999);
+        assert_eq!(AlbumCursor::of(&row(None)).year_key, UNKNOWN_YEAR_KEY);
+    }
+
+    #[tokio::test]
+    async fn album_next_cursor_seals_the_last_returned_albums_keys() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        for (sort, last, year_key) in [(None, "Alpha", 2001), (Some("year"), "Zeta", 1999)] {
+            let page = albums_page(&fixture, sort, None, 1).await.unwrap();
+            assert_eq!(titles(&page), [last]);
+            let sealed = fixture
+                .world
+                .music
+                .cursors()
+                .open(
+                    &fixture.caller,
+                    ALBUMS_OP,
+                    albums_fingerprint(album_sort(sort).unwrap()).unwrap(),
+                    page.next_cursor.as_deref().unwrap(),
+                )
+                .unwrap();
+            let cursor: AlbumCursor = serde_json::from_value(sealed).unwrap();
+            assert_eq!(cursor.title_key, last);
+            assert_eq!(cursor.year_key, year_key);
+            assert!(page.items[0].id.ends_with(&cursor.id.to_string()));
+        }
     }
 
     #[tokio::test]
