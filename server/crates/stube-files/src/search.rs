@@ -835,12 +835,7 @@ mod tests {
                 let items = (start..start + served)
                     .map(|n| {
                         SearchHit::new(
-                            GlobalId::from_parts(
-                                "files",
-                                "file",
-                                Uuid::from_u128(u128::try_from(n).unwrap()),
-                            )
-                            .unwrap(),
+                            GlobalId::from_parts("files", "file", v7_id(n)).unwrap(),
                             "",
                             0.0,
                             OffsetDateTime::UNIX_EPOCH,
@@ -855,6 +850,13 @@ mod tests {
         fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>> {
             Box::pin(async move { Ok(if self.keep_hits { hits } else { Vec::new() }) })
         }
+    }
+
+    /// A deterministic, distinct v7 uuid per `n` (version 7, RFC 4122 variant).
+    fn v7_id(n: usize) -> Uuid {
+        const VERSION_7: u128 = 0x7 << 76;
+        const VARIANT_RFC_4122: u128 = 0b10 << 62;
+        Uuid::from_u128(u128::try_from(n).unwrap() | VERSION_7 | VARIANT_RFC_4122)
     }
 
     fn assert_budget_respected(requests: &[(usize, u32)]) {
@@ -899,7 +901,7 @@ mod tests {
         let scan = scan_core(&core, None).await.unwrap();
 
         assert_budget_respected(&core.requests());
-        assert!(scan.hits.is_empty());
+        assert_eq!(scan.hits, vec![]);
         assert!(scan.truncated);
     }
 
