@@ -181,7 +181,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
-    use crate::pairing_plan::tests::{clip, insert, motion_of, photo};
+    use crate::pairing_plan::tests::{Spec, clip, insert, motion_of, photo};
     use crate::test_support::{begin, household, migrated};
 
     pub(crate) fn context(
@@ -357,6 +357,55 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(one, 1);
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pair_job_does_not_let_a_copied_identifier_steal_a_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let still = insert(
+            &mut tx,
+            &Spec {
+                folder: "B",
+                ..photo("IMG_1.HEIC", space)
+            },
+        )
+        .await;
+        let victim = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "B",
+                ..clip("IMG_1.MOV", space)
+            },
+        )
+        .await;
+        crate::pairing_plan::tests::pair(&mut tx, still, victim).await;
+        let attacker = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "A",
+                ..photo("COPY.HEIC", space)
+            },
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
+
+        assert!(matches!(
+            run(&cell, home, &[attacker]).await,
+            JobOutcome::Done
+        ));
+
+        assert_eq!(stored(db, home, victim).await, Some(still));
     }
 
     #[tokio::test]

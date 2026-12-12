@@ -20,8 +20,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.release_validation) }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        env:
+          FILTER_PR: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--branches--main') }}
+        run: python3 scripts/pr_jobs.py >> "$GITHUB_OUTPUT"
+
   rust:
-    if: ${{ !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--main')) || (github.event_name == 'workflow_dispatch' && inputs.release_validation)) }}
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') && !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--main')) || (github.event_name == 'workflow_dispatch' && inputs.release_validation)) }}
     name: rust (PostgreSQL 19)
     runs-on: ubuntu-latest
     services:
@@ -145,12 +160,16 @@ jobs:
           grep -Fq 'postgres compatibility cleanup: ok' "$compat_output"
 
   architecture:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'architecture')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make architecture
 
   deny:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'deny')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,6 +178,8 @@ jobs:
           arguments: --locked
 
   dart:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'dart')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +195,8 @@ jobs:
   # Generated artifacts (api-gateway group 17): the document, the utoipa fixture and
   # stube_api's generated sources must match the code.
   api:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'api')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,6 +213,8 @@ jobs:
       - run: make api-check
 
   web:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'web')
     # ubuntu-latest moved to 26.04, where Playwright's install-deps cannot find
     # fonts-unifont, xfonts-cyrillic and friends; 24.04 still ships them.
     runs-on: ubuntu-24.04
@@ -207,6 +232,8 @@ jobs:
       - run: make web-check tokens-check
 
   specs:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'specs')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,6 +245,8 @@ jobs:
 
   # Unused crate dependencies; cargo-machete parses manifests only, so it is cheap.
   machete:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'machete')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,6 +258,8 @@ jobs:
   # The SDK's public API is the module contract: the allowed change follows
   # MODULE_CONTRACT_VERSION (design D1/D2). Skips until the first release tag.
   semver:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'semver')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -244,6 +275,8 @@ jobs:
 
   # Server image (distribution groups 11, 13, 20): amd64, loaded and tested, never pushed.
   image:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'image')
     permissions:
       contents: read
       packages: read
@@ -252,7 +285,7 @@ jobs:
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

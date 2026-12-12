@@ -34,8 +34,9 @@ pub(crate) async fn reconcile(
 
 /// Clears every video in `plan.clear`, then stores each pair in `plan.set` that is still
 /// valid. A Files update can change a row between planning and writing without taking the
-/// pairing lock, so a pair is written only while the clip still has the space and etag the
-/// plan read and the still is still `ready`, untrashed and in that space; otherwise the
+/// pairing lock, so a pair is written only while the clip still has the space, folder and
+/// etag the plan read and the still is still `ready`, untrashed and in that space and
+/// folder; otherwise the
 /// pair is skipped and the trigger for whatever changed the row repairs it. Clearing is
 /// always safe and is never re-checked.
 pub(crate) async fn apply(
@@ -57,18 +58,19 @@ pub(crate) async fn apply(
     let mut set = Vec::new();
     let mut skipped = Vec::new();
     for &(photo, video) in &plan.set {
-        let Some((space, etag)) = guards.get(&video) else {
+        let Some(guard) = guards.get(&video) else {
             skipped.push((photo, video));
             continue;
         };
         let still_ready = sqlx::query(
             "SELECT 1 FROM m_photos.assets \
              WHERE household_id = $1 AND id = $2 AND kind = 'photo' AND state = 'ready' \
-               AND trashed_at IS NULL AND space_id = $3 FOR SHARE",
+               AND trashed_at IS NULL AND space_id = $3 AND folder_path = $4 FOR SHARE",
         )
         .bind(household)
         .bind(photo)
-        .bind(space)
+        .bind(guard.space)
+        .bind(&guard.folder)
         .fetch_optional(tx.conn())
         .await?
         .is_some();
@@ -77,13 +79,14 @@ pub(crate) async fn apply(
                 "UPDATE m_photos.assets SET motion_of = $2 \
                  WHERE household_id = $1 AND id = $3 AND kind = 'video' AND motion_of IS NULL \
                    AND state = 'ready' AND trashed_at IS NULL AND space_id = $4 \
-                   AND file_etag = $5",
+                   AND folder_path = $5 AND file_etag = $6",
             )
             .bind(household)
             .bind(photo)
             .bind(video)
-            .bind(space)
-            .bind(etag)
+            .bind(guard.space)
+            .bind(&guard.folder)
+            .bind(&guard.etag)
             .execute(tx.conn())
             .await?
             .rows_affected()
@@ -276,6 +279,32 @@ mod tests {
 
             assert_eq!(outcome.skipped, vec![(still, video)], "{label}");
             assert_eq!(motion_of(&mut tx, video).await, None, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_skips_a_pair_whose_folder_changed_after_planning() {
+        let space = Uuid::now_v7();
+        for moved in ["clip", "still"] {
+            let test_db = migrated().await;
+            let db = test_db.db();
+            let home = household(db, "A").await;
+            let mut tx = begin(db, home).await;
+            let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
+            let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
+            let (plan, guards) = planned(&mut tx, &[still]).await;
+            assert_eq!(plan.set, vec![(still, video)]);
+            let target = if moved == "clip" { video } else { still };
+            sqlx::query("UPDATE m_photos.assets SET folder_path = 'Moved' WHERE id = $1")
+                .bind(target)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+
+            let outcome = apply(&mut tx, &plan, &guards).await.unwrap();
+
+            assert_eq!(outcome.skipped, vec![(still, video)], "{moved}");
+            assert_eq!(motion_of(&mut tx, video).await, None, "{moved}");
         }
     }
 

@@ -30,38 +30,12 @@ pub fn manifest() -> Manifest {
 
 #[cfg(test)]
 mod tests {
-    use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, collect,
-    };
+    use stube_sdk::contributions::collect;
     use stube_sdk::surface::ClientSurface;
-    use stube_sdk::{ModulesConfig, Registry, RouteSpec, Validators};
+    use stube_sdk::{ModulesConfig, Registry};
 
     use super::*;
     use crate::Photos;
-
-    struct AuthzTypes;
-
-    impl ContributionValidator for AuthzTypes {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
-
-    struct RestRoutes;
-
-    impl ContributionValidator for RestRoutes {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
-
-    struct WebBundles;
-
-    impl ContributionValidator for WebBundles {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
 
     #[test]
     fn declares_expected_capabilities() {
@@ -106,16 +80,7 @@ mod tests {
 
         assert_eq!(order.ids().collect::<Vec<_>>(), [MODULE_ID]);
 
-        let mut validators = Validators::new();
-        validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
-            .unwrap();
-        validators
-            .register::<RouteSpec>(Box::new(RestRoutes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
-            .unwrap();
+        let validators = crate::test_support::unchecked_validators();
         let collected = collect(&order, &validators).unwrap();
         let surface = collected
             .contributions
