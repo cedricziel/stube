@@ -154,6 +154,37 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_by_member_is_forbidden() {
+            let f = Fixture::with_modules(vec![Box::new(stube_music::Music)]).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let before: i64 = stube_sdk::db::sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs WHERE kind = 'music.rescan'",
+            )
+            .fetch_one(f.db().pool())
+            .await
+            .unwrap();
+
+            let response = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                "member-music-rescan",
+            );
+
+            let after: i64 = stube_sdk::db::sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs WHERE kind = 'music.rescan'",
+            )
+            .fetch_one(f.db().pool())
+            .await
+            .unwrap();
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:forbidden");
+            assert_eq!(after, before, "forbidden request must not enqueue a rescan");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn reindex_replays_same_idempotency_key() {
             let f = Fixture::new().await;
             promote_admin(&f, f.home).await;
