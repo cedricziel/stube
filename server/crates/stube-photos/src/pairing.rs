@@ -81,9 +81,10 @@ fn stem(file_name: &str) -> &str {
 /// `candidates`.
 ///
 /// To keep the work linear, a group of candidates sharing an identifier, or a stem in one
-/// folder, with more than [`MAX_GROUP_SIDE`] photos or more than that many videos pairs
-/// nothing. Its assets stay unpaired, hence visible; whoever can write to the space can
-/// make look-alikes stay unpaired this way, never hidden.
+/// folder, with more than [`MAX_GROUP_SIDE`] photos or more than that many videos
+/// contributes no pairs. Only that group is skipped: its members may still pair through
+/// their other group, and the rest stay unpaired. Whoever can write to the space can
+/// thereby keep look-alikes from pairing by identifier or by stem, never hide one.
 pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
     let lower_names: Vec<String> = candidates
         .iter()
@@ -388,6 +389,21 @@ mod tests {
             let expected: Vec<(Uuid, Uuid)> = (0..16).map(|n| pair(n, 1000 + n)).collect();
             assert_eq!(match_motion(&candidates), expected);
         }
+    }
+
+    #[test]
+    fn overflowing_identifier_group_still_pairs_by_stem() {
+        let mut candidates = crowd(17, 1, one_identifier);
+        candidates[3].file_name = "v0.HEIC".to_owned();
+        assert_eq!(match_motion(&candidates), [pair(3, 1000)]);
+    }
+
+    #[test]
+    fn overflowing_stem_group_still_pairs_by_identifier() {
+        let mut candidates = crowd(17, 1, one_stem);
+        candidates[5] = with_id(candidates[5].clone(), "ID-1");
+        candidates[17] = with_id(candidates[17].clone(), "ID-1");
+        assert_eq!(match_motion(&candidates), [pair(5, 1000)]);
     }
 
     #[test]
