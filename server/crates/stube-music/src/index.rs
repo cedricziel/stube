@@ -469,7 +469,8 @@ async fn write_indexed_track(
          disc_subtitle = $21, track_no = $22, track_total = $23, bpm = $24, comment = $25, \
          isrc = $26, mbid_recording = $27, mbid_track = $28, \
          replay_gain = $29::jsonb, lyrics = $30::jsonb, explicit = $31, \
-         tag_metadata = $32::jsonb, revision = revision + 1, updated_at = now() \
+         tag_metadata = $32::jsonb, revision = revision + 1, updated_at = now(), \
+         indexed_at = CASE WHEN $2 = 'indexed' THEN now() ELSE indexed_at END \
          WHERE household_id = core.current_household() AND file_id = $33 AND file_version = $34",
     )
     .bind(etag)
@@ -1336,6 +1337,17 @@ mod tests {
 
         assert!(matches!(outcome, JobOutcome::Done));
         assert_eq!(track_state(db.db(), &scope, file_id).await.0, "indexed");
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(indexed_at.is_some(), "successful indexing records its time");
     }
 
     #[tokio::test]
@@ -1357,6 +1369,75 @@ mod tests {
         assert_eq!(state.0, "failed");
         assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
         assert_eq!(state.2, "Demo 3");
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(indexed_at.is_none(), "failed indexing has no success time");
+    }
+
+    #[tokio::test]
+    async fn failed_forced_reparse_preserves_successful_index_time() {
+        let db = database().await;
+        let household = common::household(db.db(), "index failed forced reparse").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+
+        let successful = run(
+            &context(
+                db.db(),
+                Arc::new(TestContent::new(ContentBehavior::Bytes(wav()))),
+            ),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert_eq!(successful, JobOutcome::Done);
+
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+        .expect("successful indexing stores its time");
+        tx.commit().await.unwrap();
+
+        let failed = run(
+            &context(
+                db.db(),
+                Arc::new(TestContent::new(ContentBehavior::Bytes(
+                    b"not audio".to_vec(),
+                ))),
+            ),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert_eq!(failed, JobOutcome::Done);
+
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "failed");
+        assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let after = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(after, Some(indexed_at));
     }
 
     #[tokio::test]

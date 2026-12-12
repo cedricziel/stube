@@ -188,11 +188,15 @@ async fn rls_startup_check_passes_on_idempotency_table() {
 }
 
 mod store {
+    use std::sync::Arc;
+
     use axum::body::Bytes;
     use sha2::Digest;
     use stube_sdk::problem::{CoreProblem, Problem};
+    use stube_sdk::scope::{TxScope, TxSource};
     use stube_sdk::{
-        ClientId, IdemBegin, IdemKey, IdemTicket, Idempotency, Principal, StoredResponse,
+        ClientId, IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyCompletion, Principal,
+        StoredResponse,
     };
 
     use super::*;
@@ -325,6 +329,81 @@ mod store {
         fx.store.complete(ticket, &original).await.unwrap();
 
         assert_eq!(fx.replay("k1", 1).await, original);
+    }
+
+    #[tokio::test]
+    async fn transactional_completion_filters_headers_before_persisting() {
+        let fx = Fixture::new().await;
+        let ticket = fx.execute("transactional-headers", 1).await;
+        let completion = IdempotencyCompletion::new(Arc::new(fx.store.clone()), ticket);
+        let response = StoredResponse {
+            status: 201,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+                ("set-cookie".into(), "secret=1".into()),
+            ],
+            body: Bytes::from_static(b"created"),
+        };
+        let source = stube_db::ModuleTxSource::core(fx.db.db().clone());
+        let mut tx = TxSource::begin(&source, &TxScope::for_job(fx.household, "idempotency.test"))
+            .await
+            .unwrap();
+
+        completion.complete(tx.conn(), &response).await.unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(
+            fx.replay("transactional-headers", 1).await.headers,
+            [
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn transactional_completion_rejects_invalid_and_5xx_without_consuming_ticket() {
+        let fx = Fixture::new().await;
+        let ticket = fx.execute("transactional-5xx", 1).await;
+        let completion = IdempotencyCompletion::new(Arc::new(fx.store.clone()), ticket);
+        let source = stube_db::ModuleTxSource::core(fx.db.db().clone());
+        let mut tx = TxSource::begin(&source, &TxScope::for_job(fx.household, "idempotency.test"))
+            .await
+            .unwrap();
+
+        let error = completion
+            .complete(tx.conn(), &response(0, b"invalid"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.type_uri(), CoreProblem::Internal.type_uri());
+
+        let error = completion
+            .complete(tx.conn(), &response(503, b"unavailable"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.type_uri(), CoreProblem::Internal.type_uri());
+        tx.commit().await.unwrap();
+        assert_problem(
+            fx.begin("transactional-5xx", 1).await,
+            CoreProblem::Conflict,
+        );
+
+        let mut retry_tx =
+            TxSource::begin(&source, &TxScope::for_job(fx.household, "idempotency.test"))
+                .await
+                .unwrap();
+        completion
+            .complete(retry_tx.conn(), &response(201, b"created"))
+            .await
+            .unwrap();
+        retry_tx.commit().await.unwrap();
+        assert_eq!(
+            fx.replay("transactional-5xx", 1).await,
+            response(201, b"created")
+        );
     }
 
     #[tokio::test]

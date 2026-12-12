@@ -64,12 +64,25 @@ impl Fixture {
 
     /// A fixture with caller-supplied modules, for parity tests of core services.
     pub async fn with_modules(modules: Vec<Box<dyn stube_sdk::Module>>) -> Self {
+        Self::with_modules_and_env(modules, &[]).await
+    }
+
+    /// A fixture with caller-supplied modules and extra server environment values.
+    pub async fn with_modules_and_env(
+        modules: Vec<Box<dyn stube_sdk::Module>>,
+        extra_env: &[(&str, &str)],
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
         let mut env = base_env(&db, &addr);
         env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
         env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
+        env.extend(
+            extra_env
+                .iter()
+                .map(|(key, value)| (*key, (*value).to_owned())),
+        );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
         let running = serve(loaded, Router::new());
         wait_ready(&addr).await;
@@ -781,6 +794,14 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// Whether the gateway marked the response as an idempotency replay.
+    #[must_use]
+    pub fn idempotency_replayed(&self) -> bool {
+        self.headers
+            .get("idempotency-replayed")
+            .is_some_and(|value| value == "true")
+    }
+
     /// The problem type of an error, when the body is an RFC 9457 document.
     #[must_use]
     pub fn problem(&self) -> &str {

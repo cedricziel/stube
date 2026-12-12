@@ -813,6 +813,285 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn invalid_music_sort_is_a_validation_problem() {
+            let f = Fixture::with_modules(vec![
+                Box::new(stube_files::Files),
+                Box::new(stube_music::Music),
+            ])
+            .await;
+            let token = f.token("user", "core:read music:read", "/api", f.home);
+
+            for path in [
+                "/api/music/v1/tracks?sort=loudness",
+                "/api/music/v1/albums?sort=loudness",
+            ] {
+                let response = f.rest(&token, "GET", path, None);
+
+                assert_eq!(response.status, 400, "{path}: {}", response.text);
+                assert_eq!(response.headers["content-type"], "application/problem+json");
+                assert_eq!(response.problem(), "urn:stube:problem:validation");
+                assert_eq!(response.body["errors"][0]["pointer"], "/sort");
+            }
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_by_member_is_forbidden() {
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let before = music_rescan_count(&f).await;
+
+            let response = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                "member-music-rescan",
+            );
+
+            let after = music_rescan_count(&f).await;
+            assert_eq!(response.status, 403, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:forbidden");
+            assert_eq!(after, before, "forbidden request must not enqueue a rescan");
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_retry_reauthorizes_after_manage_revocation() {
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let body = json!({});
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body.clone()),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(first.status, 202, "{}", first.text);
+            assert!(!first.idempotency_replayed());
+            let first_job = first.body["job"].as_str().unwrap().to_owned();
+            mark_music_rescan_succeeded(&f, &first_job).await;
+
+            let second = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body.clone()),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(second.status, 202, "{}", second.text);
+            assert_eq!(second.body["job"], first_job);
+            assert_eq!(second.headers["idempotency-replayed"], "true");
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let manager = stube_sdk::AccountId::new();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, 'person', $2, 'Manager', now())",
+            )
+            .bind(manager)
+            .bind(format!("manager-{}", manager.uuid().simple()))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'owner', now())",
+            )
+            .bind(f.home)
+            .bind(manager)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            stube_identity::accounts::Accounts::new(f.db().clone())
+                .change_role(f.home, manager, f.account, stube_sdk::Role::Member)
+                .await
+                .unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let role: String = sqlx::query_scalar(
+                "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(role, "member", "the membership change must be live");
+
+            let denied_replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(body),
+                "same-music-rescan-request",
+            );
+
+            assert_eq!(denied_replay.status, 403, "{}", denied_replay.text);
+            assert_eq!(denied_replay.problem(), "urn:stube:problem:forbidden");
+            assert!(!denied_replay.headers.contains_key("idempotency-replayed"));
+            assert!(!denied_replay.text.contains(&first_job));
+            assert_eq!(music_rescan_count(&f).await, 1);
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rescan_rolls_back_enqueue_when_replay_storage_fails() {
+            use sha2::{Digest, Sha256};
+
+            let f = Fixture::with_modules_and_env(
+                vec![Box::new(stube_files::Files), Box::new(stube_music::Music)],
+                &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
+            )
+            .await;
+            promote_admin(&f, f.home).await;
+            let token = f.token("user", "core:read music:write", "/api", f.home);
+            let key = "music-rescan-replay-write-failure";
+            let mut key_hash = String::with_capacity(64);
+            for byte in Sha256::digest(key.as_bytes()) {
+                use std::fmt::Write as _;
+                write!(&mut key_hash, "{byte:02x}").unwrap();
+            }
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "CREATE FUNCTION core.fail_idempotency_completion() RETURNS trigger \
+                 LANGUAGE plpgsql AS $$ BEGIN \
+                   IF NEW.state = 'completed' AND NEW.key_hash = decode(TG_ARGV[0], 'hex') THEN \
+                     RAISE EXCEPTION 'injected replay-record failure'; \
+                   END IF; RETURN NEW; END; $$",
+            )
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "CREATE TRIGGER fail_one_idempotency_completion BEFORE UPDATE \
+                 ON core.idempotency_keys FOR EACH ROW EXECUTE FUNCTION \
+                 core.fail_idempotency_completion('{key_hash}')"
+            )))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let first = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DROP TRIGGER fail_one_idempotency_completion ON core.idempotency_keys")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            sqlx::query("DROP FUNCTION core.fail_idempotency_completion()")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            assert_eq!(first.status, 500, "{}", first.text);
+            assert_eq!(music_rescan_count(&f).await, 0);
+
+            let retry = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(retry.status, 202, "{}", retry.text);
+            assert_eq!(music_rescan_count(&f).await, 1);
+            let retry_job = retry.body["job"].as_str().unwrap().to_owned();
+            mark_music_rescan_succeeded(&f, &retry_job).await;
+
+            let replay = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+                key,
+            );
+            assert_eq!(replay.status, 202, "{}", replay.text);
+            assert_eq!(replay.body, retry.body);
+            assert_eq!(music_rescan_count(&f).await, 1);
+
+            let unkeyed = f.rest(
+                &token,
+                "POST",
+                "/api/music/v1/library/rescan",
+                Some(json!({})),
+            );
+            assert_eq!(unkeyed.status, 202, "{}", unkeyed.text);
+            assert_eq!(music_rescan_count(&f).await, 2);
+            assert_ne!(unkeyed.body["job"], retry.body["job"]);
+            f.stop().await;
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        async fn mark_music_rescan_succeeded(f: &Fixture, job: &str) {
+            let job_id = job.parse::<GlobalId>().unwrap().uuid();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let moved = sqlx::query(
+                "UPDATE core.jobs SET state = 'succeeded', finished_at = now() \
+                 WHERE household_id = $1 AND id = $2 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .bind(job_id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(moved.rows_affected(), 1, "the job must leave pending");
+            tx.commit().await.unwrap();
+        }
+
+        #[cfg(all(feature = "files", feature = "music"))]
+        async fn music_rescan_count(f: &Fixture) -> i64 {
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "music.test"),
+            )
+            .await
+            .unwrap();
+            let count = sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs \
+                 WHERE household_id = $1 AND kind = 'music.rescan'",
+            )
+            .bind(f.home)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            count
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn reindex_replays_same_idempotency_key() {
             let f = Fixture::new().await;

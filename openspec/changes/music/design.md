@@ -436,6 +436,12 @@ Not implemented (error 0, HTTP 404): `search`, `getVideos`, `getVideoInfo`, `hls
 
 List responses use the gateway's `Page<T>` with sealed cursors (R30). Item shapes: track `{id, title, artists[{id, name}], album{id, title}, album_artists, disc, track, duration_ms, year, genres, codec, bitrate_kbps, sample_rate, bit_depth, channels, size, mime, file, artwork, starred_at, rating, play_count, last_played_at, mbid, replay_gain, revision}`; global ids in REST bodies are full `stube:music:…` strings.
 
+**Atomic replay response policy.** The additive public SDK helpers `StoredResponse::from_response` and `StoredResponse::for_replay` share one allowlist: `Content-Type`, `Location` and `ETag`. Gateway capture uses `from_response`, which keeps only the first value of each header when it is visible ASCII; transactional `IdempotencyCompletion::{complete, complete_after_response}` uses `for_replay`. Both reject invalid HTTP status codes and 5xx responses. A rejected response is not stored, and transactional completion does not mark its handle complete. Gateway replay converts status with `StatusCode::from_u16`, so persisted responses follow the same status validity rule.
+
+Music rescan uses the additive `IdempotencyMode::ReplayAuthorized` route mode. On a completed retry, the gateway invokes this route's handler with the stored response; Music repeats its existing household `manage` check, commits the read transaction, and only then returns the stored body. The gateway adds `Idempotency-Replayed` only when the handler returns that stored response. A denied retry therefore returns the ordinary RFC 9457 `forbidden` problem, with no job reference or replay marker. Other route modes keep their existing replay behavior. This additive route contract advances `MODULE_CONTRACT_VERSION` from `1.6.0` to `1.7.0`; WIT package versions follow the SDK, with no WIT interface shape change.
+
+This policy serves a cross-cutting need: mutations and their replay responses commit atomically. Music rescan and core household module/job administration use this path (`server/crates/stube/src/household_jobs.rs`). The SDK module contract advances additively from `1.5.0` to `1.6.0`. Modules declaring `^1` or `^1.5` remain compatible. Code that requires the helpers can declare `^1.6`. `Module` and `ModuleCtx` do not change, so the WIT interface mapping stays the same. The WIT package version continues to follow `MODULE_CONTRACT_VERSION`.
+
 ### D11. MCP tools
 
 All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
@@ -614,7 +620,7 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 
 ## Migration Plan
 
-- **Forward.** Migration `m_music/0001_music.sql` creates the schema's tables and RLS (schema-only, no data). Enabling the module (default on) creates backfill lanes; the backfill indexes existing audio files. Large libraries index in the background at the `media` queue's fairness share; the UI shows progress from `GET /library`.
+- **Forward.** Migration `m_music/0001_music.sql` creates the schema's tables and RLS (schema-only, no data); `0004_indexed_at.sql` adds the nullable timestamp set only by successful index writes. Migration rollback is forward-only (R23); restoring a pre-upgrade backup removes the column. Enabling the module (default on) creates backfill lanes; the backfill indexes existing audio files. Large libraries index in the background at the `media` queue's fairness share; the UI shows progress from `GET /library`.
 - **Rollback.** Forward-only (R23): restore the pre-upgrade backup and start the previous binary. For this first release, rollback is disabling the module and purging its data (`DELETE /api/v1/household/modules/music/data`), or `DROP SCHEMA m_music CASCADE`; Music's blob references are then released by the purge and its derived blobs collected by GC. No user data is lost because audio stays in Files.
 - **Scratch.** The `[scratch]` section is new with defaults; no migration.
 
