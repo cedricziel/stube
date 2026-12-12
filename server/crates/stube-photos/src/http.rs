@@ -1326,7 +1326,7 @@ async fn bucket_items(
         TimelineView::Archive => "archive",
         TimelineView::Hidden => "hidden",
     };
-    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
+    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(concat!(
         "SELECT a.id, a.taken_local, \
            a.width, a.height, \
            a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, a.thumbhash, \
@@ -1337,8 +1337,9 @@ async fn bucket_items(
          JOIN m_photos.assets a ON a.id = visible.id \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE a.trashed_at IS NULL AND a.motion_of IS NULL \
-           AND to_char(a.taken_local, 'YYYY-MM') = $3 \
+         WHERE a.trashed_at IS NULL AND ",
+        crate::timeline::not_a_withheld_clip!(),
+        " AND to_char(a.taken_local, 'YYYY-MM') = $3 \
            AND ($4::text IS NULL OR a.kind = $4) \
            AND CASE $5::text \
              WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
@@ -1346,8 +1347,8 @@ async fn bucket_items(
              WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
              WHEN 'hidden' THEN COALESCE(s.hidden, false) \
              ELSE false END \
-         ORDER BY a.taken_local DESC, a.id DESC",
-    )
+         ORDER BY a.taken_local DESC, a.id DESC"
+    ))
     .bind(ids)
     .bind(account_id)
     .bind(key)
