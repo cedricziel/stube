@@ -3993,4 +3993,105 @@ pub(crate) mod tests {
             previous = etag;
         }
     }
+
+    const MOVED_CLIP: [(&str, &str); 4] = [
+        (
+            "other folder",
+            "UPDATE m_photos.assets SET folder_path = 'Elsewhere' WHERE id = $1",
+        ),
+        (
+            "other space",
+            "UPDATE m_photos.assets SET space_id = '00000000-0000-0000-0000-00000000000b' WHERE id = $1",
+        ),
+        (
+            "no etag",
+            "UPDATE m_photos.assets SET file_etag = NULL WHERE id = $1",
+        ),
+        (
+            "pending",
+            "UPDATE m_photos.assets SET state = 'pending' WHERE id = $1",
+        ),
+    ];
+
+    #[tokio::test]
+    async fn timeline_lists_and_counts_a_clip_moved_to_another_folder() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        execute(db.db(), home, MOVED_CLIP[0].1, pair.clip).await;
+
+        for who in [&friend, &owner] {
+            let (ids, count) = listing(db.db(), who, "").await;
+            assert!(ids.contains(&pair.clip.to_string()), "{ids:?}");
+            assert!(ids.contains(&pair.still.to_string()), "{ids:?}");
+            assert_eq!(count, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn timeline_lists_a_clip_moved_to_another_space() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        execute(db.db(), home, MOVED_CLIP[1].1, pair.clip).await;
+
+        let (ids, count) = listing(db.db(), &friend, "").await;
+
+        assert!(ids.contains(&pair.clip.to_string()), "{ids:?}");
+        assert_eq!(count, u64::try_from(ids.len()).unwrap());
+    }
+
+    #[tokio::test]
+    async fn etag_less_or_unready_paired_clip_is_listed() {
+        for (why, sql) in &MOVED_CLIP[2..] {
+            let (db, home, owner, friend) = clip_visibility_setup().await;
+            let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+            execute(db.db(), home, sql, pair.clip).await;
+
+            let (ids, _) = listing(db.db(), &friend, "").await;
+
+            assert!(ids.contains(&pair.clip.to_string()), "{why}: {ids:?}");
+        }
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET state = 'pending' WHERE id = $1",
+            pair.still,
+        )
+        .await;
+        let (ids, _) = listing(db.db(), &friend, "").await;
+        assert!(
+            ids.contains(&pair.clip.to_string()),
+            "pending still: {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn asset_detail_and_original_serve_a_clip_whose_pair_no_longer_holds() {
+        for (why, sql) in &MOVED_CLIP[..3] {
+            let (db, home, owner, friend) = clip_visibility_setup().await;
+            let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+            execute(db.db(), home, sql, pair.clip).await;
+            serve_as(pair.clip_file, "video/quicktime");
+
+            let (status, body) = asset_detail(db.db(), &friend, pair.clip).await;
+            let original =
+                original(&gateway_app(db.db(), friend.clone()), pair.clip, "", None).await;
+
+            assert_eq!(status, http::StatusCode::OK, "{why}: detail {body}");
+            assert_eq!(original.0, http::StatusCode::OK, "{why}: original");
+        }
+    }
+
+    #[tokio::test]
+    async fn valid_pair_still_withholds_clip_from_viewer_of_still() {
+        let (db, home, owner, friend) = clip_visibility_setup().await;
+        let pair = shared_pair(db.db(), home, &owner, &friend, true, true).await;
+
+        let (ids, count) = listing(db.db(), &friend, "").await;
+        let (status, _) = asset_detail(db.db(), &friend, pair.clip).await;
+
+        assert_eq!((ids, count), ([pair.still.to_string()].to_vec(), 1));
+        assert_eq!(status, http::StatusCode::NOT_FOUND);
+    }
 }

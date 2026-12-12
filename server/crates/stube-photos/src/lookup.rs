@@ -588,6 +588,16 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        for id in [still, clip] {
+            sql(
+                db,
+                home,
+                id,
+                "UPDATE m_photos.assets SET space_id = '00000000-0000-0000-0000-00000000000a', \
+                 file_etag = '\"e\"' WHERE id = $1",
+            )
+            .await;
+        }
         set_hash(db, home, still, still_hash).await;
         set_hash(db, home, clip, clip_hash).await;
         Pair {
@@ -656,6 +666,36 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "found": { hash(0x20): global(live.still) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_returns_a_clip_whose_pair_no_longer_holds() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup stale pair").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x40), &hash(0x41)).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        sql(
+            db.db(),
+            home,
+            live.clip,
+            "UPDATE m_photos.assets SET folder_path = 'Elsewhere' WHERE id = $1",
+        )
+        .await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x40), hash(0x41)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": {
+                hash(0x40): global(live.still),
+                hash(0x41): global(live.clip),
+            } })
         );
     }
 
