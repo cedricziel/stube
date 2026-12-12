@@ -15,8 +15,8 @@ use time::{PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
 const EXTRACT_KIND: &str = "photos.extract";
-const HEADER_BYTES: u64 = 4 * 1024 * 1024;
-const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
+pub(crate) const HEADER_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
 
 /// The sidecar an asset imports, as `(file_id, content_version)`: the one named
 /// `<file name>.xmp` first, then the lowest file id. `$1` is the household and `$2` the
@@ -223,41 +223,8 @@ async fn extract(
 
     let parsed = crate::meta::exif::parse(&original).ok();
     let video = if row.kind == "video" {
-        let tail = if source_size > HEADER_BYTES {
-            let first = source_size.saturating_sub(HEADER_BYTES);
-            let tail_read = content
-                .read(
-                    &scope,
-                    &file,
-                    ByteRange::Bounded {
-                        first,
-                        last: source_size.saturating_sub(1),
-                    },
-                )
-                .await
-                .map_err(|problem| {
-                    if problem.status().is_server_error() {
-                        retry("source-unavailable")
-                    } else {
-                        retry("source-changed")
-                    }
-                })?;
-            if tail_read.meta.etag != etag {
-                return Err(retry("source-changed"));
-            }
-            collect(tail_read.body, HEADER_LIMIT)
-                .await
-                .map_err(|_| retry("source-unavailable"))?
-        } else {
-            Vec::new()
-        };
-        crate::meta::video::parse(RangedMedia {
-            head: &original,
-            tail: &tail,
-            size: source_size,
-            position: 0,
-        })
-        .ok()
+        let tail = read_video_tail(content, &scope, &file, &etag, source_size).await?;
+        parse_video(&original, &tail, source_size)
     } else {
         None
     };
@@ -335,7 +302,7 @@ async fn extract(
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
          altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
          camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
-         iso = $22, focal_mm = $23, rating = $24, content_identifier = $28, revision = revision + 1, updated_at = now() \
+         iso = $22, focal_mm = $23, rating = $24, content_identifier = $28, identifier_version = $25, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $25 \
            AND state = 'pending' AND trashed_at IS NULL \
            AND (SELECT effective.file_id FROM (", effective_sidecar!(), ") AS effective) \
@@ -505,7 +472,7 @@ fn raster_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
-async fn collect(
+pub(crate) async fn collect(
     mut stream: stube_sdk::blobs::ByteStream,
     limit: usize,
 ) -> Result<Vec<u8>, io::Error> {
@@ -521,6 +488,59 @@ async fn collect(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// The last [`HEADER_BYTES`] of a video of `source_size` bytes, where an MP4 may keep its
+/// `moov`; empty when the head already covers the file. `etag` is the head read's, and a
+/// tail of another version restarts the job.
+pub(crate) async fn read_video_tail(
+    content: &dyn stube_sdk::content::Content,
+    scope: &TxScope,
+    file: &stube_sdk::GlobalId,
+    etag: &str,
+    source_size: u64,
+) -> Result<Vec<u8>, JobOutcome> {
+    if source_size <= HEADER_BYTES {
+        return Ok(Vec::new());
+    }
+    let tail_read = content
+        .read(
+            scope,
+            file,
+            ByteRange::Bounded {
+                first: source_size.saturating_sub(HEADER_BYTES),
+                last: source_size.saturating_sub(1),
+            },
+        )
+        .await
+        .map_err(|problem| {
+            if problem.status().is_server_error() {
+                retry("source-unavailable")
+            } else {
+                retry("source-changed")
+            }
+        })?;
+    if tail_read.meta.etag != etag {
+        return Err(retry("source-changed"));
+    }
+    collect(tail_read.body, HEADER_LIMIT)
+        .await
+        .map_err(|_| retry("source-unavailable"))
+}
+
+/// A video's metadata from its head and tail.
+pub(crate) fn parse_video(
+    head: &[u8],
+    tail: &[u8],
+    size: u64,
+) -> Option<crate::meta::video::VideoMeta> {
+    crate::meta::video::parse(RangedMedia {
+        head,
+        tail,
+        size,
+        position: 0,
+    })
+    .ok()
 }
 
 /// A bounded view of a media file: its first and last 4 MiB with a sparse gap.
@@ -646,14 +666,14 @@ fn embedded_xmp(bytes: &[u8]) -> Option<stube_xmp::Metadata> {
     stube_xmp::parse(bytes).ok()
 }
 
-fn retry(code: &'static str) -> JobOutcome {
+pub(crate) fn retry(code: &'static str) -> JobOutcome {
     JobOutcome::Retry {
         after: None,
         code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
     }
 }
 
-fn permanent(code: &'static str) -> JobOutcome {
+pub(crate) fn permanent(code: &'static str) -> JobOutcome {
     JobOutcome::Permanent {
         code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
     }
@@ -1575,6 +1595,24 @@ pub(crate) mod tests {
         events: Arc<EventRecorder>,
         blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
+        context_with_services(
+            db,
+            Arc::new(content),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            jobs,
+            events,
+            blobs,
+        )
+    }
+
+    fn context_with_services(
+        db: &stube_db::Db,
+        content: Arc<dyn Content>,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
+    ) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Blobs,
@@ -1585,7 +1623,6 @@ pub(crate) mod tests {
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
         let events_service: Arc<dyn Events> = events;
-        let content_service: Arc<dyn Content> = Arc::new(content);
         let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
@@ -1593,9 +1630,9 @@ pub(crate) mod tests {
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
             .service::<dyn Scratch>(Capability::Scratch, scratch_service)
-            .content(content_service)
+            .content(content)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
-            .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
+            .household_modules(modules)
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
             .unwrap();
@@ -2262,26 +2299,36 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
     }
 
-    #[tokio::test]
-    async fn content_identifier_is_stored_and_cleared_on_reextraction() {
-        use stube_testkit::media::{Movie, TiffValue, jpeg_with_exif, movie, tag, tiff};
+    const LIVE_IDENTIFIER: &str = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";
 
-        let identifier = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";
+    fn live_photo_jpeg(identifier: &str) -> Vec<u8> {
+        use stube_testkit::media::{TiffValue, jpeg_with_exif, tag, tiff};
+
         let mut note = b"Apple iOS\0\0\x01MM\0\x01\0\x11\0\x02".to_vec();
         note.extend_from_slice(&37_u32.to_be_bytes());
         note.extend_from_slice(&28_u32.to_be_bytes());
         note.extend_from_slice(identifier.as_bytes());
         note.push(0);
-        let live_photo = jpeg_with_exif(&tiff(
+        jpeg_with_exif(&tiff(
             vec![],
             vec![(tag::MAKER_NOTE, TiffValue::Undefined(note))],
             vec![],
-        ));
-        let mut spec = Movie::default();
+        ))
+    }
+
+    fn live_video_mov(identifier: &str) -> Vec<u8> {
+        let mut spec = stube_testkit::media::Movie::default();
         spec.brand = "qt  ";
         spec.content_identifier = Some(identifier);
-        let live_video = movie(&spec);
-        let plain_video = movie(&Movie::default());
+        stube_testkit::media::movie(&spec)
+    }
+
+    #[tokio::test]
+    async fn content_identifier_is_stored_and_cleared_on_reextraction() {
+        let identifier = LIVE_IDENTIFIER;
+        let live_photo = live_photo_jpeg(identifier);
+        let live_video = live_video_mov(identifier);
+        let plain_video = stube_testkit::media::movie(&stube_testkit::media::Movie::default());
 
         let test_db = migrated().await;
         let db = test_db.db();
@@ -2787,5 +2834,440 @@ pub(crate) mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(description, None, "cross-space sidecar must not be loaded");
+    }
+
+    /// Content that records every read, to prove what a job did not open.
+    struct Recording {
+        inner: FixtureContent,
+        reads: Arc<Mutex<Vec<ByteRange>>>,
+    }
+
+    impl Content for Recording {
+        fn read<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            file: &'a GlobalId,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            self.reads.lock().unwrap().push(range);
+            self.inner.read(scope, file, range)
+        }
+
+        fn read_for<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            object: &'a GlobalId,
+            via: &'a GlobalId,
+            range: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            self.inner.read_for(scope, object, via, range)
+        }
+    }
+
+    struct NoModules;
+
+    impl stube_sdk::household_modules::HouseholdModules for NoModules {
+        fn is_enabled<'a>(
+            &'a self,
+            _: stube_sdk::HouseholdId,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<bool, Problem>> {
+            Box::pin(async { Ok(false) })
+        }
+
+        fn enabled_set(
+            &self,
+            _: stube_sdk::HouseholdId,
+        ) -> BoxFuture<'_, Result<std::collections::BTreeSet<String>, Problem>> {
+            Box::pin(async { Ok(std::collections::BTreeSet::new()) })
+        }
+    }
+
+    struct Identified {
+        identifier: Option<String>,
+        version: Option<i64>,
+        revision: i64,
+        state: String,
+    }
+
+    async fn identified(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> Identified {
+        let mut tx = crate::test_support::begin(db, home).await;
+        let (identifier, version, revision, state) = sqlx::query_as(
+            "SELECT content_identifier, identifier_version, revision, state \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        Identified {
+            identifier,
+            version,
+            revision,
+            state,
+        }
+    }
+
+    async fn update_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        set: &'static str,
+    ) {
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(set)
+            .bind(home)
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    const MAKE_READY: &str = "UPDATE m_photos.assets SET state = 'ready' \
+         WHERE household_id = $1 AND id = $2";
+
+    struct IdentifyRun {
+        outcome: JobOutcome,
+        reads: usize,
+        jobs: usize,
+        events: usize,
+    }
+
+    async fn run_identify(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        content_version: i64,
+        content: FixtureContent,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+    ) -> IdentifyRun {
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let jobs = Arc::new(JobsRecorder::default());
+        let events = Arc::new(EventRecorder::default());
+        let ctx = context_with_services(
+            db,
+            Arc::new(Recording {
+                inner: content,
+                reads: reads.clone(),
+            }),
+            modules,
+            jobs.clone(),
+            events.clone(),
+            Arc::new(UnusedBlobs),
+        );
+        let module_context = Arc::new(OnceLock::new());
+        module_context.set(ctx).unwrap();
+        let outcome = crate::identify::IdentifyJob::new(module_context)
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.identify",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                json!({"asset": asset, "content_version": content_version}).to_string(),
+            )
+            .await;
+        let reads = reads.lock().unwrap().len();
+        IdentifyRun {
+            outcome,
+            reads,
+            jobs: jobs.0.lock().unwrap().len(),
+            events: events.0.lock().unwrap().len(),
+        }
+    }
+
+    fn fixture(bytes: Vec<u8>, media_type: &str) -> FixtureContent {
+        FixtureContent {
+            bytes,
+            etag: "etag-v1".to_owned(),
+            media_type: media_type.to_owned(),
+            offline: false,
+            sidecars: Vec::new(),
+        }
+    }
+
+    fn all_modules() -> Arc<dyn stube_sdk::household_modules::HouseholdModules> {
+        Arc::new(stube_testkit::fakes::AllModulesOn)
+    }
+
+    #[tokio::test]
+    async fn identify_reads_photo_and_video_identifiers_without_derivation() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for (media_type, name, bytes) in [
+            ("image/jpeg", "IMG_1.jpg", live_photo_jpeg(LIVE_IDENTIFIER)),
+            (
+                "video/quicktime",
+                "IMG_1.mov",
+                live_video_mov(LIVE_IDENTIFIER),
+            ),
+        ] {
+            let (asset, _) = insert_asset(db, home, None, media_type, name, bytes.len()).await;
+            update_asset(db, home, asset, MAKE_READY).await;
+            let before = identified(db, home, asset).await;
+
+            let run = run_identify(
+                db,
+                home,
+                asset,
+                1,
+                fixture(bytes, media_type),
+                all_modules(),
+            )
+            .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{name}");
+            let after = identified(db, home, asset).await;
+            assert_eq!(after.identifier.as_deref(), Some(LIVE_IDENTIFIER), "{name}");
+            assert_eq!(after.version, Some(1), "{name}");
+            assert_eq!(after.revision, before.revision, "{name}");
+            assert_eq!(after.state, "ready", "{name}");
+            assert_eq!(
+                (run.jobs, run.events),
+                (0, 0),
+                "{name}: no derive, no event"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_marks_a_file_without_an_identifier() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_2.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(exif_jpeg(), "image/jpeg"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let after = identified(db, home, asset).await;
+        assert_eq!((after.identifier, after.version), (None, Some(1)));
+    }
+
+    #[tokio::test]
+    async fn identify_skips_a_stale_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        update_asset(
+            db,
+            home,
+            asset,
+            "UPDATE m_photos.assets SET content_version = 2 WHERE household_id = $1 AND id = $2",
+        )
+        .await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(run.reads, 0);
+        let after = identified(db, home, asset).await;
+        assert_eq!((after.identifier, after.version), (None, None));
+    }
+
+    #[tokio::test]
+    async fn identify_skips_trashed_unready_and_already_identified_assets() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let cases: [(&str, &'static str); 3] = [
+            (
+                "trashed",
+                "UPDATE m_photos.assets SET state = 'ready', trashed_at = now() \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            ("unready", "SELECT $1, $2"),
+            (
+                "already identified",
+                "UPDATE m_photos.assets SET state = 'ready', identifier_version = 1, \
+                 content_identifier = 'KEEP' WHERE household_id = $1 AND id = $2",
+            ),
+        ];
+        for (why, set) in cases {
+            let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+            let mut tx = crate::test_support::begin(db, home).await;
+            sqlx::query(set)
+                .bind(home)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let before = identified(db, home, asset).await;
+
+            let run = run_identify(
+                db,
+                home,
+                asset,
+                1,
+                fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+                all_modules(),
+            )
+            .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{why}");
+            assert_eq!(run.reads, 0, "{why}");
+            let after = identified(db, home, asset).await;
+            assert_eq!(after.identifier, before.identifier, "{why}");
+            assert_eq!(after.version, before.version, "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_marks_ineligible_media_without_reading() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for (media_type, name) in [("image/png", "a.png"), ("video/mp4", "a.mp4")] {
+            let (asset, _) = insert_asset(db, home, None, media_type, name, 8).await;
+            update_asset(db, home, asset, MAKE_READY).await;
+
+            let run = run_identify(
+                db,
+                home,
+                asset,
+                1,
+                fixture(test_png_bytes(), media_type),
+                all_modules(),
+            )
+            .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{name}");
+            assert_eq!(run.reads, 0, "{name}");
+            let after = identified(db, home, asset).await;
+            assert_eq!((after.identifier, after.version), (None, Some(1)), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_does_nothing_for_a_household_without_photos() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            Arc::new(NoModules),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        assert_eq!(run.reads, 0);
+        let after = identified(db, home, asset).await;
+        assert_eq!((after.identifier, after.version), (None, None));
+    }
+
+    #[tokio::test]
+    async fn identify_retries_an_offline_mount() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        let mut content = fixture(b"offline".to_vec(), "image/jpeg");
+        content.offline = true;
+
+        let run = run_identify(db, home, asset, 1, content, all_modules()).await;
+
+        assert!(matches!(
+            run.outcome,
+            JobOutcome::Retry { ref code, .. } if code.as_str() == "source-unavailable"
+        ));
+        let after = identified(db, home, asset).await;
+        assert_eq!((after.identifier, after.version), (None, None));
+    }
+
+    #[tokio::test]
+    async fn extract_sets_identifier_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let after = identified(db, home, asset).await;
+        assert_eq!(after.identifier.as_deref(), Some(LIVE_IDENTIFIER));
+        assert_eq!(after.version, Some(1));
+    }
+
+    #[tokio::test]
+    async fn identify_jobs_deduplicate_per_version() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = context_with_services(
+            db,
+            Arc::new(fixture(Vec::new(), "image/jpeg")),
+            all_modules(),
+            jobs.clone(),
+            Arc::new(EventRecorder::default()),
+            Arc::new(UnusedBlobs),
+        );
+        let asset = Uuid::now_v7();
+        let mut tx = crate::test_support::begin(db, home).await;
+        for version in [1, 1, 2] {
+            crate::identify::enqueue_identify(&ctx, &mut tx, asset, version)
+                .await
+                .unwrap();
+        }
+
+        let keys: Vec<_> = jobs
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|job| (job.kind.clone(), job.dedup_key.clone().unwrap()))
+            .collect();
+        let key = |version: i64| {
+            (
+                "photos.identify".to_owned(),
+                format!("identify:{asset}:{version}"),
+            )
+        };
+        assert_eq!(keys, [key(1), key(1), key(2)]);
     }
 }
