@@ -576,7 +576,7 @@ fn to_f32(value: f64) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::io::Cursor;
     use std::path::Path;
@@ -849,6 +849,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "video/mp4".to_owned(),
                 offline: false,
+                sidecar: None,
             },
             Arc::new(JobsRecorder::default()),
             Arc::new(EventRecorder::default()),
@@ -1062,27 +1063,35 @@ mod tests {
         etag: String,
         media_type: String,
         offline: bool,
+        sidecar: Option<(Uuid, Vec<u8>)>,
     }
 
     impl Content for FixtureContent {
         fn read<'a>(
             &'a self,
             _: &'a TxScope,
-            _: &'a GlobalId,
+            file: &'a GlobalId,
             range: ByteRange,
         ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
             Box::pin(async move {
                 if self.offline {
                     return Err(Problem::core(stube_sdk::CoreProblem::NotReady));
                 }
-                let selected = range.resolve(self.bytes.len() as u64).unwrap();
+                let (bytes, media_type) = self
+                    .sidecar
+                    .as_ref()
+                    .filter(|(id, _)| *id == file.uuid())
+                    .map_or((&self.bytes, self.media_type.clone()), |(_, bytes)| {
+                        (bytes, "application/rdf+xml".to_owned())
+                    });
+                let selected = range.resolve(bytes.len() as u64).unwrap();
                 let range = usize::try_from(selected.start)
                     .and_then(|start| usize::try_from(selected.end).map(|end| start..end))
                     .map_err(|error| Problem::internal(&error))?;
-                let body = Bytes::copy_from_slice(&self.bytes[range.clone()]);
+                let body = Bytes::copy_from_slice(&bytes[range.clone()]);
                 let meta = ContentMeta::new(
-                    self.bytes.len() as u64,
-                    Some(self.media_type.clone()),
+                    bytes.len() as u64,
+                    Some(media_type),
                     self.etag.clone(),
                     time::macros::datetime!(2026-03-04 05:06 UTC),
                 );
@@ -1450,6 +1459,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecar: None,
             },
             jobs,
             events,
@@ -1496,6 +1506,14 @@ mod tests {
     }
 
     fn exif_jpeg() -> Vec<u8> {
+        exif_jpeg_with_datetime("2026:07:04 10:15:00")
+    }
+
+    fn exif_jpeg_2019() -> Vec<u8> {
+        exif_jpeg_with_datetime("2019:01:01 00:00:00")
+    }
+
+    fn exif_jpeg_with_datetime(datetime: &str) -> Vec<u8> {
         use stube_testkit::media::{TiffValue, jpeg_with_exif, tiff};
 
         let ifd0 = vec![
@@ -1511,7 +1529,7 @@ mod tests {
         let exif = vec![
             (
                 stube_testkit::media::tag::DATE_TIME_ORIGINAL,
-                TiffValue::Ascii("2026:07:04 10:15:00".to_owned()),
+                TiffValue::Ascii(datetime.to_owned()),
             ),
             (
                 stube_testkit::media::tag::OFFSET_TIME_ORIGINAL,
@@ -1603,6 +1621,33 @@ mod tests {
                 .unwrap(),
             )
             .await
+    }
+
+    pub(crate) async fn extract_ingest_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        sidecar_file: Uuid,
+    ) -> JobOutcome {
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.date_time_original = Some(stube_xmp::Timestamp {
+            local: time::macros::datetime!(2014-05-05 14:00:00),
+            offset: Some(time::UtcOffset::from_hms(1, 0, 0).unwrap()),
+        });
+        run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg_2019(),
+                etag: "ingest-reextract".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecar: Some((sidecar_file, stube_xmp::render(&metadata).into_bytes())),
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await
     }
 
     #[tokio::test]
@@ -1716,6 +1761,7 @@ mod tests {
             etag: "v1".into(),
             media_type: "video/quicktime".into(),
             offline: false,
+            sidecar: None,
         };
         let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
         assert!(matches!(outcome, JobOutcome::Done));
@@ -1751,6 +1797,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: true,
+                sidecar: None,
             },
             jobs.clone(),
         )
@@ -1780,6 +1827,7 @@ mod tests {
                 etag: "new-etag".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecar: None,
             },
             jobs.clone(),
         )
@@ -1812,6 +1860,7 @@ mod tests {
                 etag: "etag-v1".to_owned(),
                 media_type: "image/jpeg".to_owned(),
                 offline: false,
+                sidecar: None,
             },
             jobs,
         )
@@ -1865,6 +1914,7 @@ mod tests {
                 etag: "png-etag".to_owned(),
                 media_type: "application/octet-stream".to_owned(),
                 offline: false,
+                sidecar: None,
             },
             jobs,
         )

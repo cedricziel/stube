@@ -1135,12 +1135,26 @@ pub(crate) mod tests {
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, taken_source) \
              VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_1.JPG', 'Camera', 'ready', now(), now(), 'exif')",
+                     'IMG_1.JPG', 'Camera', 'pending', now(), now(), 'exif')",
         )
         .bind(home)
         .bind(asset)
         .bind(file.uuid())
         .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let initial_extraction =
+            crate::extract::tests::extract_ingest_asset(db, home, asset, sidecar.uuid()).await;
+        let mut tx = begin(db, home).await;
+        let initial: (String, Option<i16>, Option<String>) = sqlx::query_as(
+            "SELECT to_char(taken_local, 'YYYY-MM-DD HH24:MI:SS'), tz_offset_min, taken_source \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
@@ -1153,9 +1167,14 @@ pub(crate) mod tests {
         event.data["path"] = json!("Camera/IMG_1.JPG.xmp");
         deliver(db, handler.as_ref(), &event).await;
 
+        let extraction =
+            crate::extract::tests::extract_ingest_asset(db, home, asset, sidecar.uuid()).await;
+
         let mut tx = begin(db, home).await;
-        let row: (String, Option<Uuid>) = sqlx::query_as(
-            "SELECT a.state, s.asset_id FROM m_photos.assets a \
+        let row: (String, Option<Uuid>, Option<String>, Option<i16>, Option<String>) = sqlx::query_as(
+            "SELECT a.state, s.asset_id, \
+                    to_char(a.taken_local, 'YYYY-MM-DD HH24:MI:SS'), a.tz_offset_min, a.taken_source \
+             FROM m_photos.assets a \
              LEFT JOIN m_photos.sidecar_files s ON s.household_id = a.household_id \
                AND s.file_id = $3 WHERE a.household_id = $1 AND a.id = $2",
         )
@@ -1166,13 +1185,46 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(row, ("pending".to_owned(), Some(asset)));
         let requests = jobs.0.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].kind, "photos.extract");
+        let payload = requests
+            .first()
+            .and_then(|request| serde_json::from_str::<serde_json::Value>(&request.payload).ok());
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&requests[0].payload).unwrap(),
-            json!({"asset": asset, "content_version": 1})
+            (
+                extraction,
+                initial_extraction,
+                (initial.0.as_str(), initial.1, initial.2.as_deref()),
+                (
+                    row.0.as_str(),
+                    row.1,
+                    row.2.as_deref(),
+                    row.3,
+                    row.4.as_deref(),
+                ),
+                (
+                    requests.len(),
+                    requests.first().map(|request| request.kind.as_str()),
+                    payload,
+                ),
+            ),
+            (
+                stube_sdk::jobs::JobOutcome::Done,
+                stube_sdk::jobs::JobOutcome::Done,
+                ("2019-01-01 00:00:00", Some(120_i16), Some("exif")),
+                (
+                    "pending",
+                    Some(asset),
+                    Some("2014-05-05 14:00:00"),
+                    Some(60_i16),
+                    Some("sidecar"),
+                ),
+                (
+                    1,
+                    Some("photos.extract"),
+                    Some(json!({"asset": asset, "content_version": 1})),
+                ),
+            ),
+            "late sidecar pairing, extraction metadata, and re-extraction request must all be correct"
         );
     }
 
