@@ -103,6 +103,11 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 - **WHEN** a photo in a folder a member can edit carries the content identifier of a video in another folder of the same space that the member can only view
 - **THEN** the two are not paired, and an existing pair of that video keeps its photo, because a pairing never reaches a file outside the folder whose editor caused it
 
+#### Scenario: A file-only editor of a still cannot pair it with a clip they cannot edit
+
+- **WHEN** a member who can edit one still but not the clip in the same folder renames the still to the clip's stem or gives it the clip's content identifier
+- **THEN** the two are not paired, an existing pair of the clip keeps its photo, and a pair is stored only while the same accounts and links can edit both files
+
 #### Scenario: Two stills, one clip
 
 - **WHEN** `IMG_0042.HEIC` and `IMG_0042.JPG` share one eligible `IMG_0042.MOV`, in any arrival order
