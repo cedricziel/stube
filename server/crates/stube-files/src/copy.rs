@@ -254,6 +254,14 @@ async fn copy(
             &root_name,
         )
         .await?;
+        crate::activity::record_created(
+            ctx,
+            &mut tx,
+            principal,
+            Kind::parse(&rows[0].kind)?,
+            root_id,
+        )
+        .await?;
         let authz = ctx.authz()?;
         crate::nodes::allow(
             authz,
@@ -296,7 +304,9 @@ async fn copy(
             }),
         )
     } else {
+        let root_kind = Kind::parse(&plan.rows[0].kind)?;
         let root_id = copy_rows(ctx, &mut tx, principal, plan).await?;
+        crate::activity::record_created(ctx, &mut tx, principal, root_kind, root_id).await?;
         let item = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
         (StatusCode::CREATED, CopyOutcome::Created(item))
     };

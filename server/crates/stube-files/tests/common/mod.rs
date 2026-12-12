@@ -577,7 +577,7 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async move {
             if !principal.is_instance_admin() {
-                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+                return Err(Problem::core(CoreProblem::Forbidden));
             }
             self.compiled.validate(value).map_err(Problem::validation)?;
             *self.value.lock().unwrap() = value.clone();
@@ -592,7 +592,7 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async move {
             if !principal.is_instance_admin() {
-                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+                return Err(Problem::core(CoreProblem::Forbidden));
             }
             let stored = self.value.lock().unwrap().clone();
             let mut document = self
@@ -877,7 +877,7 @@ impl Content for NoContent {
         _: &'a GlobalId,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
     }
 
     fn read_for<'a>(
@@ -887,7 +887,7 @@ impl Content for NoContent {
         _: &'a GlobalId,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
     }
 }
 
@@ -1087,7 +1087,7 @@ impl stube_sdk::AppPasswordVerifier for OnePassword {
             if accepted {
                 Ok(principal)
             } else {
-                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+                Err(Problem::core(CoreProblem::Unauthenticated))
             }
         })
     }
@@ -1168,7 +1168,7 @@ impl stube_sdk::TokenVerifier for FixedToken {
             if accepted {
                 Ok(principal)
             } else {
-                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+                Err(Problem::core(CoreProblem::Unauthenticated))
             }
         })
     }
@@ -1192,9 +1192,7 @@ pub fn tokens(pairs: &[(&str, Principal)]) -> MultiToken {
 impl stube_sdk::TokenVerifier for MultiToken {
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
         let found = self.0.get(bearer).cloned();
-        Box::pin(async move {
-            found.ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Unauthenticated))
-        })
+        Box::pin(async move { found.ok_or_else(|| Problem::core(CoreProblem::Unauthenticated)) })
     }
 }
 
@@ -1204,7 +1202,7 @@ pub struct NoAppPasswords;
 
 impl stube_sdk::AppPasswordVerifier for NoAppPasswords {
     fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::Unauthenticated)) })
     }
 }
 

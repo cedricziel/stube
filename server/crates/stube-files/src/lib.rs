@@ -269,7 +269,6 @@ fn install_job_context(ctx: &ModuleCtx) {
     jobs::remember_context(ctx);
     copy::install(ctx);
     scan::install(ctx);
-    search::install(ctx);
 }
 
 #[cfg(test)]

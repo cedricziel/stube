@@ -328,7 +328,7 @@ mod http {
             let folder = create_folder(&f, &token, root, "scope").await;
             let root_uuid = uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
             let folder_uuid = uuid::Uuid::parse_str(folder.rsplit(':').next().unwrap()).unwrap();
-            let node_ids: Vec<_> = (0..1001).map(|_| uuid::Uuid::now_v7()).collect();
+            let node_ids: Vec<_> = (0..250).map(|_| uuid::Uuid::now_v7()).collect();
             let tuple_ids: Vec<_> = (0..node_ids.len()).map(|_| uuid::Uuid::now_v7()).collect();
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),
@@ -386,8 +386,9 @@ mod http {
             );
             assert_eq!(response.status, 200, "{}", response.text);
             assert_eq!(response.body["truncated"], true, "{}", response.text);
-            assert!(
-                response.body["next_cursor"].as_str().is_some(),
+            assert_eq!(
+                response.body["items"].as_array().unwrap().len(),
+                0,
                 "{}",
                 response.text
             );

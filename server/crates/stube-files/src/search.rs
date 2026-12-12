@@ -1,6 +1,6 @@
 //! Files search documents and indexing job (files design D16).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
@@ -40,25 +40,10 @@ const MAX_INDEX_BYTES: i64 = 1 << 20;
 const INDEX_TEXT_BYTES: u64 = 256 * 1024;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
-/// The most core search hits one folder query scans before reporting truncation.
-const MAX_FOLDER_SCAN: usize = 1_000;
-
-/// The module context the host installed, read by the job and the durable event handler.
-/// The latest install wins, so a process that starts several instances in turn indexes
-/// through the newest.
-static CONTEXT: Mutex<Option<ModuleCtx>> = Mutex::new(None);
-
-fn context() -> Option<ModuleCtx> {
-    CONTEXT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-}
-
-/// Supplies the context used by the job and durable event handler.
-pub(crate) fn install(ctx: &ModuleCtx) {
-    *CONTEXT.lock().unwrap_or_else(PoisonError::into_inner) = Some(ctx.clone());
-}
+/// The most core search hits one folder query scans before reporting truncation: the core
+/// serves at most this many ranked hits per query, so a scan that reaches it may have
+/// missed descendants.
+const MAX_FOLDER_SCAN: usize = 200;
 
 /// Adds Files search sources, the index job, and its event subscriber.
 pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions) {
@@ -191,12 +176,12 @@ async fn search_route(
             next_cursor = page_cursor;
             break;
         }
-        if page_cursor.is_none() {
-            break;
-        }
         if scanned >= MAX_FOLDER_SCAN {
             next_cursor = page_cursor;
             truncated = true;
+            break;
+        }
+        if page_cursor.is_none() {
             break;
         }
         cursor = page_cursor;
@@ -317,7 +302,7 @@ impl EventHandler for IndexEvents {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            let Some(ctx) = context() else {
+            let Some(ctx) = crate::jobs::module_context() else {
                 return Err(error_code("not-ready"));
             };
             let Some(revision) = event.subject_version else {
@@ -353,7 +338,8 @@ impl DocumentSource for FilesDocuments {
         cursor: Option<String>,
     ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
         Box::pin(async move {
-            let ctx = context().ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+            let ctx = crate::jobs::module_context()
+                .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
             let after = cursor
                 .as_deref()
                 .map(Uuid::parse_str)
@@ -382,7 +368,7 @@ impl DocumentSource for FilesDocuments {
             tx.commit().await?;
             let mut documents = Vec::with_capacity(live.len());
             for row in live {
-                documents.push(document(&ctx, scope, row).await?);
+                documents.push(document(ctx, scope, row).await?);
             }
             Ok(DocumentPage::new(documents, next_cursor))
         })
@@ -518,7 +504,7 @@ fn drop_invalid_utf8(bytes: &[u8]) -> String {
 }
 
 async fn index_job(job: JobCtx, request: IndexRequest) -> JobOutcome {
-    let Some(ctx) = context() else {
+    let Some(ctx) = crate::jobs::module_context() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
             code: error_code("not-ready"),
@@ -529,7 +515,7 @@ async fn index_job(job: JobCtx, request: IndexRequest) -> JobOutcome {
             code: error_code("wrong-scope"),
         };
     };
-    match index_node(&ctx, &scope, request).await {
+    match index_node(ctx, &scope, request).await {
         Ok(()) => JobOutcome::Done,
         Err(problem) => {
             tracing::warn!(problem = ?problem, "Files search indexing failed");

@@ -33,6 +33,26 @@ pub(crate) async fn record_user(
     Ok(())
 }
 
+/// Records that `principal` created the node `id`.
+pub(crate) async fn record_created(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    kind: crate::tree::Kind,
+    id: Uuid,
+) -> Result<(), Problem> {
+    record_user(
+        ctx,
+        tx,
+        principal,
+        ActivityType::Create,
+        node_id(kind, id)?,
+        None,
+        None,
+    )
+    .await
+}
+
 /// `files/<type>:<id>` as a global ID.
 pub(crate) fn node_id(kind: crate::tree::Kind, id: Uuid) -> Result<GlobalId, Problem> {
     GlobalId::from_parts("files", kind.segment(), id).map_err(|error| Problem::internal(&error))
