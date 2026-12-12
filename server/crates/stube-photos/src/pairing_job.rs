@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use stube_sdk::authz::AuthzError;
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobKind, JobOutcome, JobPayload,
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
+use crate::pairing_plan::PairError;
 
 const PAIR_KIND: &str = "photos.pair";
 
@@ -130,10 +132,11 @@ async fn pair(
     scope: &stube_sdk::scope::TxScope,
     seeds: &[Uuid],
 ) -> Result<(), JobOutcome> {
+    let authz = ctx.authz().map_err(|_| retry("authz-unavailable"))?;
     let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
-    let outcome = crate::pairing_apply::reconcile(&mut tx, seeds)
+    let outcome = crate::pairing_apply::reconcile(&mut tx, authz, seeds)
         .await
-        .map_err(|error| classify(&error))?;
+        .map_err(|error| classify_pair(&error))?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -146,6 +149,17 @@ async fn pair(
         "photos.pair reconciled"
     );
     Ok(())
+}
+
+/// An authorization engine failure (the database underneath it) retries; an undeclared type
+/// or an invalid request is a bug that retrying cannot fix. Database errors go through
+/// [`classify`].
+fn classify_pair(error: &PairError) -> JobOutcome {
+    match error {
+        PairError::Database(error) => classify(error),
+        PairError::Authz(AuthzError::Internal(_)) => retry("authz"),
+        PairError::Authz(_) => permanent("authz-refused"),
+    }
 }
 
 /// Deadlocks, serialization failures, lock timeouts and a race on the one-clip-per-still
@@ -175,6 +189,7 @@ mod tests {
 
     use serde_json::json;
     use sqlx::error::{DatabaseError, ErrorKind};
+    use stube_sdk::authz::Authz;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::jobs::{JobId, Jobs};
     use stube_sdk::{Capability, HouseholdId, HouseholdTx, Manifest};
@@ -189,14 +204,19 @@ mod tests {
         config: serde_json::Value,
         jobs: Arc<dyn Jobs>,
     ) -> Arc<OnceLock<ModuleCtx>> {
-        let manifest =
-            Manifest::new("photos", "0.1.0").capabilities(&[Capability::Db, Capability::Jobs]);
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Db,
+            Capability::Jobs,
+            Capability::Authz,
+        ]);
+        let authz: Arc<dyn Authz> = Arc::new(crate::test_support::engine());
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), "photos").unwrap(),
             ))
             .service(Capability::Jobs, jobs)
+            .service::<dyn Authz>(Capability::Authz, authz)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -540,9 +560,13 @@ mod tests {
             let db = db.clone();
             tokio::spawn(async move {
                 let mut tx = begin(&db, home).await;
-                let outcome = crate::pairing_apply::reconcile(&mut tx, &[still])
-                    .await
-                    .unwrap();
+                let outcome = crate::pairing_apply::reconcile(
+                    &mut tx,
+                    &crate::test_support::engine(),
+                    &[still],
+                )
+                .await
+                .unwrap();
                 tx.commit().await.unwrap();
                 outcome
             })

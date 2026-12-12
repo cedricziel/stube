@@ -17,6 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use stube_sdk::HouseholdTx;
+use stube_sdk::authz::{Authz, AuthzError};
 use stube_sdk::db::sqlx;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -25,6 +26,25 @@ use crate::pairing::{self, Candidate, Kind};
 
 /// The most candidates one plan weighs; a bigger group plans no new pairs.
 const MAX_PLAN_CANDIDATES: usize = 128;
+
+/// Why planning or reconciling failed.
+#[derive(Debug)]
+pub(crate) enum PairError {
+    Database(sqlx::Error),
+    Authz(AuthzError),
+}
+
+impl From<sqlx::Error> for PairError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<AuthzError> for PairError {
+    fn from(error: AuthzError) -> Self {
+        Self::Authz(error)
+    }
+}
 
 /// What to write: set `motion_of` to NULL on every video in `clear`, then store every pair
 /// in `set`. In that order no write meets the unique index, whatever the order within each.
@@ -118,16 +138,18 @@ pub(crate) type Guards = HashMap<Uuid, Guard>;
 /// even when the group overflows.
 pub(crate) async fn plan_guarded(
     tx: &mut HouseholdTx,
+    authz: &dyn Authz,
     seeds: &[Uuid],
-) -> Result<(Plan, Guards), sqlx::Error> {
-    plan_capped_guarded(tx, seeds, MAX_PLAN_CANDIDATES).await
+) -> Result<(Plan, Guards), PairError> {
+    plan_capped_guarded(tx, authz, seeds, MAX_PLAN_CANDIDATES).await
 }
 
 async fn plan_capped_guarded(
     tx: &mut HouseholdTx,
+    _authz: &dyn Authz,
     seeds: &[Uuid],
     cap: usize,
-) -> Result<(Plan, Guards), sqlx::Error> {
+) -> Result<(Plan, Guards), PairError> {
     let household = tx.household();
     let touching: Vec<Row> = sqlx::query_as(rows!(
         "(a.id = ANY($2) OR a.motion_of = ANY($2) OR a.id IN \
@@ -303,7 +325,7 @@ async fn expand(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{begin, engine, household, migrated};
 
     pub(crate) struct Spec {
         pub(crate) kind: &'static str,
@@ -380,7 +402,7 @@ pub(crate) mod tests {
     }
 
     async fn plan_for(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Plan {
-        let (plan, guards) = plan_guarded(tx, seeds).await.unwrap();
+        let (plan, guards) = plan_guarded(tx, &engine(), seeds).await.unwrap();
         crate::pairing_apply::apply(tx, &plan, &guards)
             .await
             .unwrap();
@@ -761,7 +783,9 @@ pub(crate) mod tests {
         .await;
         pair(&mut tx, seed, pending).await;
 
-        let (plan, guards) = plan_capped_guarded(&mut tx, &[seed], 3).await.unwrap();
+        let (plan, guards) = plan_capped_guarded(&mut tx, &engine(), &[seed], 3)
+            .await
+            .unwrap();
         crate::pairing_apply::apply(&mut tx, &plan, &guards)
             .await
             .unwrap();
@@ -796,7 +820,9 @@ pub(crate) mod tests {
         pair(&mut tx, still, valid).await;
 
         // The first ring fills the limit, so the clip of `still` is never loaded.
-        let (plan, guards) = plan_capped_guarded(&mut tx, &[seed], 3).await.unwrap();
+        let (plan, guards) = plan_capped_guarded(&mut tx, &engine(), &[seed], 3)
+            .await
+            .unwrap();
         crate::pairing_apply::apply(&mut tx, &plan, &guards)
             .await
             .unwrap();
