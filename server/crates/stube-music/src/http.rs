@@ -225,6 +225,15 @@ fn album_sort(value: Option<&str>) -> Result<AlbumSort, Problem> {
     }
 }
 
+/// The cursor fingerprint of an album listing in `sort` order. Omitted and
+/// explicit `sort=title` are one order, so both hash as an omitted sort.
+fn albums_fingerprint(sort: AlbumSort) -> Result<[u8; 32], Problem> {
+    query_fingerprint(&AlbumsQuery {
+        page: PageRequest::default(),
+        sort: (sort == AlbumSort::Year).then(|| "year".to_owned()),
+    })
+}
+
 fn require_track_sort(value: Option<&str>) -> Result<(), Problem> {
     match value {
         None | Some("title") => Ok(()),
@@ -1839,7 +1848,7 @@ pub async fn list_in(
     query: &AlbumsQuery,
 ) -> Result<AlbumPage, Problem> {
     let sort = album_sort(query.sort.as_deref())?;
-    let fingerprint = query_fingerprint(query)?;
+    let fingerprint = albums_fingerprint(sort)?;
     let after = query
         .page
         .cursor
@@ -2152,9 +2161,12 @@ mod tests {
     use stube_sdk::{HouseholdId, Principal, Problem};
     use uuid::Uuid;
 
+    use stube_sdk::query_fingerprint;
+
     use super::{
-        AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, detail_artist_in, detail_in,
-        detail_track_in, get_lyrics_in, list_artists_in, list_genres_in, list_in, list_tracks_in,
+        ALBUMS_OP, AlbumSort, AlbumsQuery, ArtistsQuery, GenresQuery, TracksQuery, album_sort,
+        albums_fingerprint, detail_artist_in, detail_in, detail_track_in, get_lyrics_in,
+        list_artists_in, list_genres_in, list_in, list_tracks_in,
     };
     use crate::music_test_common as common;
 
@@ -3193,6 +3205,40 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.extensions()["errors"][0]["pointer"], "/cursor");
+    }
+
+    #[tokio::test]
+    async fn album_cursor_is_shared_by_omitted_and_explicit_title_sort() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        let omitted = albums_page(&fixture, None, None, 1).await.unwrap();
+        let continued = albums_page(&fixture, Some("title"), omitted.next_cursor, 1)
+            .await
+            .unwrap();
+        assert_eq!(titles(&continued), ["Beta"]);
+        let explicit = albums_page(&fixture, Some("title"), None, 1).await.unwrap();
+        let continued = albums_page(&fixture, None, explicit.next_cursor, 1)
+            .await
+            .unwrap();
+        assert_eq!(titles(&continued), ["Beta"]);
+    }
+
+    #[tokio::test]
+    async fn album_cursor_from_explicit_title_sort_is_rejected_for_year_sort() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        let by_title = albums_page(&fixture, Some("title"), None, 1).await.unwrap();
+        let error = albums_page(&fixture, Some("year"), by_title.next_cursor, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(error.extensions()["errors"][0]["pointer"], "/cursor");
+    }
+
+    #[test]
+    fn album_fingerprint_keeps_the_omitted_sort_bytes() {
+        let omitted = query_fingerprint(&AlbumsQuery::default()).unwrap();
+        assert_eq!(albums_fingerprint(AlbumSort::Title).unwrap(), omitted);
+        assert_ne!(albums_fingerprint(AlbumSort::Year).unwrap(), omitted);
     }
 
     #[tokio::test]
