@@ -47,6 +47,7 @@ const gone = () => new Response(null, { status: 404 });
 function open(
   initial: readonly Record<string, unknown>[],
   details: (id: string) => Response | Promise<Response> = gone,
+  session: { kind: "user" | "link" } = { kind: "user" },
 ) {
   let items = initial;
   let month: (() => Response | Promise<Response>) | undefined;
@@ -59,7 +60,7 @@ function open(
   }
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, session });
   ctx.events.subscribe = (_collections, listener) => {
     listeners.push(listener);
     return () => undefined;
@@ -1175,6 +1176,122 @@ describe("Photos preview viewer", () => {
       });
       expect(offered()).toBeNull();
       expect(dialog.querySelector("a")).toBeNull();
+    });
+  });
+
+  describe("Download original", () => {
+    const NAME = "Download original";
+    const link = () => screen.queryByRole("link", { name: NAME });
+    const originalOf = (n: number) => `/assets/${assetId(n)}/original`;
+    const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    const previous = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+
+    async function openFirst() {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      return screen.findByRole("dialog");
+    }
+
+    it("download_original_points_to_current_asset", async () => {
+      const app = open(three());
+      await openFirst();
+
+      const anchor = present(link());
+
+      const url = new URL(anchor.getAttribute("href") ?? "", "http://stube.test");
+      expect(url.pathname).toContain(originalOf(1));
+      expect(url.searchParams.get("v")).toBe("v1");
+      expect(url.searchParams.has("include_hidden")).toBe(false);
+      expect(anchor.getAttribute("download")).toBe("");
+      expect(anchor.hasAttribute("target")).toBe(false);
+      expect(app.ctx.calls.api.filter((call) => call.includes("/original"))).toEqual([]);
+    });
+
+    it("download_original_follows_navigation", async () => {
+      open(three());
+      await openFirst();
+
+      await next();
+      expect(present(link()).getAttribute("href")).toContain(originalOf(2));
+      await next();
+      expect(present(link()).getAttribute("href")).toContain(originalOf(3));
+      await previous();
+      await previous();
+
+      expect(present(link()).getAttribute("href")).toContain(originalOf(1));
+    });
+
+    it("download_original_absent_for_link_sessions", async () => {
+      open(three(), gone, { kind: "link" });
+      const dialog = await openFirst();
+
+      expect(link()).toBeNull();
+      expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
+      expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+      await next();
+      expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+    });
+
+    it("root_download_follows_session_kind", async () => {
+      open(three());
+      await openFirst();
+      expect(link()).not.toBeNull();
+
+      mounted.pop()?.();
+      document.body.replaceChildren();
+      open(three(), gone, { kind: "link" });
+      await openFirst();
+
+      expect(link()).toBeNull();
+    });
+
+    it("download_original_for_videos_and_live_photos", async () => {
+      const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      try {
+        open([asset(1, { kind: "video", duration_ms: 5_000 }), asset(2, { has_motion: true })]);
+        await openFirst();
+
+        expect(present(link()).getAttribute("href")).toContain(originalOf(1));
+        await next();
+        expect(present(link()).getAttribute("href")).toContain(originalOf(2));
+        await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
+        expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
+        expect(document.querySelector('a[href*="/motion"]')).toBeNull();
+        expect(present(link()).getAttribute("href")).toContain(originalOf(2));
+      } finally {
+        play.mockRestore();
+        pause.mockRestore();
+        load.mockRestore();
+      }
+    });
+
+    it("heic_zoom_failure_still_offers_download", async () => {
+      open(three());
+      const dialog = await openFirst();
+      await fireEvent.click(screen.getByRole("button", { name: "Zoom" }));
+      await fireEvent.error(present(dialog.querySelector("img.original")));
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe(
+          "The original can't be shown here; showing the preview",
+        );
+      });
+      expect(dialog.querySelector("img.preview")).not.toBeNull();
+      expect(present(link()).getAttribute("href")).toContain(originalOf(1));
+    });
+
+    it("download_original_keeps_arrow_navigation", async () => {
+      open(three());
+      const dialog = await openFirst();
+      present(link()).focus();
+      expect(document.activeElement).toBe(link());
+
+      await fireEvent.keyDown(present(link()), { key: "ArrowRight" });
+
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(present(link()).getAttribute("href")).toContain(originalOf(2));
     });
   });
 
