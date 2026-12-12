@@ -37,11 +37,16 @@ Files SHALL index live files and folders outside request transactions, with the 
 
 ### Requirement: Search within Files
 
-`GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, keep only that folder's descendants after checking `view` on it, scanning a bounded number of hits and marking a page cut short as `truncated`.
+`GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, keep only that folder's descendants after checking `view` on it and that it is not trashed, scanning a bounded number of hits and marking a page cut short as `truncated`.
 
 #### Scenario: Search below a folder without view
 
 - **WHEN** member B searches with `folder` set to a folder of A's home
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Search below a trashed folder
+
+- **WHEN** a member searches with `folder` set to a trashed folder, or to a folder below a trashed one, that they could view before it was trashed
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
 #### Scenario: REST and MCP search agree
