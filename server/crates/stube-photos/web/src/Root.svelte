@@ -1,9 +1,14 @@
+<script module lang="ts">
+  const PREVIEW_UNAVAILABLE = "Preview unavailable";
+  const PREVIEW_UNAVAILABLE_SUFFIX = ", preview unavailable";
+</script>
+
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
     estimateRows,
     fetchBucketContents,
@@ -58,6 +63,7 @@ import { SvelteMap } from "svelte/reactivity";
     resolve: () => void;
   }[] = [];
   const inFlight = new SvelteMap<string, Promise<void>>();
+  const failedThumbnails = new SvelteSet<string>();
   let activeRequests = 0;
 
   $effect(() => {
@@ -258,6 +264,7 @@ import { SvelteMap } from "svelte/reactivity";
       if (next.query.toString() !== route.query.toString()) {
         buckets = [];
         contents = {};
+        failedThumbnails.clear();
         listEtag = null;
         loading = true;
       }
@@ -352,29 +359,39 @@ import { SvelteMap } from "svelte/reactivity";
               {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                 {@const index = firstItem + offset}
                 {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
+                {@const thumbnail = thumbnailUrl(ctx.api, asset)}
+                {@const unavailable = failedThumbnails.has(thumbnail)}
                 <div
                   class="tile"
                   role="option"
                   aria-selected="false"
                   tabindex="-1"
-                  aria-label="{asset.kind} from {asset.taken_local}"
+                  aria-label="{asset.kind} from {asset.taken_local}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
                   style:top="{Math.floor(index / columns) * targetRowHeight}px"
                   style:left="{((index % columns) * 100) / columns}%"
                   style:width="{100 / columns}%"
                   style:height="{targetRowHeight}px"
                 >
-                  {#if placeholder}
-                    <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+                  {#if unavailable}
+                    <div class="unavailable">
+                      <span class="unavailable-content" aria-hidden="true">
+                        <Icon name="photos" />
+                        <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
+                      </span>
+                    </div>
+                  {:else}
+                    {#if placeholder}
+                      <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+                    {/if}
+                    <img
+                      class="thumbnail"
+                      src={thumbnail}
+                      alt="{asset.kind} from {asset.taken_local}"
+                      loading="lazy"
+                      onload={() => failedThumbnails.delete(thumbnail)}
+                      onerror={() => failedThumbnails.add(thumbnail)}
+                    />
                   {/if}
-                  <img
-                    class="thumbnail"
-                    src={thumbnailUrl(ctx.api, asset)}
-                    alt="{asset.kind} from {asset.taken_local}"
-                    loading="lazy"
-                    onerror={(event) => {
-                      event.currentTarget.removeAttribute("src");
-                    }}
-                  />
                 </div>
               {/each}
             </div>
@@ -461,7 +478,8 @@ import { SvelteMap } from "svelte/reactivity";
     box-sizing: border-box;
     padding: var(--space-1);
   }
-  .tile img {
+  .tile img,
+  .tile .unavailable {
     position: absolute;
     inset: var(--space-1);
     width: calc(100% - var(--space-2));
@@ -469,6 +487,28 @@ import { SvelteMap } from "svelte/reactivity";
     border-radius: var(--radius-md);
     object-fit: cover;
     background: var(--surface-sunken);
+  }
+  .tile .unavailable {
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    padding: var(--space-2);
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+  .unavailable-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+  }
+  .unavailable-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .tile .placeholder {
     filter: blur(var(--space-1));
