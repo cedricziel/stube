@@ -225,7 +225,7 @@ Consecutive visible activities SHALL merge into one entry when they share actor,
 
 ### Requirement: Feed paginates with sealed cursors
 
-The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and the `object` filter (never `limit`), that encode only positions of activities the caller was shown, and the IDs of a withheld burst's visible activities, which the next request reauthorizes. An aggregate never repeats on a later page.
+The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and the `object` filter (never `limit`). A cursor encodes either the position of the last shown aggregate or the scan frontier, which may sit at an activity hidden from the caller, plus the IDs of a withheld burst's visible activities, which the next request reauthorizes. A cursor never discloses the ID or timestamp of a hidden activity. An aggregate never repeats on a later page.
 
 #### Scenario: Following the cursor
 
