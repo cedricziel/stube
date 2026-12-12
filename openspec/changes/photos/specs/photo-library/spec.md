@@ -499,7 +499,7 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Content-hash lookup for device backup
 
-`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 BLAKE3 hashes and return, for each hash, the id of an asset with that content in the caller's library (`library` permission), omitting hashes with no visible match.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 BLAKE3 hashes, 64 hex digits each in any case, and return each match lowercased with the global id of the oldest asset with that content that the caller holds `library` on, omitting the rest. Trashed and caller-hidden assets SHALL NOT match, a Live Photo clip SHALL match only when the caller cannot view its live still, and share links SHALL get 403.
 
 #### Scenario: Already backed up from another phone
 
@@ -511,10 +511,40 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** the hash belongs only to another member's private file
 - **THEN** the hash is absent from the response
 
+#### Scenario: Album or share access is not a backup
+
+- **WHEN** the hash belongs to an asset the member sees only through an album or a direct share
+- **THEN** the hash is absent from the response, because the member does not hold `library` on it
+
+#### Scenario: Hidden and trashed
+
+- **WHEN** the hash belongs to an asset the member has hidden, or to a trashed asset
+- **THEN** the hash is absent from the response, and a photo hidden by another account but in the member's library is still found, so a hidden photo may be backed up again
+
+#### Scenario: Live Photo clip
+
+- **WHEN** the hash is a Live Photo's clip, and the member holds `library` on the clip
+- **THEN** it maps to the clip's id if the member cannot view the still or the still is trashed, and is absent if the member can view the live still, whose own hash is then found instead, as with the asset read; the response never names the still
+
+#### Scenario: Duplicate content
+
+- **WHEN** several assets the member can see in the library share a hash
+- **THEN** the response names the one with the lowest id, and an asset the member cannot see never takes its place
+
 #### Scenario: Too many hashes
 
 - **WHEN** the request has 1 001 hashes
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation`
+
+#### Scenario: Malformed hash
+
+- **WHEN** an entry is not 64 hexadecimal digits, or the body has no `blake3` list
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`, with one error at `/blake3/<index>` per bad entry
+
+#### Scenario: Share link
+
+- **WHEN** a share-link principal calls the endpoint
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 #### Scenario: Parity
 

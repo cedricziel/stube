@@ -11,6 +11,7 @@ pub mod http;
 mod identify;
 pub mod ingest;
 mod lifecycle;
+mod lookup;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;

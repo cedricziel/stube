@@ -314,7 +314,7 @@ All routes are `RouteSpec`s at major 1 under `/api/photos/v1`; reads `ScopeLevel
 | `GET /assets/{id}`                      | asset `view`; hidden rule (D8)                                          | full metadata, albums the caller can see; `source.file`, `file_path` and folder only with `library` (D7), `source.file` |
 | `PATCH /assets/{id}`                    | asset `edit`; `If-Match` revision                                       | `description`, `taken_local` + `tz_offset_min`, `location` (or `null` to clear override) |
 | `POST /assets/state`                    | asset `view` per id                                                     | `{assets ≤ 500, favourite?, archived?, hidden?}`; per-id results        |
-| `POST /assets/lookup`                   | `library` per match                                                     | `{blake3: [≤ 1000 hex]}` → `{found: {hash: asset id}}`; invisible = absent |
+| `POST /assets/lookup`                   | `library` per match; not hidden for the caller                          | `{blake3: [≤ 1000 hex, any case]}` → `{found: {lowercase hash: global asset id}}`; oldest visible wins; invisible = absent; links 403 |
 | `GET /assets/by-file/{file_id}`         | asset `view`                                                            | maps a Files file global id to its asset (open-with)                    |
 | `POST /assets/{id}/reprocess`           | asset `edit`                                                            | 202 `{job}`                                                             |
 | `GET /assets/{id}/thumbnail/{variant}`  | asset `view`                                                            | `thumb`, `preview`; D6 caching; 404 `derivative-unavailable`            |
