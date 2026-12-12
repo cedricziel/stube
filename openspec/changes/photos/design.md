@@ -532,3 +532,11 @@ Cross-space file moves: when a file's `space_id` changes (detected via CTE in `u
 ### SA-2: Migration 4 — `space_id` columns (D18)
 
 Migration `0004_space_id.sql` adds `space_id uuid` (nullable) to both `m_photos.assets` and `m_photos.sidecar_files`. Existing rows get `NULL` (unknown legacy scope) and become unreadable for XMP until a Files snapshot hydrates the value. Forward-only. Rollback: `ALTER TABLE m_photos.assets DROP COLUMN space_id; ALTER TABLE m_photos.sidecar_files DROP COLUMN space_id`.
+
+### SA-3: Derive-extract race guard (D3)
+
+The `DerivePayload` now carries the sidecar identity (`sidecar_file_id`, `sidecar_content_version`) that extraction observed when enqueueing the derive job. The `state = 'ready'` UPDATE in `photos.derive` inlines the `effective_sidecar` subquery twice (file_id and content_version) and guards with `IS NOT DISTINCT FROM $7/$8`, so a stale derive whose sidecar no longer matches the current effective sidecar drops its write rather than overwriting fresher metadata. Both the extraction write transaction and the derive commit transaction acquire `pg_advisory_xact_lock` via `sidecar::lock_pairing` before writing, serializing pairing changes against metadata writes within the same household. The derive dedup key includes the sidecar identity so a re-enqueue after a pairing change produces a distinct job entry.
+
+### SA-4: Space hydration backfill subscriber (D3)
+
+A new backfill subscriber `photos.space.hydration.v1` processes historical `dev.stube.files.file.snapshot` events for existing installs where `photos.files` has already completed and legacy photo assets remain with `space_id = NULL`. On delivery it sets `space_id` on the asset row (CAS: only when currently NULL), calls `assign_owners(Scope::Media { space_id })` to re-pair any sidecar already scoped to that space, and enqueues re-extraction for the hydrated asset and any displaced sidecar owners. The pairing recovery subscriber (`photos.sidecar.pairing.recovery.v1`) is amended: when no scoped replacement candidate exists and the sidecar was previously attributed to a cross-space asset, it now detaches the sidecar immediately (sets `pairing_revision = 1`, runs `assign_owners`, re-extracts the previous owner to clear contaminating metadata) rather than deferring indefinitely.
