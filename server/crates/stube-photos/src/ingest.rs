@@ -23,6 +23,7 @@ const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
+const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
 const ASSET_UPDATED: &str = "dev.stube.photos.asset.updated";
 const ASSET_DELETED: &str = "dev.stube.photos.asset.deleted";
@@ -47,6 +48,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
+    contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
 }
 
@@ -100,16 +102,20 @@ fn pairing_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscr
 fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     EventSubscriber::new(
         SPACE_HYDRATION_SUBSCRIBER,
-        [
-            "dev.stube.files.file.snapshot",
-            // `file.restored` events are not replayed by backfill, but a trashed-then-restored
-            // asset might have space_id = NULL if it was trashed before the backfill ran and
-            // the original snapshot event is outside the retention window.
-            "dev.stube.files.file.restored",
-        ],
+        ["dev.stube.files.file.snapshot"],
         Arc::new(SpaceHydration(context)),
     )
     .backfill()
+}
+
+/// Live companion to `space_hydration_subscriber`: handles `file.restored` for assets
+/// trashed before the backfill ran when the original snapshot is outside the retention window.
+fn space_hydration_restore_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        SPACE_HYDRATION_RESTORE_SUBSCRIBER,
+        ["dev.stube.files.file.restored"],
+        Arc::new(SpaceHydration(context)),
+    )
 }
 
 /// Re-pairs the sidecars that earlier releases paired by other rules, one snapshot event
@@ -149,7 +155,7 @@ impl EventHandler for PairingRecovery {
                 .await
                 .map_err(|error| storage_error(&error))?;
             for asset in stale {
-                requeue_extraction(ctx, tx, asset).await?;
+                mark_stale_pending(ctx, tx, asset).await?;
             }
             Ok(())
         })
@@ -238,7 +244,7 @@ impl EventHandler for SpaceHydration {
             };
             stale.insert(asset);
             for id in stale {
-                requeue_extraction(ctx, tx, id).await?;
+                mark_stale_pending(ctx, tx, id).await?;
             }
             Ok(())
         })
@@ -418,11 +424,13 @@ async fn enqueue_restored(
     trashed: bool,
 ) -> Result<(), ErrorCode> {
     if !trashed {
-        // Re-extract pending AND ready assets: a space_id hydration may have paired a
-        // new sidecar while the asset was trashed, requiring a fresh extraction now that
-        // it is visible again (SA-4 restore ordering fix).
-        for (asset, version, _pending) in changed {
-            crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
+        // Enqueue only assets that are already pending. Hydration or pairing recovery
+        // marks trashed assets pending at detection time (SA-4), so healthy ready assets
+        // are not re-transcoded merely because they were restored.
+        for (asset, version, pending) in changed {
+            if pending {
+                crate::extract::enqueue_extract(ctx, tx, asset, version).await?;
+            }
         }
     }
     Ok(())
@@ -675,6 +683,44 @@ async fn requeue_extraction(
         .map_err(|error| storage_error(&error))?;
     }
     crate::extract::enqueue_extract(ctx, tx, asset, content_version).await
+}
+
+/// Marks an asset pending for extraction even when trashed, then enqueues an extraction
+/// job only when the asset is live. Used by space hydration and pairing recovery to durably
+/// record stale state on a trashed asset so that the restore path can enqueue it without
+/// needing to know why re-extraction is needed.
+async fn mark_stale_pending(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), ErrorCode> {
+    let current: Option<(i64, String, bool)> = sqlx::query_as(
+        "SELECT content_version, state, trashed_at IS NULL FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| storage_error(&error))?;
+    let Some((content_version, state, is_live)) = current else {
+        return Ok(());
+    };
+    if state != "pending" && state != "processing" {
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'pending', revision = revision + 1, \
+             updated_at = now() WHERE household_id = $1 AND id = $2",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+    }
+    if is_live {
+        crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+    }
+    Ok(())
 }
 
 async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), ErrorCode> {
@@ -1071,7 +1117,8 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
-        pairing_recovery_subscriber, space_hydration_subscriber,
+        pairing_recovery_subscriber, space_hydration_restore_subscriber,
+        space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
@@ -3328,6 +3375,21 @@ pub(crate) mod tests {
         space_hydration_subscriber(context).handler
     }
 
+    fn space_hydration_restore(
+        enabled: bool,
+        jobs: Arc<JobsRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        space_hydration_restore_subscriber(context).handler
+    }
+
     /// Regression test: a legacy photo with NULL `space_id` must have its `space_id` hydrated
     /// by the `photos.space.hydration.v1` backfill subscriber, and any sidecar already scoped
     /// to that space must be re-paired.
@@ -3412,12 +3474,272 @@ pub(crate) mod tests {
 
         assert_eq!(subscriber.name, "photos.space.hydration.v1");
         assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[test]
+    fn space_hydration_restore_subscriber_is_live_only() {
+        let subscriber = space_hydration_restore_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.space.hydration.restore.v1");
+        assert!(!subscriber.backfill, "restore hydration must be live-only");
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.restored"]);
+    }
+
+    /// SA-4 restore ordering: `SpaceHydration` sees `file.restored` first (asset still trashed),
+    /// hydrates `space_id` and marks the asset pending via `mark_stale_pending`.
+    /// Live handler then untrashes the same asset; `enqueue_restored` sees `state='pending'`
+    /// and enqueues the extract job.
+    #[tokio::test]
+    async fn restore_ordering_space_hydration_first_sets_pending_on_live_restore() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "restore-order-hydration-first").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Legacy ready asset that was trashed before space_id migration; space_id is NULL.
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_R.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Step 1: SpaceHydration sees file.restored (asset still trashed).
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        // space_id must be hydrated; asset must remain trashed and in state 'ready'.
+        let mut tx = begin(db, home).await;
+        let (state, space, still_trashed): (String, Option<Uuid>, bool) = sqlx::query_as(
+            "SELECT state, space_id, trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         assert_eq!(
-            subscriber.patterns,
-            [
-                "dev.stube.files.file.snapshot",
-                "dev.stube.files.file.restored"
-            ]
+            space,
+            Some(space_a),
+            "space_id must be hydrated while trashed"
+        );
+        assert_eq!(
+            state, "pending",
+            "state must be marked pending even while trashed (SA-4 mark-stale-pending)"
+        );
+        assert!(
+            still_trashed,
+            "asset must remain trashed after hydration-only step"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).is_empty(),
+            "no extract must be enqueued for trashed asset by space hydration"
+        );
+
+        // Step 2: live file_subscriber sees file.restored → untrashes →
+        // enqueue_restored → sees state='pending' → enqueues extract.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        let mut tx = begin(db, home).await;
+        let (final_state, final_trashed): (String, bool) = sqlx::query_as(
+            "SELECT state, trashed_at IS NOT NULL FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            final_state, "pending",
+            "restored ready asset must become pending for re-extraction"
+        );
+        assert!(!final_trashed, "asset must be untrashed after live restore");
+        assert!(
+            extract_jobs_since(&live_jobs, 0).contains(&asset),
+            "extract must be enqueued for restored ready asset"
+        );
+    }
+
+    /// SA-4 restore ordering: live handler untrashes first (asset not yet space-hydrated),
+    /// then `SpaceHydration` arrives with the authoritative space and marks pending + enqueues.
+    /// The live restore does NOT enqueue because the asset was `ready` at untrash time.
+    #[tokio::test]
+    async fn restore_ordering_live_handler_first_then_space_hydration_enqueues_extract() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "restore-order-live-first").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Legacy ready asset, trashed, space_id = NULL.
+        let mut tx = begin(db, home).await;
+        let asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_S.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime') \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        // Step 1: live handler restores; asset was 'ready' so enqueue_restored does NOT enqueue.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        assert!(
+            extract_jobs_since(&live_jobs, 0).is_empty(),
+            "healthy ready asset must not be enqueued by live restore alone"
+        );
+
+        // State is 'ready'; space_id still NULL (hydration hasn't run yet).
+        let mut tx = begin(db, home).await;
+        let (state, space): (String, Option<Uuid>) = sqlx::query_as(
+            "SELECT state, space_id FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            state, "ready",
+            "state stays 'ready' after live restore without hydration"
+        );
+        assert_eq!(space, None, "space_id still NULL before hydration");
+
+        // Step 2: SpaceHydration arrives on the live asset — hydrates space_id,
+        // mark_stale_pending marks pending and enqueues (asset is live).
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        let mut tx = begin(db, home).await;
+        let (final_space, final_state): (Option<Uuid>, String) = sqlx::query_as(
+            "SELECT space_id, state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            final_space,
+            Some(space_a),
+            "space_id must be hydrated after hydration step"
+        );
+        assert_eq!(
+            final_state, "pending",
+            "mark_stale_pending must mark live asset pending when space changes"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).contains(&asset),
+            "extract enqueued by hydration on live-first ordering"
+        );
+    }
+
+    /// Clean ready restore: a ready trashed asset whose `space_id` is already correctly set
+    /// must NOT be enqueued on restore (no stale state detected).
+    #[tokio::test]
+    async fn clean_ready_restore_does_not_enqueue_extraction() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "clean-ready-restore").await;
+        let photo_file = Uuid::now_v7();
+        let space_a = Uuid::now_v7();
+
+        // Ready trashed asset with space_id already correctly populated.
+        let mut tx = begin(db, home).await;
+        let _asset: Uuid = sqlx::query_scalar(
+            "INSERT INTO m_photos.assets \
+             (household_id, id, file_id, content_version, origin, kind, media_type, size, \
+              file_name, folder_path, state, trashed_at, taken_local, taken_at, taken_source, \
+              space_id) \
+             VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
+                     'IMG_C.JPG', 'Camera', 'ready', now(), \
+                     '2026-01-01', '2026-01-01T00:00:00Z', 'mtime', $4) \
+             RETURNING id",
+        )
+        .bind(home)
+        .bind(Uuid::now_v7())
+        .bind(photo_file)
+        .bind(space_a)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let pf = GlobalId::from_parts("files", "file", photo_file).unwrap();
+        let mut restore_ev = file_event(home, &pf, "image/jpeg", "managed", FILE_RESTORED);
+        restore_ev.data["space"] = json!(space_a);
+
+        // Live restore — asset is ready, no stale state.
+        let live_jobs = Arc::new(JobsRecorder::default());
+        let live_handler = handler_with_jobs(
+            true,
+            Arc::new(EventRecorder::default()),
+            Arc::clone(&live_jobs),
+        );
+        deliver(db, live_handler.as_ref(), &restore_ev).await;
+
+        // SpaceHydration — space_id already set, WHERE space_id IS NULL guard fires, no-op.
+        let hydration_jobs = Arc::new(JobsRecorder::default());
+        let hydration_handler = space_hydration_restore(true, Arc::clone(&hydration_jobs));
+        deliver(db, hydration_handler.as_ref(), &restore_ev).await;
+
+        assert!(
+            extract_jobs_since(&live_jobs, 0).is_empty(),
+            "clean ready restore must not enqueue via live handler"
+        );
+        assert!(
+            extract_jobs_since(&hydration_jobs, 0).is_empty(),
+            "clean ready restore must not enqueue via space hydration"
         );
     }
 }

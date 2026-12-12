@@ -1250,51 +1250,16 @@ mod db_tests {
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::db::sqlx;
     use stube_sdk::events::{EventError, EventId, Events, NewEvent};
-    use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
+    use stube_sdk::jobs::Jobs;
     use stube_sdk::scope::{HouseholdTx, TxScope};
     use stube_sdk::{BoxFuture, HouseholdId, Manifest, ModuleCtx, TxSource};
     use uuid::Uuid;
 
     use super::DerivePayload;
+    use crate::ingest::tests::JobsRecorder;
     use crate::test_support::{household, migrated};
 
     struct NoEvents;
-
-    struct NoJobs;
-
-    impl Jobs for NoJobs {
-        fn enqueue<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: EnqueueRequest,
-        ) -> BoxFuture<'a, Result<JobId, JobError>> {
-            Box::pin(async { Ok(JobId::new()) })
-        }
-
-        fn cancel<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: JobId,
-        ) -> BoxFuture<'a, Result<(), JobError>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn upsert_schedule<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: ScheduleRequest,
-        ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
-            Box::pin(async { Ok(ScheduleId::new()) })
-        }
-
-        fn delete_schedule<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a str,
-        ) -> BoxFuture<'a, Result<(), JobError>> {
-            Box::pin(async { Ok(()) })
-        }
-    }
 
     impl Events for NoEvents {
         fn publish<'a>(
@@ -1314,7 +1279,7 @@ mod db_tests {
         }
     }
 
-    fn fail_ctx(db: &stube_db::Db) -> ModuleCtx {
+    fn fail_ctx(db: &stube_db::Db) -> (ModuleCtx, Arc<JobsRecorder>) {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Events,
@@ -1322,16 +1287,35 @@ mod db_tests {
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let events: Arc<dyn Events> = Arc::new(NoEvents);
-        let jobs: Arc<dyn Jobs> = Arc::new(NoJobs);
-        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let jobs = Arc::new(JobsRecorder::default());
+        let jobs_dyn: Arc<dyn Jobs> = jobs.clone();
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Events, events)
-            .service(Capability::Jobs, jobs)
+            .service(Capability::Jobs, jobs_dyn)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
+            .unwrap();
+        (ctx, jobs)
+    }
+
+    fn extract_enqueues(recorder: &JobsRecorder) -> Vec<(Uuid, i64)> {
+        recorder
+            .0
+            .lock()
             .unwrap()
+            .iter()
+            .filter(|r| r.kind == "photos.extract")
+            .map(|r| {
+                let p: serde_json::Value = serde_json::from_str(&r.payload).unwrap();
+                (
+                    serde_json::from_value(p["asset"].clone()).unwrap(),
+                    p["content_version"].as_i64().unwrap(),
+                )
+            })
+            .collect()
     }
 
     async fn insert_pending_asset(db: &stube_db::Db, home: HouseholdId, file_name: &str) -> Uuid {
@@ -1423,7 +1407,7 @@ mod db_tests {
         let asset = insert_pending_asset(db, home, "IMG_1.JPG").await;
         let sidecar = insert_sidecar(db, home, asset, "IMG_1.JPG.xmp", Uuid::nil()).await;
 
-        let ctx = fail_ctx(db);
+        let (ctx, recorder) = fail_ctx(db);
         let scope = TxScope::for_job(home, "photos.derive");
         let payload = DerivePayload {
             asset,
@@ -1436,12 +1420,16 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(asset_state(db, home, asset).await, "failed");
+        assert!(
+            extract_enqueues(&recorder).is_empty(),
+            "correct-sidecar permanent fail must not re-enqueue extract"
+        );
     }
 
     #[tokio::test]
     async fn fail_asset_blocked_when_sidecar_identity_mismatches() {
         // A stale derive payload with a sidecar file_id that is no longer the
-        // effective sidecar must not permanently fail the asset.
+        // effective sidecar must not permanently fail the asset; extract is re-enqueued.
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "fail-stale-sidecar").await;
@@ -1449,7 +1437,7 @@ mod db_tests {
         let _current_sidecar = insert_sidecar(db, home, asset, "IMG_2.JPG.xmp", Uuid::nil()).await;
         let stale_sidecar = Uuid::now_v7();
 
-        let ctx = fail_ctx(db);
+        let (ctx, recorder) = fail_ctx(db);
         let scope = TxScope::for_job(home, "photos.derive");
         let payload = DerivePayload {
             asset,
@@ -1466,19 +1454,25 @@ mod db_tests {
             "pending",
             "stale sidecar identity must not mark the asset failed"
         );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract with current content_version"
+        );
     }
 
     #[tokio::test]
     async fn fail_asset_blocked_when_sidecar_exists_but_payload_has_none() {
         // A derive enqueued before the sidecar was paired (payload.sidecar_file_id = None)
         // must not permanently fail the asset once a sidecar has been paired.
+        // Extract is re-enqueued so the new sidecar drives the next derive.
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "fail-none-with-sidecar").await;
         let asset = insert_pending_asset(db, home, "IMG_3.JPG").await;
         let _sidecar = insert_sidecar(db, home, asset, "IMG_3.JPG.xmp", Uuid::nil()).await;
 
-        let ctx = fail_ctx(db);
+        let (ctx, recorder) = fail_ctx(db);
         let scope = TxScope::for_job(home, "photos.derive");
         let payload = DerivePayload {
             asset,
@@ -1495,19 +1489,24 @@ mod db_tests {
             "pending",
             "pre-pairing derive payload must not fail an asset that now has a sidecar"
         );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract at content_version=1"
+        );
     }
 
     #[tokio::test]
     async fn fail_asset_succeeds_when_no_sidecar_and_payload_has_none() {
         // A derive with no sidecar (NULL IS NOT DISTINCT FROM NULL) must still be
-        // able to mark the asset failed.
+        // able to mark the asset failed; no extract re-enqueued.
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "fail-no-sidecar").await;
         let asset = insert_pending_asset(db, home, "IMG_4.JPG").await;
         // No sidecar inserted.
 
-        let ctx = fail_ctx(db);
+        let (ctx, recorder) = fail_ctx(db);
         let scope = TxScope::for_job(home, "photos.derive");
         let payload = DerivePayload {
             asset,
@@ -1520,6 +1519,10 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(asset_state(db, home, asset).await, "failed");
+        assert!(
+            extract_enqueues(&recorder).is_empty(),
+            "no-sidecar permanent fail must not re-enqueue extract"
+        );
     }
 
     #[tokio::test]
@@ -1549,7 +1552,7 @@ mod db_tests {
         .unwrap();
         tx.commit().await.unwrap();
 
-        let ctx = fail_ctx(db);
+        let (ctx, recorder) = fail_ctx(db);
         let scope = TxScope::for_job(home, "photos.derive");
         // Stale payload still carries version 1.
         let payload = DerivePayload {
@@ -1566,6 +1569,11 @@ mod db_tests {
             asset_state(db, home, asset).await,
             "pending",
             "stale sidecar version must not mark the asset failed"
+        );
+        assert_eq!(
+            extract_enqueues(&recorder),
+            vec![(asset, 1)],
+            "stale fail guard must re-enqueue extract at the original content_version"
         );
     }
 }
