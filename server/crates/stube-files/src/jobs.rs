@@ -4,9 +4,13 @@
 //! module remembers the context from normal startup or the worker-ready hook. A process
 //! runs one host, so the first context is the one every handler uses.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use stube_sdk::ModuleCtx;
+
+/// One host's context, filled when that host starts the module. Handlers that hold it
+/// never see another host's context, unlike the process-wide one below.
+pub(crate) type Slot = Arc<OnceLock<ModuleCtx>>;
 
 /// The context, filled once during module or worker startup.
 static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();

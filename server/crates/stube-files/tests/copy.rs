@@ -1042,7 +1042,7 @@ async fn copy_tree_job_runs_after_worker_context_ready() {
     assert_eq!(status, StatusCode::ACCEPTED, "{response}");
     let job = world.jobs.of_kind("files.copy-tree").remove(0);
 
-    stube_files::Files
+    stube_files::Files::default()
         .worker_context_ready(world.ctx.clone())
         .unwrap();
     let outcome = stube_files::copy::job_kind()

@@ -454,7 +454,10 @@ async fn household_removed_by_admin_becomes_unavailable_within_five_minutes() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
     // The host starts the module, which hands its job handlers this context.
-    stube_files::Files.start(world.ctx.clone()).await.unwrap();
+    stube_files::Files::default()
+        .start(world.ctx.clone())
+        .await
+        .unwrap();
 
     // The admin takes the household off `media` alone. The attachment is younger than
     // the settings' five-second visibility bound, so this pass leaves it to the next.

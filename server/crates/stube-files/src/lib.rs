@@ -84,8 +84,11 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// The Files module.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Files;
+#[derive(Debug, Default, Clone)]
+pub struct Files {
+    /// This host's context, which the handlers contributed to the host read.
+    context: jobs::Slot,
+}
 
 impl Module for Files {
     fn manifest(&self) -> Manifest {
@@ -160,8 +163,8 @@ impl Module for Files {
         for kind in scan::job_kinds() {
             contributions.add(kind);
         }
-        search::contribute(contributions);
-        contributions.add(subtree::kind());
+        search::contribute(contributions, &self.context);
+        contributions.add(subtree::kind(&self.context));
         contributions.add(EventSubscriber::new(
             "files.watcher",
             [
@@ -213,7 +216,7 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            install_job_context(&ctx);
+            self.install_job_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
@@ -225,7 +228,7 @@ impl Module for Files {
     }
 
     fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
-        install_job_context(&ctx);
+        self.install_job_context(&ctx);
         Ok(())
     }
 }
@@ -260,11 +263,13 @@ fn add_copy_and_lock_jobs(contributions: &mut Contributions) {
     );
 }
 
-fn install_job_context(ctx: &ModuleCtx) {
-    jobs::remember_context(ctx);
-    copy::install(ctx);
-    scan::install(ctx);
-    search::install(ctx);
+impl Files {
+    fn install_job_context(&self, ctx: &ModuleCtx) {
+        jobs::remember_context(ctx);
+        copy::install(ctx);
+        scan::install(ctx);
+        let _ = self.context.set(ctx.clone());
+    }
 }
 
 #[cfg(test)]
@@ -273,7 +278,7 @@ mod tests {
 
     #[test]
     fn manifest_declares_provided_capabilities() {
-        let manifest = Files.manifest();
+        let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
         assert_eq!(manifest.contract, "^1");
@@ -294,6 +299,9 @@ mod tests {
 
     #[test]
     fn empty_section_is_valid() {
-        assert_eq!(Files.validate_config(&serde_json::json!({})), Ok(()));
+        assert_eq!(
+            Files::default().validate_config(&serde_json::json!({})),
+            Ok(())
+        );
     }
 }
