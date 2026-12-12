@@ -42,15 +42,20 @@ export function toggle(selection: Selection, id: string): Change {
   return { selection: { ids: next, anchor: id, base: next }, refused: false };
 }
 
-/** Keeps the ids the grid still holds; the same selection when none went. */
+/**
+ * Keeps the ids the grid still holds; the same selection when none went. A range whose anchor went
+ * has nothing to shrink back to, so what survives becomes the base of the next one.
+ */
 export function prune(selection: Selection, held: ReadonlySet<string>): Selection {
-  const kept = [...selection.ids].filter((id) => held.has(id));
-  const anchor = selection.anchor !== null && held.has(selection.anchor) ? selection.anchor : null;
-  if (kept.length === selection.ids.size && anchor === selection.anchor) return selection;
+  const kept = new Set([...selection.ids].filter((id) => held.has(id)));
+  const anchorKept = selection.anchor !== null && held.has(selection.anchor);
+  if (kept.size === selection.ids.size && (anchorKept || selection.anchor === null)) {
+    return selection;
+  }
   return {
-    ids: new Set(kept),
-    anchor,
-    base: new Set([...selection.base].filter((id) => held.has(id))),
+    ids: kept,
+    anchor: anchorKept ? selection.anchor : null,
+    base: anchorKept ? new Set([...selection.base].filter((id) => held.has(id))) : kept,
   };
 }
 
