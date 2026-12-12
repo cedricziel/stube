@@ -3,19 +3,34 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::routing::get;
 use futures_util::StreamExt;
+use http::Method;
 use serde::{Deserialize, Serialize};
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
 };
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::{
+    Components, Content, ObjectBuilder, Ref, Required, Response as ApiResponse, Schema, Type,
+};
+use stube_sdk::route::{RouteMeta, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::search::{
-    DocumentPage, DocumentSource, Facet, IndexDocument, SearchHit, SearchPage, SearchSource,
+    DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, Search, SearchHit, SearchPage,
+    SearchQuery, SearchSource,
 };
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{BoxFuture, CoreProblem, GlobalId, ModuleCtx, Problem};
+use stube_sdk::time::format_description::well_known::Rfc3339;
+use stube_sdk::{
+    BoxFuture, CoreProblem, FieldError, GlobalId, ModuleCtx, ObjectResolver, Principal, Problem,
+    RouteSpec,
+};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
@@ -33,13 +48,6 @@ const PAGE_SIZE: u16 = 100;
 /// The most core search hits one folder query scans before reporting truncation: the core
 /// serves at most this many ranked hits per query, so a scan that reaches it may have
 /// missed descendants.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Files search route in the next layer calls it"
-    )
-)]
 const MAX_FOLDER_SCAN: usize = 200;
 
 /// Adds Files search sources, the index job, and its event subscriber, all bound to `slot`.
@@ -88,14 +96,115 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
     ));
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchRequest {
+    #[serde(default)]
+    q: String,
+    folder: Option<String>,
+    media: Option<String>,
+    cursor: Option<String>,
+}
+
+/// One page of Files search results.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+struct FilesSearchResponse {
+    items: Vec<FilesSearchItem>,
+    next_cursor: Option<String>,
+    /// The folder scan reached its budget, so descendants may be missing. It is a budget
+    /// flag, not proof of more matches: the core has no signal for that.
+    truncated: bool,
+}
+
+/// One visible file or folder that matched.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+struct FilesSearchItem {
+    id: String,
+    #[serde(rename = "type")]
+    type_name: String,
+    title: String,
+    subtitle: Option<String>,
+    icon: String,
+    mime: Option<String>,
+    updated_at: String,
+    deep_link: String,
+    web_url: Option<String>,
+    snippet: String,
+    score: f32,
+}
+
+impl FilesSearchItem {
+    fn new(summary: stube_sdk::ObjectSummary, hit: SearchHit) -> Result<Self, Problem> {
+        Ok(Self {
+            id: summary.id.to_string(),
+            type_name: summary.r#type,
+            title: summary.title,
+            subtitle: summary.subtitle,
+            icon: summary.icon,
+            mime: summary.mime,
+            updated_at: summary
+                .updated_at
+                .format(&Rfc3339)
+                .map_err(|error| Problem::internal(&error))?,
+            deep_link: summary.deep_link,
+            web_url: summary.web_url,
+            snippet: hit.snippet,
+            score: hit.score,
+        })
+    }
+}
+
+async fn search_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    Query(request): Query<SearchRequest>,
+) -> Result<Json<FilesSearchResponse>, Problem> {
+    let folder = request.folder.as_deref().map(parse_folder_id).transpose()?;
+    let scope = TxScope::from_principal(&principal)?;
+    if let Some(folder) = &folder {
+        let mut tx = ctx.begin(&scope).await?;
+        let visible = ctx
+            .authz()?
+            .check(&mut tx, &principal, "view", &ObjectRef::from(folder))
+            .await?;
+        if !visible {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
+        tx.commit().await?;
+    }
+
+    let source = CoreScan {
+        ctx: &ctx,
+        scope: &scope,
+        principal: &principal,
+        search: ctx.search().map_err(|error| Problem::internal(&error))?,
+        text: &request.q,
+        media: request.media.as_deref(),
+        folder: folder.as_ref().map(GlobalId::uuid),
+    };
+    let Scan {
+        hits,
+        next_cursor,
+        truncated,
+    } = scan_core(&source, request.cursor).await?;
+    let summaries = resolve_hits(&ctx, &scope, &hits).await?;
+    let by_id: std::collections::BTreeMap<_, _> = summaries
+        .into_iter()
+        .map(|summary| (summary.id.clone(), summary))
+        .collect();
+    let items = hits
+        .into_iter()
+        .filter_map(|hit| by_id.get(&hit.id).cloned().map(|summary| (summary, hit)))
+        .map(|(summary, hit)| FilesSearchItem::new(summary, hit))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(FilesSearchResponse {
+        items,
+        next_cursor,
+        truncated,
+    }))
+}
+
 /// What a search request reads from the core and keeps of it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Files search route in the next layer calls it"
-    )
-)]
 trait ScanSource: Sync {
     /// Whether the hits are restricted to one folder's descendants.
     fn scoped(&self) -> bool;
@@ -113,13 +222,6 @@ trait ScanSource: Sync {
 
 /// The hits a scan kept and how it ended.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Files search route in the next layer calls it"
-    )
-)]
 struct Scan {
     hits: Vec<SearchHit>,
     next_cursor: Option<String>,
@@ -130,13 +232,6 @@ struct Scan {
 /// paging while it has budget: it never requests more than the `MAX_FOLDER_SCAN` core hits
 /// in total, however short the pages the core returns are, and reports `truncated` with the
 /// core's cursor once the budget is spent.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Files search route in the next layer calls it"
-    )
-)]
 async fn scan_core(source: &impl ScanSource, mut cursor: Option<String>) -> Result<Scan, Problem> {
     if !source.scoped() {
         let page = source.fetch(cursor, u32::from(PAGE_SIZE)).await?;
@@ -168,6 +263,171 @@ async fn scan_core(source: &impl ScanSource, mut cursor: Option<String>) -> Resu
         }
         cursor = page.next_cursor;
     }
+}
+
+/// The core search of one request and the folder filter over its pages.
+struct CoreScan<'a> {
+    ctx: &'a ModuleCtx,
+    scope: &'a TxScope,
+    principal: &'a Principal,
+    search: &'a dyn Search,
+    text: &'a str,
+    media: Option<&'a str>,
+    folder: Option<Uuid>,
+}
+
+impl ScanSource for CoreScan<'_> {
+    fn scoped(&self) -> bool {
+        self.folder.is_some()
+    }
+
+    fn fetch(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<SearchPage, Problem>> {
+        let mut query = SearchQuery::new(self.text);
+        query.types = vec!["files/file".to_owned(), "files/folder".to_owned()];
+        query.limit = Some(limit);
+        query.cursor = cursor;
+        if let Some(media) = self.media {
+            query.facet_filters = vec![FacetFilter::new("media", [media.to_owned()])];
+        }
+        self.search.query(self.principal, query)
+    }
+
+    fn keep(&self, hits: Vec<SearchHit>) -> BoxFuture<'_, Result<Vec<SearchHit>, Problem>> {
+        Box::pin(async move {
+            match self.folder {
+                Some(folder) => descendants(self.ctx, self.scope, folder, hits).await,
+                None => Ok(hits),
+            }
+        })
+    }
+}
+
+fn parse_folder_id(raw: &str) -> Result<GlobalId, Problem> {
+    let id = raw
+        .parse::<GlobalId>()
+        .map_err(|error| Problem::validation([FieldError::new("/folder", error.to_string())]))?;
+    if id.module() != "files" || id.type_name() != "folder" {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    Ok(id)
+}
+
+async fn descendants(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    folder: Uuid,
+    hits: Vec<SearchHit>,
+) -> Result<Vec<SearchHit>, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let mut kept = Vec::new();
+    for hit in hits {
+        if Chain::load(&mut tx, hit.id.uuid())
+            .await?
+            .is_some_and(|chain| {
+                chain.is_live() && chain.nodes().iter().skip(1).any(|node| node.id == folder)
+            })
+        {
+            kept.push(hit);
+        }
+    }
+    tx.commit().await?;
+    Ok(kept)
+}
+
+async fn resolve_hits(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    hits: &[SearchHit],
+) -> Result<Vec<stube_sdk::ObjectSummary>, Problem> {
+    let files: Vec<_> = hits
+        .iter()
+        .filter(|hit| hit.id.type_name() == "file")
+        .map(|hit| hit.id.clone())
+        .collect();
+    let folders: Vec<_> = hits
+        .iter()
+        .filter(|hit| hit.id.type_name() == "folder")
+        .map(|hit| hit.id.clone())
+        .collect();
+    let mut summaries = crate::resolvers::FileResolver
+        .resolve(ctx, scope, &files)
+        .await?;
+    summaries.extend(
+        crate::resolvers::FolderResolver
+            .resolve(ctx, scope, &folders)
+            .await?,
+    );
+    Ok(summaries)
+}
+
+/// The Files search route, scoped to indexed Files objects.
+#[must_use]
+pub(crate) fn routes() -> Vec<RouteSpec> {
+    vec![
+        RouteSpec::new(1, Method::GET, "/search", get(search_route), operation())
+            .with_meta(
+                RouteMeta::rest(&Method::GET)
+                    .with_scope(ScopeLevel::Read)
+                    .with_extra_scope("core:read"),
+            )
+            .with_components(components()),
+    ]
+}
+
+/// The `searchFiles` operation: its query parameters and the page it answers with.
+fn operation() -> Operation {
+    let text = || Schema::Object(ObjectBuilder::new().schema_type(Type::String).build());
+    let query = |name: &str, description: &str| {
+        Parameter::builder()
+            .name(name)
+            .parameter_in(ParameterIn::Query)
+            .required(Required::False)
+            .description(Some(description))
+            .schema(Some(text()))
+            .build()
+    };
+    let mut ok = ApiResponse::new("The visible Files search results");
+    ok.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("FilesSearchResponse"))).into(),
+    );
+    let mut not_found = ApiResponse::new("The folder does not exist or is not visible");
+    not_found.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("Problem"))).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("searchFiles"))
+        .tag("files")
+        .parameter(query("q", "The words to search for"))
+        .parameter(query(
+            "folder",
+            "A folder's global ID: keep only its descendants",
+        ))
+        .parameter(query("media", "A media type facet to filter by"))
+        .parameter(query("cursor", "The `next_cursor` of the previous page"))
+        .response("200", ok)
+        .response("404", not_found)
+        .build()
+}
+
+/// The schemas the search operation references.
+fn components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    components.schemas.insert(
+        "FilesSearchResponse".to_owned(),
+        FilesSearchResponse::schema(),
+    );
+    components
+        .schemas
+        .insert("FilesSearchItem".to_owned(), FilesSearchItem::schema());
+    components
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -249,7 +509,7 @@ impl DocumentSource for FilesDocuments {
                 .map(Uuid::parse_str)
                 .transpose()
                 .map_err(|error| {
-                    Problem::validation([stube_sdk::FieldError::new("/cursor", error.to_string())])
+                    Problem::validation([FieldError::new("/cursor", error.to_string())])
                 })?
                 .unwrap_or(Uuid::nil());
             let mut tx = ctx.begin(scope).await?;

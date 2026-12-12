@@ -451,36 +451,17 @@ mod http {
 
         #[cfg(feature = "files")]
         fn create_nested_tree(f: &Fixture, token: &str, root: &str) -> Tree {
-            let (a, a_global) = create_folder(f, token, root, "a");
-            let (b, b_global) = create_folder(f, token, &a_global, "b");
-            let (c, c_global) = create_folder(f, token, &b_global, "c");
+            let a_global = create_folder(f, token, root, "a");
+            let b_global = create_folder(f, token, &a_global, "b");
+            let c_global = create_folder(f, token, &b_global, "c");
             Tree {
-                a,
-                b,
-                c,
+                a: local_id(&a_global),
+                b: local_id(&b_global),
+                c: local_id(&c_global),
                 a_file: create_markdown(f, token, &a_global, "one.md", "first"),
                 b_file: create_markdown(f, token, &b_global, "two.md", "second"),
                 c_file: create_markdown(f, token, &c_global, "three.md", "third"),
             }
-        }
-
-        #[cfg(feature = "files")]
-        fn create_folder(
-            f: &Fixture,
-            token: &str,
-            parent: &str,
-            name: &str,
-        ) -> (uuid::Uuid, String) {
-            let folder = f.rest(
-                token,
-                "POST",
-                "/api/files/v1/folders",
-                Some(json!({"parent": parent, "name": name})),
-            );
-            assert_eq!(folder.status, 201, "{}", folder.text);
-            let global = folder.body["id"].as_str().unwrap().to_owned();
-            let id = uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap();
-            (id, global)
         }
 
         #[cfg(feature = "files")]
@@ -639,6 +620,147 @@ mod http {
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_below_folder_returns_only_descendants() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let inside = create_folder(&f, &token, root, "inside");
+            let outside = create_folder(&f, &token, root, "outside");
+            let inside_file = create_markdown(&f, &token, &inside, "inside.md", "tax form");
+            create_markdown(&f, &token, &outside, "outside.md", "tax form");
+            wait_for_document(&f, "files/file", inside_file, true).await;
+
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=tax&folder={inside}"),
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["items"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                response.body["items"][0]["id"],
+                format!("stube:files:file:{inside_file}")
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_below_invisible_folder_is_not_found() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let folder = create_folder(&f, &token, root, "private");
+            let folder_id = folder.rsplit(':').next().unwrap();
+            let visible_search = f.rest(&token, "GET", "/api/files/v1/search?q=secret", None);
+            assert_eq!(visible_search.status, 200, "{}", visible_search.text);
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'parent'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(folder_id).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=secret&folder={folder}"),
+                None,
+            );
+            assert_eq!(response.status, 404, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:not-found");
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn search_never_reveals_invisible_ancestor_names_or_ids() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let trips = create_folder(&f, &token, root, "Trips");
+            let shared = create_folder(&f, &token, &trips, "2026");
+            let file = create_markdown(&f, &token, &shared, "receipt.md", "quarterly receipt");
+            wait_for_document(&f, "files/file", file, true).await;
+            let trips_uuid = trips.rsplit(':').next().unwrap();
+            let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'owner'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 VALUES ($1, $2, 'files/folder', $3, 'viewer', 'core/account', $4, now())",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(shared_uuid)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let response = f.rest(&token, "GET", "/api/files/v1/search?q=quarterly", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let body = response.body.to_string();
+            assert!(body.contains(&format!("stube:files:file:{file}")), "{body}");
+            assert!(!body.contains("Trips"), "{body}");
+            assert!(!body.contains(trips_uuid), "{body}");
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// The uuid part of a `module:kind:uuid` global id.
+        fn local_id(global: &str) -> uuid::Uuid {
+            uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap()
+        }
+
+        #[cfg(feature = "files")]
+        fn create_folder(f: &Fixture, token: &str, parent: &str, name: &str) -> String {
+            let folder = f.rest(
+                token,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent": parent, "name": name})),
+            );
+            assert_eq!(folder.status, 201, "{}", folder.text);
+            folder.body["id"].as_str().unwrap().to_owned()
         }
 
         #[cfg(feature = "files")]
