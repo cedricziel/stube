@@ -713,9 +713,7 @@ pub(crate) mod tests {
         BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
     };
     use stube_sdk::content::{Content, ContentMeta, ContentRead};
-    use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, collect,
-    };
+    use stube_sdk::contributions::collect;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::db::sqlx;
     use stube_sdk::events::{EventId, Events, NewEvent};
@@ -734,25 +732,6 @@ pub(crate) mod tests {
 
     #[test]
     fn derive_job_kind_is_contributed() {
-        struct AuthzTypes;
-        impl ContributionValidator for AuthzTypes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct RestRoutes;
-        impl ContributionValidator for RestRoutes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct WebBundles;
-        impl ContributionValidator for WebBundles {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-
         let manifest = crate::manifest::manifest();
         let mut registry = stube_sdk::Registry::default();
         for capability in manifest.capabilities {
@@ -764,16 +743,7 @@ pub(crate) mod tests {
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())
             .unwrap();
-        let mut validators = stube_sdk::Validators::new();
-        validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
-            .unwrap();
+        let validators = crate::test_support::unchecked_validators();
         let collected = collect(&order, &validators).unwrap();
 
         assert!(
@@ -1107,25 +1077,6 @@ pub(crate) mod tests {
     }
 
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
-        struct AuthzTypes;
-        impl ContributionValidator for AuthzTypes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct RestRoutes;
-        impl ContributionValidator for RestRoutes {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-        struct WebBundles;
-        impl ContributionValidator for WebBundles {
-            fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-                Ok(())
-            }
-        }
-
         let module_context = Arc::new(OnceLock::new());
         module_context.set(ctx).unwrap();
         let manifest = crate::manifest::manifest();
@@ -1139,16 +1090,7 @@ pub(crate) mod tests {
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())
             .unwrap();
-        let mut validators = stube_sdk::Validators::new();
-        validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::RouteSpec>(Box::new(RestRoutes))
-            .unwrap();
-        validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
-            .unwrap();
+        let validators = crate::test_support::unchecked_validators();
         let contributions = collect(&order, &validators).unwrap();
         contributions
             .contributions
