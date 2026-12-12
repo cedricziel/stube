@@ -22,6 +22,7 @@ use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_gateway::{AuthzEpoch, PgChanges};
+use stube_sdk::activity::{Activity, ActivityError, FeedPage, FeedQuery, NewActivity};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::events::{Events, NewEvent};
@@ -30,11 +31,12 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, Schedul
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
 use stube_sdk::settings::{EffectiveSettings, Settings};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
-    ByteStream, Capability, Content, ContentRead, GlobalId, Grant, HouseholdId, Manifest, Module,
-    Principal, Problem, PutReceipt,
+    ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
+    Manifest, Module, Principal, Problem, PutReceipt,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -50,6 +52,7 @@ pub async fn migrated() -> TestDb {
             stube_authz::migrations(),
             stube_gateway::migrations(),
             stube_blobs::migrations(),
+            stube_search::migrations(),
             MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
@@ -267,6 +270,8 @@ pub fn context_with_services(
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
+    .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -314,6 +319,8 @@ pub fn context_with_recorders(
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
+    .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -373,6 +380,83 @@ impl Events for RecordedEvents {
         _: stube_sdk::events::EventId,
     ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
         Box::pin(async { Ok(true) })
+    }
+}
+
+/// Stores module activities in the test database without publishing core events.
+#[derive(Debug)]
+struct TestActivity;
+
+impl Activity for TestActivity {
+    fn record<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        activity: NewActivity,
+    ) -> BoxFuture<'a, Result<Uuid, ActivityError>> {
+        Box::pin(async move {
+            activity.validate(stube_files::MODULE_ID)?;
+            let id = Uuid::now_v7();
+            let id_kind = |id: &GlobalId| format!("{}/{}", id.module(), id.type_name());
+            sqlx::query(
+                "INSERT INTO core.activities \
+                 (household_id, id, type, actor_kind, actor_id, object_kind, object_id, \
+                  target_kind, target_id, origin_kind, origin_id, published) \
+                 VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
+            )
+            .bind(id)
+            .bind(activity.kind.as2_name())
+            .bind(id_kind(&activity.actor))
+            .bind(activity.actor.uuid())
+            .bind(id_kind(&activity.object))
+            .bind(activity.object.uuid())
+            .bind(activity.target.as_ref().map(id_kind))
+            .bind(activity.target.as_ref().map(GlobalId::uuid))
+            .bind(activity.origin.as_ref().map(id_kind))
+            .bind(activity.origin.as_ref().map(GlobalId::uuid))
+            .execute(tx.conn())
+            .await
+            .map_err(|error| ActivityError::Storage(error.to_string()))?;
+            Ok(id)
+        })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: FeedQuery,
+    ) -> BoxFuture<'a, Result<FeedPage, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+    }
+}
+
+/// A no-op Search service for Files tests that do not exercise indexing or queries.
+#[derive(Debug)]
+struct TestSearch;
+
+impl Search for TestSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::search::IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: SearchQuery,
+    ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
+        Box::pin(async { Ok(SearchPage::new(Vec::new(), None, Vec::new(), true)) })
     }
 }
 
@@ -493,7 +577,7 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async move {
             if !principal.is_instance_admin() {
-                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+                return Err(Problem::core(CoreProblem::Forbidden));
             }
             self.compiled.validate(value).map_err(Problem::validation)?;
             *self.value.lock().unwrap() = value.clone();
@@ -508,7 +592,7 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async move {
             if !principal.is_instance_admin() {
-                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+                return Err(Problem::core(CoreProblem::Forbidden));
             }
             let stored = self.value.lock().unwrap().clone();
             let mut document = self
@@ -793,7 +877,7 @@ impl Content for NoContent {
         _: &'a GlobalId,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
     }
 
     fn read_for<'a>(
@@ -803,7 +887,7 @@ impl Content for NoContent {
         _: &'a GlobalId,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
     }
 }
 
@@ -944,6 +1028,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry
@@ -1001,7 +1086,7 @@ impl stube_sdk::AppPasswordVerifier for OnePassword {
             if accepted {
                 Ok(principal)
             } else {
-                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+                Err(Problem::core(CoreProblem::Unauthenticated))
             }
         })
     }
@@ -1034,6 +1119,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry
@@ -1080,7 +1166,7 @@ impl stube_sdk::TokenVerifier for FixedToken {
             if accepted {
                 Ok(principal)
             } else {
-                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+                Err(Problem::core(CoreProblem::Unauthenticated))
             }
         })
     }
@@ -1104,9 +1190,7 @@ pub fn tokens(pairs: &[(&str, Principal)]) -> MultiToken {
 impl stube_sdk::TokenVerifier for MultiToken {
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
         let found = self.0.get(bearer).cloned();
-        Box::pin(async move {
-            found.ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Unauthenticated))
-        })
+        Box::pin(async move { found.ok_or_else(|| Problem::core(CoreProblem::Unauthenticated)) })
     }
 }
 
@@ -1116,7 +1200,7 @@ pub struct NoAppPasswords;
 
 impl stube_sdk::AppPasswordVerifier for NoAppPasswords {
     fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
-        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated)) })
+        Box::pin(async { Err(Problem::core(CoreProblem::Unauthenticated)) })
     }
 }
 
