@@ -44,10 +44,6 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     );
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the identifier recovery lane enqueues it")
-)]
 pub(crate) async fn enqueue_identify(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
@@ -104,8 +100,32 @@ impl JobHandler for IdentifyJob {
     }
 }
 
+/// Whether a file of `kind` and `media_type` named `file_name` can carry a Live Photo
+/// identifier. Files may label a camera file `application/octet-stream`, which ingest
+/// accepts by extension, so the extension decides there.
+pub(crate) fn eligible(kind: &str, media_type: &str, file_name: &str) -> bool {
+    let media_type = media_type.to_ascii_lowercase();
+    let extension = file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    let unnamed = media_type == "application/octet-stream";
+    match kind {
+        "photo" => {
+            matches!(
+                media_type.as_str(),
+                "image/jpeg" | "image/heic" | "image/heif"
+            ) || (unnamed && matches!(extension.as_deref(), Some("jpg" | "jpeg" | "heic" | "heif")))
+        }
+        "video" => {
+            media_type == "video/quicktime" || (unnamed && extension.as_deref() == Some("mov"))
+        }
+        _ => false,
+    }
+}
+
 struct AssetRow {
     file_id: Uuid,
+    file_name: String,
     kind: String,
     media_type: String,
     state: String,
@@ -121,22 +141,16 @@ impl AssetRow {
         self.trashed_at.is_none()
             && self.state == "ready"
             && self.content_version == payload.content_version
-            && self
+            && (self
                 .identifier_version
                 .is_none_or(|version| version < payload.content_version)
+                || self.lacks_etag())
     }
 
-    /// Whether the file can carry a Live Photo identifier.
-    fn can_carry_identifier(&self) -> bool {
-        let media_type = self.media_type.to_ascii_lowercase();
-        match self.kind.as_str() {
-            "photo" => matches!(
-                media_type.as_str(),
-                "image/jpeg" | "image/heic" | "image/heif"
-            ),
-            "video" => media_type == "video/quicktime",
-            _ => false,
-        }
+    /// A ready video without the validator extraction stores cannot be tied to its bytes,
+    /// so the motion read refuses it until this job records one.
+    fn lacks_etag(&self) -> bool {
+        self.kind == "video" && self.file_etag.is_none()
     }
 }
 
@@ -162,8 +176,8 @@ async fn identify(
     let Some(row) = row else {
         return finish(job, tx).await;
     };
-    if !row.can_carry_identifier() {
-        record(&mut tx, payload, None).await?;
+    if !eligible(&row.kind, &row.media_type, &row.file_name) {
+        record(&mut tx, payload, None, None).await?;
         return finish(job, tx).await;
     }
     drop(tx);
@@ -210,7 +224,7 @@ async fn identify(
     };
 
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    record(&mut tx, payload, identifier.as_deref()).await?;
+    record(&mut tx, payload, identifier.as_deref(), Some(&etag)).await?;
     finish(job, tx).await
 }
 
@@ -225,13 +239,14 @@ async fn load(
             String,
             String,
             String,
+            String,
             i64,
             Option<String>,
             Option<i64>,
             Option<OffsetDateTime>,
         ),
     >(
-        "SELECT file_id, kind, media_type, state, content_version, file_etag, \
+        "SELECT file_id, file_name, kind, media_type, state, content_version, file_etag, \
                 identifier_version, trashed_at \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2",
     )
@@ -243,6 +258,7 @@ async fn load(
     Ok(row.map(
         |(
             file_id,
+            file_name,
             kind,
             media_type,
             state,
@@ -253,6 +269,7 @@ async fn load(
         )| {
             AssetRow {
                 file_id,
+                file_name,
                 kind,
                 media_type,
                 state,
@@ -265,23 +282,29 @@ async fn load(
     ))
 }
 
-/// Stores `identifier` and marks `payload`'s version as read, unless the asset moved on:
-/// no revision bump, no state change, no other column.
+/// Stores `identifier` and marks `payload`'s version as read, and stores `etag` where none
+/// is stored, unless the asset moved on: no revision bump, no state change, no other
+/// column. A version already read keeps its identifier, and a stored etag is never replaced.
 async fn record(
     tx: &mut stube_sdk::HouseholdTx,
     payload: IdentifyPayload,
     identifier: Option<&str>,
+    etag: Option<&str>,
 ) -> Result<(), JobOutcome> {
     sqlx::query(
-        "UPDATE m_photos.assets SET content_identifier = $3, identifier_version = $4 \
+        "UPDATE m_photos.assets SET \
+             content_identifier = CASE WHEN identifier_version IS NULL OR identifier_version < $4 \
+                                       THEN $3 ELSE content_identifier END, \
+             identifier_version = $4, file_etag = COALESCE(file_etag, $5) \
          WHERE household_id = $1 AND id = $2 AND content_version = $4 \
            AND trashed_at IS NULL \
-           AND (identifier_version IS NULL OR identifier_version < $4)",
+           AND (identifier_version IS NULL OR identifier_version < $4 OR file_etag IS NULL)",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(identifier)
     .bind(payload.content_version)
+    .bind(etag)
     .execute(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
