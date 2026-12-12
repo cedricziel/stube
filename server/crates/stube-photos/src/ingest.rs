@@ -2686,6 +2686,77 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn recovery_extracts_an_owner_that_does_not_change() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (short, full) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let jpeg = seed_asset(
+            &mut tx,
+            home,
+            Uuid::now_v7(),
+            ("Camera", "IMG_1.JPG"),
+            Some("short"),
+        )
+        .await;
+        seed_sidecar(&mut tx, home, short, ("Camera", "IMG_1.xmp"), jpeg).await;
+        seed_sidecar(&mut tx, home, full, ("Camera", "IMG_1.JPG.xmp"), jpeg).await;
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+
+        for (file, name) in [(short, "IMG_1.xmp"), (full, "IMG_1.JPG.xmp")] {
+            let before = jobs.0.lock().unwrap().len();
+            deliver(db, recovery.as_ref(), &recovery_event(home, file, name)).await;
+            assert_eq!(
+                sidecar_state(db, home, file).await,
+                (Some(jpeg), 1),
+                "{name}"
+            );
+            assert_eq!(
+                extract_jobs_since(&jobs, before),
+                vec![jpeg],
+                "recovering {name} extracts its unchanged owner"
+            );
+        }
+
+        let caption = |text: &str| {
+            let mut metadata = stube_xmp::Metadata::default();
+            metadata.description = Some(text.to_owned());
+            stube_xmp::render(&metadata).into_bytes()
+        };
+        let outcome = crate::extract::tests::extract_ingest_asset_with_content(
+            db,
+            home,
+            jpeg,
+            crate::extract::tests::test_png_bytes(),
+            "image/jpeg",
+            vec![(short, caption("short")), (full, caption("full"))],
+        )
+        .await;
+        assert!(
+            matches!(outcome, stube_sdk::jobs::JobOutcome::Done),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            description_of(db, home, jpeg).await.as_deref(),
+            Some("full"),
+            "the full-name sidecar wins once the owner is extracted again"
+        );
+
+        let settled = jobs.0.lock().unwrap().len();
+        for (file, name) in [(short, "IMG_1.xmp"), (full, "IMG_1.JPG.xmp")] {
+            deliver(db, recovery.as_ref(), &recovery_event(home, file, name)).await;
+        }
+        assert_eq!(
+            jobs.0.lock().unwrap().len(),
+            settled,
+            "a second delivery enqueues nothing"
+        );
+    }
+
+    #[tokio::test]
     async fn recovery_never_crosses_households() {
         let test_db = migrated().await;
         let db = test_db.db();

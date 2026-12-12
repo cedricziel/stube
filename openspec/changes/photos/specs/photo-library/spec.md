@@ -139,6 +139,11 @@ Photos SHALL pair an XMP sidecar with at most one photo in its folder, by an ord
 - **WHEN** an upgraded household has `IMG_1.xmp` paired with `IMG_1.MOV`, which carries the caption it imported, and `IMG_1.HEIC` has none
 - **THEN** the pairing recovery moves the sidecar to the HEIC, extracts both again without any re-upload, the HEIC shows the caption and the MOV shows none
 
+#### Scenario: Recovery extracts an owner that does not change
+
+- **WHEN** an upgraded household has `IMG_1.JPG` paired with both `IMG_1.xmp` and `IMG_1.JPG.xmp`, the asset still shows the caption of the short-name sidecar, and the recovery handles either sidecar
+- **THEN** `IMG_1.JPG` is extracted again, and once extracted it shows the caption of `IMG_1.JPG.xmp`
+
 #### Scenario: Recovery runs once per sidecar
 
 - **WHEN** the recovery delivers the same sidecar snapshot a second time
