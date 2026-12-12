@@ -81,7 +81,7 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 
 ### Requirement: Live Photo videos pair with their still
 
-A video SHALL become the motion partner of a photo when both are in the same Files space and in the same folder with the same stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or when the video's Apple content identifier equals the photo's. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo.
+A video SHALL become the motion partner of a photo when both are in the same folder with the same stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or when the video's Apple content identifier equals the photo's. Both rules apply only within one Files space; an asset with an unknown space never pairs. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo.
 
 #### Scenario: Live Photo pair
 
