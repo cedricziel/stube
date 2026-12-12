@@ -602,13 +602,16 @@ async fn handle_lifecycle(
                 .ok_or_else(|| error_code("invalid-event"))?;
             let space = event_space(event)?;
             let trashed = event.type_ == FOLDER_TRASHED;
-            let changed: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+            let rows: Vec<(Uuid, i64, bool, bool, bool)> = sqlx::query_as(
                 "UPDATE m_photos.assets SET trashed_at = CASE WHEN $3 THEN now() ELSE NULL END, \
                  revision = revision + 1, updated_at = now() \
                  WHERE household_id = $1 AND space_id = $4 \
                    AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') \
                    AND (($3 AND trashed_at IS NULL) OR (NOT $3 AND trashed_at IS NOT NULL)) \
-                 RETURNING id, content_version, state = 'pending'",
+                 RETURNING id, content_version, state = 'pending', state = 'ready', \
+                   (motion_of IS NOT NULL OR EXISTS ( \
+                      SELECT 1 FROM m_photos.assets clip \
+                      WHERE clip.household_id = $1 AND clip.motion_of = m_photos.assets.id))",
             )
             .bind(tx.household())
             .bind(path)
@@ -617,7 +620,24 @@ async fn handle_lifecycle(
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
-            enqueue_restored(ctx, tx, changed, trashed).await
+            // Trashing frees a partner only for an asset in a stored pair, so only those
+            // are seeds and the cost follows the number of pairs. Restoring can create
+            // pairs for any ready asset, in jobs of at most 64 seeds each; a pending one
+            // is seeded by derive once it is ready.
+            let seeds: Vec<Uuid> = rows
+                .iter()
+                .filter(|(_, _, _, ready, paired)| if trashed { *paired } else { *ready })
+                .map(|(asset, ..)| *asset)
+                .collect();
+            let changed = rows
+                .into_iter()
+                .map(|(asset, version, pending, ..)| (asset, version, pending))
+                .collect();
+            enqueue_restored(ctx, tx, changed, trashed).await?;
+            if !seeds.is_empty() {
+                crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
+            }
+            Ok(())
         }
         FOLDER_DELETED => {
             let path = event
@@ -4622,12 +4642,15 @@ pub(crate) mod tests {
             None,
         )
         .await;
-        sqlx::query("UPDATE m_photos.assets SET motion_of = $2, file_etag = 'e' WHERE id = $1")
-            .bind(clip)
-            .bind(still)
-            .execute(tx.conn())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET motion_of = $2, file_etag = 'e', duration_ms = 2000 \
+             WHERE id = $1",
+        )
+        .bind(clip)
+        .bind(still)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         LivePair {
             still_file,
@@ -4854,6 +4877,272 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
         assert_eq!(stored, None);
+    }
+    fn folder_event(
+        home: stube_sdk::HouseholdId,
+        kind: &str,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+        EventEnvelope::new(
+            EventId::new(),
+            home,
+            "files",
+            kind,
+            folder,
+            data,
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    async fn seed_in_camera(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        names: &[&str],
+    ) -> Vec<Uuid> {
+        let mut tx = begin(db, home).await;
+        let mut ids = Vec::new();
+        for name in names {
+            ids.push(seed_asset(&mut tx, home, new_file().uuid(), ("Camera", name), None).await);
+        }
+        tx.commit().await.unwrap();
+        ids
+    }
+
+    #[tokio::test]
+    async fn folder_trash_enqueues_pairing_only_for_paired_assets() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        seed_in_camera(db, home, &["A.JPG", "B.JPG", "C.JPG"]).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = folder_event(
+            home,
+            FOLDER_TRASHED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), vec![sorted(vec![pair.still, pair.clip])]);
+    }
+
+    #[tokio::test]
+    async fn folder_restore_enqueues_pairing_for_ready_restored_assets() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let ready = seed_in_camera(db, home, &["A.JPG", "B.JPG"]).await;
+        let pending = seed_in_camera(db, home, &["P1.JPG", "P2.JPG"]).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'pending', trashed_at = now() WHERE id = ANY($1)",
+        )
+        .bind(&pending)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = ANY($1)")
+            .bind([vec![pair.still, pair.clip], ready.clone()].concat())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = folder_event(
+            home,
+            FOLDER_RESTORED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        let expected = sorted([vec![pair.still, pair.clip], ready].concat());
+        assert_eq!(pair_seeds(&jobs), vec![expected]);
+    }
+
+    #[tokio::test]
+    async fn folder_restore_of_a_large_folder_chunks_pairing_jobs() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let names: Vec<String> = (0..130).map(|n| format!("P{n}.JPG")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let ids = seed_in_camera(db, home, &names).await;
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = folder_event(
+            home,
+            FOLDER_RESTORED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        let sizes: Vec<usize> = pair_seeds(&jobs).iter().map(Vec::len).collect();
+        assert_eq!(sizes, vec![64, 64, 2]);
+    }
+
+    #[tokio::test]
+    async fn folder_move_keeps_stored_pairs_and_enqueues_no_pairing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = folder_event(
+            home,
+            FOLDER_MOVED,
+            json!({"old_path": "Camera", "path": "Archive/Camera", "space": Uuid::nil()}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), Vec::<Vec<Uuid>>::new());
+        let mut tx = begin(db, home).await;
+        let (plan, _) = crate::pairing_plan::plan_guarded(
+            &mut tx,
+            &crate::test_support::engine(),
+            &[pair.still, pair.clip],
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan, crate::pairing_plan::Plan::default());
+    }
+
+    #[tokio::test]
+    async fn folder_delete_enqueues_pairing_for_the_surviving_partner() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (still_file, clip_file) = (new_file(), new_file());
+        let mut tx = begin(db, home).await;
+        let still = seed_asset(
+            &mut tx,
+            home,
+            still_file.uuid(),
+            ("Camera", "IMG_1.HEIC"),
+            None,
+        )
+        .await;
+        let clip = seed_asset(
+            &mut tx,
+            home,
+            clip_file.uuid(),
+            ("Clips", "IMG_1.MOV"),
+            None,
+        )
+        .await;
+        sqlx::query("UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1")
+            .bind(clip)
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+
+        let event = folder_event(
+            home,
+            FOLDER_DELETED,
+            json!({"path": "Camera", "space": Uuid::nil()}),
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        assert_eq!(pair_seeds(&jobs), vec![vec![clip]]);
+    }
+
+    #[tokio::test]
+    async fn folder_events_enqueue_no_pairing_while_the_gate_is_off() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(false, jobs.clone());
+
+        for event in [
+            folder_event(
+                home,
+                FOLDER_TRASHED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
+            folder_event(
+                home,
+                FOLDER_RESTORED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
+            folder_event(
+                home,
+                FOLDER_DELETED,
+                json!({"path": "Camera", "space": Uuid::nil()}),
+            ),
+        ] {
+            deliver(db, handler.as_ref(), &event).await;
+        }
+
+        assert_eq!(pair_seeds(&jobs), Vec::<Vec<Uuid>>::new());
+    }
+
+    #[tokio::test]
+    async fn trashing_and_restoring_a_folder_unpairs_and_repairs_end_to_end() {
+        use stube_sdk::jobs::JobHandler as _;
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+        let cell = crate::pairing_job::tests::context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(crate::extract::tests::JobsRecorder::default()),
+        );
+        let stored = |db: stube_db::Db| async move {
+            let mut tx = begin(&db, home).await;
+            sqlx::query_scalar::<_, Option<Uuid>>(
+                "SELECT motion_of FROM m_photos.assets WHERE id = $1",
+            )
+            .bind(pair.clip)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+
+        for (kind, expected) in [(FOLDER_TRASHED, None), (FOLDER_RESTORED, Some(pair.still))] {
+            jobs.0.lock().unwrap().clear();
+            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
+            deliver(db, handler.as_ref(), &event).await;
+            let payloads: Vec<String> = jobs
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|request| request.kind == "photos.pair")
+                .map(|request| request.payload.clone())
+                .collect();
+            assert!(!payloads.is_empty(), "{kind}: a pair job is recorded");
+            for payload in payloads {
+                let outcome = crate::pairing_job::PairJob::new(cell.clone())
+                    .run(crate::pairing_job::tests::job(home), payload)
+                    .await;
+                assert!(matches!(outcome, stube_sdk::jobs::JobOutcome::Done));
+            }
+            assert_eq!(stored(db.clone()).await, expected, "{kind}");
+        }
     }
 
     struct TwoSpaces {
@@ -5278,5 +5567,49 @@ pub(crate) mod tests {
 
             assert_eq!(identify_jobs(&jobs), (Vec::new(), 0), "{why}");
         }
+    }
+
+    #[tokio::test]
+    async fn folder_trash_and_restore_seed_pairing_only_in_the_events_space() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let in_a = seed_live_pair(db, home).await;
+        let in_b = seed_live_pair(db, home).await;
+        let space_b = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $2 WHERE id = ANY($1)")
+            .bind([in_b.still, in_b.clip])
+            .bind(space_b)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = gated_handler(true, jobs.clone());
+        let mut expected = vec![in_a.still, in_a.clip];
+        expected.sort();
+
+        for kind in [FOLDER_TRASHED, FOLDER_RESTORED] {
+            jobs.0.lock().unwrap().clear();
+            let event = folder_event(home, kind, json!({"path": "Camera", "space": Uuid::nil()}));
+            deliver(db, handler.as_ref(), &event).await;
+
+            let mut seeds: Vec<Uuid> = pair_seeds(&jobs).into_iter().flatten().collect();
+            seeds.sort();
+            assert_eq!(seeds, expected, "{kind}");
+        }
+
+        let mut tx = begin(db, home).await;
+        let (trashed, paired): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE trashed_at IS NOT NULL), \
+                    count(*) FILTER (WHERE motion_of IS NOT NULL) \
+             FROM m_photos.assets WHERE space_id = $1",
+        )
+        .bind(space_b)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!((trashed, paired), (0, 1));
     }
 }
