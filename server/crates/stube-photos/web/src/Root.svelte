@@ -52,13 +52,14 @@
   const view = $derived(route.query.get("view") ?? "timeline");
   const kind = $derived(route.query.get("kind"));
   const favourites = $derived(view === "favourites");
+  const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
   let views: HTMLElement | undefined = $state();
 
   function showView(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
-    if (next === "favourites") query.set("view", "favourites");
+    if (next === "favourites" || next === "archive") query.set("view", next);
     else query.delete("view");
     const text = query.toString();
     ctx.navigate(text ? `${route.path}?${text}` : route.path);
@@ -523,8 +524,9 @@
           options={[
             { value: "timeline", label: "All photos" },
             { value: "favourites", label: "Favourites" },
+            { value: "archive", label: "Archive" },
           ]}
-          value={favourites ? "favourites" : "timeline"}
+          value={favourites || archive ? view : "timeline"}
           name="photos-view"
           onchange={showView}
         />
@@ -560,7 +562,9 @@
       void initialize();
     }} /></div>
   {:else if buckets.length === 0}
-    <div class="state">{#if favourites}
+    <div class="state">{#if archive}
+        <EmptyState icon="archive" title="Nothing archived" description="Archived photos appear here." />
+      {:else if favourites}
         <EmptyState icon="photos" title="No favourites yet" description="Favourite a photo and it will appear here." />
       {:else}
         <EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." />

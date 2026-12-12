@@ -2186,6 +2186,201 @@ describe("Photos preview viewer", () => {
     });
   });
 
+  describe("Archive view", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const ARCHIVE = "/?view=archive";
+    const mixed = () => [asset(1, { archived: true }), asset(2), asset(3, { archived: true })];
+    const archivedOnly = (...ns: number[]) =>
+      ns.map((n) => asset(n, { favourite: true, archived: true }));
+    const lastNavigation = (app: ReturnType<typeof open>) => app.ctx.calls.navigate.at(-1);
+    const labelled = () =>
+      [...document.querySelectorAll("section[data-month-key]")].map((section) =>
+        section.getAttribute("aria-label"),
+      );
+    async function openAt(index: number) {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[index]));
+      return screen.findByRole("dialog");
+    }
+
+    it("archive_view_switch_sets_route", async () => {
+      const app = open(mixed());
+      await tiles();
+
+      await fireEvent.click(radio("Archive"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?view=archive", replace: false });
+      await waitFor(() => {
+        expect((radio("Archive") as HTMLInputElement).checked).toBe(true);
+      });
+
+      await fireEvent.click(radio("All photos"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/", replace: false });
+      await waitFor(() => {
+        expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+      });
+    });
+
+    it("archive_view_switch_keeps_other_query_values", async () => {
+      const app = open(mixed(), gone, { kind: "user" }, "/?kind=video&view=favourites");
+      await screen.findByRole("radiogroup");
+
+      await fireEvent.click(radio("Archive"));
+
+      expect(lastNavigation(app)).toEqual({ path: "/?kind=video&view=archive", replace: false });
+    });
+
+    it("archive_view_lists_only_archived", async () => {
+      const app = open(mixed(), gone, { kind: "user" }, ARCHIVE);
+
+      const { options } = await tiles();
+
+      expect(options.map((option) => option.id)).toEqual([
+        `asset-${assetId(1)}`,
+        `asset-${assetId(3)}`,
+      ]);
+      expect((radio("Archive") as HTMLInputElement).checked).toBe(true);
+      expect(app.ctx.calls.api).toContain("GET /api/photos/v1/timeline/buckets?view=archive");
+      expect(app.ctx.calls.api).toContain(
+        "GET /api/photos/v1/timeline/buckets/2026-07?view=archive",
+      );
+    });
+
+    it("archive_view_empty_state", async () => {
+      open([asset(1), asset(2)], gone, { kind: "user" }, ARCHIVE);
+
+      await screen.findByText("Nothing archived");
+
+      expect(screen.getByText("Archived photos appear here.")).not.toBeNull();
+      expect(screen.queryByText("No photos yet")).toBeNull();
+      expect(screen.queryByText("No favourites yet")).toBeNull();
+    });
+
+    it("unarchive_in_archive_view_advances_or_closes", async () => {
+      open(archivedOnly(1, 2, 3), gone, { kind: "user" }, ARCHIVE);
+      const dialog = await openAt(1);
+      const unarchive = async () => {
+        const button = screen.getByRole("button", { name: "Unarchive" });
+        button.focus();
+        await fireEvent.click(button);
+      };
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+
+      await unarchive();
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("2 of 2 loaded");
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(screen.getByRole("status").textContent).toBe("Unarchived");
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
+
+      await unarchive();
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("1 of 1 loaded");
+      });
+
+      await unarchive();
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(radio("Archive"));
+      });
+      expect(screen.getByText("Nothing archived")).not.toBeNull();
+      expect(document.querySelector(".announcement")?.textContent).toBe("Unarchived");
+    });
+
+    it("unfavourite_in_archive_view_keeps_item", async () => {
+      open(archivedOnly(1, 2), gone, { kind: "user" }, ARCHIVE);
+      const dialog = await openAt(0);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Favourite" }));
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Favourite" }).getAttribute("aria-pressed"),
+        ).toBe("false");
+      });
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(dialog.textContent).toContain("1 of 2 loaded");
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
+    });
+
+    it("switching_to_archive_ignores_stale_responses", async () => {
+      const app = open(mixed());
+      await tiles();
+      const releaseList = app.holdList();
+      app.emit();
+      await waitFor(() => {
+        expect(
+          app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?"))
+            .length,
+        ).toBeGreaterThan(1);
+      });
+
+      await fireEvent.click(radio("Archive"));
+      await waitFor(() => {
+        expect(labelled()).toEqual(["July 2026 (2 items)"]);
+      });
+      releaseList(json({ buckets: [{ key: "2026-07", count: 3, etag: '"late"' }] }, '"late-list"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(labelled()).toEqual(["July 2026 (2 items)"]);
+      expect([...document.querySelectorAll('[role="option"]')].map((option) => option.id)).toEqual([
+        `asset-${assetId(1)}`,
+        `asset-${assetId(3)}`,
+      ]);
+    });
+
+    it("archive_view_resets_scroll_from_deep_timeline", async () => {
+      const months = Array.from(
+        { length: 24 },
+        (_, n) => `${String(2026 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+      );
+      open(
+        months.map((key, n) =>
+          asset(n + 1, { taken_local: `${key}-12T10:00:01`, archived: n === 0 }),
+        ),
+      );
+      await tiles();
+      const timeline = screen.getByRole("listbox", { name: "Photo timeline" });
+      let top = 0;
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      top = 5000;
+      await fireEvent.scroll(timeline);
+
+      await fireEvent.click(radio("Archive"));
+
+      await waitFor(() => {
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+      });
+      const fresh = screen.getByRole("listbox", { name: "Photo timeline" });
+      expect(fresh).not.toBe(timeline);
+      const described = fresh.getAttribute("aria-activedescendant");
+      expect(document.getElementById(described ?? "")).not.toBeNull();
+      expect(
+        document.querySelector(`[data-month-key="${months[0] ?? ""}"] [role="option"]`),
+      ).not.toBeNull();
+    });
+
+    it("no_archive_view_for_link_sessions", async () => {
+      open(mixed(), gone, { kind: "link" });
+      await tiles();
+
+      expect(screen.queryByRole("radio", { name: "Archive" })).toBeNull();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+    });
+  });
+
   describe("Favourite", () => {
     const NAME = "Favourite";
     const button = () => screen.queryByRole("button", { name: NAME });
