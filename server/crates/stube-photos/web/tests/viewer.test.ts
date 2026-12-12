@@ -3301,6 +3301,30 @@ describe("Photos preview viewer", () => {
       expect(count()).toBe("0 selected");
     });
 
+    it("escape_during_range_announces_zero_once_and_clears_busy", async () => {
+      const app = await start(fiveMonths());
+      await anchorThenEnd(app);
+      const release = app.hold("2026-05");
+      await fireEvent.click(present(tile(9)), { shiftKey: true });
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-busy")).toBe("true");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      release(json({ items: MAY() }, '"may"'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+      expect(count()).toBe("0 selected");
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
     /**
      * June is no longer allowed, so the grid skips it: the arrow from the last of July reaches the first of
      * May, and the range covers June, which has no items to use.
