@@ -3,8 +3,17 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
+  import {
+    bulkBody,
+    bulkFailure,
+    bulkLabels,
+    bulkSummary,
+    parseResults,
+    problemTitle,
+  } from "./bulk.ts";
+  import type { StateFlag } from "./state.ts";
   import {
     coverage,
     empty as emptySelection,
@@ -102,8 +111,12 @@
     overtake();
     choose(toggleInSelection(selection, id));
   }
-  /** Every way out of select mode: Esc, the toggle and a view change say "0 selected" once, even from an empty selection. */
-  function leaveSelecting(): void {
+  /**
+   * Every way out of select mode: Esc, the toggle and a view change say "0 selected" once, even from
+   * an empty selection. A bulk write that ends the mode by using up the selection says what it did
+   * instead (`announceExit` false), so its summary is the last word.
+   */
+  function leaveSelecting(announceExit = true): void {
     const wasSelecting = selecting;
     selecting = false;
     selection = emptySelection;
@@ -114,7 +127,66 @@
       const active = document.activeElement;
       if (!active || active === document.body) viewport?.focus();
     });
-    if (wasSelecting) void announce("0 selected");
+    if (wasSelecting && announceExit) void announce("0 selected");
+  }
+
+  // The actions on the selection: one write at a time, for the assets as the grid shows them.
+  let bulkBusy = $state(false);
+  let bulkRun = 0;
+  const loadedItems = $derived(buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []));
+
+  /**
+   * Writes one flag of the selected assets in one request. Only what was sent leaves the selection
+   * when it is done, so a choice made meanwhile stays; a failure changes nothing but the status.
+   */
+  async function bulk(flag: StateFlag, value: boolean): Promise<void> {
+    if (bulkBusy || selection.ids.size === 0) return;
+    const ids = [...selection.ids];
+    const started = generation;
+    const run = bulkRun;
+    const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
+    bulkBusy = true;
+    const fail = (title = ""): void => {
+      if (!current()) return;
+      bulkBusy = false;
+      void announce(title || bulkFailure(flag, value));
+    };
+    let counts: ReturnType<typeof parseResults>;
+    try {
+      const response = await ctx.api.fetch("/api/photos/v1/assets/state", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(bulkBody(ids, flag, value)),
+        signal: ctx.signal,
+      });
+      if (!response.ok) {
+        fail(await problemTitle(response));
+        return;
+      }
+      counts = parseResults(await response.json());
+    } catch {
+      fail();
+      return;
+    }
+    if (!counts) {
+      fail();
+      return;
+    }
+    if (!current()) return;
+    bulkBusy = false;
+    if (selecting) {
+      const sent = new Set(ids);
+      const left = pruneSelection(selection, new Set([...selection.ids].filter((id) => !sent.has(id))));
+      overtake();
+      if (left.ids.size === 0) leaveSelecting(false);
+      else {
+        // The summary is the news: the count that follows from it is not said over it.
+        announcedCount = left.ids.size;
+        selection = left;
+      }
+    }
+    void announce(bulkSummary(flag, value, counts.updated, counts.missing));
+    await revalidate();
   }
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
@@ -189,6 +261,8 @@
   let viewport: HTMLDivElement | undefined = $state();
 
   const view = $derived(route.query.get("view") ?? "timeline");
+  /** What the selection offers: the assets as the grid shows them decide the labels. */
+  const labels = $derived(bulkLabels(loadedItems.filter((item) => selection.ids.has(item.id)), view));
   const kind = $derived(route.query.get("kind"));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
@@ -648,6 +722,9 @@
     });
     const stopRoute = ctx.onRouteChange((next) => {
       if (next.query.toString() !== route.query.toString()) {
+        // A write for the view left behind is not this one's to answer.
+        bulkRun += 1;
+        bulkBusy = false;
         discardLoads();
         buckets = [];
         contents = {};
@@ -736,6 +813,20 @@
       </label>
     {/if}
   </header>
+
+  {#if selecting && selection.ids.size > 0}
+    <div class="selection-bar">
+      <Toolbar label="Selection">
+        <span class="selection-count">{selection.ids.size} selected</span>
+        <Button
+          loading={bulkBusy}
+          onclick={() => {
+            void bulk("favourite", labels.favourite === "Favourite");
+          }}
+        >{labels.favourite}</Button>
+      </Toolbar>
+    </div>
+  {/if}
 
   {#if loading}
     <div class="state"><Spinner label="Loading Photos timeline" /></div>
@@ -934,6 +1025,14 @@
     flex: 1;
     accent-color: var(--accent);
     min-height: var(--touch-target);
+  }
+  .selection-bar {
+    padding: var(--space-2) var(--space-6);
+  }
+  .selection-count {
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
   }
   .announcement {
     position: absolute;
