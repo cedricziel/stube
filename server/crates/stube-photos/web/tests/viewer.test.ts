@@ -4240,6 +4240,214 @@ describe("Photos preview viewer", () => {
       });
     });
 
+    describe("where the active tile goes after tiles leave the view", () => {
+      const inMonth = (key: string, ...ns: number[]) =>
+        ns.map((n) => asset(n, { taken_local: `${key}-12T10:00:0${String(n % 10)}` }));
+      const july = (count: number) =>
+        json({ buckets: [{ key: "2026-07", count, etag: `"n${String(count)}"` }] }, `"l${String(count)}"`);
+      const active = () => grid().getAttribute("aria-activedescendant");
+      /** What the server lists once these are archived, for a write the test answers itself. */
+      const archivedOnServer = (app: ReturnType<typeof open>, ...ns: number[]) => {
+        app.setItems(
+          plain(1, 2, 3, 4, 5, 6).map((item) =>
+            ns.some((n) => asset(n).id === item.id) ? { ...item, archived: true } : item,
+          ),
+        );
+      };
+      const loaded = (key: string) =>
+        document.querySelector(`[data-month-key="${key}"]`)?.getAttribute("data-loaded") === "true";
+      const jumpTo = async (months: readonly string[], index: number) => {
+        await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+          target: { value: String(index) },
+        });
+        await waitFor(() => {
+          expect(loaded(months[index] ?? "")).toBe(true);
+        });
+      };
+
+      it("archive_across_unloaded_month_moves_to_next_loaded_neighbour", async () => {
+        // July and June are loaded and all of it is selected; May is not read yet.
+        const app = await selectTiles(
+          [...inMonth("2026-07", 1, 2), ...inMonth("2026-06", 3, 4), ...inMonth("2026-05", 5, 6)],
+          [1, 2, 3, 4],
+        );
+        expect(loaded("2026-05")).toBe(false);
+        expect(active()).toBe(`asset-${assetId(4)}`);
+
+        await fireEvent.click(present(action("Archive")));
+
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(tile(5)).not.toBeNull();
+        });
+        // The nearest tile that stays is the first one of May, and the grid has the focus.
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(5)}`);
+        });
+        await waitFor(() => {
+          expect(document.activeElement).toBe(grid());
+        });
+      });
+
+      it("archive_last_items_falls_back_to_previous_neighbour", async () => {
+        const months = ["2026-07", "2026-06", "2026-05", "2026-04", "2026-03"];
+        const app = open([
+          ...inMonth("2026-07", 1, 2),
+          ...inMonth("2026-06", 3, 4),
+          ...inMonth("2026-05", 5, 6),
+          ...inMonth("2026-04", 7),
+          ...inMonth("2026-03", 8),
+        ]);
+        await tiles();
+        // March and April are read by scrolling there, May between them is not.
+        await jumpTo(months, 4);
+        expect(loaded("2026-05")).toBe(false);
+        await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+        await fireEvent.click(present(tile(7)));
+        await fireEvent.click(present(tile(8)));
+        expect(active()).toBe(`asset-${assetId(8)}`);
+
+        await fireEvent.click(present(action("Archive")));
+
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(tile(8)).toBeNull();
+        });
+        // Nothing follows, so the nearest tile before them: the last one of May, not of June.
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(6)}`);
+        });
+      });
+
+      it("second_forced_read_during_settle_keeps_unremoved_active", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [1, 2]);
+        // The member moves on to a tile the write does not touch.
+        grid().focus();
+        await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+        await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+        expect(active()).toBe(`asset-${assetId(4)}`);
+        const release = app.hold();
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(status()).toBe("Archived 2 photos");
+        });
+
+        release(json({ items: plain(3, 4, 5).map((item) => ({ ...item, archived: false })) }, '"c3"'));
+        // Events arrive one microtask apart, so a second read of the month starts while the write
+        // settles and the month is "loading" when the active tile is looked up.
+        for (let step = 0; step < 12; step += 1) {
+          await Promise.resolve();
+          app.emit();
+        }
+        await waitFor(() => {
+          expect(tile(1)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(active()).toBe(`asset-${assetId(4)}`);
+      });
+
+      it("deselect_active_during_post_skips_neighbour_move", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [2, 3]);
+        const answers = held(app);
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        // The member takes the active tile out of the selection while the write is out.
+        await fireEvent.click(present(tile(3)));
+        expect(picked(3)).toBe("false");
+
+        archivedOnServer(app, 2, 3);
+        present(answers[0])(updated([asset(2).id, asset(3).id]));
+        await waitFor(() => {
+          expect(tile(2)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(active()).not.toBe(`asset-${assetId(4)}`);
+      });
+
+      it("selection_change_during_post_detected", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [2, 3]);
+        const answers = held(app);
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        // The member leaves select mode while the write is out.
+        grid().focus();
+        await fireEvent.keyDown(grid(), { key: "Escape" });
+        await waitFor(() => {
+          expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+        });
+
+        archivedOnServer(app, 2, 3);
+        present(answers[0])(updated([asset(2).id, asset(3).id]));
+        await waitFor(() => {
+          expect(tile(2)).toBeNull();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(active()).not.toBe(`asset-${assetId(4)}`);
+      });
+
+      it("own_cleanup_does_not_block_focus", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5), [2, 3]);
+        const answers = held(app);
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+
+        archivedOnServer(app, 2, 3);
+        present(answers[0])(updated([asset(2).id, asset(3).id]));
+
+        // The write ends select mode itself; that is not a newer choice of the member's.
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(4)}`);
+        });
+        expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+        await waitFor(() => {
+          expect(document.activeElement).toBe(grid());
+        });
+      });
+
+      it("arrow_to_other_submitted_tile_during_refresh_keeps_newer_navigation", async () => {
+        const app = await selectTiles(plain(1, 2, 3, 4, 5, 6), [2, 4]);
+        expect(active()).toBe(`asset-${assetId(4)}`);
+        const release = app.holdList();
+        await fireEvent.click(present(action("Archive")));
+        await waitFor(() => {
+          expect(app.writes).toHaveLength(1);
+        });
+        await waitFor(() => {
+          expect(status()).toBe("Archived 2 photos");
+        });
+        // Select mode is over; the member arrows back to the other tile they submitted.
+        grid().focus();
+        await fireEvent.keyDown(grid(), { key: "ArrowLeft" });
+        await fireEvent.keyDown(grid(), { key: "ArrowLeft" });
+        expect(active()).toBe(`asset-${assetId(2)}`);
+
+        release(july(4));
+        await waitFor(() => {
+          expect(tile(2)).toBeNull();
+        });
+        // The nearest tile that stays after the one the member is on, not after the old position.
+        await waitFor(() => {
+          expect(active()).toBe(`asset-${assetId(3)}`);
+        });
+      });
+    });
+
     it("no_bulk_for_link_sessions", async () => {
       open(plain(1, 2), gone, { kind: "link" });
       await tiles();
