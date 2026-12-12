@@ -208,7 +208,7 @@ mod http {
                 &token,
                 "POST",
                 "/api/music/v1/library/rescan",
-                Some(body),
+                Some(body.clone()),
                 "same-music-rescan-request",
             );
 
@@ -238,18 +238,20 @@ mod http {
             .await
             .unwrap();
             tx.commit().await.unwrap();
-            stube_identity::Accounts::new(f.db().clone())
+            stube_identity::accounts::Accounts::new(f.db().clone())
                 .change_role(f.home, manager, f.account, stube_sdk::Role::Member)
                 .await
                 .unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
             let role: String = sqlx::query_scalar(
                 "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
             )
             .bind(f.home)
             .bind(f.account)
-            .fetch_one(f.db().pool())
+            .fetch_one(tx.conn())
             .await
             .unwrap();
+            tx.commit().await.unwrap();
             assert_eq!(role, "member", "the membership change must be live");
 
             let denied_replay = f.rest_with_idempotency(
