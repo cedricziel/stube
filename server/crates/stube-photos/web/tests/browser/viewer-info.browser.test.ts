@@ -1,0 +1,123 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { screen, waitFor } from "@testing-library/svelte";
+import { page, userEvent } from "vitest/browser";
+import { createTestContext } from "@stube/sdk/testing";
+import { mount } from "../../src/index.ts";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+
+const id = "00000000-0000-7000-8000-000000000001";
+const tile = {
+  id: `stube:photos:asset:${id}`,
+  taken_local: "2026-07-12T10:00:01",
+  w: 1200,
+  h: 800,
+  kind: "photo",
+  favourite: false,
+  thumbhash: null,
+  thumb_v: "v1",
+};
+const details = {
+  id: tile.id,
+  kind: "photo",
+  file_name: "IMG_1.jpg",
+  taken_local: "2026-07-12 10:00:01.0",
+  tz_offset_min: 120,
+  camera: { make: "Pixel", model: "8", lens: null, f_number: 1.8, exposure_s: 0.005, iso: 100, focal_mm: 6.9 },
+  description: "A long description that wraps over several lines in a narrow panel",
+  width: 4000,
+  height: 3000,
+  duration_ms: null,
+  place: { city: "Munich", region: "Bavaria", country: "Germany" },
+  location: { latitude: 48.1, longitude: 11.5, altitude: null },
+  file_path: "Photos/Holidays/2026/A very long folder name/IMG_1.jpg",
+};
+
+const mounted: (() => void)[] = [];
+
+afterEach(() => {
+  for (const cleanup of mounted.splice(0)) cleanup();
+  document.body.replaceChildren();
+});
+
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+
+async function openInfo() {
+  const element = document.createElement("div");
+  element.style.height = "100vh";
+  document.body.append(element);
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  ctx.api.mediaUrl = (path) => `/__missing__${path}`;
+  ctx.api.fetch = (path) => {
+    const { pathname } = new URL(path, location.origin);
+    if (pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }));
+    if (pathname.endsWith(`/assets/${id}`)) return Promise.resolve(json(details));
+    return Promise.resolve(json({ items: [tile] }));
+  };
+  const handle = mount(element, ctx);
+  mounted.push(() => {
+    void handle.unmount();
+  });
+  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  await waitFor(() => {
+    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
+  });
+  listbox.focus();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  const dialog = await screen.findByRole("dialog");
+  const toggle = screen.getByRole("button", { name: "Info" });
+  return { dialog, toggle, stage: present(dialog.querySelector(".stage")) };
+}
+
+describe("Photos viewer info panel browser behavior", () => {
+  it("info_panel_stacks_below_preview_on_compact_width", async () => {
+    for (const [width, stacked] of [
+      [390, true],
+      [1280, false],
+    ] as const) {
+      await page.viewport(width, 800);
+      const { dialog, toggle, stage } = await openInfo();
+      await userEvent.click(toggle);
+      const panel = await screen.findByRole("complementary", { name: "Details" });
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Photos/Holidays");
+      });
+
+      const [preview, details] = [stage, panel].map((element) => element.getBoundingClientRect());
+      if (stacked) expect(details?.top).toBeGreaterThanOrEqual(preview?.bottom ?? 0);
+      else {
+        expect(details?.left).toBeGreaterThanOrEqual(preview?.right ?? 0);
+        expect(details?.top).toBeLessThan(preview?.bottom ?? 0);
+      }
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
+      expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+      expect(screen.getByRole("button", { name: "Close" }).getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(dialog.hasAttribute("open")).toBe(false);
+      });
+      mounted.pop()?.();
+      document.body.replaceChildren();
+    }
+  });
+
+  it("info_toggle_works_with_enter_and_space", async () => {
+    await page.viewport(1280, 800);
+    const { toggle } = await openInfo();
+    toggle.focus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await userEvent.keyboard(" ");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.keyboard("{Tab}");
+    expect(present(toggle.closest("dialog")).contains(document.activeElement)).toBe(true);
+  });
+});
+
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  return value;
+}

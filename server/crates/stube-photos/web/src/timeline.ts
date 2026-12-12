@@ -33,13 +33,16 @@ const queryFor = (view: string, kind: string | null): string => {
   return `?${query.toString()}`;
 };
 
-const throwProblem = async (response: Response): Promise<never> => {
+export const throwProblem = async (
+  response: Response,
+  title = "The timeline could not be loaded",
+): Promise<never> => {
   const problem = await ProblemError.fromResponse(response);
   if (problem) throw problem;
   throw new ProblemError(
     {
       type: "about:blank",
-      title: "The timeline could not be loaded",
+      title,
       status: response.status,
       detail: response.statusText || undefined,
     },
@@ -103,9 +106,11 @@ export function thumbHashDataUrl(encoded: string | null): string | null {
   }
 }
 
+/** The local UUID of a global asset id, as the module's own REST paths take it. */
+export const localId = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
+
 function mediaVariantUrl(api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string {
-  const id = asset.id.slice(asset.id.lastIndexOf(":") + 1);
-  const path = `/api/photos/v1/assets/${encodeURIComponent(id)}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
+  const path = `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
   return api.mediaUrl(path);
 }
 
@@ -122,8 +127,7 @@ export const assetLabel = (asset: TimelineAsset): string =>
   `${asset.kind} from ${asset.taken_local}`;
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
-export const tileId = (asset: TimelineAsset): string =>
-  `asset-${asset.id.slice(asset.id.lastIndexOf(":") + 1)}`;
+export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
 
 export function estimateRows(count: number, columns: number): number {
   return Math.max(1, Math.ceil(count / Math.max(columns, 1)));
