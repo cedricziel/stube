@@ -418,8 +418,8 @@
   });
 
   // The grid walks the tiles it shows (see `showsTiles`). The viewer also walks the items a month
-  // holds while it is read again or failed in a way that may pass: a failed read removes nothing. A month keeps no items when the failure says it is gone or not allowed (see
-  // `keepsItems`).
+  // holds while it is read again or failed in a way that may pass: a failed read removes nothing.
+  // A month keeps no items when the failure says it is gone or not allowed (see `keepsItems`).
   const entriesOf = (included: (month: MonthState | undefined) => boolean) =>
     buckets.flatMap((bucket, monthIndex) => {
       const month = contents[bucket.key];
