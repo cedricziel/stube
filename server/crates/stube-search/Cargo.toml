@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+base64.workspace = true
 http = { workspace = true }
 prometheus-client.workspace = true
 serde.workspace = true

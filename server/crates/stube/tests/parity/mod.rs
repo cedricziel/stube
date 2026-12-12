@@ -248,6 +248,36 @@ impl Fixture {
         tx.commit().await.unwrap();
     }
 
+    /// Inserts `count` hidden Photos activities one millisecond apart, older than `newest`.
+    pub async fn seed_dense_hidden_photo_activities(
+        &self,
+        newest: stube_sdk::time::OffsetDateTime,
+        count: i64,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             SELECT $1, \
+                    ('00000000-0000-7000-8000-' || lpad(sequence::text, 12, '0'))::uuid, \
+                    'Create', 'core/account', $2, 'photos/photo', $3, \
+                    $4::timestamptz - sequence * interval '1 millisecond' \
+             FROM generate_series(1, $5::bigint) AS generated(sequence)",
+        )
+        .bind(tx.household())
+        .bind(self.account)
+        .bind(Uuid::now_v7())
+        .bind(newest)
+        .bind(count)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Creates a second household member and returns a user token for it.
     pub async fn other_member_token(&self, scopes: &str, audience: &str) -> String {
         let account = AccountId::new();

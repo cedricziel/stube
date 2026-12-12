@@ -34,7 +34,8 @@ pub(crate) fn keyset(item: &ActivityRecord) -> (OffsetDateTime, Uuid) {
         })
 }
 
-const MAX_GROUP: usize = 1_000;
+/// Most activities one aggregate holds.
+pub(crate) const MAX_GROUP: usize = 1_000;
 
 fn is_aggregable(kind: ActivityType) -> bool {
     matches!(

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use stube_sdk::activity::{ActivityRecord, ActivityType, FeedPage, FeedQuery};
@@ -29,11 +31,27 @@ struct ActivityRow {
     published: OffsetDateTime,
 }
 
+/// The keyset of the last scanned row plus the activities of a withheld open group.
+///
+/// `carry` is the base64url of the 16-byte IDs of the visible members, newest first.
+/// Cursors sealed before it existed decode with an empty carry.
 #[derive(Debug, Serialize, Deserialize)]
 struct FeedCursor {
     published: String,
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carry: Option<String>,
 }
+
+/// Where a request resumes: after a scanned row, with the members of a withheld group.
+#[derive(Debug, Default)]
+struct Resume {
+    after: Option<(OffsetDateTime, Uuid)>,
+    carry: Vec<Uuid>,
+}
+
+/// Most members a withheld group can have: a group of 1,000 is full and never withheld.
+const MAX_CARRY: usize = crate::aggregate::MAX_GROUP - 1;
 
 pub(crate) async fn feed(
     service: &SearchService,
@@ -52,7 +70,7 @@ pub(crate) async fn feed(
     let fingerprint = query_fingerprint(&serde_json::json!({
         "object": query.object.as_ref().map(ToString::to_string),
     }))?;
-    let after = open_cursor(cursors, principal, fingerprint, query.cursor.as_deref())?;
+    let resume = open_cursor(cursors, principal, fingerprint, query.cursor.as_deref())?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = service.tx_source.begin(&scope).await?;
     let enabled = service.household_modules.enabled_set(household).await?;
@@ -63,19 +81,24 @@ pub(crate) async fn feed(
         return Err(Problem::core(CoreProblem::NotFound));
     }
 
+    // Carried members count against the authorization budget, so a request never
+    // authorizes more than `PAGE_SCAN_LIMIT` rows and still advances past the frontier.
+    let scan_limit = PAGE_SCAN_LIMIT - i64::try_from(resume.carry.len()).unwrap_or_default();
+    let mut candidates = load_carried(&mut tx, household, &resume.carry).await?;
     let rows = load_rows(
         &mut tx,
         household,
-        after,
+        resume.after,
         query.object.as_ref(),
-        PAGE_SCAN_LIMIT + 1,
+        scan_limit + 1,
     )
     .await?;
-    let has_older_candidates = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE_SCAN_LIMIT;
+    let has_older_candidates = i64::try_from(rows.len()).unwrap_or(i64::MAX) > scan_limit;
     let scanned_rows = &rows[..rows
         .len()
-        .min(usize::try_from(PAGE_SCAN_LIMIT).unwrap_or(usize::MAX))];
-    let visible = filter_visible(service, &mut tx, principal, &enabled, scanned_rows).await?;
+        .min(usize::try_from(scan_limit).unwrap_or(usize::MAX))];
+    candidates.extend_from_slice(scanned_rows);
+    let visible = filter_visible(service, &mut tx, principal, &enabled, &candidates).await?;
     let actor_names = account_names(&mut tx, household, &visible).await?;
     tx.commit().await?;
 
@@ -89,27 +112,27 @@ pub(crate) async fn feed(
     let mut grouped = crate::aggregate::aggregate(activities);
     let limit = query.limit.unwrap_or(20).clamp(1, 100) as usize;
     let visible_groups_remain = grouped.len() > limit;
-    let resume_before = if visible_groups_remain {
+    let withheld = if visible_groups_remain {
         None
     } else {
-        rows.get(scanned_rows.len())
-            .and_then(|oldest_candidate| {
-                withhold_open_tail(&mut grouped, &visible, scanned_rows, oldest_candidate)
-            })
-            .map(|index| &scanned_rows[index])
+        rows.get(scanned_rows.len()).and_then(|oldest_candidate| {
+            withhold_open_tail(&mut grouped, &visible, oldest_candidate)
+        })
     };
     let has_more = visible_groups_remain || has_older_candidates;
     let mut page: Vec<_> = grouped.into_iter().take(limit).collect();
     enrich_summaries(service, &scope, &mut page).await?;
     let next_cursor = if has_more {
-        if let Some(row) = resume_before {
-            Some((row.published, row.id))
+        let frontier = scanned_rows.last().map(|row| (row.published, row.id));
+        if let Some(carry) = withheld {
+            frontier.map(|keyset| (keyset, carry))
         } else if visible_groups_remain {
-            page.last().map(crate::aggregate::keyset)
+            page.last()
+                .map(|group| (crate::aggregate::keyset(group), Vec::new()))
         } else {
-            scanned_rows.last().map(|row| (row.published, row.id))
+            frontier.map(|keyset| (keyset, Vec::new()))
         }
-        .map(|keyset| seal_cursor(cursors, principal, fingerprint, keyset))
+        .map(|(keyset, carry)| seal_cursor(cursors, principal, fingerprint, keyset, &carry))
         .transpose()?
     } else {
         None
@@ -119,17 +142,16 @@ pub(crate) async fn feed(
 
 /// Withholds the last group when older candidates could still join it.
 ///
-/// A burst is shown whole or not yet: the page leaves out an open trailing group and
-/// the cursor resumes just before its first member, so the next request rescans and
-/// reauthorizes it together with the older rows. Returns the index of the scanned row
-/// that precedes the group. A group that starts the scan stays, because resuming
-/// before it would make no progress; that bounds each request to one scan.
+/// A burst is shown whole or not yet. When the trailing group is open the page leaves
+/// it out and returns its members' IDs for the cursor to carry. The next request loads
+/// them again, reauthorizes them with the older rows after the scanned frontier and
+/// groups them anew. The scan frontier always moves forward, so a burst that starts a
+/// scan, or spans several, is still held back whole and each request stays bounded.
 fn withhold_open_tail(
     grouped: &mut Vec<ActivityRecord>,
     visible: &[ActivityRow],
-    scanned_rows: &[ActivityRow],
     oldest_candidate: &ActivityRow,
-) -> Option<usize> {
+) -> Option<Vec<Uuid>> {
     let tail = grouped.last()?;
     if !crate::aggregate::may_continue(tail, oldest_candidate.published) {
         return None;
@@ -138,11 +160,12 @@ fn withhold_open_tail(
         .aggregate
         .as_ref()
         .map_or(1, |aggregate| aggregate.total_items as usize);
-    let first = visible.get(visible.len().checked_sub(members)?)?;
-    let index = scanned_rows.iter().position(|row| row.id == first.id)?;
-    let before = index.checked_sub(1)?;
-    grouped.pop();
-    Some(before)
+    let first = visible.len().checked_sub(members)?;
+    let carry: Vec<Uuid> = visible[first..].iter().map(|row| row.id).collect();
+    (carry.len() <= MAX_CARRY).then(|| {
+        grouped.pop();
+        carry
+    })
 }
 
 fn open_cursor(
@@ -150,9 +173,9 @@ fn open_cursor(
     principal: &Principal,
     fingerprint: [u8; 32],
     token: Option<&str>,
-) -> Result<Option<(OffsetDateTime, Uuid)>, Problem> {
+) -> Result<Resume, Problem> {
     let Some(token) = token else {
-        return Ok(None);
+        return Ok(Resume::default());
     };
     let value = cursors
         .open(principal, "activity", fingerprint, token)
@@ -161,7 +184,10 @@ fn open_cursor(
     let published =
         OffsetDateTime::parse(&cursor.published, &Rfc3339).map_err(|_| invalid_cursor())?;
     let id = Uuid::parse_str(&cursor.id).map_err(|_| invalid_cursor())?;
-    Ok(Some((published, id)))
+    Ok(Resume {
+        after: Some((published, id)),
+        carry: decode_carry(cursor.carry.as_deref())?,
+    })
 }
 
 fn seal_cursor(
@@ -169,6 +195,7 @@ fn seal_cursor(
     principal: &Principal,
     fingerprint: [u8; 32],
     (published, id): (OffsetDateTime, Uuid),
+    carry: &[Uuid],
 ) -> Result<String, Problem> {
     let published = published
         .format(&Rfc3339)
@@ -176,9 +203,36 @@ fn seal_cursor(
     let value = serde_json::to_value(FeedCursor {
         published,
         id: id.to_string(),
+        carry: encode_carry(carry),
     })
     .map_err(|error| Problem::internal(&error))?;
     cursors.seal(principal, "activity", fingerprint, &value)
+}
+
+/// Packs IDs as raw bytes so a full carry of 999 stays near 21 KiB before sealing.
+fn encode_carry(ids: &[Uuid]) -> Option<String> {
+    (!ids.is_empty()).then(|| {
+        let bytes: Vec<u8> = ids.iter().flat_map(|id| *id.as_bytes()).collect();
+        URL_SAFE_NO_PAD.encode(bytes)
+    })
+}
+
+fn decode_carry(token: Option<&str>) -> Result<Vec<Uuid>, Problem> {
+    let Some(token) = token else {
+        return Ok(Vec::new());
+    };
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| invalid_cursor())?;
+    if !bytes.len().is_multiple_of(16) || bytes.len() / 16 > MAX_CARRY {
+        return Err(invalid_cursor());
+    }
+    Ok(bytes
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(|chunk| Uuid::from_bytes(*chunk))
+        .collect())
 }
 
 fn invalid_cursor() -> Problem {
@@ -221,6 +275,31 @@ async fn load_rows(
     .map_err(|error| Problem::internal(&error))
 }
 
+/// Loads the carried members of a withheld group again, newest first.
+///
+/// An activity purged since is skipped; the rest are authorized with the scanned rows.
+async fn load_carried(
+    tx: &mut stube_sdk::HouseholdTx,
+    household: stube_sdk::HouseholdId,
+    ids: &[Uuid],
+) -> Result<Vec<ActivityRow>, Problem> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as::<_, ActivityRow>(
+        "SELECT id, type, actor_kind, actor_id, object_kind, object_id, target_kind, \
+                target_id, origin_kind, origin_id, published \
+         FROM core.activities \
+         WHERE household_id = $1 AND id = ANY($2) \
+         ORDER BY published DESC, id DESC",
+    )
+    .bind(household)
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
 async fn object_is_visible(
     service: &SearchService,
     tx: &mut stube_sdk::HouseholdTx,
@@ -258,14 +337,18 @@ async fn filter_visible(
             continue;
         }
         let refs = if row.r#type == "Delete" {
-            let mut refs = match (&row.origin_kind, row.origin_id) {
-                (Some(kind), Some(id)) => vec![ObjectRef::new(kind.clone(), id)],
+            // The deleted object has no tuples left, so its origin carries the grant;
+            // a Delete without one is invisible whatever else it names.
+            match (&row.origin_kind, row.origin_id) {
+                (Some(kind), Some(id)) => {
+                    let mut refs = vec![ObjectRef::new(kind.clone(), id)];
+                    if let (Some(kind), Some(id)) = (&row.target_kind, row.target_id) {
+                        refs.push(ObjectRef::new(kind.clone(), id));
+                    }
+                    refs
+                }
                 _ => Vec::new(),
-            };
-            if let (Some(kind), Some(id)) = (&row.target_kind, row.target_id) {
-                refs.push(ObjectRef::new(kind.clone(), id));
             }
-            refs
         } else {
             let mut refs = vec![ObjectRef::new(row.object_kind.clone(), row.object_id)];
             if let (Some(kind), Some(id)) = (&row.target_kind, row.target_id) {
@@ -732,12 +815,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn open_group_that_starts_the_scan_is_shown_and_older_activity_stays_reachable() {
+    async fn open_group_that_starts_the_scan_is_withheld_until_whole() {
         let Boundary {
-            fixture,
-            principal,
-            first,
-            second,
+            fixture, principal, ..
         } = boundary(false, Duration::seconds(30)).await;
 
         let page = fixture
@@ -746,8 +826,11 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].object, first);
+        assert_eq!(
+            page.items.as_slice(),
+            &[],
+            "a burst that starts the scan waits for its older members"
+        );
         let next = fixture
             .service
             .feed(
@@ -757,8 +840,172 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next.items.len(), 1);
-        assert_eq!(next.items[0].object, second);
+        assert_eq!(next.items[0].aggregate.as_ref().unwrap().total_items, 2);
         assert!(next.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn revocation_strips_members_withheld_from_a_group_that_starts_the_scan() {
+        let Boundary {
+            fixture,
+            principal,
+            first,
+            second,
+        } = boundary(false, Duration::seconds(30)).await;
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+        assert_eq!(page.items.as_slice(), &[]);
+        fixture.authz.grant(first.uuid(), false);
+
+        let next = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(page.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(next.items.len(), 1);
+        assert!(next.items[0].aggregate.is_none());
+        assert_eq!(next.items[0].object, second);
+    }
+
+    /// A burst whose first member starts the scan and whose last member lies beyond a
+    /// second full window: `A`, 19,999 hidden rows, `B`, 19,998 hidden rows, `C`.
+    async fn three_window_burst() -> (Fixture, Principal, [GlobalId; 3]) {
+        let fixture = Fixture::new().await;
+        let newest = OffsetDateTime::now_utc() - Duration::hours(1);
+        let actor = GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap();
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(album.uuid(), true);
+        let photos: Vec<_> = (0..3)
+            .map(|_| GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap())
+            .collect();
+        for (photo, published) in photos.iter().zip([
+            newest,
+            newest - Duration::microseconds(19_999_500),
+            newest - Duration::seconds(40),
+        ]) {
+            fixture.authz.grant(photo.uuid(), true);
+            fixture
+                .record(
+                    NewActivity::new(ActivityType::Add, actor.clone(), photo.clone())
+                        .target(album.clone())
+                        .published(published),
+                )
+                .await;
+        }
+        fixture
+            .seed_dense_hidden_photo_activities(newest, 39_997)
+            .await;
+        let principal = fixture.principal(&["core:read", "photos:read"]);
+        let [a, b, c]: [GlobalId; 3] = photos.try_into().unwrap();
+        (fixture, principal, [a, b, c])
+    }
+
+    #[tokio::test]
+    async fn burst_spanning_several_windows_is_emitted_once_and_whole() {
+        let (fixture, principal, _) = three_window_burst().await;
+        let mut cursor = None;
+        let mut shown = Vec::new();
+        let mut pages = 0;
+        loop {
+            let mut query = FeedQuery::new();
+            if let Some(cursor) = cursor.take() {
+                query = query.cursor(cursor);
+            }
+            let page = fixture.service.feed(&principal, query).await.unwrap();
+            pages += 1;
+            shown.extend(page.items);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        assert_eq!(pages, 3, "one request per window");
+        assert_eq!(shown.len(), 1, "no page shows part of the burst");
+        assert_eq!(shown[0].aggregate.as_ref().unwrap().total_items, 3);
+    }
+
+    #[tokio::test]
+    async fn revocation_strips_members_carried_across_several_windows() {
+        let (fixture, principal, [a, b, c]) = three_window_burst().await;
+        let first = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+        assert_eq!(first.items.as_slice(), &[]);
+        let second = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(first.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second.items.as_slice(), &[]);
+        fixture.authz.grant(a.uuid(), false);
+        fixture.authz.grant(b.uuid(), false);
+
+        let last = fixture
+            .service
+            .feed(
+                &principal,
+                FeedQuery::new().cursor(second.next_cursor.unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(last.items.len(), 1);
+        assert!(last.items[0].aggregate.is_none());
+        assert_eq!(last.items[0].object, c);
+        assert!(last.next_cursor.is_none());
+    }
+
+    #[test]
+    fn carry_round_trips_at_its_maximum_and_refuses_more() {
+        let ids: Vec<_> = (0..super::MAX_CARRY).map(|_| Uuid::now_v7()).collect();
+
+        let token = super::encode_carry(&ids).unwrap();
+
+        assert_eq!(super::decode_carry(Some(&token)).unwrap(), ids);
+        assert!(super::encode_carry(&[]).is_none());
+        assert_eq!(super::decode_carry(None).unwrap(), Vec::<Uuid>::new());
+        let too_many: Vec<_> = (0..=super::MAX_CARRY).map(|_| Uuid::now_v7()).collect();
+        assert!(super::decode_carry(super::encode_carry(&too_many).as_deref()).is_err());
+        assert!(super::decode_carry(Some("AAAA")).is_err());
+    }
+
+    #[tokio::test]
+    async fn delete_without_origin_is_invisible_even_with_a_visible_target() {
+        let fixture = Fixture::new().await;
+        let album = GlobalId::from_parts("photos", "album", Uuid::now_v7()).unwrap();
+        fixture.authz.grant(album.uuid(), true);
+        fixture
+            .record(
+                NewActivity::new(
+                    ActivityType::Delete,
+                    GlobalId::from_parts("core", "account", Uuid::now_v7()).unwrap(),
+                    GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap(),
+                )
+                .target(album),
+            )
+            .await;
+        let principal = fixture.principal(&["core:read", "photos:read"]);
+
+        let page = fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
+
+        assert_eq!(page.items.as_slice(), &[]);
     }
 
     #[tokio::test]

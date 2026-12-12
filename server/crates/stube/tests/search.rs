@@ -150,6 +150,44 @@ mod http {
             f.stop().await;
         }
 
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_withheld_burst_at_maximum_carry_follows_the_next_url() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Burst object");
+            let object = activity_object(&item);
+            let newest = OffsetDateTime::now_utc() - time::Duration::hours(1);
+            // 999 members, 19,001 hidden rows, then the member that fills the group.
+            for index in 0..999_i64 {
+                f.seed_activity("Create", &object, newest - time::Duration::seconds(index))
+                    .await;
+            }
+            f.seed_dense_hidden_photo_activities(newest - time::Duration::seconds(998), 19_001)
+                .await;
+            f.seed_activity("Create", &object, newest - time::Duration::seconds(1_020))
+                .await;
+
+            let first = f.rest(&user(&f), "GET", "/api/v1/activity?limit=20", None);
+
+            assert_eq!(first.status, 200, "{}", first.text);
+            assert_eq!(first.body["orderedItems"], json!([]), "the burst waits");
+            let next = first.body["next"].as_str().unwrap();
+            let target = next.strip_prefix(&format!("http://{}", f.addr)).unwrap();
+            assert!(
+                target.len() < 32 * 1024,
+                "a maximum carry keeps the request target under 32 KiB, got {}",
+                target.len()
+            );
+
+            let second = f.rest(&user(&f), "GET", target, None);
+
+            assert_eq!(second.status, 200, "{}", second.text);
+            let items = second.body["orderedItems"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["object"]["totalItems"], 1_000);
+            assert!(second.body["next"].is_null());
+            f.stop().await;
+        }
+
         /// A Delete burst whose origin the caller may view, over objects the resolver
         /// either describes (as if they still existed) or cannot read at all.
         async fn delete_burst(f: &Fixture, deleted: &[GlobalId]) -> GlobalId {
