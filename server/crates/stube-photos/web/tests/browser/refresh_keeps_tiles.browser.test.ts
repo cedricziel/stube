@@ -128,24 +128,27 @@ describe("Photos refresh in a real browser", () => {
         sawBusy = true;
     }, 5);
 
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Favourited 1 photo");
-    });
-    await waitFor(() => {
-      expect(sawBusy).toBe(true);
-    });
-    // The arrows work on the tiles that are shown while the month is read.
-    await waitFor(() => {
-      expect(document.activeElement).toBe(listbox);
-    });
-    const before = listbox.getAttribute("aria-activedescendant");
-    await userEvent.keyboard("{ArrowRight}");
-    expect(listbox.getAttribute("aria-activedescendant")).not.toBe(before);
-    await waitFor(() => {
-      expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("aria-busy")).toBeNull();
-    });
-    clearInterval(watch);
+    try {
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Favourited 1 photo");
+      });
+      await waitFor(() => {
+        expect(sawBusy).toBe(true);
+      });
+      // The arrows work on the tiles that are shown while the month is read.
+      await waitFor(() => {
+        expect(document.activeElement).toBe(listbox);
+      });
+      const before = listbox.getAttribute("aria-activedescendant");
+      await userEvent.keyboard("{ArrowRight}");
+      expect(listbox.getAttribute("aria-activedescendant")).not.toBe(before);
+      await waitFor(() => {
+        expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("aria-busy")).toBeNull();
+      });
+    } finally {
+      clearInterval(watch);
+    }
 
     expect(fewest).toBe(3);
     expect(options()).toHaveLength(3);
