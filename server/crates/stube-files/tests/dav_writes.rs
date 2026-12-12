@@ -747,6 +747,50 @@ async fn batched_dav_copy_records_one_root_activity_for_the_requester() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn destination_acl_denied_copy_records_no_activity() {
+    let world = World::new(None).await;
+    let (space, _) = common::home(&world.ctx, &world.viewer).await;
+    let shared = world.share_viewer_folder("Shared").await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    common::linked_folder(&mut tx, &world.viewer, space, world.viewer_root, "source").await;
+    tx.commit().await.unwrap();
+    let before = world.activities().await;
+
+    // The viewer's token carries the files write scope; only the ACL on the destination
+    // refuses.
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/source/",
+        VIEWER,
+        &[
+            ("host", "files.test"),
+            (
+                "destination",
+                "http://files.test/dav/files/home/Shared/copied/",
+            ),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    assert_eq!(world.activities().await, before);
+    assert!(
+        world
+            .children_as(shared, VIEWER)
+            .await
+            .iter()
+            .all(|item| item["name"] != "copied")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn proppatch_stores_dead_property_and_refuses_live() {
     let world = World::new(None).await;
     world.seed_file("property.txt", b"body").await;
