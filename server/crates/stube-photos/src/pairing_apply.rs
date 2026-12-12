@@ -1,12 +1,6 @@
 //! Writes a Live Photo pairing plan inside the caller's transaction (design D3, "Lifecycle").
 //!
-//! Nothing calls [`reconcile`] yet: the first caller arrives with the `live_photos_pairing`
-//! gate, so no `motion_of` is written and nothing is hidden until then.
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "lifecycle layer 3 calls reconcile")
-)]
+//! Only the gated `photos.pair` job calls [`reconcile`].
 
 use stube_sdk::HouseholdTx;
 use stube_sdk::db::sqlx;

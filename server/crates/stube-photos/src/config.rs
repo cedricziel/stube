@@ -60,6 +60,10 @@ pub struct PhotosConfig {
     pub allow_weak_sandbox: bool,
     /// The pixel cap checked from the header before a decode.
     pub max_pixels: u64,
+    /// Whether the `photos.pair` job may write Live Photo pairs (design D3). Keep it `false`
+    /// until the "Before activation" list of the lifecycle is done; turning it off later
+    /// does not unpair anything.
+    pub live_photos_pairing: bool,
     /// The `libvips` toolchain; `None` looks it up on `PATH`.
     pub vips_path: Option<PathBuf>,
     /// The `ffmpeg` binary; `None` looks it up on `PATH`.
@@ -86,6 +90,7 @@ impl Default for PhotosConfig {
             decode_memory: 1 << 30,
             allow_weak_sandbox: false,
             max_pixels: 200_000_000,
+            live_photos_pairing: false,
             vips_path: None,
             ffmpeg_path: None,
             ffprobe_path: None,
@@ -438,6 +443,7 @@ mod tests {
         assert_eq!(config.decode_memory, 1 << 30);
         assert!(!config.allow_weak_sandbox);
         assert_eq!(config.max_pixels, 200_000_000);
+        assert!(!config.live_photos_pairing);
         assert_eq!(config.vips_path, None);
         assert_eq!(config.ffmpeg_path, None);
         assert_eq!(config.ffprobe_path, None);
@@ -454,6 +460,19 @@ mod tests {
         }));
         let message = config.unwrap_err().0;
         assert!(message.starts_with(PREFIX), "{message}");
+    }
+
+    #[test]
+    fn live_photos_pairing_defaults_off() {
+        assert!(!PhotosConfig::parse(&json!({})).unwrap().live_photos_pairing);
+        assert!(!PhotosConfig::default().live_photos_pairing);
+    }
+
+    #[test]
+    fn live_photos_pairing_parses() {
+        let config = PhotosConfig::parse(&json!({"live_photos_pairing": true})).unwrap();
+        assert!(config.live_photos_pairing);
+        assert!(PhotosConfig::parse(&json!({"live_photo_pairing": true})).is_err());
     }
 
     #[test]

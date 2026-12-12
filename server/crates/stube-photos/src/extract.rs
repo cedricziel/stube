@@ -1177,7 +1177,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Default)]
-    struct JobsRecorder(Mutex<Vec<EnqueueRequest>>);
+    pub(crate) struct JobsRecorder(pub(crate) Mutex<Vec<EnqueueRequest>>);
 
     #[derive(Debug)]
     struct UnusedBlobs;
@@ -1449,7 +1449,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug)]
-    struct JobControl;
+    pub(crate) struct JobControl;
 
     impl stube_sdk::jobs::JobControl for JobControl {
         fn cancelled(&self) -> BoxFuture<'static, ()> {
