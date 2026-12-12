@@ -77,6 +77,9 @@ pub enum IdempotencyMode {
     Replay,
     /// Like `Replay`, with the stored body sealed: for responses that carry secrets.
     ReplaySealed,
+    /// Like `Replay`, but invokes the route handler on a replay so it can recheck
+    /// authorization before returning the stored response.
+    ReplayAuthorized,
 }
 
 /// The credentials a route accepts.
