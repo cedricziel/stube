@@ -1,3 +1,4 @@
+import { ProblemError } from "@stube/sdk";
 import { SELECTION_CAP } from "./selection.ts";
 import { knownValue, type StateFlag } from "./state.ts";
 import type { TimelineAsset } from "./timeline.ts";
@@ -49,11 +50,17 @@ export function bulkFailure(flag: StateFlag, value: boolean): string {
   return `The photos couldn't be ${past}`;
 }
 
-/** The title the server gave the problem, trimmed, or nothing when it gave none. */
+/**
+ * The title the server gave the problem, trimmed, or nothing when it gave none. Only an
+ * `application/problem+json` object is the server's word (the SDK decides that); a proxy's or a
+ * gateway's JSON error is not. The SDK names a problem without a title after the status line, which
+ * is not the server's word either, so the title is read from the body itself.
+ */
 export async function problemTitle(response: Response): Promise<string> {
+  if (!(await ProblemError.fromResponse(response))) return "";
   try {
-    const body = (await response.json()) as { title?: unknown } | null;
-    return typeof body?.title === "string" ? body.title.trim() : "";
+    const body = (await response.clone().json()) as { title?: unknown };
+    return typeof body.title === "string" ? body.title.trim() : "";
   } catch {
     return "";
   }
