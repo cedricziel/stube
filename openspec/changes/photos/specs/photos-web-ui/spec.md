@@ -92,6 +92,40 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** a member opens a video
 - **THEN** the viewer shows its preview image, a "Video" label and the duration, and nothing plays
 
+### Requirement: Viewer info panel
+
+The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview.
+
+#### Scenario: Only returned fields
+
+- **WHEN** the asset read returns no `location`, `place` or `file_path`
+- **THEN** the panel shows no place, coordinates or path rows, and a response with them shows each
+
+#### Scenario: Link or album-only viewer sees no path or location
+
+- **WHEN** a share-link principal, or a member who sees the asset only through an album, opens the panel
+- **THEN** it shows the file name but no path, place or coordinates, because the asset read omitted them
+
+#### Scenario: Navigation without stale metadata
+
+- **WHEN** the panel is open and the member moves to the next asset while its read is pending
+- **THEN** the previous asset's values disappear at once, the panel shows a loading state, and a late answer for the previous asset is never shown
+
+#### Scenario: Details unavailable
+
+- **WHEN** the asset read answers 404 for the shown asset
+- **THEN** the panel says "Details are no longer available" and shows no metadata
+
+#### Scenario: Keyboard
+
+- **WHEN** a member focuses the "Info" button and presses `Enter` or `Space`
+- **THEN** `aria-expanded` toggles, the panel it controls opens or closes, and the open panel is focusable so it can scroll by keyboard
+
+#### Scenario: Compact screen
+
+- **WHEN** the viewport is 720 px wide or less with the panel open
+- **THEN** the panel sits below the preview and the page does not scroll horizontally
+
 ### Requirement: Viewer
 
 The viewer SHALL show the preview first and the original when zoomed past 100 % if displayable, play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
