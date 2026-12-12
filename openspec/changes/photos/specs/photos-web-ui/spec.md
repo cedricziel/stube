@@ -83,6 +83,25 @@ A member session SHALL offer a "Show" choice between "All photos" and "Favourite
 - **WHEN** the shown asset disappears from the list after a favourite write that did not take it out of the view (a favourite in All photos, or a favourite again in Favourites), for example because its month answered 403 or 404 or another device removed it
 - **THEN** the viewer closes instead of moving to a neighbour
 
+### Requirement: Archive view of the timeline
+
+A member session SHALL offer "Archive" as a third choice of the "Show" control that sets `?view=archive` on the route (keeping the route's other query values), so the timeline lists only the caller's archived assets through the same bucket requests with `view=archive`; a link session SHALL not offer it. The view shares the Favourites view's handling of responses for a view left behind and of the scroll position.
+
+#### Scenario: Switch to the archive
+
+- **WHEN** a member chooses "Archive"
+- **THEN** the route becomes `?view=archive`, the buckets and months are requested with `view=archive`, and only the archived assets are listed, with "Nothing archived" and "Archived photos appear here." when there are none
+
+#### Scenario: Unarchive in the archive view
+
+- **WHEN** a member unarchives the asset shown in the viewer while the Archive view is open
+- **THEN** the viewer shows the nearest remaining neighbour, else closes, with the status "Unarchived" and focus in the dialog or, with nothing left to show, on the view choice
+
+#### Scenario: Other changes keep the asset in the archive
+
+- **WHEN** a member favourites or unfavourites the asset shown in the viewer while the Archive view is open
+- **THEN** the viewer keeps the asset
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
