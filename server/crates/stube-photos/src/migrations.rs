@@ -30,6 +30,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "content-identifier",
         sql: include_str!("../migrations/0005_content_identifier.sql"),
     },
+    Migration {
+        version: 6,
+        name: "motion-lookup",
+        sql: include_str!("../migrations/0006_motion_lookup.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -162,5 +167,29 @@ mod tests {
                     .await;
             assert_eq!(result.is_ok(), accepted, "{}", identifier.len());
         }
+    }
+
+    #[tokio::test]
+    async fn motion_partner_lookup_has_its_index() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+
+        let definition: Option<String> = sqlx::query_scalar(
+            "SELECT indexdef FROM pg_indexes \
+             WHERE schemaname = 'm_photos' AND indexname = 'assets_motion_of'",
+        )
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+
+        let definition = definition.expect("assets_motion_of exists");
+        assert!(
+            definition.contains("(household_id, motion_of)"),
+            "{definition}"
+        );
+        assert!(definition.contains("motion_of IS NOT NULL"), "{definition}");
+        assert!(!definition.contains("UNIQUE"), "{definition}");
     }
 }

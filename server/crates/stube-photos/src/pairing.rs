@@ -68,6 +68,43 @@ fn stem(file_name: &str) -> &str {
         .map_or(file_name, |(stem, _)| stem)
 }
 
+fn gap_ms(still: &Candidate, clip: &Candidate) -> i64 {
+    let gap = (still.taken_at - clip.taken_at).whole_milliseconds().abs();
+    i64::try_from(gap).unwrap_or(i64::MAX)
+}
+
+fn within_clip_limits(clip: &Candidate, gap_ms: i64) -> bool {
+    clip.duration_ms.is_some_and(|ms| ms <= MAX_VIDEO_MS) && gap_ms <= MAX_GAP_MS
+}
+
+/// Whether `photo` and `video` may be paired, ignoring every other candidate: a still and
+/// a clip of one known space with the same content identifier, or with the same folder
+/// and lower-cased stem, the clip lasting at most 5 s and taken at most 2 s from the
+/// still. [`match_motion`] only ever pairs eligible candidates; a read-time check calls
+/// this to refuse a pairing the data no longer supports.
+pub(crate) fn eligible(photo: &Candidate, video: &Candidate) -> bool {
+    if photo.kind != Kind::Photo || video.kind != Kind::Video {
+        return false;
+    }
+    if photo.space_id.is_none() || photo.space_id != video.space_id {
+        return false;
+    }
+    let same_identifier = photo
+        .content_identifier
+        .as_deref()
+        .is_some_and(|identifier| video.content_identifier.as_deref() == Some(identifier));
+    if same_identifier {
+        return true;
+    }
+    let (photo_name, video_name) = (
+        photo.file_name.to_lowercase(),
+        video.file_name.to_lowercase(),
+    );
+    photo.folder == video.folder
+        && stem(&photo_name) == stem(&video_name)
+        && within_clip_limits(video, gap_ms(photo, video))
+}
+
 /// The `(photo, video)` pairs of `candidates`, sorted by photo id.
 ///
 /// A still and a clip pair when they share a known Files space (an unknown space never
@@ -122,12 +159,8 @@ pub(crate) fn match_motion(candidates: &[Candidate]) -> Vec<(Uuid, Uuid)> {
         for &photo in &group.photos {
             for &video in &group.videos {
                 let (still, clip) = (&candidates[photo as usize], &candidates[video as usize]);
-                let gap_ms = (still.taken_at - clip.taken_at).whole_milliseconds().abs();
-                let gap_ms = i64::try_from(gap_ms).unwrap_or(i64::MAX);
-                let eligible = by_identifier
-                    || (clip.duration_ms.is_some_and(|ms| ms <= MAX_VIDEO_MS)
-                        && gap_ms <= MAX_GAP_MS);
-                if eligible {
+                let gap_ms = gap_ms(still, clip);
+                if by_identifier || within_clip_limits(clip, gap_ms) {
                     edges.push(Edge {
                         photo,
                         video,
@@ -456,5 +489,58 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn eligible_matches_match_motion() {
+        let mut other_folder = video(2, "IMG_1.MOV");
+        other_folder.folder = "Elsewhere".to_owned();
+        let mut other_space = video(2, "IMG_1.MOV");
+        other_space.space_id = Some(OTHER_SPACE);
+        let mut unknown_space = video(2, "IMG_1.MOV");
+        unknown_space.space_id = None;
+        let mut long = video(2, "IMG_1.MOV");
+        long.duration_ms = Some(5001);
+        let mut unknown_length = video(2, "IMG_1.MOV");
+        unknown_length.duration_ms = None;
+        let mut same_identifier = with_id(video(2, "other.mov"), "ID-1");
+        same_identifier.folder = "Elsewhere".to_owned();
+        same_identifier.duration_ms = Some(60_000);
+        let mut identifier_other_space = same_identifier.clone();
+        identifier_other_space.space_id = Some(OTHER_SPACE);
+        let clips = [
+            video(2, "img_1.mov"),
+            at(video(2, "IMG_1.MOV"), 2000),
+            at(video(2, "IMG_1.MOV"), -2001),
+            video(2, "IMG_2.MOV"),
+            other_folder,
+            other_space,
+            unknown_space,
+            long,
+            unknown_length,
+            same_identifier,
+            identifier_other_space,
+            video(2, "IMG_1.HEIC"),
+        ];
+        for still in [
+            photo(1, "IMG_1.HEIC"),
+            with_id(photo(1, "IMG_1.HEIC"), "ID-1"),
+        ] {
+            for clip in &clips {
+                assert_eq!(
+                    eligible(&still, clip),
+                    match_motion(&[still.clone(), clip.clone()]) == [pair(1, 2)],
+                    "{clip:?} against {still:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn eligible_needs_a_still_and_a_clip() {
+        let (still, clip) = (photo(1, "IMG_1.HEIC"), video(2, "IMG_1.MOV"));
+        assert!(eligible(&still, &clip));
+        assert!(!eligible(&clip, &still));
+        assert!(!eligible(&still, &photo(2, "IMG_1.HEIC")));
     }
 }

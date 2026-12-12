@@ -113,7 +113,7 @@ A module SHALL be able to read another module's content only for object types li
 
 #### Scenario: Link visitor of an album
 
-- **WHEN** a link principal whose link grants `view` on an album containing A requests A's motion video
+- **WHEN** a link principal whose link grants `view` on an album containing A requests A's original
 - **THEN** Photos' `read_for(F, via = A)` returns the bytes, and the visitor still cannot read F through Files' routes
 
 ### Requirement: Content versions
