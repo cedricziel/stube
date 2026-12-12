@@ -202,7 +202,15 @@ async fn aggregate_buckets(
     sqlx::query_as::<_, (String, i64, String)>(concat!(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
          string_agg(concat(a.id::text, ':', a.revision::text, ':', \
-           COALESCE(s.version, 0)::text), ';' ORDER BY a.id) \
+           COALESCE(s.version, 0)::text, ':', \
+           COALESCE((SELECT concat(v.id::text, '.', v.revision::text, '.', \
+                        (v.id = ANY($1::uuid[]))::int::text, '.', COALESCE(cs.hidden, false)::int::text) \
+                     FROM m_photos.assets v \
+                     LEFT JOIN m_photos.asset_account_state cs \
+                       ON cs.household_id = v.household_id AND cs.asset_id = v.id \
+                      AND cs.account_id = $2 \
+                     WHERE v.household_id = a.household_id AND v.motion_of = a.id), '')), \
+           ';' ORDER BY a.id) \
          FROM unnest($1::uuid[]) AS visible(id) \
          JOIN m_photos.assets a ON a.id = visible.id \
          LEFT JOIN m_photos.asset_account_state s \
@@ -281,7 +289,7 @@ fn ensure_library_size(len: usize, max: u32) -> Result<(), Problem> {
 
 /// Names the shape and values of the bucket items an etag stands for; change it whenever
 /// they change, so clients holding an older etag read the bucket again.
-const BUCKET_FORMAT: &[u8] = b"photos-bucket-v2";
+const BUCKET_FORMAT: &[u8] = b"photos-bucket-v3";
 
 /// The etag of one bucket's contents.
 fn bucket_etag(members: &str) -> String {

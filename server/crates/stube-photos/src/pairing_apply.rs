@@ -48,7 +48,7 @@ pub(crate) async fn apply(
 ) -> Result<Outcome, sqlx::Error> {
     let household = tx.household();
     let mut cleared: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE m_photos.assets SET motion_of = NULL \
+        "UPDATE m_photos.assets SET motion_of = NULL, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = ANY($2) AND motion_of IS NOT NULL RETURNING id",
     )
     .bind(household)
@@ -78,7 +78,8 @@ pub(crate) async fn apply(
         .is_some();
         let written = still_ready
             && sqlx::query(
-                "UPDATE m_photos.assets SET motion_of = $2 \
+                "UPDATE m_photos.assets SET motion_of = $2, revision = revision + 1, \
+                   updated_at = now() \
                  WHERE household_id = $1 AND id = $3 AND kind = 'video' AND motion_of IS NULL \
                    AND state = 'ready' AND trashed_at IS NULL AND space_id = $4 \
                    AND folder_path = $5 AND file_etag = $6",

@@ -14,6 +14,7 @@ mod lifecycle;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;
+mod motion;
 mod pairing;
 mod pairing_apply;
 mod pairing_job;

@@ -1,5 +1,7 @@
 //! REST routes for the Photos timeline.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
@@ -29,6 +31,7 @@ use uuid::Uuid;
 
 use crate::assets::{self, PhotosAsset};
 use crate::config::PhotosConfig;
+use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
 use crate::timeline::{self, AssetKind, BucketList, TimelineView};
 
@@ -1359,6 +1362,7 @@ async fn bucket_items(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    let playable = playable_stills(tx, principal, ids, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let global_id = stube_sdk::ids::GlobalId::from_parts("photos", "asset", row.id)
@@ -1375,10 +1379,36 @@ async fn bucket_items(
                     .thumbhash
                     .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
                 thumb_v: row.thumb_v,
-                has_motion: false,
+                has_motion: playable.contains(&row.id),
             })
         })
         .collect()
+}
+
+/// The listed stills whose clip the caller may play: it is among the `visible` ids, and
+/// `/motion` would serve it. Links never play motion.
+async fn playable_stills(
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    principal: &Principal,
+    visible: &[Uuid],
+    rows: &[PhotosTimelineBucketItemRow],
+) -> Result<HashSet<Uuid>, Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Ok(HashSet::new());
+    }
+    let stills: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "photo")
+        .map(|row| row.id)
+        .collect();
+    let account = principal.account_id().map(|id| id.uuid());
+    let visible: HashSet<&Uuid> = visible.iter().collect();
+    Ok(motion::playable_clips(tx, account, &stills)
+        .await?
+        .into_iter()
+        .filter(|(_, clip)| visible.contains(clip))
+        .map(|(still, _)| still)
+        .collect())
 }
 
 #[cfg(test)]
