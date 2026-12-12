@@ -1948,6 +1948,18 @@ mod tests {
     }
 
     #[test]
+    fn album_list_and_detail_routes_are_registered() {
+        let routes = super::routes();
+        for (path, operation_id) in [("/albums", "listAlbums"), ("/albums/{id}", "getAlbum")] {
+            let route = routes
+                .iter()
+                .find(|route| route.method == http::Method::GET && route.path == path)
+                .unwrap_or_else(|| panic!("{path} route is registered"));
+            assert_eq!(route.op.operation_id.as_deref(), Some(operation_id));
+        }
+    }
+
+    #[test]
     fn library_status_route_is_registered() {
         let route = super::routes()
             .into_iter()
