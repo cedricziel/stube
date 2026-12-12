@@ -135,23 +135,27 @@
   let bulkRun = 0;
   const loadedItems = $derived(buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []));
 
+  interface Neighbours {
+    readonly next: string | undefined;
+    readonly prev: string | undefined;
+  }
   /**
    * The nearest assets after and before the active tile that a write of the ids leaves in place, so
    * that the tile the member is on can be replaced by one still listed when the write takes it out.
    */
-  function neighboursOutside(sent: ReadonlySet<string>): { next?: string; prev?: string } | undefined {
+  function neighboursOutside(sent: ReadonlySet<string>): Neighbours | undefined {
     if (gridActiveIndex < 0) return undefined;
-    const free = (entry: (typeof gridEntries)[number]) => !sent.has(entry.asset.id);
+    const free = (entry: { readonly asset: TimelineAsset }) => !sent.has(entry.asset.id);
     return {
       next: gridEntries.slice(gridActiveIndex + 1).find(free)?.asset.id,
-      prev: gridEntries.slice(0, gridActiveIndex).findLast(free)?.asset.id,
+      prev: gridEntries.slice(0, gridActiveIndex).reverse().find(free)?.asset.id,
     };
   }
   /**
    * After tiles left the view: the active tile is the next neighbour still listed, else the
    * previous, and the focus is in the grid, or on the view's radio when nothing is left.
    */
-  async function settleAfterRemoval(neighbours: { next?: string; prev?: string } | undefined): Promise<void> {
+  async function settleAfterRemoval(neighbours: Neighbours | undefined): Promise<void> {
     await tick();
     const listed = (id: string | undefined) =>
       id !== undefined && gridEntries.some((entry) => entry.asset.id === id);
