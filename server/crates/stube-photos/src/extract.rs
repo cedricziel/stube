@@ -3038,7 +3038,8 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        let size = live_photo_jpeg(LIVE_IDENTIFIER).len();
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", size).await;
         update_asset(db, home, asset, MAKE_READY).await;
 
         let run = run_identify_with(
@@ -3071,7 +3072,8 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_2.jpg", 8).await;
+        let (asset, _) =
+            insert_asset(db, home, None, "image/jpeg", "IMG_2.jpg", exif_jpeg().len()).await;
         update_asset(db, home, asset, MAKE_READY).await;
 
         let run = run_identify(
@@ -3723,5 +3725,29 @@ pub(crate) mod tests {
         assert!(matches!(run.outcome, JobOutcome::Done));
         assert_eq!(etag, None);
         assert_eq!(run.kinds, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn identify_skips_an_eligible_file_whose_size_changed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        let (etag, identifier) = etag_and_identifier(db, home, asset).await;
+        assert_eq!((etag, identifier), (None, None));
+        assert_eq!(identified(db, home, asset).await.version, None);
     }
 }
