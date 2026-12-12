@@ -123,12 +123,22 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 
 ### Requirement: Photo zoom in the viewer
 
-The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original` once per content version, keep the fitted preview until the original has loaded, and then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. A failure SHALL be remembered and not retried for that content, and a revalidation SHALL leave the original alone unless the content changed.
+The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original?v=<thumb_v>` once per content version, keep the fitted preview until it loads, then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. Only the current request's result SHALL count, a real failure SHALL be remembered per content, and a revalidation SHALL leave the original alone unless the content changed.
 
 #### Scenario: Original is requested on demand
 
 - **WHEN** a member opens a photo and later zooms
 - **THEN** no original is requested before the zoom, the preview stays fitted while it loads, and once loaded the original replaces it at its pixel size
+
+#### Scenario: Zooming in again
+
+- **WHEN** the original is shown and a member presses `+` or `=` again
+- **THEN** nothing changes: the same image stays shown, the preview does not return, and the panning region stays focusable
+
+#### Scenario: Abandoned request
+
+- **WHEN** a member zooms out, or leaves the asset and returns, before the original finished decoding
+- **THEN** the late result of that request is ignored, a later zoom requests the original afresh, and the content is not marked as failed
 
 #### Scenario: Revalidation keeps the original
 
@@ -138,7 +148,7 @@ The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose 
 #### Scenario: Changed content
 
 - **WHEN** a revalidation gives the shown asset a new content version
-- **THEN** the old original is dropped at once, the new preview shows, and a zoomed viewer requests the new original with the preview kept until it loads
+- **THEN** the old original is dropped at once, the new preview shows, and a zoomed viewer requests the new original, under a new `v`, with the preview kept until it loads
 
 #### Scenario: Removal or access loss
 
