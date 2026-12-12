@@ -1383,6 +1383,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_forced_reparse_preserves_successful_index_time() {
+        let db = database().await;
+        let household = common::household(db.db(), "index failed forced reparse").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+
+        let successful = run(
+            &context(
+                db.db(),
+                Arc::new(TestContent::new(ContentBehavior::Bytes(wav()))),
+            ),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert_eq!(successful, JobOutcome::Done);
+
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \\
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+        .expect("successful indexing stores its time");
+        tx.commit().await.unwrap();
+
+        let failed = run(
+            &context(
+                db.db(),
+                Arc::new(TestContent::new(ContentBehavior::Bytes(
+                    b"not audio".to_vec(),
+                ))),
+            ),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+        assert_eq!(failed, JobOutcome::Done);
+
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "failed");
+        assert_eq!(state.1.as_deref(), Some("tags-unreadable"));
+        let mut tx = common::begin_as(db.db(), &scope).await;
+        let after = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+            "SELECT indexed_at FROM m_music.tracks \\
+             WHERE household_id=core.current_household() AND file_id=$1",
+        )
+        .bind(file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(after, Some(indexed_at));
+    }
+
+    #[tokio::test]
     async fn unavailable_source_retries() {
         let db = database().await;
         let household = common::household(db.db(), "index unavailable").await;

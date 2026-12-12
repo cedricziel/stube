@@ -19,7 +19,6 @@ use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use futures_util::{FutureExt, StreamExt};
-use http::header::{CONTENT_TYPE, ETAG, LOCATION};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use http_body_util::BodyExt;
 use stube_sdk::{
@@ -40,9 +39,6 @@ pub const IDEMPOTENCY_REPLAYED: HeaderName = HeaderName::from_static("idempotenc
 
 /// Responses above this size are not stored: a retry runs the request again.
 const MAX_STORED_BODY: usize = 1024 * 1024;
-
-/// The response headers a replay repeats (spec: `Content-Type`, `Location`, `ETag`).
-const STORED_HEADERS: [HeaderName; 3] = [CONTENT_TYPE, LOCATION, ETAG];
 
 /// The longest key, in characters (spec: 1 to 255).
 const MAX_KEY_LEN: usize = 255;
@@ -170,29 +166,30 @@ async fn execute(
             return timed_out();
         }
     };
-    if parts.status.is_server_error() {
-        completion.abandon().await;
-    } else {
-        let mut headers = Vec::new();
-        for name in &STORED_HEADERS {
-            let Some(value) = parts.headers.get(name) else {
-                continue;
-            };
-            if let Ok(value) = value.to_str() {
-                headers.push((name.as_str().to_owned(), value.to_owned()));
-            } else {
-                tracing::warn!(header = %name, "a non-ASCII header is not replayed");
+    let headers = parts
+        .headers
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), value.to_owned()))
+        })
+        .collect();
+    let stored = StoredResponse {
+        status: parts.status.as_u16(),
+        headers,
+        body: body.clone(),
+    }
+    .for_replay();
+    // The request ran: its response goes out even when it cannot be stored.
+    match stored {
+        Ok(stored) => {
+            if let Err(problem) = completion.complete_after_response(&stored).await {
+                tracing::error!(?problem, "storing an idempotent response failed");
             }
         }
-        let stored = StoredResponse {
-            status: parts.status.as_u16(),
-            headers,
-            body: body.clone(),
-        };
-        // The request ran: its response goes out even when it cannot be stored.
-        if let Err(problem) = completion.complete_after_response(&stored).await {
-            tracing::error!(?problem, "storing an idempotent response failed");
-        }
+        Err(_) => completion.abandon().await,
     }
     Response::from_parts(parts, Body::from(body))
 }

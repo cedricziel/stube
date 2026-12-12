@@ -58,8 +58,10 @@ The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization
 
 When a `Replay` route commits a mutation with its response, extract
 `Option<Extension<IdempotencyCompletion>>`. If present, call
-`completion.complete(tx.conn(), &response)` before `tx.commit()`. The gateway omits
-the extension when the request has no `Idempotency-Key`, so keep that path working too.
+`completion.complete(tx.conn(), &response)` before `tx.commit()`. The shared SDK policy
+rejects 5xx responses and stores only `Content-Type`, `Location` and `ETag` for replay.
+The gateway omits the extension when the request has no `Idempotency-Key`, so keep that
+path working too.
 
 ## Before you report done
 

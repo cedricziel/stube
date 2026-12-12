@@ -153,6 +153,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_by_member_is_forbidden() {
             let f = Fixture::with_modules_and_env(
@@ -178,6 +179,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_retry_replays_same_job() {
             let f = Fixture::with_modules_and_env(
@@ -215,6 +217,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
         #[tokio::test(flavor = "multi_thread")]
         async fn rescan_rolls_back_enqueue_when_replay_storage_fails() {
             use sha2::{Digest, Sha256};
@@ -310,6 +313,7 @@ mod http {
             f.stop().await;
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
         async fn mark_music_rescan_succeeded(f: &Fixture, job: &str) {
             let job_id = job.parse::<stube_sdk::GlobalId>().unwrap().uuid();
             let mut tx = stube_sdk::scope::TxSource::begin(
@@ -331,6 +335,7 @@ mod http {
             tx.commit().await.unwrap();
         }
 
+        #[cfg(all(feature = "files", feature = "music"))]
         async fn music_rescan_count(f: &Fixture) -> i64 {
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),

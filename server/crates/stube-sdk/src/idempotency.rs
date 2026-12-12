@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
+use http::header::{CONTENT_TYPE, ETAG, LOCATION};
+use http::{HeaderName, HeaderValue};
 
 use crate::BoxFuture;
 use crate::principal::Principal;
@@ -52,6 +54,40 @@ impl std::fmt::Debug for StoredResponse {
             .field("status", &self.status)
             .field("body_len", &self.body.len())
             .finish_non_exhaustive()
+    }
+}
+
+impl StoredResponse {
+    /// Applies the response policy shared by gateway capture and transactional completion.
+    ///
+    /// Server errors cannot be replayed. Only `Content-Type`, `Location` and `ETag` are
+    /// retained, matching the gateway's replay contract.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the response has a 5xx status.
+    pub fn for_replay(&self) -> Result<Self, Problem> {
+        if (500..600).contains(&self.status) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+
+        let mut headers = Vec::new();
+        for allowed in [CONTENT_TYPE, LOCATION, ETAG] {
+            let Some((_, value)) = self.headers.iter().find(|(name, _)| {
+                HeaderName::try_from(name.as_str()).is_ok_and(|name| name == allowed)
+            }) else {
+                continue;
+            };
+            if HeaderValue::try_from(value.as_str()).is_ok() {
+                headers.push((allowed.as_str().to_owned(), value.clone()));
+            }
+        }
+
+        Ok(Self {
+            status: self.status,
+            headers,
+            body: self.body.clone(),
+        })
     }
 }
 
@@ -185,6 +221,7 @@ impl IdempotencyCompletion {
         if response.body.len() > 1024 * 1024 {
             return Err(Problem::core(CoreProblem::Internal));
         }
+        let response = response.for_replay()?;
         let ticket = self.ticket.lock().await;
         let Some(ticket) = ticket.as_ref() else {
             return Err(Problem::core(CoreProblem::Internal));
@@ -193,7 +230,7 @@ impl IdempotencyCompletion {
             return Err(Problem::core(CoreProblem::Internal));
         }
         self.service
-            .complete_in_transaction(ticket, conn, response)
+            .complete_in_transaction(ticket, conn, &response)
             .await?;
         self.completed.store(true, Ordering::Release);
         Ok(())
@@ -211,6 +248,7 @@ impl IdempotencyCompletion {
         if self.is_completed() {
             return Ok(());
         }
+        let response = response.for_replay()?;
         let ticket = self.ticket.lock().await.take();
         let Some(ticket) = ticket else {
             return if self.is_completed() {
@@ -219,7 +257,7 @@ impl IdempotencyCompletion {
                 Err(Problem::core(CoreProblem::Internal))
             };
         };
-        self.service.complete(ticket, response).await
+        self.service.complete(ticket, &response).await
     }
 
     /// Releases the active ticket after a failed request.
@@ -234,6 +272,7 @@ impl IdempotencyCompletion {
     /// Whether the route stored its response transactionally.
     #[doc(hidden)]
     #[must_use]
+    #[cfg(any(test, feature = "core-mint"))]
     fn is_completed(&self) -> bool {
         self.completed.load(Ordering::Acquire)
     }
@@ -249,6 +288,39 @@ impl std::fmt::Debug for IdempotencyCompletion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_policy_keeps_only_gateway_headers_and_rejects_server_errors() {
+        let response = StoredResponse {
+            status: 201,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+                ("set-cookie".into(), "secret=1".into()),
+            ],
+            body: Bytes::from_static(b"created"),
+        };
+
+        let replay = response.for_replay().unwrap();
+
+        assert_eq!(
+            replay.headers,
+            vec![
+                ("content-type".into(), "application/json".into()),
+                ("location".into(), "/tracks/1".into()),
+                ("etag".into(), "\"v1\"".into()),
+            ]
+        );
+        assert!(
+            StoredResponse {
+                status: 503,
+                ..response
+            }
+            .for_replay()
+            .is_err()
+        );
+    }
 
     #[test]
     fn debug_leaves_out_secrets() {

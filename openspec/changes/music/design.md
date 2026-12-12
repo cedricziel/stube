@@ -436,6 +436,10 @@ Not implemented (error 0, HTTP 404): `search`, `getVideos`, `getVideoInfo`, `hls
 
 List responses use the gateway's `Page<T>` with sealed cursors (R30). Item shapes: track `{id, title, artists[{id, name}], album{id, title}, album_artists, disc, track, duration_ms, year, genres, codec, bitrate_kbps, sample_rate, bit_depth, channels, size, mime, file, artwork, starred_at, rating, play_count, last_played_at, mbid, replay_gain, revision}`; global ids in REST bodies are full `stube:music:…` strings.
 
+**Atomic replay response policy.** `StoredResponse::for_replay` is an additive public SDK helper. Gateway capture and `IdempotencyCompletion::{complete, complete_after_response}` use it. It rejects 5xx responses and retains only `Content-Type`, `Location` and `ETag`. A rejected response is not stored, and transactional completion does not mark its handle complete.
+
+This policy serves a cross-cutting need: modules must commit mutations and replay responses atomically. Music rescan and Files writes use this path. The SDK module contract advances additively from `1.5.0` to `1.6.0`. Modules declaring `^1` or `^1.5` remain compatible. Code that requires the helper can declare `^1.6`. `Module` and `ModuleCtx` do not change, so the WIT interface mapping stays the same. The WIT package version continues to follow `MODULE_CONTRACT_VERSION`.
+
 ### D11. MCP tools
 
 All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
