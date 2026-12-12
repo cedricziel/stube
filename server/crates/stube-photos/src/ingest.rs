@@ -22,6 +22,7 @@ const FILE_SUBSCRIBER: &str = "photos.files";
 const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
+const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
@@ -47,6 +48,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(file_subscriber(Arc::clone(&context)));
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
@@ -95,6 +97,15 @@ fn pairing_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscr
         PAIRING_RECOVERY_SUBSCRIBER,
         ["dev.stube.files.file.snapshot"],
         Arc::new(PairingRecovery(context)),
+    )
+    .backfill()
+}
+
+fn identify_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        IDENTIFY_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(IdentifyRecovery(context)),
     )
     .backfill()
 }
@@ -156,6 +167,53 @@ impl EventHandler for PairingRecovery {
                 .map_err(|error| storage_error(&error))?;
             for asset in stale {
                 mark_stale_pending(ctx, tx, asset).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Queues one `photos.identify` job for each ready asset whose Live Photo identifier was
+/// never read (design D3, "Live Photos"). It only enqueues; the job writes.
+#[derive(Debug)]
+struct IdentifyRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for IdentifyRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let asset: Option<(Uuid, i64, String, String, String)> = sqlx::query_as(
+                "SELECT id, content_version, kind, media_type, file_name \
+                 FROM m_photos.assets \
+                 WHERE household_id = $1 AND file_id = $2 AND identifier_version IS NULL \
+                   AND state = 'ready' AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version, kind, media_type, file_name)) = asset
+                && crate::identify::eligible(&kind, &media_type, &file_name)
+            {
+                crate::identify::enqueue_identify(ctx, tx, asset, content_version).await?;
             }
             Ok(())
         })
@@ -1134,8 +1192,8 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
-        pairing_recovery_subscriber, space_hydration_restore_subscriber,
-        space_hydration_subscriber,
+        identify_recovery_subscriber, pairing_recovery_subscriber,
+        space_hydration_restore_subscriber, space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
@@ -4111,5 +4169,242 @@ pub(crate) mod tests {
 
         let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
         assert_eq!(queued, assets.into_iter().collect::<BTreeSet<_>>());
+    }
+
+    fn identify_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        identify_recovery_subscriber(context).handler
+    }
+
+    /// Seeds a ready asset for `file` named `name`, then runs `adjust` (SQL over the
+    /// household and the asset) to put it in the state a case needs.
+    async fn seed_ready(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        name: &str,
+        adjust: Option<&'static str>,
+    ) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let asset = seed_asset(&mut tx, home, file.uuid(), ("Camera", name), None).await;
+        if let Some(sql) = adjust {
+            sqlx::query(sql)
+                .bind(home)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        asset
+    }
+
+    /// The asset's columns the recovery lane must not touch.
+    async fn untouched_columns(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> (i64, String, Option<i64>, Option<String>) {
+        let mut tx = begin(db, home).await;
+        let row = sqlx::query_as(
+            "SELECT revision, state, identifier_version, content_identifier \
+             FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    /// The `(asset, dedup key)` of every identify job, and the number of other jobs.
+    fn identify_jobs(jobs: &JobsRecorder) -> (Vec<(Uuid, String)>, usize) {
+        let requests = jobs.0.lock().unwrap();
+        let identify = requests
+            .iter()
+            .filter(|request| request.kind == "photos.identify")
+            .map(|request| {
+                let payload: serde_json::Value = serde_json::from_str(&request.payload).unwrap();
+                (
+                    serde_json::from_value(payload["asset"].clone()).unwrap(),
+                    request.dedup_key.clone().unwrap(),
+                )
+            })
+            .collect();
+        let others = requests
+            .iter()
+            .filter(|request| request.kind != "photos.identify")
+            .count();
+        (identify, others)
+    }
+
+    fn identify_snapshot(
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        name: &str,
+    ) -> EventEnvelope {
+        snapshot(media_event(home, file, "Camera", name), 1)
+    }
+
+    #[test]
+    fn identify_recovery_has_its_own_snapshot_backfill_lane() {
+        let subscriber = identify_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.identify.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_enqueues_pre_marker_ready_photo_and_video() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(true, Arc::clone(&jobs));
+
+        for name in ["IMG_1.HEIC", "IMG_1.MOV"] {
+            let file = new_file();
+            let asset = seed_ready(db, home, &file, name, None).await;
+            let before = untouched_columns(db, home, asset).await;
+            let start = jobs.0.lock().unwrap().len();
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            let requests = jobs.0.lock().unwrap()[start..].to_vec();
+            assert_eq!(requests.len(), 1, "{name}");
+            assert_eq!(requests[0].kind, "photos.identify", "{name}");
+            assert_eq!(
+                requests[0].dedup_key.as_deref(),
+                Some(format!("identify:{asset}:1").as_str()),
+                "{name}"
+            );
+            assert_eq!(untouched_columns(db, home, asset).await, before, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_skips_marked_pending_trashed_and_ineligible() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(true, Arc::clone(&jobs));
+        let cases: [(&str, &str, &'static str); 5] = [
+            (
+                "marked",
+                "IMG_1.HEIC",
+                "UPDATE m_photos.assets SET identifier_version = 1 \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "pending",
+                "IMG_2.HEIC",
+                "UPDATE m_photos.assets SET state = 'pending' \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            (
+                "trashed",
+                "IMG_3.HEIC",
+                "UPDATE m_photos.assets SET trashed_at = now() \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+            ("png", "IMG_4.PNG", "SELECT $1, $2"),
+            (
+                "mp4",
+                "IMG_5.MP4",
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/mp4' \
+                 WHERE household_id = $1 AND id = $2",
+            ),
+        ];
+
+        for (why, name, adjust) in cases {
+            let file = new_file();
+            seed_ready(db, home, &file, name, Some(adjust)).await;
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            assert_eq!(identify_jobs(&jobs), (Vec::new(), 0), "{why}");
+        }
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_does_nothing_for_a_household_without_photos() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = new_file();
+        seed_ready(db, home, &file, "IMG_1.HEIC", None).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(false, Arc::clone(&jobs));
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &identify_snapshot(home, &file, "IMG_1.HEIC"),
+        )
+        .await;
+
+        assert_eq!(identify_jobs(&jobs), (Vec::new(), 0));
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_stays_in_its_household() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (home, other) = (household(db, "Home").await, household(db, "Other").await);
+        let file = new_file();
+        let mine = seed_ready(db, home, &file, "IMG_1.HEIC", None).await;
+        let theirs = seed_ready(db, other, &file, "IMG_1.HEIC", None).await;
+        let before = untouched_columns(db, other, theirs).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(true, Arc::clone(&jobs));
+
+        deliver(
+            db,
+            recovery.as_ref(),
+            &identify_snapshot(home, &file, "IMG_1.HEIC"),
+        )
+        .await;
+
+        let (identify, others) = identify_jobs(&jobs);
+        assert_eq!(
+            identify,
+            [(mine, format!("identify:{mine}:1"))],
+            "only this household's asset"
+        );
+        assert_eq!(others, 0);
+        assert_eq!(untouched_columns(db, other, theirs).await, before);
+    }
+
+    #[tokio::test]
+    async fn identify_recovery_replay_enqueues_once() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = new_file();
+        let asset = seed_ready(db, home, &file, "IMG_1.HEIC", None).await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = identify_recovery(true, Arc::clone(&jobs));
+        let event = identify_snapshot(home, &file, "IMG_1.HEIC");
+
+        deliver(db, recovery.as_ref(), &event).await;
+        deliver(db, recovery.as_ref(), &event).await;
+
+        // The jobs service collapses requests with one kind and dedup key; the recorder keeps
+        // them all, so the replay shows as one key.
+        let (identify, _) = identify_jobs(&jobs);
+        let keys: BTreeSet<_> = identify.iter().map(|(_, key)| key.clone()).collect();
+        assert_eq!(keys, BTreeSet::from([format!("identify:{asset}:1")]));
+        assert_eq!(untouched_columns(db, home, asset).await.1, "ready");
     }
 }

@@ -3294,4 +3294,56 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(stored.as_deref(), Some("\"c1-read\""));
     }
+
+    #[tokio::test]
+    async fn identify_reads_octet_stream_mov_and_heic() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for (name, bytes) in [
+            ("IMG_1.MOV", live_video_mov(LIVE_IDENTIFIER)),
+            ("IMG_1.HEIC", live_photo_jpeg(LIVE_IDENTIFIER)),
+        ] {
+            let (asset, _) = insert_asset(
+                db,
+                home,
+                None,
+                "application/octet-stream",
+                name,
+                bytes.len(),
+            )
+            .await;
+            update_asset(db, home, asset, MAKE_READY).await;
+
+            let run = run_identify(
+                db,
+                home,
+                asset,
+                1,
+                fixture(bytes, "application/octet-stream"),
+                all_modules(),
+            )
+            .await;
+
+            assert!(matches!(run.outcome, JobOutcome::Done), "{name}");
+            assert!(run.reads > 0, "{name}");
+            let after = identified(db, home, asset).await;
+            assert_eq!(after.identifier.as_deref(), Some(LIVE_IDENTIFIER), "{name}");
+        }
+
+        let (asset, _) = insert_asset(db, home, None, "application/octet-stream", "x.png", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+        let run = run_identify(
+            db,
+            home,
+            asset,
+            1,
+            fixture(test_png_bytes(), "application/octet-stream"),
+            all_modules(),
+        )
+        .await;
+        assert_eq!(run.reads, 0);
+        let after = identified(db, home, asset).await;
+        assert_eq!((after.identifier, after.version), (None, Some(1)));
+    }
 }
