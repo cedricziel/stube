@@ -143,9 +143,11 @@ struct AssetRow {
 }
 
 /// Extracts one asset. The metadata write is dropped, and the job completes, when the
-/// asset's effective sidecar is no longer the one this attempt read: whoever changed it
-/// enqueued a newer extraction. `sidecar_read` stands in for the sidecar the attempt read,
-/// so tests can run the write with an observation that has since gone stale.
+/// asset's effective sidecar is no longer the one this attempt read. If the asset is
+/// still pending at this content version, the attempt enqueues a fresh extraction itself,
+/// because not every change of the pairing enqueues one. `sidecar_read` stands in for the
+/// sidecar the attempt read, so tests can run the write with an observation that has
+/// since gone stale.
 #[expect(
     clippy::too_many_lines,
     reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
@@ -418,6 +420,22 @@ async fn extract(
     .await
     .map_err(|_| retry("database"))?;
     let Some(revision) = revision else {
+        let still_pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM m_photos.assets \
+             WHERE household_id = $1 AND id = $2 AND content_version = $3 \
+               AND state = 'pending' AND trashed_at IS NULL)",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(expected_version)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?;
+        if still_pending {
+            enqueue_extract(ctx, &mut tx, asset, expected_version)
+                .await
+                .map_err(|_| retry("extract-enqueue"))?;
+        }
         job.complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
@@ -1836,15 +1854,14 @@ pub(crate) mod tests {
     }
 
     /// Runs one extraction attempt of `asset`, with `sidecar_read` standing in for what it
-    /// read of the sidecar when given, and returns its outcome and how many jobs it
-    /// enqueued.
+    /// read of the sidecar when given, and returns its outcome and the jobs it enqueued.
     async fn run_extract(
         db: &stube_db::Db,
         home: stube_sdk::HouseholdId,
         asset: Uuid,
         sidecars: Vec<(Uuid, Vec<u8>)>,
         sidecar_read: Option<super::SidecarRead>,
-    ) -> (JobOutcome, usize) {
+    ) -> (JobOutcome, Vec<EnqueueRequest>) {
         let jobs = Arc::new(JobsRecorder::default());
         let ctx = context_with_content(
             db,
@@ -1871,8 +1888,28 @@ pub(crate) mod tests {
             Ok(()) => JobOutcome::Done,
             Err(outcome) => outcome,
         };
-        let enqueued = jobs.0.lock().unwrap().len();
+        let enqueued = jobs.0.lock().unwrap().clone();
         (outcome, enqueued)
+    }
+
+    fn kinds(jobs: &[EnqueueRequest]) -> Vec<&str> {
+        jobs.iter().map(|job| job.kind.as_str()).collect()
+    }
+
+    /// Whether `jobs` is exactly one `photos.extract` of `asset` at content version 1,
+    /// deduplicated against any other such job.
+    fn is_one_extraction_of(jobs: &[EnqueueRequest], asset: Uuid) -> bool {
+        let payload = serde_json::to_string(&ExtractPayload {
+            asset,
+            content_version: 1,
+        })
+        .unwrap();
+        matches!(
+            jobs,
+            [job] if job.kind == "photos.extract"
+                && job.payload == payload
+                && job.dedup_key.as_deref() == Some(format!("extract:{asset}:1").as_str())
+        )
     }
 
     async fn revision_and_description(
@@ -1973,12 +2010,22 @@ pub(crate) mod tests {
             );
             let (after, description) = revision_and_description(db, home, asset).await;
             if case.writes {
-                assert_eq!((after, enqueued), (revision + 1, 1), "{}", case.name);
+                assert_eq!(
+                    (after, kinds(&enqueued)),
+                    (revision + 1, vec!["photos.derive"]),
+                    "{}",
+                    case.name
+                );
             } else {
                 assert_eq!(
-                    (after, description, enqueued),
-                    (revision, None, 0),
-                    "{}: the job completes without a write or a derive job",
+                    (after, description),
+                    (revision, None),
+                    "{}: the job completes without a write",
+                    case.name
+                );
+                assert!(
+                    is_one_extraction_of(&enqueued, asset),
+                    "{}: it enqueues a fresh extraction and no derive job: {enqueued:?}",
                     case.name
                 );
             }
@@ -2010,7 +2057,85 @@ pub(crate) mod tests {
             revision_and_description(db, home, asset).await.1.as_deref(),
             Some("fresh")
         );
-        assert_eq!(enqueued, 1);
+        assert_eq!(kinds(&enqueued), ["photos.derive"]);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_extraction_enqueues_the_one_that_reads_the_current_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let old = Uuid::now_v7();
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let (revision, _) = revision_and_description(db, home, asset).await;
+        let observed_before_the_sidecar_was_deleted = super::SidecarRead {
+            metadata: Some(caption("stale")),
+            identity: Some((old, 1)),
+        };
+
+        let (outcome, enqueued) = run_extract(
+            db,
+            home,
+            asset,
+            vec![],
+            Some(observed_before_the_sidecar_was_deleted),
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(revision_and_description(db, home, asset).await.0, revision);
+        assert!(is_one_extraction_of(&enqueued, asset), "{enqueued:?}");
+
+        let (outcome, enqueued) = run_extract(db, home, asset, vec![], None).await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+        assert_eq!(
+            revision_and_description(db, home, asset).await,
+            (revision + 1, None),
+            "the fresh attempt writes metadata without the deleted sidecar's caption"
+        );
+        assert_eq!(kinds(&enqueued), ["photos.derive"]);
+    }
+
+    #[tokio::test]
+    async fn an_extraction_of_an_asset_that_moved_on_writes_nothing_and_enqueues_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let cases = [
+            ("its content version moved", "content_version = 2"),
+            ("it was trashed", "trashed_at = now()"),
+            ("it is no longer pending", "state = 'ready'"),
+        ];
+        for (name, change) in cases {
+            let home = household(db, name).await;
+            let (asset, _) =
+                insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+            let mut tx = crate::test_support::begin(db, home).await;
+            sqlx::query(&format!(
+                "UPDATE m_photos.assets SET {change} WHERE household_id = $1 AND id = $2"
+            ))
+            .bind(home)
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let (revision, _) = revision_and_description(db, home, asset).await;
+            let stale = super::SidecarRead {
+                metadata: Some(caption("stale")),
+                identity: Some((Uuid::now_v7(), 1)),
+            };
+
+            let (outcome, enqueued) = run_extract(db, home, asset, vec![], Some(stale)).await;
+
+            assert!(matches!(outcome, JobOutcome::Done), "{name}: {outcome:?}");
+            assert_eq!(
+                revision_and_description(db, home, asset).await,
+                (revision, None),
+                "{name}"
+            );
+            assert!(enqueued.is_empty(), "{name}: {enqueued:?}");
+        }
     }
 
     #[tokio::test]
