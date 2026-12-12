@@ -152,12 +152,17 @@ The release SHALL attach the rendered TrueNAS app directory as an asset and SHAL
 
 ### Requirement: Pull requests build and test without publishing
 
-For every pull request, CI SHALL build the two Stube images for `linux/amd64` without pushing, run the stack smoke test against them and the pinned database image, and run the scan. A pull request that changes only documentation or OpenSpec files MAY skip the image build.
+For pull requests affecting the server build, embedded web assets, deployment or image validation, CI SHALL build the two Stube images for `linux/amd64` without pushing, run the stack smoke test against them and the pinned database image, and run the scan. Ordinary pull requests with no affected image inputs SHALL skip the image build. Release validation and changes with unclassified inputs SHALL retain the build.
 
 #### Scenario: PR build
 
-- **WHEN** a pull request changes `server/` or `deploy/`
+- **WHEN** a pull request changes server production code, embedded web code or deployment inputs
 - **THEN** CI builds the images, runs `make smoke` and fails the required check if either fails
+
+#### Scenario: Client-only change
+
+- **WHEN** an ordinary pull request only edits a Flutter screen
+- **THEN** CI skips the image build and stack smoke test
 
 #### Scenario: No registry write from a PR
 
