@@ -88,6 +88,20 @@ describe("Photos selection in a real browser", () => {
     const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
     expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
     const region = pageStatus();
+    expect(region.textContent).toBe("");
+    // Leaving with nothing selected still says so, once: the member who pressed Esc hears it.
+    listbox.focus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("0 selected");
+    });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(listbox);
+    button.focus();
+    await userEvent.keyboard(" ");
+    await waitFor(() => {
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+    });
     listbox.focus();
     await userEvent.keyboard("{ArrowRight}{ArrowRight} ");
     await waitFor(() => {

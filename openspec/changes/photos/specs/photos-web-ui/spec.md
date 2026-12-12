@@ -125,6 +125,11 @@ The selection SHALL hold at most 500 assets, refuse a change that would pass tha
 - **WHEN** a member switches between All photos, Favourites and Archive, or presses `Esc` in select mode
 - **THEN** the selection is cleared and select mode is left, and the status says "0 selected"
 
+#### Scenario: Leaving select mode says so once
+
+- **WHEN** a member leaves select mode by `Esc`, the Select toggle or a view change, even with nothing selected
+- **THEN** the status says "0 selected" once, and no count is said while select mode is off
+
 #### Scenario: Reads prune the selection
 
 - **WHEN** a read shows that a selected asset is no longer listed, or a month answers 403 or 404

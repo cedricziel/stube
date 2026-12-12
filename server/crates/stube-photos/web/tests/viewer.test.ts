@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import type { CollectionEvent } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { pageStatus, viewerStatus, viewerStatusText } from "./status.ts";
+import { pageStatus, recordStatus, viewerStatus, viewerStatusText } from "./status.ts";
 
 const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -2632,6 +2633,110 @@ describe("Photos preview viewer", () => {
       });
       expect(selectButton().getAttribute("aria-pressed")).toBe("true");
       expect(picked(1)).toBe("true");
+    });
+
+    /** The "0 selected" a member hears on leaving select mode, however many were selected. */
+    const zeros = (texts: string[]) => texts.filter((text) => text === "0 selected");
+
+    it("escape_from_empty_select_announces_zero_once", async () => {
+      await start();
+      grid().focus();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("escape_after_selection_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(count()).toBe("2 selected");
+      });
+      grid().focus();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(record.stop()).toEqual(["", "0 selected"]);
+    });
+
+    it("toggle_off_select_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(selectButton());
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+      expect(selectButton().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("toggle_off_empty_select_announces_zero_once", async () => {
+      await start();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(selectButton());
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
+    it("view_change_from_select_announces_zero_once", async () => {
+      await start();
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(count()).toBe("1 selected");
+      });
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Favourites"));
+
+      await waitFor(() => {
+        expect(count()).toBe("0 selected");
+      });
+      await tick();
+      expect(zeros(record.stop())).toHaveLength(1);
+    });
+
+    it("no_count_announcement_outside_select_mode", async () => {
+      const app = open(three());
+      await tiles();
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+      });
+      await fireEvent.click(radio("All photos"));
+      await tiles();
+      app.emit();
+      await tiles();
+      await tick();
+
+      expect(record.stop().filter((text) => text.endsWith("selected"))).toEqual([]);
+      expect(count()).toBe("");
     });
 
     it("view_change_clears_selection", async () => {
