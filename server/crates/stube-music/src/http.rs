@@ -394,6 +394,18 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(
             1,
             Method::GET,
+            "/library",
+            get(library_status_route),
+            OperationBuilder::new()
+                .operation_id(Some("getLibraryStatus"))
+                .tag("music")
+                .response("200", json_response("LibraryStatus"))
+                .build(),
+        )
+        .with_components(library_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
             "/artists",
             get(list_artists_route),
             OperationBuilder::new()
@@ -539,6 +551,31 @@ fn album_routes() -> [RouteSpec; 2] {
         )
         .with_components(album_components()),
     ]
+}
+
+fn library_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+    let mut components = Components::new();
+    components.schemas.insert(
+        "LibraryStatus".to_owned(),
+        crate::library::LibraryStatus::schema(),
+    );
+    components.schemas.insert(
+        "FailedIndex".to_owned(),
+        crate::library::FailedIndex::schema(),
+    );
+    components
+}
+
+async fn library_status_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+) -> Result<Json<crate::library::LibraryStatus>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let status = crate::library::status(&ctx, &mut tx, &principal).await?;
+    tx.commit().await?;
+    Ok(Json(status))
 }
 
 async fn list_tracks_route(

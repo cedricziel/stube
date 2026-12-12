@@ -44,7 +44,7 @@ pub fn contribute(contributions: &mut Contributions) {
 }
 
 /// The counts `GET /library` reports.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, stube_sdk::openapi::ToSchema)]
 pub struct LibraryStatus {
     /// The caller's visible live tracks.
     pub tracks: i64,
@@ -59,7 +59,7 @@ pub struct LibraryStatus {
 }
 
 /// One failed-index reason and how many tracks carry it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, stube_sdk::openapi::ToSchema)]
 pub struct FailedIndex {
     /// The recorded error code.
     pub code: String,
