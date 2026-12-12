@@ -654,7 +654,7 @@ mod http {
 
         #[cfg(all(feature = "files", feature = "music"))]
         async fn mark_music_rescan_succeeded(f: &Fixture, job: &str) {
-            let job_id = job.parse::<stube_sdk::GlobalId>().unwrap().uuid();
+            let job_id = job.parse::<GlobalId>().unwrap().uuid();
             let mut tx = stube_sdk::scope::TxSource::begin(
                 &stube_db::ModuleTxSource::core(f.db().clone()),
                 &stube_sdk::TxScope::for_job(f.home, "music.test"),
