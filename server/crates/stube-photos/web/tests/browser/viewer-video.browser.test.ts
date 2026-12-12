@@ -64,7 +64,8 @@ async function openVideo() {
   element.style.height = "100vh";
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
-  ctx.api.mediaUrl = (path) => (path.endsWith("/original") ? video : `/__missing__${path}`);
+  ctx.api.mediaUrl = (path) =>
+    new URL(path, location.origin).pathname.endsWith("/original") ? video : `/__missing__${path}`;
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     return Promise.resolve(

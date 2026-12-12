@@ -80,33 +80,41 @@
     if (zoomedId !== asset?.id) zoomedId = null;
   });
 
-  $effect(() => {
-    if (!zoomed) decoded = null;
-  });
-
   function zoomTo(on: boolean): void {
-    if (!canZoom || !asset) return;
-    decoded = null;
+    if (!canZoom || !asset || on === zoomed) return;
     zoomedId = on ? asset.id : null;
   }
 
-  /** Records how the original of `key` ended, unless the content has changed since. */
+  /** The original on screen now; a result for any other image belongs to a request that ended. */
+  let current: HTMLImageElement | null = null;
+
+  /**
+   * Records how the original of `key` ended. An image that was dropped, replaced or left
+   * behind by zooming out reports nothing: an abandoned request is not a failure.
+   */
   async function settled(image: Element, key: string, loaded: boolean): Promise<void> {
+    const live = () => image === current && image.isConnected && zoomed && key === originalKey;
+    if (!live()) return;
     let shown = loaded;
     // Decode before the swap, so the preview is not removed ahead of the pixels.
     if (shown && image instanceof HTMLImageElement && "decode" in image) {
       await image.decode().catch(() => {
         shown = false;
       });
+      if (!live()) return;
     }
-    if (key !== originalKey) return;
     if (shown) decoded = key;
     else unshowable.add(key);
   }
 
-  /** Drops the original's source when its element goes, so nothing keeps downloading. */
-  function drop(image: HTMLImageElement): () => void {
+  /** Tracks the original while it is mounted, and drops its source so nothing keeps downloading. */
+  function track(image: HTMLImageElement): () => void {
+    current = image;
     return () => {
+      if (current === image) {
+        current = null;
+        decoded = null;
+      }
       image.removeAttribute("src");
     };
   }
@@ -319,7 +327,7 @@
                     alt={assetLabel(asset)}
                     onload={(event) => void settled(event.currentTarget, key, true)}
                     onerror={(event) => void settled(event.currentTarget, key, false)}
-                    {@attach drop}
+                    {@attach track}
                   />
                 {/key}
               {/if}
