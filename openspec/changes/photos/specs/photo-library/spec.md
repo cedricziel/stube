@@ -340,6 +340,11 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** the list holds a trashed asset, a clip whose still the caller can view, or an asset the caller hid
 - **THEN** each is `not-found` and unchanged, while a clip whose still the caller cannot view can be favourited
 
+#### Scenario: Concurrent first writes
+
+- **WHEN** one member's requests set `favourite` and `archived` on an asset with no state row at the same time
+- **THEN** both are updated and the row keeps both flags, a flag left out of a request keeps its stored value, and a request that changes nothing leaves the version and the timeline etags alone and creates no row
+
 #### Scenario: Hidden view needs recent sign-in
 
 - **WHEN** a member whose session authenticated 2 hours ago lists `GET /api/photos/v1/assets?view=hidden`

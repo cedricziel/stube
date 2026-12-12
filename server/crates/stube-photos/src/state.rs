@@ -254,47 +254,48 @@ pub(crate) async fn set_state(
     Ok(PhotosSetStateResult { results })
 }
 
-/// Writes the flags on the caller's rows; the version moves, and with it the revisions the
-/// timeline etags use, only for rows whose values change.
+/// Writes the flags on the caller's rows in one atomic upsert per asset; the version moves, and
+/// with it the revisions the timeline etags use, only for rows whose values change.
+///
+/// A flag left out of the request keeps its stored value. A request that turns nothing on
+/// creates no row, since a missing row already means every flag is off. The one race left is
+/// such an all-off request against a first write that turns a flag on: the result then matches
+/// one of the two serial orders and no flag a request set is lost. The ids are sorted, and
+/// inserted in that order, so concurrent batches take row locks in one order and cannot
+/// deadlock.
 async fn write(
     tx: &mut stube_sdk::scope::HouseholdTx,
     account: Uuid,
     assets: &[Uuid],
     request: &PhotosSetStateRequest,
 ) -> Result<(), Problem> {
-    if assets.is_empty() {
+    let ordered: Vec<Uuid> = assets
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ordered.is_empty() {
         return Ok(());
     }
     sqlx::query(
-        "UPDATE m_photos.asset_account_state s \
-         SET favourite = COALESCE($3, s.favourite), archived = COALESCE($4, s.archived), \
-             version = s.version + 1, updated_at = now() \
-         WHERE s.household_id = core.current_household() AND s.account_id = $1 \
-           AND s.asset_id = ANY($2::uuid[]) \
-           AND (($3::boolean IS NOT NULL AND s.favourite <> $3) \
-             OR ($4::boolean IS NOT NULL AND s.archived <> $4))",
-    )
-    .bind(account)
-    .bind(assets)
-    .bind(request.favourite)
-    .bind(request.archived)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    // No row means every flag is off, so only a request that turns one on needs a new row.
-    sqlx::query(
-        "INSERT INTO m_photos.asset_account_state \
+        "INSERT INTO m_photos.asset_account_state AS s \
            (household_id, asset_id, account_id, favourite, archived) \
          SELECT core.current_household(), t.id, $1, COALESCE($3, false), COALESCE($4, false) \
          FROM unnest($2::uuid[]) AS t(id) \
-         WHERE (COALESCE($3, false) OR COALESCE($4, false)) \
-           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
-             WHERE s.household_id = core.current_household() AND s.asset_id = t.id \
-               AND s.account_id = $1) \
-         ON CONFLICT DO NOTHING",
+         WHERE COALESCE($3, false) OR COALESCE($4, false) \
+            OR EXISTS (SELECT 1 FROM m_photos.asset_account_state e \
+                 WHERE e.household_id = core.current_household() AND e.asset_id = t.id \
+                   AND e.account_id = $1) \
+         ORDER BY t.id \
+         ON CONFLICT (household_id, asset_id, account_id) DO UPDATE \
+         SET favourite = COALESCE($3, s.favourite), archived = COALESCE($4, s.archived), \
+             version = s.version + 1, updated_at = now() \
+         WHERE ($3::boolean IS NOT NULL AND s.favourite IS DISTINCT FROM $3) \
+            OR ($4::boolean IS NOT NULL AND s.archived IS DISTINCT FROM $4)",
     )
     .bind(account)
-    .bind(assets)
+    .bind(&ordered)
     .bind(request.favourite)
     .bind(request.archived)
     .execute(tx.conn())
