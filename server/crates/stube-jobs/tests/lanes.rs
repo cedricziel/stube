@@ -521,9 +521,9 @@ async fn lane_with_no_deliverable_event_keeps_its_lease() {
     let _guard = SERIAL.lock().await;
     let fx = Fixture::new().await;
     let (a, subs) = ready(&fx, Arc::new(Recorder::new())).await;
-    let claimed = claim(&fx, "files.indexer", 1).await;
     // A target beyond the last matching event, as a narrowed pattern leaves it.
     set_target(&fx, "files.indexer", a, 5).await;
+    let claimed = claim(&fx, "files.indexer", 1).await;
 
     let info = subs.get("files.indexer").unwrap();
     deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();
@@ -1079,8 +1079,8 @@ async fn instance_lane_with_no_deliverable_event_keeps_its_lease() {
     let _serial = SERIAL.lock().await;
     let fx = Fixture::new().await;
     let (household, subs) = instance_probe(&fx).await;
-    let claimed = claim(&fx, "core.instance-probe", 1).await;
     set_target(&fx, "core.instance-probe", household, 5).await;
+    let claimed = claim(&fx, "core.instance-probe", 1).await;
 
     let info = subs.iter().next().unwrap();
     deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap();

@@ -166,7 +166,6 @@ async fn deliver_household_lane(
     while position < lane.target {
         let Some(candidate) = read_next(db, lane.household, position, sub, lane.target).await?
         else {
-            release(db, lane).await?;
             return Ok(Delivered::Advanced);
         };
         let scope = TxScope::for_event(lane.household, candidate.id.to_string());
@@ -183,7 +182,6 @@ async fn deliver_household_lane(
         .await?
         else {
             tx.rollback().await?;
-            release(db, lane).await?;
             return Ok(Delivered::Advanced);
         };
         let mut delivery = DeliveryTx::household(tx, scope);
@@ -230,8 +228,8 @@ async fn deliver_household_lane(
         tx.commit().await?;
         position = event.position;
     }
-    // Release the claim, so the next matching event, or one routed past this claim's
-    // target meanwhile, is claimable at once instead of after the lease.
+    // At the target the lane is idle: release the claim, so the next matching event is
+    // claimable at once instead of after the lease.
     release(db, lane).await?;
     Ok(Delivered::Advanced)
 }
@@ -257,8 +255,6 @@ async fn deliver_instance_lane(
         )
         .await?
         else {
-            drop(delivery);
-            release(db, lane).await?;
             return Ok(Delivered::Advanced);
         };
         if let Err(code) = sub
@@ -301,14 +297,12 @@ async fn deliver_instance_lane(
     Ok(Delivered::Advanced)
 }
 
-/// Releases the claim of `lane`, at its target or short of one the router moved after the
-/// claim, so the next round can claim it. Fenced on the claim token: a lane another runner
-/// took over stays theirs.
+/// Releases the claim of `lane` when it is at its target.
 async fn release(db: &Db, lane: &Lane) -> Result<(), stube_db::DbError> {
     let mut tx = db.instance_tx().await?;
     sqlx::query(
         "UPDATE core.event_lanes SET claim_token = NULL, lease_expires_at = NULL \
-         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3",
+         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3 AND position >= target",
     )
     .bind(&lane.subscriber)
     .bind(lane.household)
