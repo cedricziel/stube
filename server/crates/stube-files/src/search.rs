@@ -33,11 +33,17 @@ const PAGE_SIZE: u16 = 100;
 pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Slot) {
     contributions.add(SearchSource::new(
         "files/file",
-        Arc::new(FilesDocuments(Kind::File, Arc::clone(slot))),
+        Arc::new(FilesDocuments {
+            kind: Kind::File,
+            slot: Arc::clone(slot),
+        }),
     ));
     contributions.add(SearchSource::new(
         "files/folder",
-        Arc::new(FilesDocuments(Kind::Folder, Arc::clone(slot))),
+        Arc::new(FilesDocuments {
+            kind: Kind::Folder,
+            slot: Arc::clone(slot),
+        }),
     ));
     let job_slot = Arc::clone(slot);
     contributions.add(
@@ -127,7 +133,10 @@ impl EventHandler for IndexEvents {
 }
 
 #[derive(Debug)]
-struct FilesDocuments(Kind, Slot);
+struct FilesDocuments {
+    kind: Kind,
+    slot: Slot,
+}
 
 impl DocumentSource for FilesDocuments {
     fn page<'a>(
@@ -137,7 +146,7 @@ impl DocumentSource for FilesDocuments {
     ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
         Box::pin(async move {
             let ctx = self
-                .1
+                .slot
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
             let after = cursor
@@ -149,7 +158,7 @@ impl DocumentSource for FilesDocuments {
                 })?
                 .unwrap_or(Uuid::nil());
             let mut tx = ctx.begin(scope).await?;
-            let rows = page_rows(&mut tx, after, self.0).await?;
+            let rows = page_rows(&mut tx, after, self.kind).await?;
             let page_len = usize::from(PAGE_SIZE);
             let has_more = rows.len() > page_len;
             let rows: Vec<_> = rows.into_iter().take(page_len).collect();

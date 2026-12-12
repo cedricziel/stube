@@ -126,12 +126,12 @@ pub async fn step(
     .map_err(|error| Problem::internal(&error))?;
     let versions: HashMap<Uuid, i64> = bumped.into_iter().collect();
     for row in &rows {
-        let live = folder_live && !row.trashed;
         let version = versions.get(&row.id).copied().unwrap_or(row.version);
         if row.kind == Kind::Folder {
             enqueue_index(ctx, &mut tx, row.id, version).await?;
             continue;
         }
+        let live = folder_live && !row.trashed;
         let data = row.data(root, &folder_path, live, version);
         let verb = if live { Verb::Restored } else { Verb::Trashed };
         events::publish(
