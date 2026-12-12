@@ -417,7 +417,7 @@ impl Fixture {
         .bind(
             tool_names()
                 .into_iter()
-                .chain(["photos_get_asset".to_owned()])
+                .chain(["photos_get_asset".to_owned(), "photos_lookup".to_owned()])
                 .collect::<Vec<_>>(),
         )
         .execute(tx.conn())
