@@ -128,6 +128,35 @@ impl World {
         folder
     }
 
+    /// How many `Create` activities the household has recorded.
+    async fn create_activities(&self) -> i64 {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM core.activities \
+             WHERE household_id = core.current_household() AND type = 'Create'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
+
+    /// The accounts that recorded a `Create` for `object`.
+    async fn creators_of(&self, object: Uuid) -> Vec<Uuid> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let actors = sqlx::query_scalar(
+            "SELECT actor_id FROM core.activities \
+             WHERE household_id = core.current_household() AND object_id = $1 AND type = 'Create'",
+        )
+        .bind(object)
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        actors
+    }
+
     async fn seed_file(&self, name: &str, content: &[u8]) -> i64 {
         let bytes = Bytes::copy_from_slice(content);
         let body: stube_sdk::ByteStream =
@@ -535,6 +564,66 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
             .iter()
             .all(|item| item["name"] != "copied")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_records_create_activity_for_the_requester() {
+    let world = World::new(None).await;
+    world.seed_file("source.txt", b"body").await;
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/source.txt",
+        OWNER,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copy.txt"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let children = world.children(world.root).await;
+    let copy = children
+        .iter()
+        .find(|item| item["name"] == "copy.txt")
+        .unwrap();
+    let copy_id =
+        Uuid::parse_str(copy["id"].as_str().unwrap().rsplit(':').next().unwrap()).unwrap();
+    assert_eq!(
+        world.creators_of(copy_id).await,
+        vec![world.owner.account_id().unwrap().uuid()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn denied_copy_records_no_activity() {
+    let world = World::new(None).await;
+    world.seed_file("source.txt", b"body").await;
+    let before = world.create_activities().await;
+
+    let (status, _, _) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/source.txt",
+        READ_ONLY,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/denied.txt"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(world.create_activities().await, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

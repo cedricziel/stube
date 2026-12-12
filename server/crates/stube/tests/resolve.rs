@@ -112,6 +112,28 @@ impl stube_sdk::jobs::Jobs for NoJobs {
     }
 }
 
+/// An Activity service that records nothing and has an empty feed.
+#[derive(Debug)]
+struct NoActivity;
+
+impl stube_sdk::activity::Activity for NoActivity {
+    fn record<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::scope::HouseholdTx,
+        _: stube_sdk::activity::NewActivity,
+    ) -> BoxFuture<'a, Result<Uuid, stube_sdk::activity::ActivityError>> {
+        Box::pin(async { Ok(Uuid::now_v7()) })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: stube_sdk::activity::FeedQuery,
+    ) -> BoxFuture<'a, Result<stube_sdk::activity::FeedPage, Problem>> {
+        Box::pin(async { Ok(stube_sdk::activity::FeedPage::new(Vec::new(), None)) })
+    }
+}
+
 /// A Search service that indexes and finds nothing.
 #[derive(Debug)]
 struct NoSearch;
@@ -278,6 +300,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Activity);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     for (module, object_type) in [
@@ -424,7 +447,8 @@ fn register_contexts(
         )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
         .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents))
-        .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch));
+        .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch))
+        .service::<dyn stube_sdk::activity::Activity>(Capability::Activity, Arc::new(NoActivity));
         let builder = if manifest
             .capabilities
             .iter()
