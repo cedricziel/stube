@@ -1263,13 +1263,12 @@ pub(crate) mod tests {
         assert_late_sidecar_reextracts("IMG_1.xmp").await;
     }
 
-    async fn assert_late_sidecar_reextracts(sidecar_name: &str) {
-        let test_db = migrated().await;
-        let db = test_db.db();
-        let home = household(db, "Photos").await;
-        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
-        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
-        let asset = Uuid::now_v7();
+    async fn insert_pending_jpeg(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        file_id: Uuid,
+    ) {
         let mut tx = begin(db, home).await;
         sqlx::query(
             "INSERT INTO m_photos.assets \
@@ -1280,11 +1279,21 @@ pub(crate) mod tests {
         )
         .bind(home)
         .bind(asset)
-        .bind(file.uuid())
+        .bind(file_id)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    async fn assert_late_sidecar_reextracts(sidecar_name: &str) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let asset = Uuid::now_v7();
+        insert_pending_jpeg(db, home, asset, file.uuid()).await;
 
         let initial_extraction =
             crate::extract::tests::extract_ingest_asset(db, home, asset, sidecar.uuid()).await;
