@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, JobPayload};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{Contributions, CoreProblem, ModuleCtx, Principal, Problem, TxScope};
 use uuid::Uuid;
 
@@ -56,6 +57,8 @@ pub struct LibraryStatus {
     pub pending: i64,
     /// The household's failed indexes, by error code.
     pub failed: Vec<FailedIndex>,
+    /// The latest successful index time among tracks visible to the caller.
+    pub last_indexed_at: Option<OffsetDateTime>,
 }
 
 /// One failed-index reason and how many tracks carry it.
@@ -127,12 +130,25 @@ pub async fn status(
         Problem::core(CoreProblem::Internal)
     })?;
     let (pending, failed) = index_progress(tx).await?;
+    let last_indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+        "SELECT max(updated_at) FROM m_music.tracks \
+         WHERE household_id=core.current_household() AND id = ANY($1) \
+           AND state='indexed' AND trashed_at IS NULL",
+    )
+    .bind(&ids)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, "Music library last-indexed time lookup failed");
+        Problem::core(CoreProblem::Internal)
+    })?;
     Ok(LibraryStatus {
         tracks: i64::try_from(visible.len()).unwrap_or(i64::MAX),
         albums,
         artists,
         pending,
         failed,
+        last_indexed_at,
     })
 }
 
@@ -548,15 +564,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn status_response_includes_last_index_time() {
+    async fn status_response_includes_latest_visible_index_time() {
         let fixture = fixture().await;
         let owner = common::member(fixture.db.db(), fixture.household, "owner").await;
         let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
-        seed(&fixture, &owner, &viewer).await;
+        let seed = seed(&fixture, &owner, &viewer).await;
+        let visible_indexed_at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let hidden_indexed_at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("UPDATE m_music.tracks SET updated_at=$2 WHERE id=$1")
+            .bind(seed.visible[0].0)
+            .bind(visible_indexed_at)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_music.tracks SET updated_at=$2 WHERE id=$1")
+            .bind(seed.hidden.0)
+            .bind(hidden_indexed_at)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
 
         let response = serde_json::to_value(status(&fixture, &viewer).await).unwrap();
 
-        assert!(response.get("last_indexed_at").is_some());
+        assert_eq!(
+            response["last_indexed_at"],
+            serde_json::json!(visible_indexed_at)
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_library_status_has_no_last_index_time() {
+        let fixture = fixture().await;
+        let viewer = common::member(fixture.db.db(), fixture.household, "member").await;
+
+        let response = serde_json::to_value(status(&fixture, &viewer).await).unwrap();
+
+        assert_eq!(response["last_indexed_at"], serde_json::Value::Null);
     }
 
     #[tokio::test]
