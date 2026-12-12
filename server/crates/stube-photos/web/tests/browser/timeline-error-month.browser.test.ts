@@ -101,6 +101,10 @@ describe("Photos timeline with a failed month in a real browser", () => {
     expect(hidden).not.toContain(focused());
     await userEvent.keyboard("{ArrowRight}{Enter}");
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(named(4).slice("asset-".length));
+    // The fourth of the four assets (June's two are listed in the viewer though June shows an error),
+    // whichever way its preview request ends: a failed image is replaced, so the image is no witness.
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("4 of 4 loaded");
+    });
   });
 });
