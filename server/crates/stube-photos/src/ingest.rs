@@ -607,7 +607,7 @@ async fn insert_file(
              AND kind = 'photo' \
              AND (lower(file_name) = lower($3) \
                   OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4)) \
-             ORDER BY id LIMIT 1",
+             ORDER BY (lower(file_name) = lower($3)) DESC, id LIMIT 1",
         )
         .bind(tx.household())
         .bind(folder)
@@ -678,7 +678,8 @@ async fn insert_file(
         sqlx::query(
             "UPDATE m_photos.sidecar_files SET asset_id = $3 \
              WHERE household_id = $1 AND folder_path = $2 \
-               AND (lower(stem) = lower($4) OR lower(full_name) = lower($5 || '.xmp'))",
+               AND (lower(full_name) = lower($5 || '.xmp') \
+                    OR (asset_id IS NULL AND lower(stem) = lower($4)))",
         )
         .bind(tx.household())
         .bind(folder)
