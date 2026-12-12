@@ -875,7 +875,7 @@ async fn startup_recovery_moves_a_video_held_xmp_to_the_photo_without_reupload()
         cwd: dir.path().to_path_buf(),
     };
     let modules: Vec<Box<dyn Module>> = vec![
-        Box::new(stube_files::Files),
+        Box::new(stube_files::Files::default()),
         Box::new(stube_photos::Photos::default()),
     ];
     let loaded = server::load(&sources, modules).unwrap();
