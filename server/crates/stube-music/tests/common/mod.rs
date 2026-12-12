@@ -395,7 +395,8 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
 }
 
 /// The capabilities the test server provides.
-const WORLD_CAPABILITIES: [Capability; 8] = [
+const WORLD_CAPABILITIES: [Capability; 9] = [
+    Capability::Activity,
     Capability::Db,
     Capability::Blobs,
     Capability::Authz,
@@ -578,10 +579,8 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
-    .service::<dyn stube_sdk::search::Search>(
-        Capability::Search,
-        Arc::new(RecordedSearch::default()),
-    )
+    .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(RecordedSearch::default()))
+    .service::<dyn stube_sdk::activity::Activity>(Capability::Activity, Arc::new(NoActivity))
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
@@ -871,5 +870,27 @@ impl stube_sdk::Blobs for NoBlobs {
         _: Option<&'a stube_sdk::BlobHash>,
     ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
         Box::pin(async { Ok(0) })
+    }
+}
+
+/// An Activity service for Files contexts that record nothing.
+#[derive(Debug)]
+struct NoActivity;
+
+impl stube_sdk::activity::Activity for NoActivity {
+    fn record<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::activity::NewActivity,
+    ) -> BoxFuture<'a, Result<uuid::Uuid, stube_sdk::activity::ActivityError>> {
+        Box::pin(async { Ok(uuid::Uuid::now_v7()) })
+    }
+
+    fn feed<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: stube_sdk::activity::FeedQuery,
+    ) -> BoxFuture<'a, Result<stube_sdk::activity::FeedPage, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
     }
 }

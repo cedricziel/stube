@@ -388,6 +388,8 @@ async fn patch_change_in(
             renamed,
             old_space: source.space,
             new_space: space,
+            old_parent: current_parent,
+            new_parent: parent,
         },
     )
     .await?;
@@ -400,6 +402,8 @@ struct Patch {
     renamed: bool,
     old_space: Uuid,
     new_space: Uuid,
+    old_parent: Uuid,
+    new_parent: Uuid,
 }
 
 /// Publishes the `moved` or `updated` event of a patched node and records it in the
@@ -416,6 +420,8 @@ async fn changed(
         renamed,
         old_space,
         new_space,
+        old_parent,
+        new_parent,
     } = patch;
     let data = events::NodeData::load(tx, id).await?;
     let verb = if moved { Verb::Moved } else { Verb::Updated };
@@ -474,7 +480,32 @@ async fn changed(
         events::verb(data.kind, verb),
         &fields,
     )
-    .await
+    .await?;
+    if moved {
+        crate::activity::record_user(
+            ctx,
+            tx,
+            principal,
+            stube_sdk::activity::ActivityType::Move,
+            data.global()?,
+            Some(crate::activity::folder_id(old_parent)?),
+            Some(crate::activity::folder_id(new_parent)?),
+        )
+        .await?;
+    }
+    if renamed {
+        crate::activity::record_user(
+            ctx,
+            tx,
+            principal,
+            stube_sdk::activity::ActivityType::Update,
+            data.global()?,
+            None,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// One node row held under `FOR UPDATE`.
