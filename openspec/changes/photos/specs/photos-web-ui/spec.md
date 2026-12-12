@@ -277,6 +277,11 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a member session views an asset, photo, video or Live Photo
 - **THEN** a "Download original" button is offered; nothing is requested until it is pressed, then the original is fetched through the session's transport from that asset's `/original?v=<thumb_v>` (never the motion clip), held in memory, and saved under the server's `Content-Disposition` filename (the asset id when there is none) while the button shows a busy state and ignores repeat presses; it follows navigation, a download keeps running when the member navigates, while closing the viewer (`Esc`, the Close button or any other way) cancels it, so it saves nothing and leaves no error or busy state for the next open, and a failure shows the status "The original couldn't be downloaded", keeps focus on the button and leaves the dialog open; a link session gets no such button
 
+#### Scenario: Favourite in the viewer
+
+- **WHEN** a member session views an asset and presses "Favourite"
+- **THEN** the button's `aria-pressed` follows the asset's own favourite state and flips only after `POST /api/photos/v1/assets/state` with `{"assets": [<global id>], "favourite": <the other value>}` answers `updated`; while it runs the button is busy and ignores presses, the timeline is read again afterwards, and a failure leaves the state, shows the status "The favourite couldn't be saved" and keeps focus on the button; a result for an asset no longer shown changes nothing on screen, and closing the viewer cancels the write; a link session gets no such button
+
 #### Scenario: Read-only viewer
 
 - **WHEN** a member sees the asset only through a shared album
