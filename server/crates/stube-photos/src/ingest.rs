@@ -1,5 +1,6 @@
 //! Files event ingestion (photos design D3).
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
@@ -183,7 +184,10 @@ impl EventHandler for FilesEvents {
             {
                 return handle_lifecycle(ctx, tx, &scope, event).await;
             }
-            let Some(asset_id) = insert_file(tx, &event.subject, event)
+            let Some(Inserted {
+                asset_id,
+                displaced,
+            }) = insert_file(tx, &event.subject, event)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "Photos could not index a Files event");
@@ -232,6 +236,9 @@ impl EventHandler for FilesEvents {
             .await
             .map_err(|error| storage_error(&error))?;
             crate::extract::enqueue_extract(ctx, tx, asset_id, content_version).await?;
+            for asset in displaced {
+                requeue_extraction(ctx, tx, asset).await?;
+            }
             Ok(())
         })
     }
@@ -429,17 +436,36 @@ async fn reextract_sidecar_asset(
     tx: &mut HouseholdTx,
     event: &EventEnvelope,
 ) -> Result<(), ErrorCode> {
-    let paired: Option<(Uuid, i64, String)> = sqlx::query_as(
-        "SELECT a.id, a.content_version, a.state FROM m_photos.sidecar_files s \
-         JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
-         WHERE s.household_id = $1 AND s.file_id = $2 AND a.trashed_at IS NULL",
+    let paired: Option<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
     .fetch_optional(tx.conn())
     .await
+    .map_err(|error| storage_error(&error))?
+    .flatten();
+    match paired {
+        Some(asset) => requeue_extraction(ctx, tx, asset).await,
+        None => Ok(()),
+    }
+}
+
+async fn requeue_extraction(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), ErrorCode> {
+    let current: Option<(i64, String)> = sqlx::query_as(
+        "SELECT content_version, state FROM m_photos.assets \
+         WHERE household_id = $1 AND id = $2 AND trashed_at IS NULL",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
     .map_err(|error| storage_error(&error))?;
-    let Some((asset, content_version, state)) = paired else {
+    let Some((content_version, state)) = current else {
         return Ok(());
     };
     if state != "pending" {
@@ -588,11 +614,16 @@ struct FileData {
     modified_at: String,
 }
 
+struct Inserted {
+    asset_id: Uuid,
+    displaced: Vec<Uuid>,
+}
+
 async fn insert_file(
     tx: &mut HouseholdTx,
     file: &GlobalId,
     event: &EventEnvelope,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<Option<Inserted>, sqlx::Error> {
     let mut data: FileData = serde_json::from_value(event.data.clone())
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     if event.type_ == "dev.stube.files.file.snapshot"
@@ -601,37 +632,7 @@ async fn insert_file(
         data.content_version = version;
     }
     if is_sidecar(&data.name, &data.media_type) {
-        let (folder, stem) = split_stem(&data.path);
-        let asset_id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND folder_path = $2 \
-             AND kind = 'photo' \
-             AND (lower(file_name) = lower($3) \
-                  OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4)) \
-             ORDER BY (lower(file_name) = lower($3)) DESC, id LIMIT 1",
-        )
-        .bind(tx.household())
-        .bind(folder)
-        .bind(stem)
-        .bind(stem)
-        .fetch_optional(tx.conn())
-        .await?;
-        sqlx::query(
-            "INSERT INTO m_photos.sidecar_files \
-             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (household_id, file_id) DO UPDATE SET \
-               content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
-               stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, asset_id = EXCLUDED.asset_id",
-        )
-        .bind(tx.household())
-        .bind(file.uuid())
-        .bind(data.content_version)
-        .bind(folder)
-        .bind(stem)
-        .bind(&data.name)
-        .bind(asset_id)
-        .execute(tx.conn())
-        .await?;
+        insert_sidecar(tx, file, &data).await?;
         return Ok(None);
     }
     let Some(kind) = media_kind(&data.media_type, &data.name) else {
@@ -647,7 +648,7 @@ async fn insert_file(
     } else {
         None
     };
-    let (folder, _) = split_stem(&data.path);
+    let (folder, stem) = split_stem(&data.path);
     let modified_at = time::OffsetDateTime::parse(&data.modified_at, &Rfc3339)
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
@@ -673,25 +674,88 @@ async fn insert_file(
     .bind(modified_at)
     .fetch_optional(tx.conn())
     .await?;
-    if kind == "photo"
-        && let Some(asset_id) = inserted
-    {
-        let (_, stem) = split_stem(&data.path);
-        sqlx::query(
-            "UPDATE m_photos.sidecar_files SET asset_id = $3 \
-             WHERE household_id = $1 AND folder_path = $2 \
-               AND (lower(full_name) = lower($5 || '.xmp') \
-                    OR (asset_id IS NULL AND lower(stem) = lower($4)))",
-        )
-        .bind(tx.household())
-        .bind(folder)
-        .bind(asset_id)
-        .bind(stem)
-        .bind(&data.name)
-        .execute(tx.conn())
-        .await?;
-    }
-    Ok(inserted)
+    let Some(asset_id) = inserted else {
+        return Ok(None);
+    };
+    let displaced = if kind == "photo" {
+        pair_sidecars(tx, folder, asset_id, stem, &data.name).await?
+    } else {
+        Vec::new()
+    };
+    Ok(Some(Inserted {
+        asset_id,
+        displaced,
+    }))
+}
+
+async fn insert_sidecar(
+    tx: &mut HouseholdTx,
+    file: &GlobalId,
+    data: &FileData,
+) -> Result<(), sqlx::Error> {
+    let (folder, stem) = split_stem(&data.path);
+    let asset_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets WHERE household_id = $1 AND folder_path = $2 \
+         AND kind = 'photo' \
+         AND (lower(file_name) = lower($3) \
+              OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4)) \
+         ORDER BY (lower(file_name) = lower($3)) DESC, id LIMIT 1",
+    )
+    .bind(tx.household())
+    .bind(folder)
+    .bind(stem)
+    .bind(stem)
+    .fetch_optional(tx.conn())
+    .await?;
+    sqlx::query(
+        "INSERT INTO m_photos.sidecar_files \
+         (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT (household_id, file_id) DO UPDATE SET \
+           content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
+           stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, asset_id = EXCLUDED.asset_id",
+    )
+    .bind(tx.household())
+    .bind(file.uuid())
+    .bind(data.content_version)
+    .bind(folder)
+    .bind(stem)
+    .bind(&data.name)
+    .bind(asset_id)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
+async fn pair_sidecars(
+    tx: &mut HouseholdTx,
+    folder: &str,
+    asset_id: Uuid,
+    stem: &str,
+    name: &str,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let previous: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "UPDATE m_photos.sidecar_files AS s SET asset_id = $3 \
+         FROM (SELECT file_id, asset_id FROM m_photos.sidecar_files \
+               WHERE household_id = $1 AND folder_path = $2 \
+                 AND (lower(full_name) = lower($5 || '.xmp') \
+                      OR (asset_id IS NULL AND lower(stem) = lower($4)))) AS old \
+         WHERE s.household_id = $1 AND s.file_id = old.file_id \
+         RETURNING old.asset_id",
+    )
+    .bind(tx.household())
+    .bind(folder)
+    .bind(asset_id)
+    .bind(stem)
+    .bind(name)
+    .fetch_all(tx.conn())
+    .await?;
+    let displaced: BTreeSet<Uuid> = previous
+        .into_iter()
+        .flatten()
+        .filter(|previous| *previous != asset_id)
+        .collect();
+    Ok(displaced.into_iter().collect())
 }
 
 fn is_sidecar(name: &str, media_type: &str) -> bool {
@@ -1657,12 +1721,42 @@ pub(crate) mod tests {
         }
     }
 
+    async fn asset_of_file(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+    ) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let asset = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        asset
+    }
+
+    fn extract_jobs_since(jobs: &JobsRecorder, from: usize) -> Vec<Uuid> {
+        jobs.0.lock().unwrap()[from..]
+            .iter()
+            .filter(|request| request.kind == "photos.extract")
+            .map(|request| {
+                let payload: serde_json::Value = serde_json::from_str(&request.payload).unwrap();
+                serde_json::from_value(payload["asset"].clone()).unwrap()
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn displaced_png_reextracts_without_the_sidecar_metadata() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let jobs = Arc::new(JobsRecorder::default());
+        let handler = handler_with_jobs(true, Arc::new(EventRecorder::default()), jobs.clone());
         let jpeg = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let png = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
@@ -1681,16 +1775,7 @@ pub(crate) mod tests {
         png_event.data["name"] = json!("IMG_1.JPG.PNG");
         png_event.data["path"] = json!("Displaced/IMG_1.JPG.PNG");
         deliver(db, handler.as_ref(), &png_event).await;
-        let mut tx = begin(db, home).await;
-        let png_asset: Uuid = sqlx::query_scalar(
-            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
-        )
-        .bind(home)
-        .bind(png.uuid())
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        let png_asset = asset_of_file(db, home, &png).await;
 
         let mut metadata = stube_xmp::Metadata::default();
         metadata.description = Some("belongs to exact JPEG".to_owned());
@@ -1718,7 +1803,14 @@ pub(crate) mod tests {
         );
         jpeg_event.data["name"] = json!("IMG_1.JPG");
         jpeg_event.data["path"] = json!("Displaced/IMG_1.JPG");
+        let enqueued_before = jobs.0.lock().unwrap().len();
         deliver(db, handler.as_ref(), &jpeg_event).await;
+        let jpeg_asset = asset_of_file(db, home, &jpeg).await;
+        let mut extracted = extract_jobs_since(&jobs, enqueued_before);
+        extracted.sort();
+        let mut expected = vec![png_asset, jpeg_asset];
+        expected.sort();
+        assert_eq!(extracted, expected);
 
         let displaced = crate::extract::tests::extract_ingest_asset_with_content(
             db,
@@ -1747,14 +1839,6 @@ pub(crate) mod tests {
         )
         .bind(home)
         .bind(sidecar.uuid())
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        let jpeg_asset: Uuid = sqlx::query_scalar(
-            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
-        )
-        .bind(home)
-        .bind(jpeg.uuid())
         .fetch_one(tx.conn())
         .await
         .unwrap();
