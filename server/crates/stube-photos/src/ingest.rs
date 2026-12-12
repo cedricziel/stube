@@ -122,7 +122,13 @@ impl EventHandler for PairingRecovery {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            let stale = sidecar::recover(tx, event.subject.uuid())
+            let space_id: Uuid = event
+                .data
+                .get("space")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let stale = sidecar::recover(tx, event.subject.uuid(), space_id)
                 .await
                 .map_err(|error| storage_error(&error))?;
             for asset in stale {
@@ -429,17 +435,27 @@ async fn update_file(
         .transpose()
         .map_err(|_| error_code("invalid-event"))?
         .map(|hash| hash.as_bytes().to_vec());
-    let updated: Option<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_photos.assets SET \
-         content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
-         content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
-         size = CASE WHEN $3 THEN $9 ELSE size END, \
-         file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
-         state = CASE WHEN $3 THEN 'pending' ELSE state END, \
-         file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
-         folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
-         revision = revision + 1, updated_at = now() \
-         WHERE household_id = $1 AND file_id = $2 RETURNING id, content_version",
+    // CTE captures space_id before update to detect cross-space moves.
+    // $10 = data.space; third RETURNING column is true when the file moved to a new space.
+    let updated: Option<(Uuid, i64, bool)> = sqlx::query_as(
+        "WITH old_space AS ( \
+           SELECT space_id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+         ) \
+         UPDATE m_photos.assets SET \
+           content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+           content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
+           size = CASE WHEN $3 THEN $9 ELSE size END, \
+           file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
+           state = CASE WHEN $3 OR ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid) \
+                        THEN 'pending' ELSE state END, \
+           file_name = CASE WHEN $6 THEN $7 ELSE file_name END, \
+           folder_path = CASE WHEN $6 THEN $8 ELSE folder_path END, \
+           space_id = CASE WHEN $6 THEN $10::uuid ELSE space_id END, \
+           revision = revision + 1, updated_at = now() \
+         FROM old_space \
+         WHERE m_photos.assets.household_id = $1 AND m_photos.assets.file_id = $2 \
+         RETURNING m_photos.assets.id, m_photos.assets.content_version, \
+                   ($6 AND old_space.space_id IS DISTINCT FROM $10::uuid)",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -450,13 +466,18 @@ async fn update_file(
     .bind(&data.name)
     .bind(folder)
     .bind(data.size)
+    .bind(data.space)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     sqlx::query(
-        "UPDATE m_photos.sidecar_files SET content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
-         full_name = CASE WHEN $5 THEN $6 ELSE full_name END, folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
-         stem = CASE WHEN $5 THEN $8 ELSE stem END WHERE household_id = $1 AND file_id = $2",
+        "UPDATE m_photos.sidecar_files SET \
+         content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+         full_name = CASE WHEN $5 THEN $6 ELSE full_name END, \
+         folder_path = CASE WHEN $5 THEN $7 ELSE folder_path END, \
+         stem = CASE WHEN $5 THEN $8 ELSE stem END, \
+         space_id = CASE WHEN $5 THEN $9::uuid ELSE space_id END \
+         WHERE household_id = $1 AND file_id = $2",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -466,15 +487,19 @@ async fn update_file(
     .bind(&data.name)
     .bind(folder)
     .bind(split_stem(&data.path).1)
+    .bind(data.space)
     .execute(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     if content_changed {
-        if let Some((asset, content_version)) = updated {
+        if let Some((asset, content_version, _)) = updated {
             crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
         } else if known_sidecar.is_some_and(|version| version != data.content_version) {
             reextract_sidecar_asset(ctx, tx, event).await?;
         }
+    } else if let Some((asset, _, true)) = updated {
+        // Cross-space move: re-extract to clear metadata imported from the former space.
+        requeue_extraction(ctx, tx, asset).await?;
     }
     Ok(())
 }
@@ -675,6 +700,7 @@ struct FileData {
     blake3: Option<String>,
     content_version: i64,
     modified_at: String,
+    space: Uuid,
 }
 
 /// What one Files event changed.
@@ -723,17 +749,35 @@ async fn insert_file(
     let (folder, stem) = split_stem(&data.path);
     let modified_at = time::OffsetDateTime::parse(&data.modified_at, &Rfc3339)
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-    let inserted: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO m_photos.assets AS current \
-         (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
-          file_name, folder_path, content_blake3, state, taken_local, taken_at, taken_source) \
-         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, 'pending', \
-          $12, $12, 'mtime') \
-         ON CONFLICT (household_id, file_id) DO NOTHING \
-         RETURNING id",
+    // CTE detects three cases:
+    // - new row (returned id == new_id): proceed with normal asset flow.
+    // - conflict, space hydrated (returned id != new_id, space_changed true): re-pair
+    //   nearby sidecars so they can now match against the newly scoped asset.
+    // - conflict, no change (returned id != new_id, space_changed false): skip.
+    let new_id = Uuid::now_v7();
+    let result: Option<(Uuid, bool)> = sqlx::query_as(
+        "WITH before AS ( \
+           SELECT id, space_id FROM m_photos.assets WHERE household_id = $1 AND file_id = $3 \
+         ), \
+         upserted AS ( \
+           INSERT INTO m_photos.assets AS current \
+           (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+            size, file_name, folder_path, content_blake3, state, taken_local, taken_at, \
+            taken_source, space_id) \
+           VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, 'pending', \
+                   $12, $12, 'mtime', $13) \
+           ON CONFLICT (household_id, file_id) DO UPDATE SET \
+             space_id = CASE WHEN current.space_id IS NULL \
+                             THEN EXCLUDED.space_id \
+                             ELSE current.space_id END \
+           RETURNING id \
+         ) \
+         SELECT upserted.id, \
+                (before.id IS NULL OR before.space_id IS DISTINCT FROM $13::uuid) AS space_changed \
+         FROM upserted LEFT JOIN before ON true",
     )
     .bind(tx.household())
-    .bind(Uuid::now_v7())
+    .bind(new_id)
     .bind(file.uuid())
     .bind(data.content_version)
     .bind(&data.origin)
@@ -744,11 +788,30 @@ async fn insert_file(
     .bind(folder)
     .bind(hash)
     .bind(modified_at)
+    .bind(data.space)
     .fetch_optional(tx.conn())
     .await?;
-    let Some(asset_id) = inserted else {
+    let Some((returned_id, space_changed)) = result else {
         return Ok(Ingested::Skipped);
     };
+    if returned_id != new_id {
+        // Conflict: existing asset. Only re-pair if space_id was just hydrated.
+        if space_changed && kind == "photo" {
+            let moves = sidecar::assign_owners(
+                tx,
+                sidecar::Scope::Media {
+                    folder,
+                    file_name: &data.name,
+                    stem,
+                    space_id: data.space,
+                },
+            )
+            .await?;
+            return Ok(Ingested::Sidecar(sidecar::touched(&moves)));
+        }
+        return Ok(Ingested::Skipped);
+    }
+    let asset_id = new_id;
     let displaced = if kind == "photo" {
         let moves = sidecar::assign_owners(
             tx,
@@ -756,6 +819,7 @@ async fn insert_file(
                 folder,
                 file_name: &data.name,
                 stem,
+                space_id: data.space,
             },
         )
         .await?;
@@ -789,11 +853,13 @@ async fn insert_sidecar(
     .await?;
     sqlx::query(
         "INSERT INTO m_photos.sidecar_files \
-         (household_id, file_id, content_version, folder_path, stem, full_name, pairing_revision) \
-         VALUES ($1, $2, $3, $4, $5, $6, 1) \
+         (household_id, file_id, content_version, folder_path, stem, full_name, \
+          pairing_revision, space_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1, $7) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
-           stem = EXCLUDED.stem, full_name = EXCLUDED.full_name",
+           stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, \
+           space_id = EXCLUDED.space_id",
     )
     .bind(tx.household())
     .bind(file.uuid())
@@ -801,6 +867,7 @@ async fn insert_sidecar(
     .bind(folder)
     .bind(stem)
     .bind(&data.name)
+    .bind(data.space)
     .execute(tx.conn())
     .await?;
     let moves = sidecar::assign_owners(tx, sidecar::Scope::Sidecar(file.uuid())).await?;
@@ -1273,13 +1340,14 @@ pub(crate) mod tests {
         sqlx::query(
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
-              file_name, folder_path, state, taken_local, taken_at, taken_source) \
+              file_name, folder_path, state, taken_local, taken_at, taken_source, space_id) \
              VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_1.JPG', 'Camera', 'pending', now(), now(), 'exif')",
+                     'IMG_1.JPG', 'Camera', 'pending', now(), now(), 'exif', $4)",
         )
         .bind(home)
         .bind(asset)
         .bind(file_id)
+        .bind(Uuid::nil())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -2280,9 +2348,10 @@ pub(crate) mod tests {
         sqlx::query(
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
-              file_name, folder_path, state, taken_local, taken_at, taken_source, description) \
+              file_name, folder_path, state, taken_local, taken_at, taken_source, description, \
+              space_id) \
              VALUES ($1, $2, $3, 1, 'managed', $4, $5, 123, $6, $7, 'ready', now(), now(), \
-                     'exif', $8)",
+                     'exif', $8, $9)",
         )
         .bind(home)
         .bind(asset)
@@ -2292,6 +2361,7 @@ pub(crate) mod tests {
         .bind(name)
         .bind(folder)
         .bind(description)
+        .bind(Uuid::nil())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -2309,8 +2379,9 @@ pub(crate) mod tests {
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         sqlx::query(
             "INSERT INTO m_photos.sidecar_files \
-             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-             VALUES ($1, $2, 1, $3, $4, $5, $6)",
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+              space_id) \
+             VALUES ($1, $2, 1, $3, $4, $5, $6, $7)",
         )
         .bind(home)
         .bind(file)
@@ -2318,6 +2389,7 @@ pub(crate) mod tests {
         .bind(stem)
         .bind(name)
         .bind(holder)
+        .bind(Uuid::nil())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -2575,6 +2647,109 @@ pub(crate) mod tests {
                 FOLDER_RESTORED,
                 FOLDER_DELETED,
             ]
+        );
+    }
+
+    /// Two private homes share the same relative folder path `Camera/IMG_1.JPG` but live
+    /// in different Files spaces. A sidecar in space B must never pair with a photo in
+    /// space A, even though their folder paths match within the same household.
+    #[tokio::test]
+    async fn sidecar_does_not_pair_across_spaces() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let space_a = Uuid::now_v7();
+        let space_b = Uuid::now_v7();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        let photo = new_file();
+        let mut photo_event = media_event(home, &photo, "Camera", "IMG_1.JPG");
+        photo_event.data["space"] = json!(space_a);
+        deliver(db, handler.as_ref(), &photo_event).await;
+        let photo_asset = asset_of_file(db, home, &photo).await;
+
+        let sidecar = new_file();
+        let mut xmp = xmp_event(home, &sidecar, "Camera", "IMG_1.xmp");
+        xmp.data["space"] = json!(space_b);
+        deliver(db, handler.as_ref(), &xmp).await;
+
+        assert_eq!(
+            owner_of(db, home, &sidecar).await,
+            None,
+            "sidecar in space_b must not pair with photo in space_a"
+        );
+        // Positive control: a sidecar in the SAME space pairs correctly.
+        let same_sidecar = new_file();
+        let mut same_xmp = xmp_event(home, &same_sidecar, "Camera", "IMG_1.xmp");
+        same_xmp.data["name"] = json!("IMG_1.JPG.xmp");
+        same_xmp.data["path"] = json!("Camera/IMG_1.JPG.xmp");
+        same_xmp.data["space"] = json!(space_a);
+        deliver(db, handler.as_ref(), &same_xmp).await;
+        assert_eq!(
+            owner_of(db, home, &same_sidecar).await,
+            Some(photo_asset),
+            "sidecar in space_a must pair with photo in space_a"
+        );
+    }
+
+    /// The pairing-recovery subscriber must not mark a sidecar as settled
+    /// (`pairing_revision = 1`) until at least one scoped candidate photo exists.
+    /// This prevents an upgrade from recording an owner using an unscoped row.
+    #[tokio::test]
+    async fn recovery_defers_until_scoped_candidate_exists() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = pairing_recovery(true, Arc::clone(&jobs));
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let space_b = Uuid::now_v7();
+
+        // Seed legacy state: a sidecar held by a video, both in the nil space.
+        let files = VideoHeld::new();
+        let (_, mov) = seed_video_held(db, home, files).await;
+
+        // Deliver recovery event with a space that has no photo yet.
+        let event = {
+            let f = GlobalId::from_parts("files", "file", files.sidecar).unwrap();
+            let mut e = snapshot(xmp_event(home, &f, "Camera", "IMG_1.xmp"), 1);
+            e.data["space"] = json!(space_b);
+            e
+        };
+        deliver(db, recovery.as_ref(), &event).await;
+
+        // Must not settle yet: no photo in space_b exists.
+        assert_eq!(
+            sidecar_state(db, home, files.sidecar).await,
+            (Some(mov), 0),
+            "must defer when no scoped candidate exists in space_b"
+        );
+        assert!(
+            extract_jobs_since(&jobs, 0).is_empty(),
+            "no extraction before settlement"
+        );
+
+        // Add a photo in space_b at the same folder and stem.
+        let photo_b = new_file();
+        let mut photo_b_event = media_event(home, &photo_b, "Camera", "IMG_1.JPG");
+        photo_b_event.data["space"] = json!(space_b);
+        deliver(db, handler.as_ref(), &photo_b_event).await;
+        let photo_b_asset = asset_of_file(db, home, &photo_b).await;
+
+        // Second delivery: candidate now exists → settle.
+        let before = jobs.0.lock().unwrap().len();
+        deliver(db, recovery.as_ref(), &event).await;
+
+        let (owner, rev) = sidecar_state(db, home, files.sidecar).await;
+        assert_eq!(rev, 1, "must settle after scoped candidate arrives");
+        assert_eq!(
+            owner,
+            Some(photo_b_asset),
+            "owner must be the space_b photo"
+        );
+        assert!(
+            !extract_jobs_since(&jobs, before).is_empty(),
+            "must enqueue extraction after settlement"
         );
     }
 }

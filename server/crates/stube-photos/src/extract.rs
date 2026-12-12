@@ -498,6 +498,7 @@ async fn load_sidecar(
            ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
          WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
            AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+           AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
          ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
                   sidecar.file_id \
          LIMIT 1",
@@ -1570,10 +1571,11 @@ pub(crate) mod tests {
             .unwrap();
         sqlx::query(
             "INSERT INTO m_photos.assets \
-             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
-              file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source) \
+             (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
+              size, file_name, folder_path, state, taken_local, taken_at, tz_known, taken_source, \
+              space_id) \
              VALUES ($1, $2, $3, 1, $4, 'managed', $10, $5, $6, \
-                     $7, 'Camera', 'pending', $8, $9, false, 'file-time')",
+                     $7, 'Camera', 'pending', $8, $9, false, 'file-time', $11)",
         )
         .bind(home)
         .bind(asset)
@@ -1588,6 +1590,7 @@ pub(crate) mod tests {
         ))
         .bind(OffsetDateTime::UNIX_EPOCH)
         .bind(crate::ingest::media_kind(media_type, file_name).unwrap())
+        .bind(Uuid::nil())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -1762,14 +1765,16 @@ pub(crate) mod tests {
         ] {
             sqlx::query(
                 "INSERT INTO m_photos.sidecar_files \
-                 (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
-                 VALUES ($1, $2, 1, 'Camera', $3, $4, $5)",
+                 (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+                  space_id) \
+                 VALUES ($1, $2, 1, 'Camera', $3, $4, $5, $6)",
             )
             .bind(home)
             .bind(file_id)
             .bind(stem)
             .bind(full_name)
             .bind(asset)
+            .bind(Uuid::nil())
             .execute(tx.conn())
             .await
             .unwrap();
@@ -2123,5 +2128,131 @@ pub(crate) mod tests {
 
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].name.as_deref(), Some("Alice"));
+    }
+
+    /// A sidecar with `space_id = NULL` (unknown legacy scope) must never be loaded,
+    /// even when it is paired with the asset and all other conditions match.
+    #[tokio::test]
+    async fn extraction_ignores_null_scope_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-null-scope"),
+            "image/jpeg",
+            "IMG_1.JPG",
+            1,
+        )
+        .await;
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_1', 'IMG_1.JPG.xmp', $3)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("null scope xmp".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            exif_jpeg_2019(),
+            "image/jpeg",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None, "null-scope sidecar must not be loaded");
+    }
+
+    /// A sidecar whose `space_id` differs from the asset's `space_id` must never be
+    /// loaded, even when it is paired via `asset_id`. This prevents cross-space metadata
+    /// leakage when the pairing row is stale (e.g. from before the space fix).
+    #[tokio::test]
+    async fn extraction_ignores_cross_space_sidecar() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-cross-space"),
+            "image/jpeg",
+            "IMG_2.JPG",
+            1,
+        )
+        .await;
+        let other_space = Uuid::now_v7();
+        let sidecar = Uuid::now_v7();
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id, \
+              space_id) \
+             VALUES ($1, $2, 1, 'Camera', 'IMG_2', 'IMG_2.JPG.xmp', $3, $4)",
+        )
+        .bind(home)
+        .bind(sidecar)
+        .bind(asset)
+        .bind(other_space)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut metadata = stube_xmp::Metadata::default();
+        metadata.description = Some("cross space xmp".to_owned());
+        let outcome = extract_ingest_asset_with_content(
+            db,
+            home,
+            asset,
+            exif_jpeg_2019(),
+            "image/jpeg",
+            vec![(sidecar, stube_xmp::render(&metadata).into_bytes())],
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let description: Option<String> = sqlx::query_scalar(
+            "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(description, None, "cross-space sidecar must not be loaded");
     }
 }

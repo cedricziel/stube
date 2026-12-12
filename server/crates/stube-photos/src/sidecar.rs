@@ -9,6 +9,11 @@
 //! 3. Within a tier the lowest lower-cased file name wins, then the lowest file name in
 //!    byte order, then the lowest asset id. The id only decides between rows that cannot
 //!    exist side by side in one Files folder.
+//!
+//! Pairing is additionally scoped to the asset's and sidecar's Files space: a sidecar
+//! from space A never pairs with a photo from space B, even when their folder paths match.
+//! A NULL space_id (unknown legacy scope) is fail-closed: neither side of the pair can
+//! have an unknown scope.
 
 use std::collections::BTreeSet;
 
@@ -23,12 +28,21 @@ pub(super) type Moves = Vec<(Option<Uuid>, Option<Uuid>)>;
 const RECOVERY_LOOKALIKES: i64 = 64;
 
 /// Recomputes the owner of these sidecars and stores every change.
+///
+/// $1 household_id  $2 sidecar file_id (Sidecar scope; NULL for Media scope)
+/// $3 folder_path   $4 full_name       $5 stem (Media scope; all NULL for Sidecar scope)
+/// $6 space_id      (Media scope: Some(uuid); Sidecar scope: None)
+///
+/// Fail-closed: a NULL space_id on either the sidecar or the candidate asset prevents
+/// pairing (`s.space_id IS NOT NULL` guard on the inner subquery, and the Media-scope
+/// outer-WHERE `s.space_id = $6::uuid` restricts the sidecar set to one space).
 const ASSIGN_OWNERS: &str = "\
 WITH wanted AS ( \
   SELECT s.file_id, s.asset_id AS previous, ( \
     SELECT a.id FROM m_photos.assets AS a \
     WHERE a.household_id = s.household_id AND a.folder_path = s.folder_path \
       AND a.kind = 'photo' \
+      AND a.space_id = s.space_id AND s.space_id IS NOT NULL \
       AND (lower(a.file_name || '.xmp') = lower(s.full_name) \
            OR lower(regexp_replace(a.file_name, '\\.[^.]*$', '')) = lower(s.stem)) \
     ORDER BY (lower(a.file_name || '.xmp') = lower(s.full_name)) DESC, \
@@ -38,7 +52,8 @@ WITH wanted AS ( \
   WHERE s.household_id = $1 \
     AND (s.file_id = $2 \
          OR (s.folder_path = $3 \
-             AND (lower(s.full_name) = lower($4::text) OR lower(s.stem) = lower($5::text)))) \
+             AND (lower(s.full_name) = lower($4::text) OR lower(s.stem) = lower($5::text)) \
+             AND s.space_id = $6::uuid)) \
 ) \
 UPDATE m_photos.sidecar_files AS s SET asset_id = wanted.owner \
 FROM wanted \
@@ -47,9 +62,12 @@ WHERE s.household_id = $1 AND s.file_id = wanted.file_id \
 RETURNING wanted.previous, wanted.owner";
 
 /// Assets a sidecar could belong to under either name rule, whatever their kind.
+///
+/// $1 household_id  $2 folder_path  $3 full_name  $4 stem  $5 limit  $6 space_id
 const LOOKALIKES: &str = "\
 SELECT id FROM m_photos.assets \
 WHERE household_id = $1 AND folder_path = $2 AND trashed_at IS NULL \
+  AND space_id = $6::uuid AND space_id IS NOT NULL \
   AND (lower(file_name || '.xmp') = lower($3::text) \
        OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($4::text)) \
 ORDER BY id LIMIT $5";
@@ -60,11 +78,12 @@ pub(super) enum Scope<'a> {
     /// One sidecar file.
     Sidecar(Uuid),
     /// The sidecars of `folder` that name `file_name` or share its `stem`: the ones a
-    /// photo that just arrived could own.
+    /// photo that just arrived could own. Only sidecars in `space_id` are considered.
     Media {
         folder: &'a str,
         file_name: &'a str,
         stem: &'a str,
+        space_id: Uuid,
     },
 }
 
@@ -73,17 +92,19 @@ pub(super) async fn assign_owners(
     tx: &mut HouseholdTx,
     scope: Scope<'_>,
 ) -> Result<Moves, sqlx::Error> {
-    let (file, folder, full_name, stem) = match scope {
-        Scope::Sidecar(file) => (Some(file), None, None, None),
+    let (file, folder, full_name, stem, space_id) = match scope {
+        Scope::Sidecar(file) => (Some(file), None::<&str>, None::<String>, None::<&str>, None),
         Scope::Media {
             folder,
             file_name,
             stem,
+            space_id,
         } => (
             None,
             Some(folder),
             Some(format!("{file_name}.xmp")),
             Some(stem),
+            Some(space_id),
         ),
     };
     sqlx::query_as(ASSIGN_OWNERS)
@@ -92,6 +113,7 @@ pub(super) async fn assign_owners(
         .bind(folder)
         .bind(full_name)
         .bind(stem)
+        .bind(space_id)
         .fetch_all(tx.conn())
         .await
 }
@@ -109,24 +131,64 @@ pub(super) fn touched(moves: &[(Option<Uuid>, Option<Uuid>)]) -> BTreeSet<Uuid> 
 /// re-extract: the previous and new owner when the owner changed, and every look-alike
 /// that is not the owner, because it may have imported this sidecar before it lost it.
 ///
-/// A row is settled once: the revision mark makes a second call return nothing. The
-/// work is bounded by `RECOVERY_LOOKALIKES` and stays inside the caller's household.
+/// Two-phase design:
+/// 1. Hydrate `space_id` on the row (from the authoritative snapshot event).
+/// 2. Only settle (`pairing_revision` 0 → 1) when at least one scoped candidate photo
+///    exists. This prevents settling before `space_id` is known on the asset side,
+///    which would otherwise silently leave the sidecar unowned even after the photo is
+///    later hydrated.
+///
+/// A row is settled once: the revision mark makes a second call find nothing to settle.
+/// Deferral (no candidate found) leaves `pairing_revision = 0` so the next snapshot
+/// delivery retries. The work is bounded by `RECOVERY_LOOKALIKES` per sidecar.
 pub(super) async fn recover(
     tx: &mut HouseholdTx,
     file: Uuid,
+    space_id: Uuid,
 ) -> Result<BTreeSet<Uuid>, sqlx::Error> {
+    // Phase 1: hydrate space_id; bail if already settled.
     let marked: Option<(String, String, String, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE m_photos.sidecar_files SET pairing_revision = 1 \
+        "UPDATE m_photos.sidecar_files SET space_id = $3 \
          WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1 \
          RETURNING folder_path, full_name, stem, asset_id",
     )
     .bind(tx.household())
     .bind(file)
+    .bind(space_id)
     .fetch_optional(tx.conn())
     .await?;
     let Some((folder, full_name, stem, previous)) = marked else {
         return Ok(BTreeSet::new());
     };
+    // Phase 2: defer settlement until a scoped candidate photo exists.
+    let has_candidate: bool = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+           SELECT 1 FROM m_photos.assets \
+           WHERE household_id = $1 AND folder_path = $2 AND space_id = $3 \
+             AND kind = 'photo' AND trashed_at IS NULL \
+             AND (lower(file_name || '.xmp') = lower($4::text) \
+                  OR lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($5::text)) \
+         )",
+    )
+    .bind(tx.household())
+    .bind(&folder)
+    .bind(space_id)
+    .bind(&full_name)
+    .bind(&stem)
+    .fetch_one(tx.conn())
+    .await?;
+    if !has_candidate {
+        return Ok(BTreeSet::new());
+    }
+    // Phase 3: settle, recompute owner, collect stale assets.
+    sqlx::query(
+        "UPDATE m_photos.sidecar_files SET pairing_revision = 1 \
+         WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1",
+    )
+    .bind(tx.household())
+    .bind(file)
+    .execute(tx.conn())
+    .await?;
     let moves = assign_owners(tx, Scope::Sidecar(file)).await?;
     let owner = moves.first().map_or(previous, |(_, owner)| *owner);
     let mut stale = touched(&moves);
@@ -136,6 +198,7 @@ pub(super) async fn recover(
         .bind(&full_name)
         .bind(&stem)
         .bind(RECOVERY_LOOKALIKES)
+        .bind(space_id)
         .fetch_all(tx.conn())
         .await?;
     stale.extend(lookalikes.into_iter().filter(|asset| Some(*asset) != owner));
