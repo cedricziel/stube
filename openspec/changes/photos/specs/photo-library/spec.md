@@ -113,6 +113,11 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 - **WHEN** a member who can edit one still but not the clip in the same folder renames the still to the clip's stem or gives it the clip's content identifier
 - **THEN** the two are not paired, an existing pair of the clip keeps its photo, and a pair is stored only while the same accounts and links can edit both files
 
+#### Scenario: A viewer who cannot see the still sees the clip as a video
+
+- **WHEN** a member can view a paired clip but not its still, or the still is in the trash
+- **THEN** the clip appears in the timeline, its counts and the videos filter, and its detail, preview and original are served like any video, without the pair being revealed, while a member who can view the still never sees the clip listed
+
 #### Scenario: Two stills, one clip
 
 - **WHEN** `IMG_0042.HEIC` and `IMG_0042.JPG` share one eligible `IMG_0042.MOV`, in any arrival order
