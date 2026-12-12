@@ -3,10 +3,11 @@
 //! Only the gated `photos.pair` job calls [`reconcile`].
 
 use stube_sdk::HouseholdTx;
+use stube_sdk::authz::Authz;
 use stube_sdk::db::sqlx;
 use uuid::Uuid;
 
-use crate::pairing_plan::{self, Guards, Plan};
+use crate::pairing_plan::{self, Guards, PairError, Plan};
 use crate::sidecar;
 
 /// What [`reconcile`] wrote; every vector is sorted.
@@ -25,11 +26,12 @@ pub(crate) struct Outcome {
 /// Takes the pairing lock, plans for `seeds` and applies the plan.
 pub(crate) async fn reconcile(
     tx: &mut HouseholdTx,
+    authz: &dyn Authz,
     seeds: &[Uuid],
-) -> Result<Outcome, sqlx::Error> {
+) -> Result<Outcome, PairError> {
     sidecar::lock_pairing(tx).await?;
-    let (plan, guards) = pairing_plan::plan_guarded(tx, seeds).await?;
-    apply(tx, &plan, &guards).await
+    let (plan, guards) = pairing_plan::plan_guarded(tx, authz, seeds).await?;
+    Ok(apply(tx, &plan, &guards).await?)
 }
 
 /// Clears every video in `plan.clear`, then stores each pair in `plan.set` that is still
@@ -109,10 +111,12 @@ pub(crate) async fn apply(
 mod tests {
     use super::*;
     use crate::pairing_plan::tests::{Spec, clip, insert, motion_of, pair, photo};
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{begin, engine, household, migrated};
 
     async fn planned(tx: &mut HouseholdTx, seeds: &[Uuid]) -> (Plan, Guards) {
-        pairing_plan::plan_guarded(tx, seeds).await.unwrap()
+        pairing_plan::plan_guarded(tx, &engine(), seeds)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -125,7 +129,7 @@ mod tests {
         let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
         let video = insert(&mut tx, &clip("IMG_1.MOV", space)).await;
 
-        let outcome = reconcile(&mut tx, &[still]).await.unwrap();
+        let outcome = reconcile(&mut tx, &engine(), &[still]).await.unwrap();
 
         assert_eq!(
             outcome,
@@ -169,7 +173,7 @@ mod tests {
         pair(&mut tx, p, v1).await;
         pair(&mut tx, q, v2).await;
 
-        let outcome = reconcile(&mut tx, &[p]).await.unwrap();
+        let outcome = reconcile(&mut tx, &engine(), &[p]).await.unwrap();
 
         let mut cleared = vec![v1, v2];
         cleared.sort();
@@ -188,10 +192,10 @@ mod tests {
         let space = Uuid::now_v7();
         let still = insert(&mut tx, &photo("IMG_1.HEIC", space)).await;
         insert(&mut tx, &clip("IMG_1.MOV", space)).await;
-        reconcile(&mut tx, &[still]).await.unwrap();
+        reconcile(&mut tx, &engine(), &[still]).await.unwrap();
 
         assert_eq!(
-            reconcile(&mut tx, &[still]).await.unwrap(),
+            reconcile(&mut tx, &engine(), &[still]).await.unwrap(),
             Outcome::default()
         );
     }
@@ -340,7 +344,7 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let mut tx = begin(db, home).await;
-        reconcile(&mut tx, &[]).await.unwrap();
+        reconcile(&mut tx, &engine(), &[]).await.unwrap();
 
         let free: bool =
             sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
