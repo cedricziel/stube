@@ -5366,7 +5366,8 @@ describe("Photos preview viewer", () => {
     const month = () => present(document.querySelector<HTMLElement>('[data-month-key="2026-07"]'));
     const options = () => document.querySelectorAll('[role="option"]');
     const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
-    const answer = (items: readonly Record<string, unknown>[]) => json({ items }, `"r${String(items.length)}"`);
+    const answer = (items: readonly Record<string, unknown>[]) =>
+      json({ items }, `"r${String(items.length)}"`);
     /** Opens three photos and starts a refresh of July that the test answers. */
     async function refreshing(items: readonly Record<string, unknown>[] = three()) {
       const app = open(items);
@@ -5440,6 +5441,32 @@ describe("Photos preview viewer", () => {
         expect(tile(2)).toBeNull();
       });
       expect(options()).toHaveLength(2);
+    });
+
+    it("chained_refresh_keeps_tiles_and_lands_on_latest_data", async () => {
+      const { app, release } = await refreshing();
+      // Another change arrives while the first read is out, so a second read follows it.
+      app.setItems([asset(1), asset(3), asset(4)]);
+      app.emit();
+      let fewest = Number.POSITIVE_INFINITY;
+      const watch = setInterval(() => {
+        fewest = Math.min(fewest, options().length);
+      }, 1);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        release(answer([asset(1), asset(2), asset(3)]));
+        await waitFor(() => {
+          expect(tile(4)).not.toBeNull();
+          expect(month().hasAttribute("aria-busy")).toBe(false);
+        });
+      } finally {
+        clearInterval(watch);
+      }
+
+      expect(tile(2)).toBeNull();
+      expect(options()).toHaveLength(3);
+      expect(fewest).toBeGreaterThan(0);
     });
 
     it("failed_month_retry_shows_spinner_not_hidden_items", async () => {
