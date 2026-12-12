@@ -44,6 +44,7 @@ function present<T>(value: T | null | undefined): T {
 
 function open(initial: readonly Record<string, unknown>[]) {
   let items = initial;
+  let month: (() => Response | Promise<Response>) | undefined;
   const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
@@ -65,20 +66,56 @@ function open(initial: readonly Record<string, unknown>[]) {
         json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"'),
       );
     if (pathname === "/api/photos/v1/timeline/buckets/2026-07")
-      return Promise.resolve(json({ items }, '"c"'));
+      return Promise.resolve(month?.() ?? json({ items }, '"c"'));
     return Promise.resolve(new Response(null, { status: 404 }));
   };
   const handle = mount(element, ctx);
   mounted.push(() => {
     void handle.unmount();
   });
+  const answerOnce = (answer: () => Response | Promise<Response>) => {
+    month = () => {
+      month = undefined;
+      return answer();
+    };
+  };
   return {
+    emit() {
+      listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+    },
     replaceItems(next: readonly Record<string, unknown>[]) {
       items = next;
-      listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+      this.emit();
+    },
+    /** Holds the next month request until the returned function answers it. */
+    hold() {
+      let answer!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      answerOnce(() => held);
+      return answer;
+    },
+    failNext(status: number) {
+      const problem = { type: "about:blank", title: "Gone", status };
+      answerOnce(() =>
+        new Response(JSON.stringify(problem), {
+          status,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
     },
   };
 }
+
+function expectActiveDescendantRendered(listbox: HTMLElement) {
+  const id = listbox.getAttribute("aria-activedescendant");
+  expect(id).not.toBeNull();
+  expect(document.getElementById(id ?? "")).not.toBeNull();
+}
+
+const monthLoaded = () =>
+  document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded") === "true";
 
 async function tiles() {
   const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
@@ -191,17 +228,77 @@ describe("Photos preview viewer", () => {
     expect(next.hasAttribute("disabled")).toBe(false);
   });
 
+  it("viewer_stays_open_while_month_refreshes_unchanged", async () => {
+    const app = open(three());
+    const { listbox, options } = await tiles();
+    await fireEvent.click(present(options[1]));
+    const dialog = await screen.findByRole("dialog");
+    const answer = app.hold();
+
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => {
+      expect(monthLoaded()).toBe(false);
+    });
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(dialog.textContent).toContain("2 of 3 loaded");
+    expectActiveDescendantRendered(listbox);
+    answer(new Response(null, { status: 304 }));
+    await waitFor(() => {
+      expect(monthLoaded()).toBe(true);
+    });
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(dialog.textContent).toContain("2 of 3 loaded");
+  });
+
+  it("viewer_stays_open_on_unrelated_asset_event", async () => {
+    const app = open(three());
+    const { options } = await tiles();
+    await fireEvent.click(present(options[1]));
+    const dialog = await screen.findByRole("dialog");
+
+    app.replaceItems([...three(), asset(4)]);
+
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("2 of 4 loaded");
+    });
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+  });
+
   it("viewer_closes_when_shown_asset_disappears", async () => {
     const app = open(three());
     const { listbox, options } = await tiles();
     await fireEvent.click(present(options[1]));
     await screen.findByRole("dialog");
-
+    const answer = app.hold();
     app.replaceItems([asset(1), asset(3)]);
+    await waitFor(() => {
+      expect(monthLoaded()).toBe(false);
+    });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+
+    answer(json({ items: [asset(1), asset(3)] }, '"c2"'));
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(document.activeElement).toBe(listbox);
+    expectActiveDescendantRendered(listbox);
+    expect(listbox.getAttribute("aria-activedescendant")).not.toBe(`asset-${assetId(2)}`);
+  });
+
+  it("viewer_closes_when_month_refresh_fails", async () => {
+    const app = open(three());
+    const { listbox, options } = await tiles();
+    await fireEvent.click(present(options[1]));
+    await screen.findByRole("dialog");
+    app.failNext(404);
+    app.emit();
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(listbox);
+    expectActiveDescendantRendered(listbox);
   });
 });

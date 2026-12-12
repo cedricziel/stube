@@ -62,7 +62,7 @@
   const loadedEntries = $derived(
     buckets.flatMap((bucket, monthIndex) => {
       const month = contents[bucket.key];
-      return month?.status === "ready"
+      return month?.status === "ready" || month?.status === "loading"
         ? month.items.map((asset, offset) => ({ asset, monthIndex, offset }))
         : [];
     }),
@@ -74,7 +74,7 @@
   const activeEntry = $derived(loadedEntries[activeEntryIndex]);
   const activeTileId = $derived.by(() => {
     const layout = activeEntry && monthLayouts[activeEntry.monthIndex];
-    if (!activeEntry || !layout) return undefined;
+    if (!activeEntry || !layout || contents[layout.bucket.key]?.status !== "ready") return undefined;
     const { firstItem, lastItem } = itemWindow(layout);
     return activeEntry.offset >= firstItem && activeEntry.offset < lastItem
       ? tileId(activeEntry.asset)
@@ -188,7 +188,7 @@
       ...contents,
       [bucket.key]: {
         status: "loading",
-        items: current?.items ?? [],
+        items: current?.status === "error" ? [] : (current?.items ?? []),
         etag: current?.etag ?? null,
         sourceEtag: current?.sourceEtag ?? null,
       },
