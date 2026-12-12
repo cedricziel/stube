@@ -160,12 +160,15 @@ async fn plan_capped(
         closure.extend(added.into_iter().map(|row| (row.id, row)));
     }
 
-    // A stored clip that is not a candidate never enters the closure, yet it still holds
-    // its still and would make a new pair for that still break the unique index.
+    // Only non-candidate clips: they never enter the closure yet still hold their still. A
+    // candidate clip outside it cannot exist without overflow, and with overflow no pair is
+    // set, so it conflicts with nothing and must keep its pair.
     let ids: Vec<Uuid> = closure.keys().copied().collect();
     let outside: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM m_photos.assets \
-         WHERE household_id = $1 AND motion_of = ANY($2) AND NOT id = ANY($2)",
+         WHERE household_id = $1 AND motion_of = ANY($2) AND NOT id = ANY($2) \
+           AND (state <> 'ready' OR trashed_at IS NOT NULL OR space_id IS NULL \
+                OR file_etag IS NULL OR kind <> 'video')",
     )
     .bind(household)
     .bind(&ids)
@@ -640,6 +643,39 @@ mod tests {
                 overflow: true
             }
         );
+    }
+
+    #[tokio::test]
+    async fn plan_overflow_keeps_a_valid_pair_it_did_not_load() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let space = Uuid::now_v7();
+        let with_id = |name| Spec {
+            identifier: Some("ID-1"),
+            ..photo(name, space)
+        };
+        let seed = insert(&mut tx, &with_id("S.HEIC")).await;
+        let still = insert(&mut tx, &with_id("T.HEIC")).await;
+        insert(&mut tx, &with_id("U1.HEIC")).await;
+        insert(&mut tx, &with_id("U2.HEIC")).await;
+        let valid = insert(&mut tx, &clip("T.MOV", space)).await;
+        pair(&mut tx, still, valid).await;
+
+        // The first ring fills the limit, so the clip of `still` is never loaded.
+        let plan = plan_capped(&mut tx, &[seed], 3).await.unwrap();
+        apply_for_test(&mut tx, &plan).await;
+
+        assert_eq!(
+            plan,
+            Plan {
+                set: vec![],
+                clear: vec![],
+                overflow: true
+            }
+        );
+        assert_eq!(motion_of(&mut tx, valid).await, Some(still));
     }
 
     #[tokio::test]
