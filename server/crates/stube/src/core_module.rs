@@ -29,6 +29,7 @@ pub(crate) struct CoreTools {
     identity: stube_identity::api::ApiHandle,
     objects: crate::objects::ApiHandle,
     search: stube_search::ApiHandle,
+    activity_public_url: String,
 }
 
 impl fmt::Debug for CoreTools {
@@ -43,11 +44,13 @@ impl CoreTools {
         identity: stube_identity::api::ApiHandle,
         objects: crate::objects::ApiHandle,
         search: stube_search::ApiHandle,
+        activity_public_url: String,
     ) -> Self {
         Self {
             identity,
             objects,
             search,
+            activity_public_url,
         }
     }
 
@@ -123,6 +126,17 @@ impl CoreTools {
                     let response =
                         crate::search::execute(&self.search, &self.objects, principal, query)
                             .await?;
+                    serde_json::to_value(response).map_err(|error| Problem::internal(&error))
+                }
+                stube_mcp::core_tools::ACTIVITY => {
+                    let query = crate::activity::parse_json(args)?;
+                    let response = crate::activity::execute(
+                        &self.search,
+                        principal,
+                        query,
+                        &self.activity_public_url,
+                    )
+                    .await?;
                     serde_json::to_value(response).map_err(|error| Problem::internal(&error))
                 }
                 _ => Err(Problem::core(CoreProblem::NotFound)),

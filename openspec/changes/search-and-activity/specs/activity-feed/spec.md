@@ -51,12 +51,17 @@ An activity SHALL have `type` Create, Update, Delete, Add, Remove or Move; an `a
 
 ### Requirement: Activity visibility follows the objects it names
 
-An activity SHALL be visible to a caller only if the caller has `view` on its `object` and on its `target` and `origin` when present. A `Delete` SHALL instead require `view` on its `origin` and is invisible without one.
+An activity SHALL be visible to a caller only if the caller has `view` on its `object` and on its `target` and `origin` when present. A `Delete` SHALL instead require `view` on its `origin` (and on its `target` when present) and is invisible without an origin, however visible its target.
 
 #### Scenario: Add to private album hidden
 
 - **WHEN** Alice adds a photo Bob may view to an album Bob may not view
 - **THEN** the `Add` activity is not in Bob's feed
+
+#### Scenario: Delete without origin
+
+- **WHEN** a `Delete` has a `target` the caller may view but no `origin`
+- **THEN** the feed does not contain it
 
 #### Scenario: Delete visible through origin
 
@@ -116,7 +121,7 @@ Objects, targets and origins SHALL be rendered from their modules' object resolv
 
 ### Requirement: Feed items are filtered by authorization and scopes
 
-The feed SHALL contain only visible activities, only of modules for which the token holds `<module>:read` and that are enabled for the household, and requires `core:read`. Hidden activities SHALL NOT affect returned items, aggregates, cursors or any count.
+The feed SHALL contain only visible activities, only of modules for which the token holds `<module>:read` and that are enabled for the household, and requires `core:read`. Hidden activities SHALL NOT affect returned items, aggregates or counts. When a bounded scan finds older candidates, an encrypted opaque continuation MAY advance past hidden rows; its presence signals only that more candidates exist and MUST NOT disclose a hidden row's identifier or timestamp.
 
 #### Scenario: Private activity hidden
 
@@ -142,6 +147,38 @@ The feed SHALL contain only visible activities, only of modules for which the to
 
 - **WHEN** Photos is disabled for the household
 - **THEN** the feed contains no Photos activities until it is re-enabled
+
+#### Scenario: Hidden capped scan continues to older visible activity
+
+- **WHEN** a capped scan encounters 20,000 hidden activities and an older visible activity exists beyond the scan boundary
+- **THEN** the empty page has an encrypted opaque `next_cursor` and a `next` link, neither exposes hidden row identifiers or timestamps, and following the cursor reaches the older visible activity
+
+#### Scenario: Exhausted hidden scan has no continuation
+
+- **WHEN** a scan encounters exactly 20,000 hidden activities and no older candidate exists
+- **THEN** the empty page has no `next` link and `next_cursor` is null
+
+The continuation's presence indicates that additional candidates exist, even if the current page contains no visible activities.
+
+#### Scenario: Burst spanning the scan boundary
+
+- **WHEN** a burst's visible activities fall on both sides of the 20,000-candidate scan boundary and each is within the aggregation windows of its neighbour
+- **THEN** no page shows the burst partially: the page withholds it, the cursor carries its activities' IDs forward past the scanned rows, the continuation reloads and reauthorizes them against current scopes, enablement and tuples, and a later page shows one aggregate
+
+#### Scenario: Burst starting the scan or spanning several scans
+
+- **WHEN** the newest visible activity of a burst is the first scanned row, or the burst's activities fall in three or more consecutive 20,000-candidate scans
+- **THEN** every page withholds the burst, each request authorizes at most 20,000 candidates including the carried activities, and the page that closes the burst shows it once, whole
+
+#### Scenario: Revocation strips withheld members
+
+- **WHEN** the caller loses `view` on some activities of a withheld burst before the continuation
+- **THEN** the continuation counts and shows only the activities that are still visible
+
+#### Scenario: Timeline gap closes a trailing group
+
+- **WHEN** the next candidate beyond the scan boundary is more than 10 minutes older than the last visible activity of the trailing group, or the group already has 1,000 activities
+- **THEN** the group is shown on the current page without waiting for older candidates
 
 ### Requirement: Per-object feed
 
@@ -176,6 +213,11 @@ Consecutive visible activities SHALL merge into one entry when they share actor,
 - **WHEN** Bob may view only 10 of the 40 photos
 - **THEN** Bob's aggregate shows `totalItems` 10
 
+#### Scenario: Delete burst
+
+- **WHEN** Alice deletes several files from a folder within 5 minutes and Bob may view the folder
+- **THEN** Bob sees one `Delete` entry whose object is a `Collection` with `totalItems` and up to 10 `items`, each a `Tombstone` with only `type` and `id`; the deleted objects are never resolved, so an unreadable or unavailable deleted object cannot change or fail the entry
+
 #### Scenario: Gap splits burst
 
 - **WHEN** two `Add` activities by the same actor to the same album are 15 minutes apart
@@ -183,7 +225,7 @@ Consecutive visible activities SHALL merge into one entry when they share actor,
 
 ### Requirement: Feed paginates with sealed cursors
 
-The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and parameters that encode only positions of activities the caller was shown. An aggregate never repeats on a later page.
+The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the caller, household, endpoint and the `object` filter (never `limit`). A cursor encodes either the position of the last shown aggregate or the scan frontier, which may sit at an activity hidden from the caller, plus the IDs of a withheld burst's visible activities, which the next request reauthorizes. A cursor never discloses the ID or timestamp of a hidden activity. An aggregate never repeats on a later page.
 
 #### Scenario: Following the cursor
 
@@ -202,7 +244,7 @@ The feed SHALL use `limit` (default 20, max 100) and sealed cursors bound to the
 
 ### Requirement: MCP tool core_activity returns the same feed as REST
 
-The core SHALL register MCP tool `core_activity` (scope `core:read`) accepting `object`, `limit` and `cursor`, returning the REST body as structured content, annotated read-only, non-destructive, idempotent and closed-world, with rendered names marked as untrusted content.
+The core SHALL register MCP tool `core_activity` (scope `core:read`) accepting `object`, `limit` and `cursor`, clamping `limit` to 1 to 100 exactly as REST does instead of rejecting a larger value, returning the REST body as structured content, annotated read-only, non-destructive, idempotent and closed-world, with rendered names marked as untrusted content.
 
 #### Scenario: Parity for the same user
 
