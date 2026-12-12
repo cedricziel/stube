@@ -13,6 +13,7 @@ use stube_sdk::blobs::ByteRange;
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::{
     Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema,
@@ -187,23 +188,55 @@ fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
         )
         .into()
     };
-    let clip = |description: &str| {
-        ApiResponse::builder()
+    let header_parameter = |name: &str, description: &str| {
+        let mut parameter = Parameter::new(name);
+        parameter.parameter_in = ParameterIn::Header;
+        parameter.required = Required::False;
+        parameter.description = Some(description.to_owned());
+        parameter.schema = Some(string_schema());
+        parameter
+    };
+    let header = |description: &str| {
+        let mut header = Header::new(string_schema());
+        header.description = Some(description.to_owned());
+        header
+    };
+    let clip = |description: &str, content_range: bool| {
+        let mut response = ApiResponse::builder()
             .description(description)
             .content("video/quicktime", Content::new(Some(binary())))
             .content("video/mp4", Content::new(Some(binary())))
-            .build()
+            .header("Accept-Ranges", header("Always `bytes`"))
+            .header("ETag", header("The clip's strong entity tag"));
+        if content_range {
+            response = response.header(
+                "Content-Range",
+                header("The bytes returned and the clip's size"),
+            );
+        }
+        response.build()
     };
     OperationBuilder::new()
         .operation_id(Some("getAssetMotion"))
         .tag("photos")
         .parameter(id)
+        .parameter(header_parameter(
+            "Range",
+            "One byte range, such as `bytes=0-1023`",
+        ))
+        .parameter(header_parameter(
+            "If-Range",
+            "A strong entity tag; the range applies only when it matches the clip's tag",
+        ))
         .parameter(boolean_query_parameter(
             "include_hidden",
             "Allow a hidden still or clip after recent authentication; defaults to false",
         ))
-        .response("200", clip("The motion clip paired with the still"))
-        .response("206", clip("The requested byte range of the motion clip"))
+        .response("200", clip("The motion clip paired with the still", false))
+        .response(
+            "206",
+            clip("The requested byte range of the motion clip", true),
+        )
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
             "404",
@@ -211,10 +244,19 @@ fn motion_operation() -> stube_sdk::openapi::openapi::path::Operation {
                 "The still has no motion clip, or the caller cannot see the still or its clip",
             ),
         )
-        .response("416", ApiResponse::new("The range lies outside the clip"))
+        .response(
+            "416",
+            ApiResponse::builder()
+                .description("The range lies outside the clip")
+                .header("Content-Range", header("`bytes */` and the clip's size"))
+                .build(),
+        )
         .response(
             "503",
-            ApiResponse::new("The file source holding the clip is unavailable; retry later"),
+            ApiResponse::builder()
+                .description("The file source holding the clip is unavailable; retry later")
+                .header("Retry-After", header("Seconds to wait before retrying"))
+                .build(),
         )
         .build()
 }
@@ -332,12 +374,19 @@ async fn motion_route(
     Query(query): Query<MotionQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
+    // Links carry a clip only through an explicit companion permission (task 13.3), which
+    // does not exist yet, so a link principal gets no motion even with `view` on both.
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
     let scope = TxScope::from_principal(&principal)?;
     let clip = paired_clip(&ctx, &scope, &principal, id, query.include_hidden).await?;
-    let range = headers
-        .get(header::RANGE)
-        .and_then(|value| value.to_str().ok())
-        .map_or(ByteRange::Full, parse_range);
+    // Without the extracted version's validator the bytes cannot be tied to the clip that
+    // was checked, so nothing is read.
+    let Some(stored_etag) = clip.file_etag.as_deref() else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    let range = requested_range(&headers, stored_etag);
     let ranged = !matches!(range, ByteRange::Full);
     let asset = global_asset_id(clip.id)?;
     let file = stube_sdk::GlobalId::from_parts("files", "file", clip.file_id)
@@ -348,6 +397,10 @@ async fn motion_route(
         .read_for(&scope, &file, &asset, range)
         .await
         .map_err(source_unavailable)?;
+    // `read_for` takes no version, so a clip replaced since the check is caught here.
+    if read.meta.etag != stored_etag {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
     let (size, bytes) = (read.meta.size, read.range.clone());
     let mut response = Response::new(axum::body::Body::from_stream(read.body));
     *response.status_mut() = if ranged {
@@ -357,6 +410,9 @@ async fn motion_route(
     };
     let target = response.headers_mut();
     target.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(tag) = HeaderValue::from_str(&read.meta.etag) {
+        target.insert(header::ETAG, tag);
+    }
     target.insert(
         header::CONTENT_TYPE,
         read.meta
@@ -390,6 +446,30 @@ async fn motion_route(
 struct PairedClip {
     id: Uuid,
     file_id: Uuid,
+    file_etag: Option<String>,
+}
+
+/// The range the request selects. `If-Range` (RFC 9110 §13.1.5) keeps it only when it is
+/// a strong entity tag equal to the clip's known strong tag; a date, a weak tag or a
+/// mismatch serves the whole clip.
+fn requested_range(headers: &HeaderMap, stored_etag: &str) -> ByteRange {
+    let Some(range) = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(parse_range)
+    else {
+        return ByteRange::Full;
+    };
+    let Some(if_range) = headers.get(header::IF_RANGE) else {
+        return range;
+    };
+    let known = HeaderValue::from_str(stored_etag)
+        .ok()
+        .and_then(|value| ETag::parse(&value));
+    match (ETag::parse(if_range), known) {
+        (Some(offered), Some(known)) if offered == known => range,
+        _ => ByteRange::Full,
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -403,6 +483,7 @@ struct PairingRow {
     taken_at: OffsetDateTime,
     duration_ms: Option<i32>,
     content_identifier: Option<String>,
+    file_etag: Option<String>,
     state: String,
     hidden: bool,
 }
@@ -430,7 +511,7 @@ macro_rules! pairing_select {
     ($filter:literal) => {
         concat!(
             "SELECT a.id, a.file_id, a.kind, a.space_id, a.folder_path, a.file_name, a.taken_at, \
-             a.duration_ms, a.content_identifier, a.state, COALESCE(s.hidden, false) AS hidden \
+             a.duration_ms, a.content_identifier, a.file_etag, a.state, COALESCE(s.hidden, false) AS hidden \
              FROM m_photos.assets a LEFT JOIN m_photos.asset_account_state s \
                ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
              WHERE a.household_id = $1 AND a.trashed_at IS NULL AND ",
@@ -503,6 +584,7 @@ async fn paired_clip(
     Ok(PairedClip {
         id: clip.id,
         file_id: clip.file_id,
+        file_etag: clip.file_etag,
     })
 }
 
@@ -1953,9 +2035,9 @@ mod tests {
         sqlx::query(
             "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
              kind, media_type, size, file_name, folder_path, state, duration_ms, taken_local, \
-             taken_at, taken_source, space_id, motion_of) \
+             taken_at, taken_source, space_id, motion_of, file_etag) \
              SELECT household_id, $1, $2, 1, 'managed', 'video', 'video/quicktime', 17, 'a.mov', \
-             folder_path, 'ready', 2800, taken_local, taken_at, 'mtime', space_id, id \
+             folder_path, 'ready', 2800, taken_local, taken_at, 'mtime', space_id, id, '\"clip\"' \
              FROM m_photos.assets WHERE id = $3",
         )
         .bind(id)
@@ -2004,12 +2086,25 @@ mod tests {
         query: &str,
         range: Option<&str>,
     ) -> (http::StatusCode, http::HeaderMap, Bytes) {
+        motion_if_range(app, still, query, range, None).await
+    }
+
+    async fn motion_if_range(
+        app: &Router,
+        still: Uuid,
+        query: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> (http::StatusCode, http::HeaderMap, Bytes) {
         let mut request = http::Request::builder()
             .method(http::Method::GET)
             .uri(format!("/api/photos/v1/assets/{still}/motion{query}"))
             .header(http::header::AUTHORIZATION, "Bearer timeline-test");
         if let Some(range) = range {
             request = request.header(http::header::RANGE, range);
+        }
+        if let Some(if_range) = if_range {
+            request = request.header(http::header::IF_RANGE, if_range);
         }
         let response = app
             .clone()
@@ -2076,6 +2171,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn if_range_match_returns_partial_content() {
+        let db = migrated().await;
+        let home = household(db.db(), "If-Range match").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, headers, body) =
+            motion_if_range(&app, still, "", Some("bytes=7-10"), Some("\"clip\"")).await;
+
+        assert_eq!(status, http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(&body[..], b"clip");
+        assert_eq!(headers[http::header::ETAG], "\"clip\"");
+    }
+
+    #[tokio::test]
+    async fn if_range_mismatch_returns_full_content() {
+        let db = migrated().await;
+        let home = household(db.db(), "If-Range mismatch").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        for if_range in ["\"other\"", "W/\"clip\""] {
+            let (status, headers, body) =
+                motion_if_range(&app, still, "", Some("bytes=7-10"), Some(if_range)).await;
+
+            assert_eq!(status, http::StatusCode::OK, "{if_range}");
+            assert_eq!(&body[..], CLIP_BYTES, "{if_range}");
+            assert!(
+                !headers.contains_key(http::header::CONTENT_RANGE),
+                "{if_range}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn if_range_date_returns_full_content() {
+        let db = migrated().await;
+        let home = household(db.db(), "If-Range date").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, ..) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        let (status, _, body) = motion_if_range(
+            &app,
+            still,
+            "",
+            Some("bytes=7-10"),
+            Some("Wed, 21 Oct 2015 07:28:00 GMT"),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(&body[..], CLIP_BYTES);
+    }
+
+    #[tokio::test]
+    async fn motion_refuses_a_replaced_clip_version() {
+        let db = migrated().await;
+        let home = household(db.db(), "Replaced clip").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET file_etag = '\"older\"' WHERE id = $1",
+            clip,
+        )
+        .await;
+        not_found_problem(
+            &motion(&app, still, "", None).await,
+            "the stored etag is not the one read",
+        );
+    }
+
+    #[tokio::test]
+    async fn motion_without_a_stored_etag_is_404() {
+        let db = migrated().await;
+        let home = household(db.db(), "Unbound clip").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+        execute(
+            db.db(),
+            home,
+            "UPDATE m_photos.assets SET file_etag = NULL WHERE id = $1",
+            clip,
+        )
+        .await;
+
+        not_found_problem(
+            &motion(&app, still, "", None).await,
+            "readiness cannot be tied to the bytes",
+        );
+    }
+
+    #[tokio::test]
     async fn motion_denied_is_404_problem() {
         let db = migrated().await;
         let home = household(db.db(), "Motion denied").await;
@@ -2112,6 +2307,67 @@ mod tests {
         let app = gateway_app(db.db(), friend);
 
         not_found_problem(&motion(&app, still, "", None).await, "no view on the clip");
+    }
+
+    #[tokio::test]
+    async fn link_principal_motion_is_404_even_with_view_on_both() {
+        let db = migrated().await;
+        let home = household(db.db(), "Link motion").await;
+        let owner = member(db.db(), home, "owner").await;
+        let (still, clip, _) = live_photo(db.db(), home, &owner).await;
+        let link = Uuid::now_v7();
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(still)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = begin(db.db(), home).await;
+        let add = [still, clip].map(|asset| {
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", asset),
+                "viewer",
+                SubjectRef::new("core/link", link),
+            ))
+        });
+        engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        let principal = Principal::mint_link(
+            stube_sdk::GlobalId::from_parts("core", "link", link).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read"].into_iter().collect(),
+        );
+        let app = gateway_app(db.db(), principal.clone());
+        let mut tx = begin(db.db(), home).await;
+        for asset in [still, clip] {
+            assert!(
+                engine()
+                    .check(
+                        &mut tx,
+                        &principal,
+                        "view",
+                        &ObjectRef::new("photos/asset", asset)
+                    )
+                    .await
+                    .unwrap(),
+                "the link can view both assets"
+            );
+        }
+        tx.commit().await.unwrap();
+
+        not_found_problem(
+            &motion(&app, still, "", None).await,
+            "link principal until companions exist",
+        );
     }
 
     #[tokio::test]
@@ -2340,6 +2596,30 @@ mod tests {
         );
         assert!(operation["responses"]["206"].is_object());
         assert!(operation["responses"]["416"].is_object());
+        let range = operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == "Range")
+            .unwrap();
+        assert_eq!(
+            (range["in"].as_str(), range["required"].as_bool()),
+            (Some("header"), Some(false))
+        );
+        for (status, header) in [
+            ("200", "Accept-Ranges"),
+            ("206", "Accept-Ranges"),
+            ("206", "Content-Range"),
+            ("416", "Content-Range"),
+            ("200", "ETag"),
+            ("206", "ETag"),
+            ("503", "Retry-After"),
+        ] {
+            assert!(
+                operation["responses"][status]["headers"][header].is_object(),
+                "{status} documents {header}"
+            );
+        }
     }
 
     #[test]

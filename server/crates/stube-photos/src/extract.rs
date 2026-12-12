@@ -2788,4 +2788,33 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
         assert_eq!(description, None, "cross-space sidecar must not be loaded");
     }
+
+    #[tokio::test]
+    async fn extract_stores_the_read_etag() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        let content = FixtureContent {
+            bytes: exif_jpeg(),
+            etag: "\"c1-read\"".to_owned(),
+            media_type: "image/jpeg".to_owned(),
+            offline: false,
+            sidecars: Vec::new(),
+        };
+
+        let outcome = run_job(db, home, asset, content, Arc::new(JobsRecorder::default())).await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = crate::test_support::begin(db, home).await;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT file_etag FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(stored.as_deref(), Some("\"c1-read\""));
+    }
 }
