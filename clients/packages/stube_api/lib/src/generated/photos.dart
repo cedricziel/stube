@@ -30,6 +30,15 @@ class PhotosApi {
     query: {'include_hidden': includeHidden?.toString()},
   );
 
+  /// getAssetOriginal
+  Future<Stream<List<int>>> getAssetOriginal({
+    required String id,
+    bool? includeHidden,
+  }) => _client.getStream(
+    '/api/photos/v1/assets/${id}/original',
+    query: {'include_hidden': includeHidden?.toString()},
+  );
+
   /// getAssetThumbnail
   Future<Stream<List<int>>> getAssetThumbnail({
     required String id,

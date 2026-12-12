@@ -227,6 +227,7 @@ pub(crate) async fn call_tool(
 #[derive(sqlx::FromRow)]
 struct AssetRow {
     file_id: Uuid,
+    file_etag: Option<String>,
     kind: String,
     media_type: String,
     size: i64,
@@ -284,7 +285,8 @@ async fn visible_asset(
         return Err(not_found());
     }
     let row = sqlx::query_as::<_, AssetRow>(
-        "SELECT a.file_id, a.kind, a.media_type, a.size, a.file_name, a.folder_path, a.state, \
+        "SELECT a.file_id, a.file_etag, a.kind, a.media_type, a.size, a.file_name, a.folder_path, \
+           a.state, \
            a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
            a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
            a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
@@ -335,6 +337,32 @@ pub(crate) async fn get_asset(
             .await?;
     tx.commit().await?;
     view(id, row, is_link, library)
+}
+
+/// The file behind an asset the caller may see, as the stored version it was extracted from.
+pub(crate) struct OriginalSource {
+    pub(crate) file: Uuid,
+    /// The strong entity tag of the extracted version; the bytes must still carry it.
+    pub(crate) etag: Option<String>,
+    /// The file's name, for the download.
+    pub(crate) name: String,
+}
+
+/// The file of asset `id` for a caller who may see it, under the rules of [`visible_asset`].
+pub(crate) async fn original_source(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    include_hidden: bool,
+) -> Result<OriginalSource, Problem> {
+    let (tx, row) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
+    tx.rollback().await?;
+    Ok(OriginalSource {
+        file: row.file_id,
+        etag: row.file_etag,
+        name: row.file_name,
+    })
 }
 
 fn view(id: Uuid, row: AssetRow, is_link: bool, library: bool) -> Result<PhotosAsset, Problem> {
