@@ -1,6 +1,6 @@
 //! A read-only plan for Live Photo pairs (design D3, "Lifecycle").
 //!
-//! [`plan`] says which `motion_of` values a later layer should write or clear for the
+//! [`plan_guarded`] says which `motion_of` values a later layer should write or clear for the
 //! assets it was given; it writes nothing.
 //!
 //! A candidate is a live row of the household that is `ready`, untrashed and in a known
@@ -16,7 +16,7 @@
 
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "lifecycle layer 2 applies the plan")
+    expect(dead_code, reason = "lifecycle layer 3 calls reconcile")
 )]
 
 use std::collections::{BTreeSet, HashMap};
@@ -102,21 +102,28 @@ macro_rules! rows {
     };
 }
 
-/// The plan for `seeds` and everything connected to them. The caller must hold
-/// `sidecar::lock_pairing` for the transaction.
+/// The space and file etag a planned clip had when the plan read it, by video id. The apply
+/// step writes a pair only while the clip still has both.
+pub(crate) type Guards = HashMap<Uuid, (Uuid, String)>;
+
+/// The plan for `seeds` and everything connected to them, with the [`Guards`] of the
+/// videos in `set`. The caller must hold `sidecar::lock_pairing` for the transaction.
 ///
 /// Revocation does not depend on the size of the group: every stored pair that touches a
 /// seed is cleared when a side is no longer a candidate or [`pairing::eligible`] is false,
 /// even when the group overflows.
-pub(crate) async fn plan(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Result<Plan, sqlx::Error> {
-    plan_capped(tx, seeds, MAX_PLAN_CANDIDATES).await
+pub(crate) async fn plan_guarded(
+    tx: &mut HouseholdTx,
+    seeds: &[Uuid],
+) -> Result<(Plan, Guards), sqlx::Error> {
+    plan_capped_guarded(tx, seeds, MAX_PLAN_CANDIDATES).await
 }
 
-async fn plan_capped(
+async fn plan_capped_guarded(
     tx: &mut HouseholdTx,
     seeds: &[Uuid],
     cap: usize,
-) -> Result<Plan, sqlx::Error> {
+) -> Result<(Plan, Guards), sqlx::Error> {
     let household = tx.household();
     let touching: Vec<Row> = sqlx::query_as(rows!(
         "(a.id = ANY($2) OR a.motion_of = ANY($2) OR a.id IN \
@@ -176,11 +183,12 @@ async fn plan_capped(
     .await?;
     clear.extend(outside);
     if overflow {
-        return Ok(Plan {
+        let plan = Plan {
             set: Vec::new(),
             clear: clear.into_iter().collect(),
             overflow,
-        });
+        };
+        return Ok((plan, Guards::new()));
     }
 
     let candidates: Vec<Candidate> = closure.values().map(Row::candidate).collect();
@@ -197,11 +205,19 @@ async fn plan_capped(
             clear.insert(video.id);
         }
     }
-    Ok(Plan {
+    let guards = set
+        .iter()
+        .filter_map(|&(_, video)| {
+            let row = &closure[&video];
+            Some((video, (row.space_id?, row.file_etag.clone()?)))
+        })
+        .collect();
+    let plan = Plan {
         set,
         clear: clear.into_iter().collect(),
         overflow: false,
-    })
+    };
+    Ok((plan, guards))
 }
 
 /// The candidates one step away from `closure`: those sharing a space and identifier, or a
@@ -265,24 +281,24 @@ async fn expand(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_support::{begin, household, migrated};
 
-    struct Spec {
-        kind: &'static str,
-        name: &'static str,
-        folder: &'static str,
-        state: &'static str,
-        trashed: bool,
-        space: Option<Uuid>,
-        identifier: Option<&'static str>,
-        etag: bool,
-        duration_ms: Option<i32>,
-        taken_offset_s: i32,
+    pub(crate) struct Spec {
+        pub(crate) kind: &'static str,
+        pub(crate) name: &'static str,
+        pub(crate) folder: &'static str,
+        pub(crate) state: &'static str,
+        pub(crate) trashed: bool,
+        pub(crate) space: Option<Uuid>,
+        pub(crate) identifier: Option<&'static str>,
+        pub(crate) etag: bool,
+        pub(crate) duration_ms: Option<i32>,
+        pub(crate) taken_offset_s: i32,
     }
 
-    fn photo(name: &'static str, space: Uuid) -> Spec {
+    pub(crate) fn photo(name: &'static str, space: Uuid) -> Spec {
         Spec {
             kind: "photo",
             name,
@@ -297,7 +313,7 @@ mod tests {
         }
     }
 
-    fn clip(name: &'static str, space: Uuid) -> Spec {
+    pub(crate) fn clip(name: &'static str, space: Uuid) -> Spec {
         Spec {
             kind: "video",
             etag: true,
@@ -306,7 +322,7 @@ mod tests {
         }
     }
 
-    async fn insert(tx: &mut HouseholdTx, spec: &Spec) -> Uuid {
+    pub(crate) async fn insert(tx: &mut HouseholdTx, spec: &Spec) -> Uuid {
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
@@ -334,7 +350,7 @@ mod tests {
         id
     }
 
-    async fn pair(tx: &mut HouseholdTx, photo: Uuid, video: Uuid) {
+    pub(crate) async fn pair(tx: &mut HouseholdTx, photo: Uuid, video: Uuid) {
         sqlx::query("UPDATE m_photos.assets SET motion_of = $1 WHERE id = $2")
             .bind(photo)
             .bind(video)
@@ -343,25 +359,15 @@ mod tests {
             .unwrap();
     }
 
-    /// Applies a plan the way layer 2 will, against the real unique index.
-    async fn apply_for_test(tx: &mut HouseholdTx, plan: &Plan) {
-        sqlx::query("UPDATE m_photos.assets SET motion_of = NULL WHERE id = ANY($1)")
-            .bind(&plan.clear)
-            .execute(tx.conn())
+    async fn plan_for(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Plan {
+        let (plan, guards) = plan_guarded(tx, seeds).await.unwrap();
+        crate::pairing_apply::apply(tx, &plan, &guards)
             .await
             .unwrap();
-        for &(photo, video) in &plan.set {
-            pair(tx, photo, video).await;
-        }
-    }
-
-    async fn plan_for(tx: &mut HouseholdTx, seeds: &[Uuid]) -> Plan {
-        let plan = plan(tx, seeds).await.unwrap();
-        apply_for_test(tx, &plan).await;
         plan
     }
 
-    async fn motion_of(tx: &mut HouseholdTx, video: Uuid) -> Option<Uuid> {
+    pub(crate) async fn motion_of(tx: &mut HouseholdTx, video: Uuid) -> Option<Uuid> {
         sqlx::query_scalar("SELECT motion_of FROM m_photos.assets WHERE id = $1")
             .bind(video)
             .fetch_one(tx.conn())
@@ -631,8 +637,10 @@ mod tests {
         .await;
         pair(&mut tx, seed, pending).await;
 
-        let plan = plan_capped(&mut tx, &[seed], 3).await.unwrap();
-        apply_for_test(&mut tx, &plan).await;
+        let (plan, guards) = plan_capped_guarded(&mut tx, &[seed], 3).await.unwrap();
+        crate::pairing_apply::apply(&mut tx, &plan, &guards)
+            .await
+            .unwrap();
         assert_eq!(motion_of(&mut tx, pending).await, None);
 
         assert_eq!(
@@ -664,8 +672,10 @@ mod tests {
         pair(&mut tx, still, valid).await;
 
         // The first ring fills the limit, so the clip of `still` is never loaded.
-        let plan = plan_capped(&mut tx, &[seed], 3).await.unwrap();
-        apply_for_test(&mut tx, &plan).await;
+        let (plan, guards) = plan_capped_guarded(&mut tx, &[seed], 3).await.unwrap();
+        crate::pairing_apply::apply(&mut tx, &plan, &guards)
+            .await
+            .unwrap();
 
         assert_eq!(
             plan,
