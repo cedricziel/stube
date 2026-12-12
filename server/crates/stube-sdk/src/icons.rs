@@ -6,6 +6,7 @@
 #[rustfmt::skip]
 pub const NAMES: &[&str] = &[
     "admin",
+    "archive",
     "bell",
     "check",
     "chevron-down",

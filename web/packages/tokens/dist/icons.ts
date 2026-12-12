@@ -3,6 +3,7 @@
 /** Every icon name of the shared set (design D19), sorted. */
 export const ICON_NAMES = [
   "admin",
+  "archive",
   "bell",
   "check",
   "chevron-down",
