@@ -1,0 +1,897 @@
+//! Content-hash lookup for device backup (photos design D7, task 10.2b): the service
+//! `POST /assets/lookup` calls, and that `photos_lookup` will call, so both surfaces share one
+//! authorization path.
+//!
+//! A phone hashes its camera roll with BLAKE3 and asks which hashes the member already has in
+//! the library. "Has" is the `library` permission (`source->view`): an asset visible only
+//! through an album or a direct share is not the member's backup, and its hash is not
+//! revealed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::ModuleCtx;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::principal::{Principal, PrincipalKind};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
+use stube_sdk::scope::TxScope;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// The most hashes one lookup takes.
+pub(crate) const MAX_HASHES: usize = 1000;
+
+/// The hashes a device asks about.
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct PhotosLookupRequest {
+    /// At most 1000 BLAKE3 hashes, 64 hexadecimal characters each, in any letter case.
+    blake3: Vec<String>,
+}
+
+/// The library assets that hold the asked-for content.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct PhotosLookupResult {
+    /// The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the oldest asset
+    /// with that content in the caller's library; hashes without a match are absent.
+    found: BTreeMap<String, String>,
+}
+
+pub(crate) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosLookupRequest", PhotosLookupRequest::schema()),
+        ("PhotosLookupResult", PhotosLookupResult::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// Links see no library, so they cannot ask what it holds.
+pub(crate) fn ensure_member(principal: &Principal) -> Result<(), Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
+}
+
+fn nibble(digit: u8) -> Option<u8> {
+    char::from(digit)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
+}
+
+/// The 32 bytes of a 64-digit hexadecimal hash.
+fn decode(hash: &str) -> Option<Vec<u8>> {
+    if hash.len() != 64 {
+        return None;
+    }
+    hash.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[high, low]| Some(nibble(*high)? << 4 | nibble(*low)?))
+        .collect()
+}
+
+/// The distinct hashes of the request as bytes, or a validation problem naming each bad entry.
+fn normalise(request: &PhotosLookupRequest) -> Result<Vec<Vec<u8>>, Problem> {
+    if request.blake3.len() > MAX_HASHES {
+        return Err(Problem::validation([FieldError::new(
+            "/blake3",
+            format!(
+                "{} hashes given; at most {MAX_HASHES} are allowed",
+                request.blake3.len()
+            ),
+        )]));
+    }
+    let mut distinct = BTreeSet::new();
+    let mut invalid = Vec::new();
+    for (index, hash) in request.blake3.iter().enumerate() {
+        match decode(hash) {
+            Some(bytes) => {
+                distinct.insert(bytes);
+            }
+            None => invalid.push(FieldError::new(
+                format!("/blake3/{index}"),
+                "not a BLAKE3 hash: expected 64 hexadecimal characters",
+            )),
+        }
+    }
+    if invalid.is_empty() {
+        Ok(distinct.into_iter().collect())
+    } else {
+        Err(Problem::validation(invalid))
+    }
+}
+
+/// A live asset with the wanted content, and the live still it is the clip of, if any.
+struct Candidate {
+    id: Uuid,
+    hash: String,
+    still: Option<Uuid>,
+}
+
+/// The oldest live asset of the caller's library for each hash in `request`.
+///
+/// Candidates are the live assets with the content that the caller has not hidden for
+/// themselves; each is kept only if the caller holds `library` on it, so album and share
+/// access never count and other households are out of sight through the row security.
+///
+/// A Live Photo clip follows the asset read's rule: it is withheld only while its still is
+/// live and the caller may `view` that still, since the clip then belongs to the still. A
+/// caller who cannot see the still finds the clip as the ordinary video it is for them, and
+/// never learns of the pair.
+pub(crate) async fn lookup(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    request: &PhotosLookupRequest,
+) -> Result<PhotosLookupResult, Problem> {
+    ensure_member(principal)?;
+    let hashes = normalise(request)?;
+    let mut found = BTreeMap::new();
+    if hashes.is_empty() {
+        return Ok(PhotosLookupResult { found });
+    }
+    let authz = ctx.authz()?;
+    let mut tx = ctx.begin(scope).await?;
+    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT a.id, encode(a.content_blake3, 'hex'), still.id \
+         FROM m_photos.assets a \
+         LEFT JOIN m_photos.asset_account_state s \
+           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
+         LEFT JOIN m_photos.assets still \
+           ON still.household_id = a.household_id AND still.id = a.motion_of \
+          AND still.trashed_at IS NULL \
+         WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
+           AND a.trashed_at IS NULL AND NOT COALESCE(s.hidden, false) \
+         ORDER BY a.content_blake3, a.id",
+    )
+    .bind(tx.household())
+    .bind(&hashes)
+    .bind(principal.account_id().map(|account| account.uuid()))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    // Candidates come in (hash, id) order, so the first eligible one of a hash is the oldest.
+    let mut pending: Vec<Candidate> = Vec::new();
+    for (id, hash, still) in rows {
+        if found.contains_key(&hash) {
+            continue;
+        }
+        pending.push(Candidate { id, hash, still });
+        if pending.len() == MAX_BATCH {
+            keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
+        }
+    }
+    keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
+    tx.rollback().await?;
+    Ok(PhotosLookupResult { found })
+}
+
+/// Moves the candidates the caller holds `library` on, and that no viewable still withholds,
+/// into `found`, oldest first.
+async fn keep_eligible(
+    authz: &dyn stube_sdk::authz::Authz,
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    principal: &Principal,
+    pending: &mut Vec<Candidate>,
+    found: &mut BTreeMap<String, String>,
+) -> Result<(), Problem> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let objects: Vec<ObjectRef> = pending
+        .iter()
+        .map(|candidate| ObjectRef::new("photos/asset", candidate.id))
+        .collect();
+    let library = authz
+        .check_batch(tx, principal, "library", &objects)
+        .await?;
+    // One more batch for the stills of the clips that passed: a viewable still withholds its clip.
+    let stills: Vec<Uuid> = pending
+        .iter()
+        .zip(&library)
+        .filter(|(_, library)| **library)
+        .filter_map(|(candidate, _)| candidate.still)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut viewable = BTreeSet::new();
+    for chunk in stills.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|still| ObjectRef::new("photos/asset", *still))
+            .collect();
+        let views = authz.check_batch(tx, principal, "view", &objects).await?;
+        viewable.extend(
+            chunk
+                .iter()
+                .zip(views)
+                .filter(|(_, view)| *view)
+                .map(|(still, _)| *still),
+        );
+    }
+    for (candidate, library) in pending.drain(..).zip(library) {
+        let withheld = candidate
+            .still
+            .is_some_and(|still| viewable.contains(&still));
+        if library && !withheld && !found.contains_key(&candidate.hash) {
+            let global = stube_sdk::GlobalId::from_parts("photos", "asset", candidate.id)
+                .map_err(|error| Problem::internal(&error))?;
+            found.insert(candidate.hash, global.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::principal::Jti;
+    use stube_sdk::{HouseholdId, Principal};
+    use tower::ServiceExt as _;
+    use uuid::Uuid;
+
+    use crate::http::tests::{account, asset, gateway_app, live_photo};
+    use crate::test_support::{begin, engine, household, member, migrated};
+
+    type Response = (http::StatusCode, serde_json::Value);
+
+    /// The 64 hex digits of one repeated byte.
+    fn hash(byte: u8) -> String {
+        format!("{byte:02x}").repeat(32)
+    }
+
+    async fn lookup_as(app: &axum::Router, bearer: Option<&str>, body: &str) -> Response {
+        let mut request = http::Request::builder()
+            .method(http::Method::POST)
+            .uri("/api/photos/v1/assets/lookup")
+            .header(http::header::CONTENT_TYPE, "application/json");
+        if let Some(bearer) = bearer {
+            request = request.header(http::header::AUTHORIZATION, format!("Bearer {bearer}"));
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                request
+                    .body(axum::body::Body::from(body.to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let value = if bytes.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, value)
+    }
+
+    async fn lookup(app: &axum::Router, hashes: &[String]) -> Response {
+        lookup_as(
+            app,
+            Some("timeline-test"),
+            &serde_json::json!({ "blake3": hashes }).to_string(),
+        )
+        .await
+    }
+
+    fn global(id: Uuid) -> String {
+        format!("stube:photos:asset:{id}")
+    }
+
+    /// An asset `owner` can see in the library, whose content hash is `blake3`.
+    async fn hashed(db: &stube_db::Db, home: HouseholdId, owner: &Principal, blake3: &str) -> Uuid {
+        let mut tx = begin(db, home).await;
+        let id = asset(&mut tx, owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+        set_hash(db, home, id, blake3).await;
+        id
+    }
+
+    async fn set_hash(db: &stube_db::Db, home: HouseholdId, id: Uuid, blake3: &str) {
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = decode($2, 'hex') WHERE id = $1")
+            .bind(id)
+            .bind(blake3)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn sql(db: &stube_db::Db, home: HouseholdId, id: Uuid, statement: &'static str) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(statement)
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn grant(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        actor: &Principal,
+        tuples: Vec<(ObjectRef, &str, SubjectRef)>,
+    ) {
+        let mut tx = begin(db, home).await;
+        let writes: Vec<_> = tuples
+            .into_iter()
+            .map(|(object, relation, subject)| {
+                TupleWrite::permanent(TupleKey::new(object, relation, subject))
+            })
+            .collect();
+        engine().write(&mut tx, actor, &writes, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lookup_maps_visible_blake3_only() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup visible").await;
+        let admin = member(db.db(), home, "owner").await;
+        let mine = member(db.db(), home, "member").await;
+        let backed_up = hashed(db.db(), home, &mine, &hash(0xa1)).await;
+        hashed(db.db(), home, &admin, &hash(0xb2)).await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(
+            &app,
+            &[
+                hash(0xa1).to_uppercase(),
+                hash(0xb2).to_uppercase(),
+                hash(0xc3),
+                hash(0xa1),
+            ],
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0xa1): global(backed_up) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_empty_list_is_empty_map() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup empty").await;
+        let mine = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    #[tokio::test]
+    async fn lookup_over_1000_is_validation_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup many").await;
+        let mine = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), mine);
+        let many =
+            |count: usize| -> Vec<String> { (0..count).map(|n| format!("{n:064x}")).collect() };
+
+        let (status, body) = lookup(&app, &many(1000)).await;
+        assert_eq!(status, http::StatusCode::OK, "1000 is allowed: {body}");
+
+        let (status, body) = lookup(&app, &many(1001)).await;
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:validation");
+    }
+
+    #[tokio::test]
+    async fn lookup_malformed_hash_is_validation_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup malformed").await;
+        let mine = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) =
+            lookup(&app, &[hash(1), "abc".to_owned(), "zz".repeat(32), hash(2)]).await;
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:validation");
+        let pointers: Vec<_> = body["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|error| error["pointer"].as_str().unwrap())
+            .collect();
+        assert_eq!(pointers, ["/blake3/1", "/blake3/2"]);
+
+        for raw in [
+            "{}",
+            r#"{"blake3": "nope"}"#,
+            r#"{"blake3": [1]}"#,
+            "not json",
+        ] {
+            let (status, body) = lookup_as(&app, Some("timeline-test"), raw).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{raw}: {body}");
+            assert_eq!(body["type"], "urn:stube:problem:validation", "{raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lookup_ignores_album_only_access() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup album").await;
+        let admin = member(db.db(), home, "owner").await;
+        let mine = member(db.db(), home, "member").await;
+        let in_album = hashed(db.db(), home, &admin, &hash(0xd1)).await;
+        let shared = hashed(db.db(), home, &admin, &hash(0xd2)).await;
+        let album = Uuid::now_v7();
+        grant(
+            db.db(),
+            home,
+            &admin,
+            vec![
+                (
+                    ObjectRef::new("photos/album", album),
+                    "owner",
+                    account(&admin),
+                ),
+                (
+                    ObjectRef::new("photos/album", album),
+                    "viewer",
+                    account(&mine),
+                ),
+                (
+                    ObjectRef::new("photos/asset", in_album),
+                    "in_album",
+                    SubjectRef::new("photos/album", album),
+                ),
+                (
+                    ObjectRef::new("photos/asset", shared),
+                    "viewer",
+                    account(&mine),
+                ),
+            ],
+        )
+        .await;
+        let mut tx = begin(db.db(), home).await;
+        for id in [in_album, shared] {
+            let object = ObjectRef::new("photos/asset", id);
+            assert!(
+                engine()
+                    .check(&mut tx, &mine, "view", &object)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !engine()
+                    .check(&mut tx, &mine, "library", &object)
+                    .await
+                    .unwrap()
+            );
+        }
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[hash(0xd1), hash(0xd2)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    /// A Live Photo pair made by `maker`: the still and the clip, each with its own file and
+    /// hash, and no access for anyone else yet.
+    struct Pair {
+        still: Uuid,
+        still_file: Uuid,
+        clip: Uuid,
+        clip_file: Uuid,
+    }
+
+    async fn pair(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        maker: &Principal,
+        still_hash: &str,
+        clip_hash: &str,
+    ) -> Pair {
+        let (still_file, clip_file) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        let still = asset(&mut tx, maker, still_file, "2026-07-12 10:00:00").await;
+        let clip = asset(&mut tx, maker, clip_file, "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+        sql(
+            db,
+            home,
+            clip,
+            "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime' \
+             WHERE id = $1",
+        )
+        .await;
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET motion_of = $2 WHERE id = $1")
+            .bind(clip)
+            .bind(still)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        set_hash(db, home, still, still_hash).await;
+        set_hash(db, home, clip, clip_hash).await;
+        Pair {
+            still,
+            still_file,
+            clip,
+            clip_file,
+        }
+    }
+
+    /// Lets `friend` view `file` in Files, which is `library` on the asset made from it.
+    async fn share_file(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        maker: &Principal,
+        file: Uuid,
+        friend: &Principal,
+    ) {
+        grant(
+            db,
+            home,
+            maker,
+            vec![(
+                ObjectRef::new("files/file", file),
+                "viewer",
+                account(friend),
+            )],
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_only_viewer_finds_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup clip only").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x10), &hash(0x11)).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x10), hash(0x11)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x11): global(live.clip) } })
+        );
+        assert!(!body.to_string().contains(&live.still.to_string()));
+    }
+
+    #[tokio::test]
+    async fn lookup_viewer_of_both_omits_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup both").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x20), &hash(0x21)).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x20), hash(0x21)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x20): global(live.still) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_withheld_when_still_viewable_without_library() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup still by share").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x30), &hash(0x31)).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        grant(
+            db.db(),
+            home,
+            &admin,
+            vec![(
+                ObjectRef::new("photos/asset", live.still),
+                "viewer",
+                account(&friend),
+            )],
+        )
+        .await;
+        let mut tx = begin(db.db(), home).await;
+        let still = ObjectRef::new("photos/asset", live.still);
+        assert!(
+            engine()
+                .check(&mut tx, &friend, "view", &still)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine()
+                .check(&mut tx, &friend, "library", &still)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x30), hash(0x31)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_of_trashed_still_is_found() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup trashed still").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let live = pair(db.db(), home, &admin, &hash(0x40), &hash(0x41)).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        sql(
+            db.db(),
+            home,
+            live.still,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+        )
+        .await;
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &[hash(0x40), hash(0x41)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x41): global(live.clip) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_clip_privacy() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup clip privacy").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        // Another member's private pair: nothing of it is the friend's.
+        pair(db.db(), home, &admin, &hash(0x50), &hash(0x51)).await;
+        // A clip the friend hid, and one only someone else hid.
+        let mine = pair(db.db(), home, &admin, &hash(0x52), &hash(0x53)).await;
+        let theirs = pair(db.db(), home, &admin, &hash(0x54), &hash(0x55)).await;
+        for live in [&mine, &theirs] {
+            share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        }
+        let mut tx = begin(db.db(), home).await;
+        for (id, who) in [(mine.clip, &friend), (theirs.clip, &admin)] {
+            sqlx::query(
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 hidden) VALUES (core.current_household(), $1, $2, true)",
+            )
+            .bind(id)
+            .bind(who.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, &(0x50..=0x55).map(hash).collect::<Vec<_>>()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0x55): global(theirs.clip) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_lowest_eligible_id_with_withheld_clip() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup withheld duplicate").await;
+        let admin = member(db.db(), home, "owner").await;
+        let friend = member(db.db(), home, "member").await;
+        let same = hash(0x60);
+        let live = pair(db.db(), home, &admin, &hash(0x61), &same).await;
+        share_file(db.db(), home, &admin, live.still_file, &friend).await;
+        share_file(db.db(), home, &admin, live.clip_file, &friend).await;
+        let ordinary = hashed(db.db(), home, &friend, &same).await;
+        assert!(live.clip < ordinary);
+        let app = gateway_app(db.db(), friend);
+
+        let (status, body) = lookup(&app, std::slice::from_ref(&same)).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["found"][&same], global(ordinary));
+    }
+
+    #[tokio::test]
+    async fn lookup_omits_trashed_clip_and_hidden() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup omitted").await;
+        let admin = member(db.db(), home, "owner").await;
+        let mine = member(db.db(), home, "member").await;
+        let kept = hashed(db.db(), home, &mine, &hash(0xe0)).await;
+        let trashed = hashed(db.db(), home, &mine, &hash(0xe1)).await;
+        sql(
+            db.db(),
+            home,
+            trashed,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+        )
+        .await;
+        let (_, clip, _) = live_photo(db.db(), home, &mine).await;
+        set_hash(db.db(), home, clip, &hash(0xe2)).await;
+        let hidden = hashed(db.db(), home, &mine, &hash(0xe3)).await;
+        let hidden_elsewhere = hashed(db.db(), home, &mine, &hash(0xe4)).await;
+        let mut tx = begin(db.db(), home).await;
+        for (id, who) in [(hidden, &mine), (hidden_elsewhere, &admin)] {
+            sqlx::query(
+                "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+                 hidden) VALUES (core.current_household(), $1, $2, true)",
+            )
+            .bind(id)
+            .bind(who.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &(0xe0..=0xe4).map(hash).collect::<Vec<_>>()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": {
+                hash(0xe0): global(kept),
+                hash(0xe4): global(hidden_elsewhere),
+            } })
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_duplicate_content_returns_oldest_visible() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup duplicates").await;
+        let admin = member(db.db(), home, "owner").await;
+        let mine = member(db.db(), home, "member").await;
+        let same = hash(0xf0);
+        let not_mine = hashed(db.db(), home, &admin, &same).await;
+        let first = hashed(db.db(), home, &mine, &same).await;
+        let second = hashed(db.db(), home, &mine, &same).await;
+        assert!(not_mine < first && first < second);
+        let app = gateway_app(db.db(), mine);
+
+        let (_, body) = lookup(&app, std::slice::from_ref(&same)).await;
+        assert_eq!(body["found"][&same], global(first));
+
+        sql(
+            db.db(),
+            home,
+            first,
+            "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+        )
+        .await;
+        let (_, body) = lookup(&app, std::slice::from_ref(&same)).await;
+        assert_eq!(body["found"][&same], global(second));
+    }
+
+    #[tokio::test]
+    async fn lookup_other_household_is_absent() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup home").await;
+        let elsewhere = household(db.db(), "Lookup elsewhere").await;
+        let mine = member(db.db(), home, "member").await;
+        let stranger = member(db.db(), elsewhere, "owner").await;
+        hashed(db.db(), elsewhere, &stranger, &hash(0x77)).await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[hash(0x77)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    #[tokio::test]
+    async fn lookup_link_principal_is_403_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup link").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = hashed(db.db(), home, &owner, &hash(0x55)).await;
+        let link = Uuid::now_v7();
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(id)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        grant(
+            db.db(),
+            home,
+            &owner,
+            vec![(
+                ObjectRef::new("photos/asset", id),
+                "viewer",
+                SubjectRef::new("core/link", link),
+            )],
+        )
+        .await;
+        let principal = Principal::mint_link(
+            stube_sdk::GlobalId::from_parts("core", "link", link).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read"].into_iter().collect(),
+        );
+        let app = gateway_app(db.db(), principal);
+
+        let (status, body) = lookup(&app, &[hash(0x55)]).await;
+
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn lookup_anonymous_is_401_problem() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup anonymous").await;
+        let mine = member(db.db(), home, "member").await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup_as(&app, None, r#"{"blake3": []}"#).await;
+
+        assert_eq!(status, http::StatusCode::UNAUTHORIZED, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:unauthenticated");
+    }
+
+    #[test]
+    fn lookup_route_is_a_read_post_in_the_contract() {
+        let routes = crate::http::routes();
+        let route = routes
+            .iter()
+            .find(|route| route.path == "/assets/lookup")
+            .expect("the lookup route exists");
+
+        assert_eq!(route.method, http::Method::POST);
+        assert_eq!(route.meta.scope, stube_sdk::route::ScopeLevel::Read);
+        assert_eq!(route.meta.idempotency, stube_sdk::IdempotencyMode::None);
+        let operation = serde_json::to_value(&route.op).unwrap();
+        assert_eq!(operation["operationId"], "lookupAssets");
+        assert_eq!(
+            operation["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/PhotosLookupRequest"
+        );
+        assert!(route.components.schemas.contains_key("PhotosLookupResult"));
+        for status in ["200", "400", "403"] {
+            assert!(
+                operation["responses"][status].is_object(),
+                "documents {status}"
+            );
+        }
+    }
+}

@@ -2248,6 +2248,41 @@
         ],
         "type": "object"
       },
+      "PhotosLookupRequest": {
+        "description": "The hashes a device asks about.",
+        "properties": {
+          "blake3": {
+            "description": "At most 1000 BLAKE3 hashes, 64 hexadecimal characters each, in any letter case.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "blake3"
+        ],
+        "type": "object"
+      },
+      "PhotosLookupResult": {
+        "description": "The library assets that hold the asked-for content.",
+        "properties": {
+          "found": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the oldest asset\nwith that content in the caller's library; hashes without a match are absent.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "found"
+        ],
+        "type": "object"
+      },
       "PhotosTimelineBucket": {
         "properties": {
           "count": {
@@ -6023,6 +6058,79 @@
         ],
         "tags": [
           "music"
+        ]
+      }
+    },
+    "/api/photos/v1/assets/lookup": {
+      "post": {
+        "operationId": "lookupAssets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosLookupResult"
+                }
+              }
+            },
+            "description": "The oldest asset in the caller's library for each hash that has one"
+          },
+          "400": {
+            "description": "More than 1000 hashes, or a hash that is not 64 hexadecimal digits"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Share links cannot look up the library"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
         ]
       }
     },

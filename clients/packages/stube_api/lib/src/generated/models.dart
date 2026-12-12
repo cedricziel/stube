@@ -2056,6 +2056,40 @@ class PhotosAssetSources {
   };
 }
 
+/// The hashes a device asks about.
+class PhotosLookupRequest {
+  const PhotosLookupRequest({required this.blake3});
+
+  factory PhotosLookupRequest.fromJson(Map<String, dynamic> json) =>
+      PhotosLookupRequest(
+        blake3: (json['blake3'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> blake3;
+  Map<String, dynamic> toJson() => {
+    'blake3': blake3.map((item) => item).toList(),
+  };
+}
+
+/// The library assets that hold the asked-for content.
+class PhotosLookupResult {
+  const PhotosLookupResult({required this.found});
+
+  factory PhotosLookupResult.fromJson(Map<String, dynamic> json) =>
+      PhotosLookupResult(
+        found: (json['found'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as String),
+        ),
+      );
+
+  final Map<String, String> found;
+  Map<String, dynamic> toJson() => {
+    'found': found.map((key, item) => MapEntry(key, item)),
+  };
+}
+
 class PhotosTimelineBucket {
   const PhotosTimelineBucket({
     required this.count,

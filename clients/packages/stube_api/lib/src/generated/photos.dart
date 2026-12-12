@@ -72,4 +72,13 @@ class PhotosApi {
     decode: (json) =>
         PhotosTimelineBucketList.fromJson(json as Map<String, dynamic>),
   );
+
+  /// lookupAssets
+  Future<PhotosLookupResult> lookupAssets({
+    required PhotosLookupRequest body,
+  }) => _client.post<PhotosLookupResult>(
+    '/api/photos/v1/assets/lookup',
+    body: body.toJson(),
+    decode: (json) => PhotosLookupResult.fromJson(json as Map<String, dynamic>),
+  );
 }

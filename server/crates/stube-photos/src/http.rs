@@ -3,13 +3,13 @@
 use std::collections::HashSet;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use stube_sdk::ModuleCtx;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::blobs::ByteRange;
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
@@ -17,6 +17,7 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema,
     SchemaFormat, Type,
@@ -25,12 +26,14 @@ use stube_sdk::principal::{Principal, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
+use stube_sdk::{IdempotencyMode, ModuleCtx};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::assets::{self, PhotosAsset};
 use crate::config::PhotosConfig;
+use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
 use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
 use crate::timeline::{self, AssetKind, BucketList, TimelineView};
@@ -162,6 +165,19 @@ pub fn routes() -> Vec<RouteSpec> {
         ),
         RouteSpec::new(
             1,
+            Method::POST,
+            "/assets/lookup",
+            post(lookup_route),
+            lookup_operation(),
+        )
+        .with_components(lookup::components())
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_scope(ScopeLevel::Read)
+                .with_idempotency(IdempotencyMode::None),
+        ),
+        RouteSpec::new(
+            1,
             Method::GET,
             "/assets/{id}",
             get(asset_route),
@@ -170,6 +186,56 @@ pub fn routes() -> Vec<RouteSpec> {
         .with_components(assets::components())
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
     ]
+}
+
+fn lookup_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+            "PhotosLookupRequest",
+        ))))
+        .into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("lookupAssets"))
+        .tag("photos")
+        .request_body(Some(body))
+        .response(
+            "200",
+            json_response(
+                "The oldest asset in the caller's library for each hash that has one",
+                "PhotosLookupResult",
+            ),
+        )
+        .response(
+            "400",
+            ApiResponse::new("More than 1000 hashes, or a hash that is not 64 hexadecimal digits"),
+        )
+        .response(
+            "403",
+            ApiResponse::new("Share links cannot look up the library"),
+        )
+        .build()
+}
+
+/// `POST /assets/lookup`: which of these content hashes the caller's library already holds.
+///
+/// A read, though it is a `POST`: the hashes do not fit a query string. The counterpart is
+/// `photos_lookup` (task 10.2c).
+async fn lookup_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Json<PhotosLookupResult>, Problem> {
+    lookup::ensure_member(&principal)?;
+    let request: PhotosLookupRequest = serde_json::from_slice(&body)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let scope = TxScope::from_principal(&principal)?;
+    lookup::lookup(&ctx, &scope, &principal, &request)
+        .await
+        .map(Json)
 }
 
 fn asset_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -3290,6 +3356,7 @@ pub(crate) mod tests {
                 "/assets/{id}/thumbnail/{variant}",
                 "/assets/{id}/motion",
                 "/assets/{id}/original",
+                "/assets/lookup",
                 "/assets/{id}"
             ]
         );
