@@ -1,26 +1,23 @@
 //! `photos.pair`: reconciles Live Photo pairs for a set of assets (design D3, "Lifecycle").
 //!
-//! The job writes only while `[modules.photos] live_photos_pairing` is on, and nothing
-//! enqueues it yet: the call sites arrive with the triggers (layer 3b).
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "lifecycle layer 3b triggers pairing")
-)]
+//! The job writes only while `[modules.photos] live_photos_pairing` is on. Derive and
+//! identify enqueue it when an asset becomes ready or its identifier is stored.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use stube_sdk::authz::AuthzError;
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
+    EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobKind, JobOutcome, JobPayload,
 };
 use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
 use uuid::Uuid;
 
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
+use crate::pairing_plan::PairError;
 
 const PAIR_KIND: &str = "photos.pair";
 
@@ -46,7 +43,9 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
 }
 
 /// Enqueues `photos.pair` for `seeds` in the caller's transaction, in jobs of at most
-/// [`MAX_PAIR_SEEDS`] sorted, distinct ids. Does nothing while the gate is off.
+/// [`MAX_PAIR_SEEDS`] sorted, distinct ids. Does nothing while the gate is off or Photos is
+/// disabled for the household: the jobs service refuses before any statement, so the
+/// caller's transaction stays usable.
 pub(crate) async fn enqueue_pair(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
@@ -64,11 +63,16 @@ pub(crate) async fn enqueue_pair(
             seeds: chunk.to_vec(),
         })
         .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
-        ctx.jobs()
+        match ctx
+            .jobs()
             .map_err(|_| error_code("jobs-unavailable"))?
             .enqueue(tx, request)
             .await
-            .map_err(|_| error_code("pair-enqueue"))?;
+        {
+            Ok(_) => {}
+            Err(JobError::ModuleDisabled) => return Ok(()),
+            Err(_) => return Err(error_code("pair-enqueue")),
+        }
     }
     Ok(())
 }
@@ -95,6 +99,11 @@ impl JobHandler for PairJob {
                     code: ErrorCode::PAYLOAD_INVALID,
                 };
             };
+            if payload.seeds.is_empty() || payload.seeds.len() > MAX_PAIR_SEEDS {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            }
             let Some(ctx) = context.get() else {
                 return retry("not-ready");
             };
@@ -123,10 +132,11 @@ async fn pair(
     scope: &stube_sdk::scope::TxScope,
     seeds: &[Uuid],
 ) -> Result<(), JobOutcome> {
+    let authz = ctx.authz().map_err(|_| retry("authz-unavailable"))?;
     let mut tx = ctx.begin(scope).await.map_err(|_| retry("database"))?;
-    let outcome = crate::pairing_apply::reconcile(&mut tx, seeds)
+    let outcome = crate::pairing_apply::reconcile(&mut tx, authz, seeds)
         .await
-        .map_err(|error| classify(&error))?;
+        .map_err(|error| classify_pair(&error))?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -141,8 +151,21 @@ async fn pair(
     Ok(())
 }
 
+/// An authorization engine failure (the database underneath it) retries; an undeclared type
+/// or an invalid request is a bug that retrying cannot fix. Database errors go through
+/// [`classify`].
+fn classify_pair(error: &PairError) -> JobOutcome {
+    match error {
+        PairError::Database(error) => classify(error),
+        PairError::Authz(AuthzError::Internal(_)) => retry("authz"),
+        PairError::Authz(_) => permanent("authz-refused"),
+    }
+}
+
 /// Deadlocks, serialization failures, lock timeouts and a race on the one-clip-per-still
-/// index retry; other database errors fail the job, and connection errors retry.
+/// index retry; other database errors fail the job. Every non-database error (pool timeout,
+/// I/O, protocol) retries too: those are transient infrastructure errors, and a permanent
+/// bug in the statements would show up as a database error.
 pub(crate) fn classify(error: &sqlx::Error) -> JobOutcome {
     let Some(database) = error.as_database_error() else {
         return retry("database");
@@ -166,29 +189,34 @@ mod tests {
 
     use serde_json::json;
     use sqlx::error::{DatabaseError, ErrorKind};
+    use stube_sdk::authz::Authz;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::jobs::{JobId, Jobs};
     use stube_sdk::{Capability, HouseholdId, HouseholdTx, Manifest};
 
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
-    use crate::pairing_plan::tests::{clip, insert, motion_of, photo};
+    use crate::pairing_plan::tests::{Spec, clip, insert, motion_of, photo};
     use crate::test_support::{begin, household, migrated};
 
     fn context(
         db: &stube_db::Db,
         config: serde_json::Value,
-        jobs: Arc<JobsRecorder>,
+        jobs: Arc<dyn Jobs>,
     ) -> Arc<OnceLock<ModuleCtx>> {
-        let manifest =
-            Manifest::new("photos", "0.1.0").capabilities(&[Capability::Db, Capability::Jobs]);
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+            Capability::Db,
+            Capability::Jobs,
+            Capability::Authz,
+        ]);
+        let authz: Arc<dyn Authz> = Arc::new(crate::test_support::engine());
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
-        let jobs: Arc<dyn Jobs> = jobs;
         let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), "photos").unwrap(),
             ))
             .service(Capability::Jobs, jobs)
+            .service::<dyn Authz>(Capability::Authz, authz)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
@@ -229,7 +257,7 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let (still, video) = seeded(db, home).await;
-        let cell = context(db, json!({}), Arc::default());
+        let cell = context(db, json!({}), Arc::new(JobsRecorder::default()));
 
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
@@ -242,7 +270,11 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let (still, video) = seeded(db, home).await;
-        let cell = context(db, json!({"live_photos_pairing": true}), Arc::default());
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
 
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
@@ -284,6 +316,141 @@ mod tests {
                 })
                 .collect();
         assert_eq!(sizes, vec![64, 1]);
+    }
+
+    #[derive(Debug)]
+    struct DisabledJobs;
+
+    impl Jobs for DisabledJobs {
+        fn enqueue<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: EnqueueRequest,
+        ) -> BoxFuture<'a, Result<JobId, JobError>> {
+            Box::pin(async { Err(JobError::ModuleDisabled) })
+        }
+
+        fn cancel<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: JobId,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn upsert_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: stube_sdk::jobs::ScheduleRequest,
+        ) -> BoxFuture<'a, Result<stube_sdk::jobs::ScheduleId, JobError>> {
+            Box::pin(async { Ok(stube_sdk::jobs::ScheduleId::new()) })
+        }
+
+        fn delete_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn enqueue_pair_is_a_no_op_while_photos_is_disabled_and_keeps_the_transaction_usable() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(DisabledJobs),
+        );
+        let mut tx = begin(db, home).await;
+
+        enqueue_pair(cell.get().unwrap(), &mut tx, &[Uuid::now_v7()])
+            .await
+            .unwrap();
+
+        let one: i32 = sqlx::query_scalar("SELECT 1")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(one, 1);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pair_job_does_not_let_a_copied_identifier_steal_a_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let still = insert(
+            &mut tx,
+            &Spec {
+                folder: "B",
+                ..photo("IMG_1.HEIC", space)
+            },
+        )
+        .await;
+        let victim = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "B",
+                ..clip("IMG_1.MOV", space)
+            },
+        )
+        .await;
+        crate::pairing_plan::tests::pair(&mut tx, still, victim).await;
+        let attacker = insert(
+            &mut tx,
+            &Spec {
+                identifier: Some("ID-9"),
+                folder: "A",
+                ..photo("COPY.HEIC", space)
+            },
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
+
+        assert!(matches!(
+            run(&cell, home, &[attacker]).await,
+            JobOutcome::Done
+        ));
+
+        assert_eq!(stored(db, home, victim).await, Some(still));
+    }
+
+    #[tokio::test]
+    async fn pair_job_rejects_oversized_or_empty_payloads() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
+        let too_many: Vec<Uuid> = (0..=MAX_PAIR_SEEDS).map(|_| Uuid::now_v7()).collect();
+
+        for seeds in [vec![], too_many] {
+            let outcome = run(&cell, home, &seeds).await;
+            assert!(
+                matches!(
+                    outcome,
+                    JobOutcome::Permanent { code } if code == ErrorCode::PAYLOAD_INVALID
+                ),
+                "{} seeds",
+                seeds.len()
+            );
+        }
     }
 
     #[derive(Debug)]
@@ -393,9 +560,13 @@ mod tests {
             let db = db.clone();
             tokio::spawn(async move {
                 let mut tx = begin(&db, home).await;
-                let outcome = crate::pairing_apply::reconcile(&mut tx, &[still])
-                    .await
-                    .unwrap();
+                let outcome = crate::pairing_apply::reconcile(
+                    &mut tx,
+                    &crate::test_support::engine(),
+                    &[still],
+                )
+                .await
+                .unwrap();
                 tx.commit().await.unwrap();
                 outcome
             })
@@ -405,7 +576,8 @@ mod tests {
         loop {
             let waiting: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity \
-                 WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE m_photos.assets SET motion_of%'",
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query LIKE 'UPDATE m_photos.assets SET motion_of%'",
             )
             .fetch_one(db.pool())
             .await
