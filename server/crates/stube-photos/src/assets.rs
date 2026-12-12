@@ -5,10 +5,11 @@ use base64::Engine as _;
 use serde::Serialize;
 use stube_sdk::ModuleCtx;
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::Components;
 use stube_sdk::principal::{Principal, PrincipalKind};
-use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -133,6 +134,94 @@ pub(crate) fn components() -> Components {
         components.schemas.insert(name.to_owned(), schema);
     }
     components
+}
+
+/// `photos_get_asset`: the same read as `GET /assets/{id}`, over the same service.
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "get_asset",
+        "Get asset",
+        "Reads one photo or video's metadata as the caller may see it: capture time, camera, \
+         location, the caller's own flags and, for callers who may open the file in Files, its \
+         path. Share-link callers never get location or Files data.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The global asset id, `stube:photos:asset:<uuid>`."},
+            "include_hidden": {
+                "type": "boolean",
+                "description": "Allow a hidden asset after recent authentication; defaults to false.",
+            },
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+    }))
+    .output_schema(output_schema())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/assets/{id}")
+    .build()
+}
+
+/// The schema of [`PhotosAsset`] as one document, its parts under `$defs`.
+fn output_schema() -> serde_json::Value {
+    fn local(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(reference)) = map.get_mut("$ref")
+                    && let Some(name) = reference.strip_prefix("#/components/schemas/")
+                {
+                    *reference = format!("#/$defs/{name}");
+                }
+                map.values_mut().for_each(local);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(local),
+            _ => {}
+        }
+    }
+    let mut root = serde_json::to_value(PhotosAsset::schema()).unwrap_or_default();
+    let mut defs = serde_json::to_value(components().schemas).unwrap_or_default();
+    if let Some(defs) = defs.as_object_mut() {
+        defs.remove("PhotosAsset");
+    }
+    if let Some(root) = root.as_object_mut() {
+        root.insert("$defs".to_owned(), defs);
+    }
+    local(&mut root);
+    root
+}
+
+/// Serves the module's tools: `get_asset`, else `not-found`.
+pub(crate) async fn call_tool(
+    ctx: &ModuleCtx,
+    tool: &dyn ToolCallCtx,
+    action: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, Problem> {
+    if action != "get_asset" {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let invalid = || Problem::validation([FieldError::new("/id", "not a photos asset id")]);
+    let id = args
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| id.parse::<stube_sdk::GlobalId>().ok())
+        .filter(|id| id.module() == "photos" && id.type_name() == "asset")
+        .ok_or_else(invalid)?;
+    let include_hidden = args
+        .get("include_hidden")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let asset = get_asset(
+        ctx,
+        tool.scope(),
+        tool.principal(),
+        id.uuid(),
+        include_hidden,
+    )
+    .await?;
+    serde_json::to_value(asset).map_err(|error| Problem::internal(&error))
 }
 
 #[derive(sqlx::FromRow)]

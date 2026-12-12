@@ -1240,9 +1240,7 @@ pub(crate) mod tests {
         BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
     };
     use stube_sdk::content::{Content, ContentMeta, ContentRead};
-    use stube_sdk::contributions::{
-        AllContributions, ContributionError, ContributionValidator, collect,
-    };
+    use stube_sdk::contributions::collect;
     use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
     use stube_sdk::principal::{AppPasswordVerifier, TokenVerifier};
@@ -1255,7 +1253,7 @@ pub(crate) mod tests {
     use tower::ServiceExt as _;
     use uuid::Uuid;
 
-    use crate::test_support::{begin, engine, household, member, migrated};
+    use crate::test_support::{Unchecked, begin, engine, household, member, migrated};
 
     pub(crate) fn account(principal: &Principal) -> SubjectRef {
         SubjectRef::new("core/account", principal.account_id().unwrap().uuid())
@@ -1541,22 +1539,6 @@ pub(crate) mod tests {
         assert_eq!(selected.map(|row| row.0.as_str()), Some("webp"));
     }
 
-    struct AuthzTypes;
-
-    impl ContributionValidator for AuthzTypes {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
-
-    struct WebBundles;
-
-    impl ContributionValidator for WebBundles {
-        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
-        }
-    }
-
     struct FixtureVerifier(Principal);
 
     impl TokenVerifier for FixtureVerifier {
@@ -1618,10 +1600,13 @@ pub(crate) mod tests {
         let mut validators = Validators::new();
         stube_gateway::register_validators(&mut validators);
         validators
-            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(Unchecked))
             .unwrap();
         validators
-            .register::<stube_sdk::web::WebBundle>(Box::new(WebBundles))
+            .register::<stube_sdk::web::WebBundle>(Box::new(Unchecked))
+            .unwrap();
+        validators
+            .register::<stube_sdk::mcp::ToolSpec>(Box::new(Unchecked))
             .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
