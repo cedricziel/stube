@@ -183,7 +183,7 @@ pub(crate) fn classify(error: &sqlx::Error) -> JobOutcome {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::borrow::Cow;
     use std::time::Instant;
 
@@ -199,7 +199,7 @@ mod tests {
     use crate::pairing_plan::tests::{Spec, clip, insert, motion_of, photo};
     use crate::test_support::{begin, household, migrated};
 
-    fn context(
+    pub(crate) fn context(
         db: &stube_db::Db,
         config: serde_json::Value,
         jobs: Arc<dyn Jobs>,
@@ -227,7 +227,7 @@ mod tests {
         cell
     }
 
-    fn job(home: HouseholdId) -> JobCtx {
+    pub(crate) fn job(home: HouseholdId) -> JobCtx {
         JobCtx::new(JobId::new(), PAIR_KIND, Some(home), 1, Arc::new(JobControl))
     }
 
