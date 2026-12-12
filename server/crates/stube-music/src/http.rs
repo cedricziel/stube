@@ -42,6 +42,9 @@ pub struct TracksQuery {
     page: PageRequest,
     /// Full Files file id, for example `stube:files:file:<uuidv7>`.
     pub file: Option<String>,
+    /// Sort order; only `title` (the default) is implemented.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -169,12 +172,50 @@ struct TrackRow {
 pub struct AlbumsQuery {
     #[serde(flatten, default)]
     page: PageRequest,
+    /// Sort order: `title` (the default) or `year`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct AlbumCursor {
     title_key: String,
     id: Uuid,
+    /// The year sort key, [`UNKNOWN_YEAR_KEY`] when the album has no year.
+    #[serde(default)]
+    year_key: i16,
+}
+
+/// Sorts albums without a year after every dated album; the album query's
+/// `COALESCE(a.year,32767::smallint)` must use the same value.
+const UNKNOWN_YEAR_KEY: i16 = i16::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlbumSort {
+    Title,
+    Year,
+}
+
+fn album_sort(value: Option<&str>) -> Result<AlbumSort, Problem> {
+    match value {
+        None | Some("title") => Ok(AlbumSort::Title),
+        Some("year") => Ok(AlbumSort::Year),
+        Some(_) => Err(invalid_sort("title, year")),
+    }
+}
+
+fn require_track_sort(value: Option<&str>) -> Result<(), Problem> {
+    match value {
+        None | Some("title") => Ok(()),
+        Some(_) => Err(invalid_sort("title")),
+    }
+}
+
+fn invalid_sort(allowed: &str) -> Problem {
+    Problem::validation([stube_sdk::FieldError::new(
+        "/sort",
+        format!("must be one of: {allowed}"),
+    )])
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -493,8 +534,12 @@ fn track_routes() -> [RouteSpec; 3] {
                 .parameter(query_parameter("cursor", Type::String))
                 .parameter(query_parameter("limit", Type::Integer))
                 .parameter(query_parameter("file", Type::String))
+                .parameter(sort_parameter(&["title"]))
                 .response("200", json_response("TrackPage"))
-                .response("400", problem_response("The file filter is invalid"))
+                .response(
+                    "400",
+                    problem_response("The file filter or sort is invalid"),
+                )
                 .build(),
         )
         .with_components(track_components()),
@@ -553,7 +598,9 @@ fn album_routes() -> [RouteSpec; 2] {
                 .tag("music")
                 .parameter(query_parameter("cursor", Type::String))
                 .parameter(query_parameter("limit", Type::Integer))
+                .parameter(sort_parameter(&["title", "year"]))
                 .response("200", json_response("AlbumPage"))
+                .response("400", problem_response("The sort is invalid"))
                 .build(),
         )
         .with_components(album_components()),
@@ -765,6 +812,7 @@ pub async fn list_tracks_in(
     if principal.household_id() != Some(tx.household()) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
+    require_track_sort(query.sort.as_deref())?;
     let file_id = query.file.as_deref().map(parse_file_filter).transpose()?;
     let fingerprint = query_fingerprint(query)?;
     let after = query
@@ -1769,6 +1817,7 @@ pub async fn list_in(
     principal: &Principal,
     query: &AlbumsQuery,
 ) -> Result<AlbumPage, Problem> {
+    let sort = album_sort(query.sort.as_deref())?;
     let fingerprint = query_fingerprint(query)?;
     let after = query
         .page
@@ -1790,22 +1839,35 @@ pub async fn list_in(
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let mut visible = Vec::with_capacity(limit.saturating_add(1));
     let mut scan_after = after;
+    let (key_columns, after_columns) = match sort {
+        AlbumSort::Title => ("a.title_key, a.id", "($1,$2)"),
+        AlbumSort::Year => (
+            "COALESCE(a.year,32767::smallint), a.title_key, a.id",
+            "($4::smallint,$1,$2)",
+        ),
+    };
+    let albums_sql = format!(
+        "SELECT a.id, a.title, a.title_key, a.year, a.compilation \
+         FROM m_music.albums a \
+         WHERE a.household_id=core.current_household() \
+           AND ($1::text IS NULL OR ({key_columns}) > {after_columns}) \
+           AND EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id \
+             AND t.album_id=a.id AND t.state='indexed' AND t.trashed_at IS NULL) \
+         ORDER BY {key_columns} LIMIT $3"
+    );
     while visible.len() <= limit {
-        let rows = sqlx::query_as::<_, (Uuid, String, String, Option<i16>, bool)>(
-            "SELECT a.id, a.title, a.title_key, a.year, a.compilation \
-             FROM m_music.albums a \
-             WHERE a.household_id=core.current_household() \
-               AND ($1::text IS NULL OR (a.title_key,a.id) > ($1,$2)) \
-               AND EXISTS (SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id \
-                 AND t.album_id=a.id AND t.state='indexed' AND t.trashed_at IS NULL) \
-             ORDER BY a.title_key, a.id LIMIT $3",
-        )
-        .bind(scan_after.as_ref().map(|key| key.title_key.as_str()))
-        .bind(scan_after.as_ref().map_or(Uuid::nil(), |key| key.id))
-        .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX))
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+        let mut batch_query =
+            sqlx::query_as::<_, (Uuid, String, String, Option<i16>, bool)>(&albums_sql)
+                .bind(scan_after.as_ref().map(|key| key.title_key.as_str()))
+                .bind(scan_after.as_ref().map_or(Uuid::nil(), |key| key.id))
+                .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX));
+        if sort == AlbumSort::Year {
+            batch_query = batch_query.bind(scan_after.as_ref().map_or(0, |key| key.year_key));
+        }
+        let rows = batch_query
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
         if rows.is_empty() {
             break;
         }
@@ -1822,6 +1884,7 @@ pub async fn list_in(
         scan_after = albums.last().map(|album| AlbumCursor {
             title_key: album.title_key.clone(),
             id: album.id,
+            year_key: album.year.unwrap_or(UNKNOWN_YEAR_KEY),
         });
         let summaries = visible_summaries(ctx, tx, principal, &albums).await?;
         visible.extend(summaries);
@@ -1843,8 +1906,12 @@ pub async fn list_in(
                 principal,
                 ALBUMS_OP,
                 fingerprint,
-                &serde_json::to_value(AlbumCursor { title_key: key, id })
-                    .map_err(|error| Problem::internal(&error))?,
+                &serde_json::to_value(AlbumCursor {
+                    title_key: key,
+                    id,
+                    year_key: last.year.unwrap_or(UNKNOWN_YEAR_KEY),
+                })
+                .map_err(|error| Problem::internal(&error))?,
             )?,
         )
     } else {
@@ -1885,6 +1952,20 @@ fn query_parameter(name: &str, kind: Type) -> Parameter {
         .required(Required::False)
         .schema(Some(Schema::Object(
             ObjectBuilder::new().schema_type(kind).build(),
+        )))
+        .build()
+}
+
+fn sort_parameter(values: &[&str]) -> Parameter {
+    Parameter::builder()
+        .name("sort")
+        .parameter_in(ParameterIn::Query)
+        .required(Required::False)
+        .schema(Some(Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .enum_values(Some(values.iter().copied()))
+                .build(),
         )))
         .build()
 }
@@ -2059,7 +2140,7 @@ mod tests {
     use stube_db::testing::TestDb;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;
-    use stube_sdk::{HouseholdId, Principal};
+    use stube_sdk::{HouseholdId, Principal, Problem};
     use uuid::Uuid;
 
     use super::{
@@ -2768,6 +2849,7 @@ mod tests {
                         .unwrap()
                         .to_string(),
                 ),
+                sort: None,
             },
         )
         .await
@@ -2867,6 +2949,7 @@ mod tests {
                     limit: Some(1),
                 },
                 file: None,
+                sort: None,
             },
         )
         .await
@@ -2885,6 +2968,7 @@ mod tests {
                     limit: Some(1),
                 },
                 file: None,
+                sort: None,
             },
         )
         .await
@@ -2963,6 +3047,7 @@ mod tests {
                     cursor: None,
                     limit: Some(1),
                 },
+                sort: None,
             },
         )
         .await
@@ -2983,6 +3068,7 @@ mod tests {
                     cursor: page.next_cursor,
                     limit: Some(1),
                 },
+                sort: None,
             },
         )
         .await
@@ -2991,6 +3077,142 @@ mod tests {
         assert_eq!(second.items[0].title, "B Visible");
         assert!(second.next_cursor.is_none());
         tx.commit().await.unwrap();
+    }
+
+    async fn set_album_year(fixture: &Fixture, album: Uuid, year: Option<i16>) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("UPDATE m_music.albums SET year=$2 WHERE household_id=core.current_household() AND id=$1")
+            .bind(album).bind(year)
+            .execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Seeds four visible albums and one the caller cannot see; the year order is
+    /// Zeta (1999), Alpha (2001), Beta (2001), Gamma (no year).
+    async fn seed_year_albums(fixture: &Fixture) {
+        for (title, year, visible) in [
+            ("Beta", Some(2001), true),
+            ("Zeta", Some(1999), true),
+            ("Alpha", Some(2001), true),
+            ("Gamma", None, true),
+            ("Hidden", Some(1990), false),
+        ] {
+            let album = seed_album(fixture, title, &[("Track", 1, 1, 1000, visible)]).await;
+            set_album_year(fixture, album, year).await;
+        }
+    }
+
+    async fn albums_page(
+        fixture: &Fixture,
+        sort: Option<&str>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<super::AlbumPage, Problem> {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let page = list_in(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &AlbumsQuery {
+                page: stube_sdk::PageRequest {
+                    cursor,
+                    limit: Some(limit),
+                },
+                sort: sort.map(str::to_owned),
+            },
+        )
+        .await;
+        tx.commit().await.unwrap();
+        page
+    }
+
+    fn titles(page: &super::AlbumPage) -> Vec<&str> {
+        page.items
+            .iter()
+            .map(|album| album.title.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn album_list_sorted_by_year_oldest_first_ties_by_title() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        let page = albums_page(&fixture, Some("year"), None, 10).await.unwrap();
+        assert_eq!(titles(&page), ["Zeta", "Alpha", "Beta", "Gamma"]);
+        assert!(page.next_cursor.is_none());
+        let by_title = albums_page(&fixture, Some("title"), None, 10)
+            .await
+            .unwrap();
+        assert_eq!(titles(&by_title), ["Alpha", "Beta", "Gamma", "Zeta"]);
+    }
+
+    #[tokio::test]
+    async fn album_year_sort_cursor_continues_without_gaps_or_duplicates() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        // Page size 2 splits the 2001 tie (Alpha, Beta) across the page boundary.
+        let mut walked = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = albums_page(&fixture, Some("year"), cursor, 2)
+                .await
+                .unwrap();
+            walked.extend(page.items.iter().map(|album| album.title.clone()));
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+            assert!(walked.len() < 10, "the cursor never reached the last page");
+        }
+        assert_eq!(walked, ["Zeta", "Alpha", "Beta", "Gamma"]);
+    }
+
+    #[tokio::test]
+    async fn album_cursor_from_title_sort_is_rejected_for_year_sort() {
+        let fixture = fixture().await;
+        seed_year_albums(&fixture).await;
+        let by_title = albums_page(&fixture, None, None, 1).await.unwrap();
+        let cursor = by_title.next_cursor.unwrap();
+        let error = albums_page(&fixture, Some("year"), Some(cursor), 1)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), http::StatusCode::BAD_REQUEST);
+        assert_eq!(error.extensions()["errors"][0]["pointer"], "/cursor");
+        let by_year = albums_page(&fixture, Some("year"), None, 1).await.unwrap();
+        let cursor = by_year.next_cursor.unwrap();
+        let error = albums_page(&fixture, Some("title"), Some(cursor), 1)
+            .await
+            .unwrap_err();
+        assert_eq!(error.extensions()["errors"][0]["pointer"], "/cursor");
+    }
+
+    #[tokio::test]
+    async fn invalid_sort_is_validation_with_pointer() {
+        let fixture = fixture().await;
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let tracks = list_tracks_in(
+            &fixture.world.music,
+            &mut tx,
+            &fixture.caller,
+            &TracksQuery {
+                sort: Some("loudness".to_owned()),
+                ..TracksQuery::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        tx.commit().await.unwrap();
+        let albums = albums_page(&fixture, Some("loudness"), None, 1)
+            .await
+            .unwrap_err();
+        let unimplemented = albums_page(&fixture, Some("random"), None, 1)
+            .await
+            .unwrap_err();
+        for error in [tracks, albums, unimplemented] {
+            assert_eq!(error.status(), http::StatusCode::BAD_REQUEST);
+            assert_eq!(error.type_uri(), "urn:stube:problem:validation");
+            assert_eq!(error.extensions()["errors"][0]["pointer"], "/sort");
+        }
     }
 
     #[tokio::test]
