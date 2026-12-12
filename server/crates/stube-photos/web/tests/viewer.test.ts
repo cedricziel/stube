@@ -26,6 +26,9 @@ const json = (body: unknown, etag: string) =>
 
 const mounted: (() => void)[] = [];
 
+/** Selector suffix: everything but the viewer's own "Download original" link. */
+const OTHER = ':not([aria-label="Download original"])';
+
 beforeAll(() => {
   polyfillDialog();
 });
@@ -302,7 +305,7 @@ describe("Photos preview viewer", () => {
       ).toContain("/thumbnail/preview");
       expect(dialog.textContent).toContain("Video");
       expect(dialog.textContent).toContain("1:02");
-      expect(dialog.querySelector("a")).toBeNull();
+      expect(dialog.querySelector(`a${OTHER}`)).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
       expect(dialog.textContent).toContain("2 of 3 loaded");
       expect(dialog.textContent).not.toContain("can't be played");
@@ -797,8 +800,8 @@ describe("Photos preview viewer", () => {
       await fireEvent.load(present(originals(dialog)[0]));
       await fireEvent.error(present(dialog.querySelector("img")));
 
-      expect(dialog.querySelector('a[href*="/original"], [download]')).toBeNull();
-      expect(document.querySelector('a[href*="/original"], [download]')).toBeNull();
+      expect(dialog.querySelector(`a[href*="/original"]${OTHER}, [download]${OTHER}`)).toBeNull();
+      expect(document.querySelector(`a[href*="/original"]${OTHER}, [download]${OTHER}`)).toBeNull();
     });
   });
 
@@ -1162,7 +1165,9 @@ describe("Photos preview viewer", () => {
       open(trio());
       const { dialog, button, videos } = await openLive();
       const offered = () =>
-        document.querySelector('a[href*="/motion"], [download], a[href*="/original"]');
+        document.querySelector(
+          `a[href*="/motion"], [download]${OTHER}, a[href*="/original"]${OTHER}`,
+        );
 
       expect(offered()).toBeNull();
       await press(button());
@@ -1175,7 +1180,7 @@ describe("Photos preview viewer", () => {
         expect(dialog.textContent).toContain(NOTICE);
       });
       expect(offered()).toBeNull();
-      expect(dialog.querySelector("a")).toBeNull();
+      expect(dialog.querySelector(`a${OTHER}`)).toBeNull();
     });
   });
 
@@ -1602,7 +1607,7 @@ describe("Photos preview viewer", () => {
         expect(spy.mock.calls[0]).toEqual([fileOf(1)]);
         expect(screen.queryByRole("dialog")).toBe(dialog);
         expect(dialog.textContent).toContain("1 of 3 loaded");
-        expect(dialog.querySelector("a, [download]")).toBeNull();
+        expect(dialog.querySelector(`a${OTHER}, [download]${OTHER}`)).toBeNull();
       });
 
       it("root_show_in_files_opens_object_without_mime", async () => {

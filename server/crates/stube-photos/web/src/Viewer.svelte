@@ -28,6 +28,7 @@
     api,
     refresh = 0,
     openFile,
+    canDownload,
     onclose,
   }: {
     open?: boolean;
@@ -40,6 +41,8 @@
     refresh?: number;
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
+    /** Whether this session may fetch originals; share links may not, yet. */
+    canDownload: boolean;
     onclose?: () => void;
   } = $props();
 
@@ -507,6 +510,12 @@
         onclick={() => { zoomTo(!zoomed); }}
       />
     {/if}
+    {#if canDownload && asset}
+      <!-- The native link and the server's filename do the download: no request until the click. -->
+      <a class="icon-link" href={originalUrl(api, asset)} download aria-label="Download original">
+        <Icon name="download" />
+      </a>
+    {/if}
     <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
     <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
     <IconButton label="Close" icon="close" onclick={() => (open = false)} />
@@ -625,6 +634,28 @@
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  .icon-link {
+    display: inline-grid;
+    place-items: center;
+    width: var(--control-md);
+    height: var(--control-md);
+    border-radius: var(--radius-sm);
+    color: var(--ink-muted);
+    transition:
+      background-color var(--duration-fast) var(--easing-standard),
+      color var(--duration-fast) var(--easing-standard);
+  }
+  .icon-link:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+  .icon-link:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  :global([data-motion="reduce"]) .icon-link {
+    transition: none;
   }
   :global(.nav[aria-disabled="true"]) {
     opacity: var(--opacity-disabled);

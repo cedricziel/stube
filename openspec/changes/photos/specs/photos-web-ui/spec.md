@@ -119,7 +119,7 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 #### Scenario: Unplayable video
 
 - **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
-- **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, with no download link; if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
+- **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, and no link of its own to the video (the viewer's "Download original" action stays); if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
 
 ### Requirement: Photo zoom in the viewer
 
@@ -158,7 +158,7 @@ The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose 
 #### Scenario: Original cannot be shown
 
 - **WHEN** the original fails to load or decode, such as a HEIC in a browser that cannot display it
-- **THEN** the fitted preview stays with the status "The original can't be shown here; showing the preview", with no download or link, and neither a revalidation nor zooming again requests it for that content
+- **THEN** the fitted preview stays with the status "The original can't be shown here; showing the preview", with "Download original" still offered, and neither a revalidation nor zooming again requests it for that content
 
 #### Scenario: Keyboard panning
 
@@ -270,7 +270,12 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 #### Scenario: HEIC original
 
 - **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
-- **THEN** the viewer keeps showing the preview with a status message; offering the original as a download stays with the downloads and links tasks
+- **THEN** the viewer keeps showing the preview with a status message and offers "Download original", which saves the file with the server's own filename
+
+#### Scenario: Download original
+
+- **WHEN** a member session views an asset, photo, video or Live Photo
+- **THEN** a native "Download original" link points at that asset's `/original?v=<thumb_v>` with an empty `download` attribute, nothing is requested until the click, it follows navigation, it never points at the motion clip, a failed download leaves the dialog open and the page in place, and a link session gets no such link
 
 #### Scenario: Read-only viewer
 
