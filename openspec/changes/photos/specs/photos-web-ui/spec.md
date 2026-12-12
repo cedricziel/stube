@@ -68,6 +68,30 @@ The grid SHALL support selecting assets by click in selection mode, by `Shift`-c
 - **WHEN** an action fails with 403 `urn:stube:problem:forbidden`
 - **THEN** the UI shows the problem's title and keeps the selection
 
+### Requirement: Preview viewer from the timeline
+
+A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active tile, into a full-screen modal viewer that shows the asset's preview and its position among the loaded assets. The viewer SHALL move between loaded assets with `←` and `→` or labelled buttons, close with `Esc` or a button, and return focus to the timeline with the last shown asset active. A preview that cannot be shown SHALL say so, and a video SHALL show only its poster.
+
+#### Scenario: Open by pointer
+
+- **WHEN** a member clicks a tile
+- **THEN** the viewer opens on that asset's preview and the timeline keeps focus for when it closes
+
+#### Scenario: Open by keyboard
+
+- **WHEN** a member moves the active tile with the arrow keys, presses `Enter`, then `→` twice and `Esc`
+- **THEN** the viewer showed the third photo after the first and focus returns to the timeline with the third photo's tile active
+
+#### Scenario: Preview cannot be shown
+
+- **WHEN** the preview of the shown asset fails to load
+- **THEN** the viewer shows "Preview unavailable" in place of the image, and the next and previous controls still move between assets
+
+#### Scenario: Video poster
+
+- **WHEN** a member opens a video
+- **THEN** the viewer shows its preview image, a "Video" label and the duration, and nothing plays
+
 ### Requirement: Viewer
 
 The viewer SHALL show the preview first and the original when zoomed past 100 % if displayable, play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
