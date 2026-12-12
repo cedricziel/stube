@@ -1,6 +1,8 @@
 //! `photos_get_asset` and `GET /api/photos/v1/assets/{id}` answer one asset the same way
 //! for the same caller (photos task 18.1a), and `photos_lookup` and
-//! `POST /api/photos/v1/assets/lookup` map the same hashes the same way (task 10.2c).
+//! `POST /api/photos/v1/assets/lookup` map the same hashes the same way (task 10.2c), and
+//! `photos_set_state` and `POST /api/photos/v1/assets/state` change the caller's favourite and
+//! archive flags the same way (task 11.2b).
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
 #[path = "common/inprocess.rs"]
@@ -635,5 +637,420 @@ async fn photos_lookup_link_principal_is_refused() {
         "/mcp takes no link principal: {}",
         mcp.text
     );
+    f.stop().await;
+}
+
+// Per-account favourite and archive (task 11.2b): the tool and the route share one service.
+
+/// `(favourite, archived, hidden, version)` of `account`'s state rows, in `ids` order.
+async fn state_rows(
+    f: &Fixture,
+    account: AccountId,
+    ids: &[Uuid],
+) -> Vec<Option<(bool, bool, bool, i64)>> {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    let mut rows = Vec::new();
+    for id in ids {
+        rows.push(
+            sqlx::query_as(
+                "SELECT favourite, archived, hidden, version FROM m_photos.asset_account_state \
+                 WHERE asset_id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap(),
+        );
+    }
+    tx.rollback().await.unwrap();
+    rows
+}
+
+/// The ids and statuses of a 200 answer, in order, with the ids replaced by their position so
+/// that two equivalent sets of assets compare equal.
+fn statuses(body: &Value) -> Vec<String> {
+    body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["status"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// `flags` for the assets `over_mcp` through the tool and `over_rest` through the route, both
+/// as `account`. The two lists are equivalent twins, so answers and final rows must agree.
+fn set_both(
+    f: &Fixture,
+    account: AccountId,
+    over_mcp: &[Value],
+    over_rest: &[Value],
+    flags: &Value,
+) -> Surfaces {
+    let user = f.token_for(
+        account,
+        "user",
+        "core:read photos:read photos:write",
+        "/api",
+    );
+    let agent = f.token_for(
+        account,
+        "agent",
+        "core:read photos:read photos:write",
+        "/mcp",
+    );
+    let with = |assets: &[Value]| {
+        let mut body = flags.clone();
+        body["assets"] = json!(assets);
+        body
+    };
+    Surfaces {
+        rest: f.rest(
+            &user,
+            "POST",
+            "/api/photos/v1/assets/state",
+            Some(with(over_rest)),
+        ),
+        mcp: f.mcp_call(&agent, "photos_set_state", &with(over_mcp)),
+    }
+}
+
+/// Both surfaces answered 200 with the same statuses; returns them.
+fn assert_same_statuses(surfaces: &Surfaces) -> Vec<String> {
+    let (rest, mcp) = (&surfaces.rest, &surfaces.mcp);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(statuses(mcp.structured()), statuses(&rest.body));
+    statuses(&rest.body)
+}
+
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_matches_rest() {
+    let f = fixture().await;
+    let other = friend(&f).await;
+    let mut twins = Vec::new();
+    for _ in 0..2 {
+        let (first, file) = seed_asset_with_file(&f, f.home, f.account).await;
+        let (second, second_file) = seed_asset_with_file(&f, f.home, f.account).await;
+        share_file(&f, file, other).await;
+        share_file(&f, second_file, other).await;
+        twins.push([first, second]);
+    }
+    let ids = |set: &[Uuid; 2]| set.iter().map(|id| global(*id)).collect::<Vec<_>>();
+
+    let surfaces = set_both(
+        &f,
+        other,
+        &ids(&twins[0]),
+        &ids(&twins[1]),
+        &json!({"favourite": true}),
+    );
+
+    assert_eq!(assert_same_statuses(&surfaces), ["updated", "updated"]);
+    let (mcp, rest) = (
+        state_rows(&f, other, &twins[0]).await,
+        state_rows(&f, other, &twins[1]).await,
+    );
+    assert_eq!(mcp, vec![Some((true, false, false, 1)); 2]);
+    assert_eq!(rest, mcp);
+    // Only the caller's state moved: the owner keeps the favourite they had and gains nothing.
+    for twin in &twins {
+        assert_eq!(
+            state_rows(&f, f.account, twin).await,
+            vec![Some((true, false, false, 1)); 2]
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_mixed_visibility_matches_rest() {
+    let f = fixture().await;
+    let other = friend(&f).await;
+    let mut twins = Vec::new();
+    for _ in 0..2 {
+        let (seen, file) = seed_asset_with_file(&f, f.home, f.account).await;
+        share_file(&f, file, other).await;
+        let (unseen, _) = seed_asset_with_file(&f, f.home, f.account).await;
+        twins.push((seen, unseen, Uuid::now_v7()));
+    }
+    let ids = |t: &(Uuid, Uuid, Uuid)| vec![global(t.1), global(t.2), global(t.0)];
+
+    let surfaces = set_both(
+        &f,
+        other,
+        &ids(&twins[0]),
+        &ids(&twins[1]),
+        &json!({"archived": true}),
+    );
+
+    assert_eq!(
+        assert_same_statuses(&surfaces),
+        ["not-found", "not-found", "updated"]
+    );
+    for t in &twins {
+        assert_eq!(
+            state_rows(&f, other, &[t.0, t.1, t.2]).await,
+            [Some((false, true, false, 1)), None, None]
+        );
+    }
+    for reply in [&surfaces.rest, &surfaces.mcp] {
+        assert!(!reply.text.contains("denied"), "{}", reply.text);
+    }
+    f.stop().await;
+}
+
+/// A twin pair for each surface, shared with `other` as `shares` says, after `tweak`.
+async fn twin_pairs(
+    f: &Fixture,
+    other: AccountId,
+    base: u8,
+    still_file: bool,
+    clip_file: bool,
+    stale: bool,
+) -> Vec<Live> {
+    let mut pairs = Vec::new();
+    for n in 0..2 {
+        let live = seed_pair(f, &hash(base + 2 * n), &hash(base + 2 * n + 1)).await;
+        if stale {
+            exec(
+                f,
+                f.home,
+                "UPDATE m_photos.assets SET folder_path = $2 WHERE id = $1",
+                live.clip,
+                "Elsewhere",
+            )
+            .await;
+        }
+        if still_file {
+            share_file(f, live.still_file, other).await;
+        }
+        if clip_file {
+            share_file(f, live.clip_file, other).await;
+        }
+        pairs.push(live);
+    }
+    pairs
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_valid_pair_clip_matches_rest() {
+    let f = fixture().await;
+    let other = friend(&f).await;
+    let pairs = twin_pairs(&f, other, 0x50, true, true, false).await;
+    let ids = |l: &Live| vec![global(l.clip), global(l.still)];
+
+    let surfaces = set_both(
+        &f,
+        other,
+        &ids(&pairs[0]),
+        &ids(&pairs[1]),
+        &json!({"favourite": true}),
+    );
+
+    assert_eq!(assert_same_statuses(&surfaces), ["not-found", "updated"]);
+    for l in &pairs {
+        assert_eq!(
+            state_rows(&f, other, &[l.clip, l.still]).await,
+            [None, Some((true, false, false, 1))]
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_stale_clip_matches_rest() {
+    let f = fixture().await;
+    let other = friend(&f).await;
+    let pairs = twin_pairs(&f, other, 0x60, true, true, true).await;
+    let ids = |l: &Live| vec![global(l.clip), global(l.still)];
+
+    let surfaces = set_both(
+        &f,
+        other,
+        &ids(&pairs[0]),
+        &ids(&pairs[1]),
+        &json!({"favourite": true}),
+    );
+
+    assert_eq!(assert_same_statuses(&surfaces), ["updated", "updated"]);
+    for l in &pairs {
+        assert_eq!(
+            state_rows(&f, other, &[l.clip, l.still]).await,
+            vec![Some((true, false, false, 1)); 2]
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_clip_only_matches_rest() {
+    let f = fixture().await;
+    let other = friend(&f).await;
+    let pairs = twin_pairs(&f, other, 0x70, false, true, false).await;
+    let ids = |l: &Live| vec![global(l.clip), global(l.still)];
+
+    let surfaces = set_both(
+        &f,
+        other,
+        &ids(&pairs[0]),
+        &ids(&pairs[1]),
+        &json!({"archived": true}),
+    );
+
+    assert_eq!(assert_same_statuses(&surfaces), ["updated", "not-found"]);
+    for l in &pairs {
+        assert_eq!(
+            state_rows(&f, other, &[l.clip, l.still]).await,
+            [Some((false, true, false, 1)), None]
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_validation_matches_rest() {
+    let f = fixture().await;
+    let one = global(Uuid::now_v7());
+    let many: Vec<Value> = (0..501).map(|_| one.clone()).collect();
+    let user = f.token_for(
+        f.account,
+        "user",
+        "core:read photos:read photos:write",
+        "/api",
+    );
+    let agent = f.token_for(
+        f.account,
+        "agent",
+        "core:read photos:read photos:write",
+        "/mcp",
+    );
+    let foreign = json!("stube:files:file:01a26be9-a96f-76ae-8455-91726f14ae4c");
+
+    for (body, want) in [
+        (json!({"assets": many, "favourite": true}), vec!["/assets"]),
+        (json!({"assets": [], "favourite": true}), vec!["/assets"]),
+        (json!({"assets": [one.clone()]}), vec![""]),
+        (
+            json!({"assets": [one.clone()], "hidden": true}),
+            vec!["/hidden"],
+        ),
+        (
+            json!({"assets": [one.clone(), foreign], "favourite": true}),
+            vec!["/assets/1"],
+        ),
+    ] {
+        let rest = f.rest(
+            &user,
+            "POST",
+            "/api/photos/v1/assets/state",
+            Some(body.clone()),
+        );
+        let mcp = f.mcp_call(&agent, "photos_set_state", &body);
+        assert_eq!(rest.status, 400, "{body}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        let problem = mcp.tool_problem();
+        assert_eq!(
+            problem["type"], "urn:stube:problem:validation",
+            "{body}: {}",
+            mcp.text
+        );
+        assert_eq!(problem["status"], 400);
+        assert_eq!(pointers(&rest.body), want, "rest {body}");
+        assert_eq!(pointers(problem), want, "mcp {body}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_link_and_accountless_refused() {
+    let f = fixture().await;
+    let (id, _) = seed_asset_with_file(&f, f.home, f.account).await;
+    let link = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+         token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+         $4, now() + interval '1 hour', $5)",
+    )
+    .bind(link)
+    .bind(f.home)
+    .bind(id)
+    .bind(vec![8_u8; 32])
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    grant(
+        &f,
+        f.account,
+        "viewer",
+        ObjectRef::new("photos/asset", id),
+        SubjectRef::new("core/link", link),
+    )
+    .await;
+    let link_id = GlobalId::from_parts("core", "link", link).unwrap();
+    let token = f.link_token_with_scope(&link_id, "core:read photos:read photos:write");
+    let body = json!({"assets": [global(id)], "archived": true});
+
+    let rest = f.rest(
+        &token,
+        "POST",
+        "/api/photos/v1/assets/state",
+        Some(body.clone()),
+    );
+    let mcp = f.mcp_call(&token, "photos_set_state", &body);
+
+    assert_eq!(rest.status, 403, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:forbidden");
+    assert_eq!(
+        mcp.status, 401,
+        "/mcp takes no link principal: {}",
+        mcp.text
+    );
+    assert_eq!(
+        state_rows(&f, f.account, &[id]).await,
+        [Some((true, false, false, 1))]
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_set_state_needs_write_scope() {
+    let f = fixture().await;
+    let (id, _) = seed_asset_with_file(&f, f.home, f.account).await;
+    let body = json!({"assets": [global(id)], "archived": true});
+    let read_only = f.token_for(f.account, "agent", "core:read photos:read", "/mcp");
+
+    let denied = f.mcp_call(&read_only, "photos_set_state", &body);
+
+    // The host does not offer a write tool to a token without the write scope.
+    assert_ne!(denied.status, 0, "{}", denied.text);
+    assert!(
+        denied.body["result"]["structuredContent"].is_null(),
+        "{}",
+        denied.text
+    );
+    assert!(denied.body["error"].is_object(), "{}", denied.text);
+    let listed = f.mcp_list(&read_only);
+    assert!(!listed.text.contains("photos_set_state"), "{}", listed.text);
+    assert_eq!(
+        state_rows(&f, f.account, &[id]).await,
+        [Some((true, false, false, 1))]
+    );
+    let write = f.token_for(
+        f.account,
+        "agent",
+        "core:read photos:read photos:write",
+        "/mcp",
+    );
+    assert!(f.mcp_list(&write).text.contains("photos_set_state"));
     f.stop().await;
 }
