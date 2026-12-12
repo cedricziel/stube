@@ -150,6 +150,9 @@ impl Module for Files {
         for route in scan::routes() {
             contributions.add(route);
         }
+        for route in search::routes() {
+            contributions.add(route);
+        }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
@@ -264,7 +267,6 @@ fn install_job_context(ctx: &ModuleCtx) {
     jobs::remember_context(ctx);
     copy::install(ctx);
     scan::install(ctx);
-    search::install(ctx);
 }
 
 #[cfg(test)]
