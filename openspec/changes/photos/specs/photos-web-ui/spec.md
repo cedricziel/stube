@@ -294,7 +294,7 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 #### Scenario: Favourite in the viewer
 
 - **WHEN** a member session views an asset and presses "Favourite"
-- **THEN** the button's `aria-pressed` follows the asset's own favourite state and flips only after `POST /api/photos/v1/assets/state` with `{"assets": [<global id>], "favourite": <the other value>}` answers `updated`; while it runs the button is busy and ignores presses, the timeline is read again afterwards, and a failure leaves the state, shows the status "The favourite couldn't be saved" and keeps focus on the button; a result for an asset no longer shown changes nothing on screen, and closing the viewer cancels the write; a link session gets no such button
+- **THEN** the button's `aria-pressed` follows the asset's own favourite state and flips only after `POST /api/photos/v1/assets/state` with `{"assets": [<global id>], "favourite": <the other value>}` answers `updated`; while it runs the button is busy and ignores presses, the month the asset is in is read again afterwards, after any read already running (a read that began before the write may carry the old value), the confirmed value stays shown until the timeline agrees with it or no longer lists the asset, a late, stale or failed read neither takes it back nor closes the viewer, and a failure leaves the state, shows the status "The favourite couldn't be saved" and keeps focus on the button; a result for an asset no longer shown changes nothing on screen, and closing the viewer cancels the write; a link session gets no such button
 
 #### Scenario: Read-only viewer
 

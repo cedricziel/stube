@@ -359,26 +359,36 @@
   const favouriting = new SvelteMap<string, AbortController>();
   /** The asset whose last favourite write failed; it belongs to that asset alone. */
   let favouriteFailed = $state<string | null>(null);
-  /** The value a write confirmed, shown until the timeline read that follows it has landed. */
-  let confirmed = $state.raw<{ id: string; value: boolean } | null>(null);
+  /**
+   * The value each write confirmed, by asset id. It is shown over the list's own value until the
+   * list agrees with it, or no longer holds the asset; a read that is late, stale or failed does
+   * not take it back, and neither does moving to another asset.
+   */
+  const confirmed = new SvelteMap<string, boolean>();
   /** Where the asset a write just changed sat, so a list that drops it moves on from there. */
   let leaving: { id: string; index: number } | null = null;
   const pressed = $derived(
-    asset === undefined ? false : confirmed?.id === asset.id ? confirmed.value : asset.favourite,
+    asset === undefined ? false : (confirmed.get(asset.id) ?? asset.favourite),
   );
   const favouriteBusy = $derived(asset !== undefined && favouriting.has(asset.id));
   const favouriteError = $derived(favouriteFailed !== null && favouriteFailed === asset?.id);
 
   $effect(() => {
     if (favouriteFailed !== null && favouriteFailed !== asset?.id) favouriteFailed = null;
-    if (confirmed !== null && confirmed.id !== asset?.id) confirmed = null;
+  });
+
+  $effect(() => {
+    for (const [id, value] of [...confirmed]) {
+      const item = items.find((candidate) => candidate.id === id);
+      if (!item || item.favourite === value) confirmed.delete(id);
+    }
   });
 
   function cancelFavourites(): void {
     for (const controller of favouriting.values()) controller.abort();
     favouriting.clear();
     favouriteFailed = null;
-    confirmed = null;
+    confirmed.clear();
     leaving = null;
   }
 
@@ -405,9 +415,9 @@
       const answer = (await response.json()) as { results?: { status?: string }[] };
       if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
-      if (saved && assetId === id) {
-        confirmed = { id, value };
-        leaving = { id, index: at };
+      if (saved) {
+        confirmed.set(id, value);
+        if (assetId === id) leaving = { id, index: at };
       }
     } catch {
       if (current() && open && assetId === id) favouriteFailed = id;
@@ -417,7 +427,6 @@
     if (saved) {
       await onfavourite?.();
       await tick();
-      if (confirmed?.id === id) confirmed = null;
       if (leaving?.id === id) leaving = null;
     }
   }

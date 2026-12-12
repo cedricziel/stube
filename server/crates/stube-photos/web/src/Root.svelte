@@ -93,7 +93,8 @@
   const loadedEntries = $derived(
     buckets.flatMap((bucket, monthIndex) => {
       const month = contents[bucket.key];
-      return month?.status === "ready" || month?.status === "loading"
+      // A month whose read failed keeps the items it had: a failed read removes nothing.
+      return month?.status === "ready" || month?.status === "loading" || month?.status === "error"
         ? month.items.map((asset, offset) => ({ asset, monthIndex, offset }))
         : [];
     }),
@@ -112,12 +113,20 @@
       : undefined;
   });
 
+  // While the viewer is open the grid does not scroll, but the arrows walk months; later reads
+  // and the reveal on close follow the month the viewer is in.
+  $effect(() => {
+    if (viewerOpen && activeEntry) activeIndex = activeEntry.monthIndex;
+  });
+
   const pending: {
     bucket: TimelineBucket;
     previous: MonthState | undefined;
     resolve: () => void;
   }[] = [];
   const inFlight = new SvelteMap<string, Promise<void>>();
+  /** The one forced read per month that waits for the read in flight. */
+  const refetching = new SvelteMap<string, Promise<void>>();
   const failedThumbnails = new SvelteSet<string>();
   let activeRequests = 0;
 
@@ -213,13 +222,28 @@
     if (!force && current?.status === "ready" && current.sourceEtag === bucket.etag)
       return Promise.resolve();
     const running = inFlight.get(bucket.key);
-    if (running) return running;
+    if (running) {
+      if (!force) return running;
+      // A read that began before the change this load follows may answer with the old data, so a
+      // forced load waits for it and reads again; those that wait share the one read after it.
+      let after = refetching.get(bucket.key);
+      if (!after) {
+        const key = bucket.key;
+        after = running.then(() => {
+          refetching.delete(key);
+          const latest = buckets.find((candidate) => candidate.key === key);
+          return latest ? loadMonth(latest, true) : Promise.resolve();
+        });
+        refetching.set(key, after);
+      }
+      return after;
+    }
 
     contents = {
       ...contents,
       [bucket.key]: {
         status: "loading",
-        items: current?.status === "error" ? [] : (current?.items ?? []),
+        items: current?.items ?? [],
         etag: current?.etag ?? null,
         sourceEtag: current?.sourceEtag ?? null,
       },
@@ -272,8 +296,16 @@
 
   async function revalidate(): Promise<void> {
     revalidations += 1;
+    // The viewer arrows through every loaded month, so the asset on screen may sit outside the
+    // ones the grid is scrolled to.
+    const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
     await refreshList();
-    await loadAround(activeIndex, true);
+    const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
+    const bucket = buckets[at];
+    await Promise.all([
+      loadAround(activeIndex, true),
+      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, true) : undefined,
+    ]);
   }
 
   function scrollToMonth(index: number): void {
