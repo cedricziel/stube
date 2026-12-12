@@ -236,7 +236,11 @@
     await loadAround(activeIndex);
   }
 
+  /** Counts revalidations, so an open viewer reads its asset's details again. */
+  let revalidations = $state(0);
+
   async function revalidate(): Promise<void> {
+    revalidations += 1;
     await refreshList();
     await loadAround(activeIndex, true);
   }
@@ -496,6 +500,7 @@
       bind:assetId={activeAssetId}
       items={loadedAssets}
       api={ctx.api}
+      refresh={revalidations}
       onclose={revealActive}
     />
   {/if}

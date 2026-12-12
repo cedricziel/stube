@@ -423,6 +423,61 @@ describe("Photos preview viewer", () => {
       expect(panel.querySelector("dl")).toBeNull();
     });
 
+    /** Focuses the window while the timeline answers 304: the viewer keeps the same asset. */
+    async function revalidateUnchanged(app: ReturnType<typeof open>) {
+      const answer = app.hold();
+      window.dispatchEvent(new Event("focus"));
+      answer(new Response(null, { status: 304 }));
+      await waitFor(() => {
+        expect(monthLoaded()).toBe(true);
+      });
+    }
+
+    it("info_refresh_drops_withdrawn_fields_for_same_asset", async () => {
+      const answers: Record<string, () => Response | Promise<Response>> = {
+        [uuid(1)]: ok(full(1)),
+      };
+      const app = open(three(), byId(answers));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Photos/IMG_1.jpg");
+      });
+      answers[uuid(1)] = ok(detail(1));
+
+      await revalidateUnchanged(app);
+
+      await waitFor(() => {
+        expect(panel.textContent).not.toContain("Photos/IMG_1.jpg");
+      });
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      expect(panel.textContent).toContain("IMG_1.jpg");
+      for (const label of ["Place", "Coordinates", "Path"])
+        expect(panel.textContent).not.toContain(label);
+      expect(panel.textContent).not.toContain("Munich");
+    });
+
+    it("info_refresh_access_loss_shows_unavailable", async () => {
+      const answers: Record<string, () => Response | Promise<Response>> = {
+        [uuid(1)]: ok(full(1)),
+      };
+      const app = open(three(), byId(answers));
+      const { dialog, panel } = await openInfo();
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Photos/IMG_1.jpg");
+      });
+      answers[uuid(1)] = gone;
+
+      await revalidateUnchanged(app);
+
+      await waitFor(() => {
+        expect(panel.textContent).toContain("Details are no longer available");
+      });
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      expect(panel.textContent).not.toContain("IMG_1.jpg");
+      expect(panel.textContent).not.toContain("Munich");
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
     it("info_toggle_is_keyboard_accessible", async () => {
       open(three(), byId({ [uuid(1)]: ok(detail(1)) }));
       const { options } = await tiles();

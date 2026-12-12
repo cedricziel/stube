@@ -23,6 +23,7 @@
     assetId = $bindable(null),
     items,
     api,
+    refresh = 0,
     onclose,
   }: {
     open?: boolean;
@@ -31,6 +32,8 @@
     /** The loaded assets in timeline order. */
     items: readonly TimelineAsset[];
     api: ApiAccess;
+    /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */
+    refresh?: number;
     onclose?: () => void;
   } = $props();
 
@@ -52,18 +55,28 @@
     if (open && !asset) open = false;
   });
 
+  /** What the open panel reads; a new `refresh` makes it a new read of the same asset. */
+  const wanted = $derived(open && infoOpen && asset ? { id: asset.id, refresh } : undefined);
+  let loadedFor: string | undefined;
   $effect(() => {
-    details = null;
-    problem = null;
-    const shown = open && infoOpen ? asset : undefined;
-    if (!shown) return;
+    const id = wanted?.id;
+    if (id !== loadedFor) {
+      details = null;
+      problem = null;
+      loadedFor = id;
+    }
+    if (!id) return;
     const controller = new AbortController();
-    fetchAsset(api, shown, controller.signal).then(
+    fetchAsset(api, { id }, controller.signal).then(
       (value) => {
-        if (!controller.signal.aborted) details = { id: shown.id, value };
+        if (controller.signal.aborted) return;
+        details = { id, value };
+        problem = null;
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) problem = { id: shown.id, error };
+        if (controller.signal.aborted) return;
+        problem = { id, error };
+        details = null;
       },
     );
     return () => {
