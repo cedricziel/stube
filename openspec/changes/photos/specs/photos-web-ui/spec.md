@@ -216,6 +216,45 @@ While select mode holds a selection, a "Selection" toolbar SHALL offer Favourite
 - **WHEN** the view changes while a write runs
 - **THEN** its answer says nothing and causes no read
 
+### Requirement: Bulk Archive and focus after removal
+
+The "Selection" toolbar SHALL also offer Archive, or Unarchive when every selected photo is archived, only when the list says the archived state of each. When an archive, unarchive or unfavourite takes tiles out of the view, the active tile SHALL move to the nearest unselected neighbour of the active tile, the next one first and then the previous, and the focus SHALL go to the grid, or to the view's radio when the view has no months left.
+
+#### Scenario: Archive from the timeline
+
+- **WHEN** a member archives selected photos in All photos
+- **THEN** one write carries `archived: true`, the status says "Archived 2 photos", the tiles leave, the active tile is the nearest unselected neighbour of the old one, the next first and then the previous, and the grid has the focus
+
+#### Scenario: Removal that leaves nothing
+
+- **WHEN** an archive, unarchive or unfavourite takes the last tiles out of All photos, Archive or Favourites
+- **THEN** the view shows its empty state and the focus is on that view's checked radio; months that are still loading or failed to load do not make a view empty, and the focus goes to the grid
+
+#### Scenario: Neighbour in a month not read yet
+
+- **WHEN** every loaded tile before a month that is not read yet is selected and archived, and the active tile is among them
+- **THEN** the active tile becomes the first tile of that month once it is read, and going back the last tile of an unread month before it, not a tile beyond it
+
+#### Scenario: Nothing newer has happened
+
+- **WHEN** a write takes tiles out of the view and, before the list is read again, the member starts another write, changes the selection from the moment of the write on, opens the viewer or moves the focus to another control
+- **THEN** the active tile and the focus are left as they are, and the summary is still said; removal focus moves only if nothing newer happened and the member's focus is still where the write left it
+
+#### Scenario: The member moves on meanwhile
+
+- **WHEN** the member arrows to another tile they submitted while the list is read again, or a month is read a second time as the write settles
+- **THEN** a tile the write took is replaced by its nearest unselected neighbour, the next first and then the previous, never by one near the old position, and an active tile the write did not send stays
+
+#### Scenario: A change that keeps the tiles
+
+- **WHEN** a member archives photos in Favourites, which still lists them
+- **THEN** the tiles and the active tile stay where they are and the focus is left alone
+
+#### Scenario: Archive is not allowed
+
+- **WHEN** the write answers 403 `urn:stube:problem:forbidden`
+- **THEN** the status says the problem's title and the selection, the tiles, the active tile and the focus stay as they were
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
