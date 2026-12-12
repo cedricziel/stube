@@ -14,11 +14,6 @@
 //! member outside the weighed part fits better. Stale pairs still clear, since clearing
 //! never needs the rest of the group, and no step loads more than the cap plus one row.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "lifecycle layer 3 calls reconcile")
-)]
-
 use std::collections::{BTreeSet, HashMap};
 
 use stube_sdk::HouseholdTx;

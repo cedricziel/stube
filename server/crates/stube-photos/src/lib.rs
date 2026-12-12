@@ -15,6 +15,7 @@ pub mod meta;
 pub mod migrations;
 mod pairing;
 mod pairing_apply;
+mod pairing_job;
 mod pairing_plan;
 mod sidecar;
 pub mod surface;
@@ -48,6 +49,7 @@ impl Module for Photos {
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
+        pairing_job::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
