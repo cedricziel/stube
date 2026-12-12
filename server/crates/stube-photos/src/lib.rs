@@ -21,6 +21,7 @@ mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
 mod sidecar;
+mod state;
 pub mod surface;
 #[cfg(test)]
 mod test_support;

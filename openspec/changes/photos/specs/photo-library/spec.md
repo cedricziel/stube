@@ -313,7 +313,7 @@ After a change to an asset's description, capture time, location or (as reported
 
 ### Requirement: Per-account favourite, archive and hide
 
-`POST /api/photos/v1/assets/state` SHALL set `favourite`, `archived` and `hidden` for up to 500 assets for the calling account only, requiring `view` on each asset and returning per-asset results. Invisible or unknown ids SHALL be reported as `not-found` without revealing which. MCP tool `photos_set_state` SHALL call the same service. Listing or opening hidden assets SHALL require authentication within `hidden_reauth`.
+`POST /api/photos/v1/assets/state` SHALL set `favourite` and `archived` for up to 500 global asset ids for the calling account only, answering 200 with a per-id `updated` or `not-found`. An id SHALL be `updated` only if the asset is live, viewable, not a withheld clip and not hidden by the caller; any other id SHALL be `not-found` without a reason. Link and accountless principals SHALL get 403, and MCP tool `photos_set_state` SHALL call the same service.
 
 #### Scenario: Favourite three photos
 
@@ -323,7 +323,27 @@ After a change to an asset's description, capture time, location or (as reported
 #### Scenario: Mixed visibility
 
 - **WHEN** the list contains one asset the member cannot view
-- **THEN** that id is reported with `reason` `not-found`, the others are updated, and the status is 200
+- **THEN** that id is reported with `status` `not-found`, the others are `updated`, and the status is 200
+
+#### Scenario: Only member accounts keep state
+
+- **WHEN** a link principal, or a principal without an account, posts to `/assets/state`
+- **THEN** the service refuses it with 403 and writes no row (the gateway may answer an accountless principal with 401 first)
+
+#### Scenario: Hidden is not supported yet
+
+- **WHEN** a request carries `hidden`, an unknown field, no flag, more than 500 ids or an id that is not a global photos asset id
+- **THEN** the response is 400 `urn:stube:problem:validation` with a JSON pointer per fault, such as `/hidden` or `/assets/3`
+
+#### Scenario: Withheld clip, trashed and hidden assets
+
+- **WHEN** the list holds a trashed asset, a clip whose still the caller can view, or an asset the caller hid
+- **THEN** each is `not-found` and unchanged, while a clip whose still the caller cannot view can be favourited
+
+#### Scenario: Concurrent first writes
+
+- **WHEN** one member's requests set `favourite` and `archived` on an asset with no state row at the same time
+- **THEN** both are updated and the row keeps both flags, a flag left out of a request keeps its stored value, and a request that changes nothing leaves the version and the timeline etags alone and creates no row
 
 #### Scenario: Hidden view needs recent sign-in
 

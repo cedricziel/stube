@@ -36,6 +36,7 @@ use crate::config::PhotosConfig;
 use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
 use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
+use crate::state::{self, PhotosSetStateResult};
 use crate::timeline::{self, AssetKind, BucketList, TimelineView};
 
 #[derive(Debug, Default, Deserialize)]
@@ -178,6 +179,15 @@ pub fn routes() -> Vec<RouteSpec> {
         ),
         RouteSpec::new(
             1,
+            Method::POST,
+            "/assets/state",
+            post(state_route),
+            state_operation(),
+        )
+        .with_components(state::components())
+        .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
             Method::GET,
             "/assets/{id}",
             get(asset_route),
@@ -234,6 +244,57 @@ async fn lookup_route(
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
     let scope = TxScope::from_principal(&principal)?;
     lookup::lookup(&ctx, &scope, &principal, &request)
+        .await
+        .map(Json)
+}
+
+fn state_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+            "PhotosSetStateRequest",
+        ))))
+        .into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("setAssetsState"))
+        .tag("photos")
+        .request_body(Some(body))
+        .response(
+            "200",
+            json_response(
+                "Whether each asset took the change; assets the caller cannot change are not-found",
+                "PhotosSetStateResult",
+            ),
+        )
+        .response(
+            "400",
+            ApiResponse::new(
+                "No or more than 500 ids, an id that is not a global asset id, no flag, `hidden` \
+                 or another unknown field",
+            ),
+        )
+        .response(
+            "403",
+            ApiResponse::new("Share links and principals without an account cannot keep state"),
+        )
+        .build()
+}
+
+/// `POST /assets/state`: favourite or archive assets for the caller's own account.
+///
+/// The counterpart is `photos_set_state` (task 11.2b).
+async fn state_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Json<PhotosSetStateResult>, Problem> {
+    state::ensure_member(&principal)?;
+    let request = state::parse(&body)?;
+    let scope = TxScope::from_principal(&principal)?;
+    state::set_state(&ctx, &scope, &principal, &request)
         .await
         .map(Json)
 }
@@ -1864,6 +1925,17 @@ pub(crate) mod tests {
     }
 
     fn gateway_app_with(db: &Db, principal: Principal, offline: bool) -> Router {
+        let idempotency: Arc<dyn Idempotency> = Arc::new(NoIdempotency);
+        gateway_app_idempotent(db, principal, offline, &idempotency)
+    }
+
+    /// The gateway over Photos' routes, answering replays from `idempotency`.
+    pub(crate) fn gateway_app_idempotent(
+        db: &Db,
+        principal: Principal,
+        offline: bool,
+        idempotency: &Arc<dyn Idempotency>,
+    ) -> Router {
         let manifest = crate::Photos::default().manifest();
         let mut registry = Registry::default();
         for capability in manifest.capabilities {
@@ -1905,13 +1977,12 @@ pub(crate) mod tests {
                 )
             }),
         );
-        let idempotency: Arc<dyn Idempotency> = Arc::new(NoIdempotency);
         stube_gateway::with_error_rendering(table.router(
             &|_| context_with(db, offline),
             &verifiers,
             &binding,
             &limits,
-            &idempotency,
+            idempotency,
         ))
     }
 
@@ -3357,6 +3428,7 @@ pub(crate) mod tests {
                 "/assets/{id}/motion",
                 "/assets/{id}/original",
                 "/assets/lookup",
+                "/assets/state",
                 "/assets/{id}"
             ]
         );
