@@ -327,6 +327,9 @@ async fn extract(
     } else {
         None
     };
+    crate::sidecar::lock_pairing(&mut tx)
+        .await
+        .map_err(|_| retry("database"))?;
     let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
@@ -444,9 +447,20 @@ async fn extract(
     };
     let derive = EnqueueRequest::new(
         crate::derive::DERIVE_KIND,
-        serde_json::json!({"asset": asset, "content_version": row.content_version}).to_string(),
+        serde_json::json!({
+            "asset": asset,
+            "content_version": row.content_version,
+            "sidecar_file_id": observed.map(|(f, _)| f),
+            "sidecar_content_version": observed.map(|(_, v)| v),
+        })
+        .to_string(),
     )
-    .dedup_key(format!("derive:{asset}:{}:{etag}", row.content_version));
+    .dedup_key(format!(
+        "derive:{asset}:{}:{etag}:{}:{}",
+        row.content_version,
+        observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+        observed.map(|(_, v)| v).unwrap_or(0),
+    ));
     ctx.jobs()
         .map_err(|_| retry("jobs-unavailable"))?
         .enqueue(&mut tx, derive)

@@ -12,7 +12,7 @@
 //!
 //! Pairing is additionally scoped to the asset's and sidecar's Files space: a sidecar
 //! from space A never pairs with a photo from space B, even when their folder paths match.
-//! A NULL space_id (unknown legacy scope) is fail-closed: neither side of the pair can
+//! A `NULL` `space_id` (unknown legacy scope) is fail-closed: neither side of the pair can
 //! have an unknown scope.
 
 use std::collections::BTreeSet;
@@ -29,11 +29,11 @@ const RECOVERY_LOOKALIKES: i64 = 64;
 
 /// Recomputes the owner of these sidecars and stores every change.
 ///
-/// $1 household_id  $2 sidecar file_id (Sidecar scope; NULL for Media scope)
-/// $3 folder_path   $4 full_name       $5 stem (Media scope; all NULL for Sidecar scope)
-/// $6 space_id      (Media scope: Some(uuid); Sidecar scope: None)
+/// `$1` `household_id`  `$2` sidecar `file_id` (Sidecar scope; `NULL` for Media scope)
+/// `$3` `folder_path`   `$4` `full_name`        `$5` `stem` (Media scope; all `NULL` for Sidecar scope)
+/// `$6` `space_id`      (Media scope: `Some(uuid)`; Sidecar scope: `None`)
 ///
-/// Fail-closed: a NULL space_id on either the sidecar or the candidate asset prevents
+/// Fail-closed: a `NULL` `space_id` on either the sidecar or the candidate asset prevents
 /// pairing (`s.space_id IS NOT NULL` guard on the inner subquery, and the Media-scope
 /// outer-WHERE `s.space_id = $6::uuid` restricts the sidecar set to one space).
 const ASSIGN_OWNERS: &str = "\
@@ -63,7 +63,7 @@ RETURNING wanted.previous, wanted.owner";
 
 /// Assets a sidecar could belong to under either name rule, whatever their kind.
 ///
-/// $1 household_id  $2 folder_path  $3 full_name  $4 stem  $5 limit  $6 space_id
+/// `$1` `household_id`  `$2` `folder_path`  `$3` `full_name`  `$4` `stem`  `$5` limit  `$6` `space_id`
 const LOOKALIKES: &str = "\
 SELECT id FROM m_photos.assets \
 WHERE household_id = $1 AND folder_path = $2 AND trashed_at IS NULL \
@@ -202,6 +202,24 @@ pub(super) async fn recover(
     .fetch_one(tx.conn())
     .await?;
     if !has_candidate {
+        // No scoped replacement exists yet.  If this sidecar was previously attributed to a
+        // cross-space asset, detach it now so the previous owner re-extracts without the
+        // contaminating sidecar.  Deferral (previous == None) leaves pairing_revision = 0 so the
+        // next snapshot delivery retries once a matching photo arrives.
+        if let Some(prev) = previous {
+            sqlx::query(
+                "UPDATE m_photos.sidecar_files SET pairing_revision = 1 \
+                 WHERE household_id = $1 AND file_id = $2 AND pairing_revision < 1",
+            )
+            .bind(tx.household())
+            .bind(file)
+            .execute(tx.conn())
+            .await?;
+            assign_owners(tx, Scope::Sidecar(file)).await?;
+            let mut stale = BTreeSet::new();
+            stale.insert(prev);
+            return Ok(stale);
+        }
         return Ok(BTreeSet::new());
     }
     // Phase 3: settle, recompute owner, collect stale assets.

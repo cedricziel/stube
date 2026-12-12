@@ -26,6 +26,11 @@ const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_
 struct DerivePayload {
     asset: Uuid,
     content_version: i64,
+    /// Sidecar identity (file_id, content_version) this derive was enqueued for.  Guards the
+    /// `state = 'ready'` write: a stale derive whose sidecar no longer matches the current
+    /// effective sidecar drops its write rather than overwriting fresher metadata.
+    sidecar_file_id: Option<Uuid>,
+    sidecar_content_version: Option<i64>,
 }
 
 impl JobPayload for DerivePayload {
@@ -289,6 +294,9 @@ async fn derive(
         .begin(scope)
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    crate::sidecar::lock_pairing(&mut tx)
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
     if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
@@ -383,7 +391,24 @@ async fn derive(
          file_etag = $6, thumbhash = $4, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $5 \
-           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 RETURNING revision",
+           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 \
+           AND (SELECT sidecar.file_id FROM m_photos.sidecar_files AS sidecar \
+                JOIN m_photos.assets AS asset \
+                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $7 \
+           AND (SELECT sidecar.content_version FROM m_photos.sidecar_files AS sidecar \
+                JOIN m_photos.assets AS asset \
+                  ON asset.household_id = sidecar.household_id AND asset.id = sidecar.asset_id \
+                WHERE sidecar.household_id = $1 AND sidecar.asset_id = $2 \
+                  AND asset.kind = 'photo' AND sidecar.folder_path = asset.folder_path \
+                  AND sidecar.space_id = asset.space_id AND sidecar.space_id IS NOT NULL \
+                ORDER BY (lower(sidecar.full_name) = lower(asset.file_name || '.xmp')) DESC, \
+                         sidecar.file_id LIMIT 1) IS NOT DISTINCT FROM $8 \
+         RETURNING revision",
     )
     .bind(tx.household())
     .bind(payload.asset)
@@ -391,6 +416,8 @@ async fn derive(
     .bind(&thumbhash)
     .bind(row.content_version)
     .bind(&original.meta.etag)
+    .bind(payload.sidecar_file_id)
+    .bind(payload.sidecar_content_version)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
