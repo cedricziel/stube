@@ -69,11 +69,26 @@ function open(
     new Response("original-bytes", {
       headers: { "content-disposition": 'attachment; filename="IMG_0001.jpg"' },
     });
+  let state: (init?: RequestInit) => Response | Promise<Response> = (init) => {
+    const body = JSON.parse(String(init?.body)) as { assets: string[]; favourite?: boolean };
+    // A write that succeeds is what the next read sees, as on the server.
+    items = items.map((item) =>
+      body.assets.includes(String(item["id"])) && body.favourite !== undefined
+        ? { ...item, favourite: body.favourite }
+        : item,
+    );
+    return json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"');
+  };
+  const writes: { body: Record<string, unknown>; init: RequestInit | undefined }[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, "http://stube.test");
     const { pathname } = url;
     // The same key format as the SDK's own fake, so `ctx.calls.api` sees every request.
     ctx.calls.api.push(`${(init?.method ?? "GET").toUpperCase()} ${pathname}${url.search}`);
+    if (pathname === "/api/photos/v1/assets/state") {
+      writes.push({ body: JSON.parse(String(init?.body)) as Record<string, unknown>, init });
+      return Promise.resolve(state(init));
+    }
     if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
       return Promise.resolve(original(init));
     if (pathname === "/api/photos/v1/timeline/buckets")
@@ -97,6 +112,12 @@ function open(
   };
   return {
     ctx,
+    /** Every `POST .../assets/state` the module sent. */
+    writes,
+    /** Answers `POST .../assets/state` with `answer` from now on. */
+    answerState(answer: (init?: RequestInit) => Response | Promise<Response>) {
+      state = answer;
+    },
     /** Answers `GET .../original` with `answer` from now on. */
     answerOriginal(answer: (init?: RequestInit) => Response | Promise<Response>) {
       original = answer;
@@ -1191,6 +1212,223 @@ describe("Photos preview viewer", () => {
       });
       expect(offered()).toBeNull();
       expect(dialog.querySelector("a")).toBeNull();
+    });
+  });
+
+  describe("Favourite", () => {
+    const NAME = "Favourite";
+    const button = () => screen.queryByRole("button", { name: NAME });
+    const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    const previous = () => fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const timelineReads = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"));
+    const FAILED = "The favourite couldn't be saved";
+
+    async function openFirst() {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      return screen.findByRole("dialog");
+    }
+
+    /** Holds each state write until the test settles it. */
+    function hold(app: ReturnType<typeof open>) {
+      const requests: {
+        signal: AbortSignal | undefined;
+        resolve: (response: Response) => void;
+        reject: (error: unknown) => void;
+      }[] = [];
+      app.answerState(
+        (init) =>
+          new Promise<Response>((resolve, reject) => {
+            requests.push({ signal: init?.signal ?? undefined, resolve, reject });
+          }),
+      );
+      return requests;
+    }
+    const updated = (n: number) =>
+      json({ results: [{ id: asset(n)["id"], status: "updated" }] }, '"s"');
+
+    it("favourite_toggle_sets_state_for_current_asset", async () => {
+      const app = open(three());
+      await openFirst();
+      await next();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      expect(app.ctx.calls.api.filter((call) => call.includes("/assets/state"))).toEqual([
+        "POST /api/photos/v1/assets/state",
+      ]);
+      expect(app.writes).toHaveLength(1);
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(2)["id"]], favourite: true });
+      expect(app.writes[0]?.init?.method).toBe("POST");
+      expect(new Headers(app.writes[0]?.init?.headers).get("content-type")).toBe(
+        "application/json",
+      );
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(2)["id"]], favourite: false });
+    });
+
+    it("favourite_pressed_only_after_success", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(present(button()).getAttribute("aria-disabled")).toBe("true");
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(1);
+
+      requests[0]?.resolve(updated(1));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(present(button()).hasAttribute("aria-disabled")).toBe(false);
+    });
+
+    it("favourite_failure_keeps_state_with_status", async () => {
+      const app = open(three());
+      await openFirst();
+      const failures: (() => Response | Promise<Response>)[] = [
+        () => new Response(null, { status: 500 }),
+        () => new Response(null, { status: 403 }),
+        () => Promise.reject(new TypeError("offline")),
+        () => json({ results: [{ id: asset(1)["id"], status: "not-found" }] }, '"s"'),
+      ];
+
+      for (const failure of failures) {
+        app.answerState(failure);
+        present(button()).focus();
+        await fireEvent.click(present(button()));
+
+        await waitFor(() => {
+          expect(screen.getByRole("status").textContent).toBe(FAILED);
+        });
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+        expect(document.activeElement).toBe(button());
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      }
+      await next();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("late_favourite_response_ignored_after_navigation", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await next();
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+
+      requests[0]?.resolve(updated(1));
+      await wait(30);
+
+      // Nothing about the first asset's write shows on the second.
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(requests[0]?.signal?.aborted).toBe(false);
+      await previous();
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+    });
+
+    it("late_favourite_response_ignored_after_close", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      const reads = timelineReads(app).length;
+      expect(requests[0]?.signal?.aborted).toBe(true);
+
+      requests[0]?.reject(new DOMException("aborted", "AbortError"));
+      await wait(30);
+      await openFirst();
+
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(timelineReads(app)).toHaveLength(reads);
+    });
+
+    it("favourite_triggers_revalidation", async () => {
+      const app = open(three());
+      await openFirst();
+      const before = timelineReads(app).length;
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(timelineReads(app).length).toBeGreaterThan(before);
+      });
+      const calls = app.ctx.calls.api;
+      const write = calls.indexOf("POST /api/photos/v1/assets/state");
+      expect(calls.slice(write + 1).some((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"))).toBe(true);
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+    });
+
+    it("no_favourite_for_link_sessions", async () => {
+      const app = open(three(), gone, { kind: "link" });
+      await openFirst();
+
+      expect(button()).toBeNull();
+      await next();
+      expect(button()).toBeNull();
+      expect(app.ctx.calls.api.some((call) => call.includes("/assets/state"))).toBe(false);
+    });
+
+    it("favourite_keeps_download_and_live_working", async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      const created: Blob[] = [];
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: (blob: Blob) => {
+          created.push(blob);
+          return "blob:test";
+        },
+      });
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => undefined });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+      const app = open([asset(1, { has_motion: true }), asset(2)]);
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
+      expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
+      await fireEvent.click(screen.getByRole("button", { name: "Download original" }));
+
+      await waitFor(() => {
+        expect(created).toHaveLength(1);
+      });
+      expect(app.writes).toHaveLength(1);
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
     });
   });
 
