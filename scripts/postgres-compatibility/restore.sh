@@ -133,7 +133,13 @@ compat_start_server() {
   (
     cd "$compat_work_dir/$compat_instance-work"
     for compat_var in ${!STUBE_@}; do unset "$compat_var"; done
+    # The server decodes no media here; these stubs mirror
+    # server/crates/stube/tests/common/photos_tools.rs so photos stays enabled.
     exec env \
+      STUBE_MODULES__PHOTOS__VIPS_PATH=/usr/bin/false \
+      STUBE_MODULES__PHOTOS__FFMPEG_PATH=/usr/bin/false \
+      STUBE_MODULES__PHOTOS__FFPROBE_PATH=/usr/bin/false \
+      STUBE_MODULES__PHOTOS__SANDBOX_RUNNER_PATH=/usr/bin/true \
       STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:0 \
       STUBE_SERVER__LISTEN="127.0.0.1:$compat_port" \
       STUBE_SERVER__PUBLIC_URL="http://127.0.0.1:$compat_port" \
