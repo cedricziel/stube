@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
              (household_id, id, file_id, content_version, origin, kind, media_type, size, \
               file_name, folder_path, state, taken_local, taken_at, taken_source) \
              VALUES ($1, $2, $3, 1, 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time')",
+                     'IMG_1.JPG', 'Camera', 'ready', now(), now(), 'exif')",
         )
         .bind(home)
         .bind(asset)
@@ -1148,20 +1148,25 @@ pub(crate) mod tests {
         let events = Arc::new(EventRecorder::default());
         let jobs = Arc::new(JobsRecorder::default());
         let handler = handler_with_jobs(true, events, jobs.clone());
-        let event = sidecar_event(home, &sidecar);
+        let mut event = sidecar_event(home, &sidecar);
+        event.data["name"] = json!("IMG_1.JPG.xmp");
+        event.data["path"] = json!("Camera/IMG_1.JPG.xmp");
         deliver(db, handler.as_ref(), &event).await;
 
         let mut tx = begin(db, home).await;
-        let state: String = sqlx::query_scalar(
-            "SELECT state FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        let row: (String, Option<Uuid>) = sqlx::query_as(
+            "SELECT a.state, s.asset_id FROM m_photos.assets a \
+             LEFT JOIN m_photos.sidecar_files s ON s.household_id = a.household_id \
+               AND s.file_id = $3 WHERE a.household_id = $1 AND a.id = $2",
         )
         .bind(home)
         .bind(asset)
+        .bind(sidecar.uuid())
         .fetch_one(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(state, "pending");
+        assert_eq!(row, ("pending".to_owned(), Some(asset)));
         let requests = jobs.0.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].kind, "photos.extract");
