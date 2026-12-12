@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -314,42 +314,52 @@
     );
   }
 
-  /** Downloads in flight by asset id. Navigating away leaves them running; unmounting aborts them. */
-  const downloading = new SvelteSet<string>();
-  const downloads = new SvelteSet<AbortController>();
+  /**
+   * Downloads in flight, by asset id, each with its own controller. Navigating away leaves them
+   * running; closing the viewer or unmounting it aborts them.
+   */
+  const downloads = new SvelteMap<string, AbortController>();
   /** The asset whose last download failed; it belongs to that asset alone. */
   let downloadFailed = $state<string | null>(null);
-  const downloadBusy = $derived(asset !== undefined && downloading.has(asset.id));
+  const downloadBusy = $derived(asset !== undefined && downloads.has(asset.id));
   const downloadError = $derived(downloadFailed !== null && downloadFailed === asset?.id);
 
   $effect(() => {
     if (downloadFailed !== null && downloadFailed !== asset?.id) downloadFailed = null;
   });
 
-  $effect(() => () => {
-    for (const controller of downloads) controller.abort();
+  function cancelDownloads(): void {
+    for (const controller of downloads.values()) controller.abort();
+    downloads.clear();
+    downloadFailed = null;
+  }
+
+  // The viewer stays mounted while closed: a closed viewer holds no download and no error.
+  $effect(() => {
+    if (!open) untrack(cancelDownloads);
   });
+  $effect(() => cancelDownloads);
 
   /** Fetches the original through the session's transport, then saves it under the server's name. */
   async function download(): Promise<void> {
-    if (!asset || downloading.has(asset.id)) return;
+    if (!asset || downloads.has(asset.id)) return;
     const { id } = asset;
     const controller = new AbortController();
     const stop = AbortSignal.any([controller.signal, signal]);
-    downloads.add(controller);
-    downloading.add(id);
+    // A result counts only while this download is still the one tracked for its asset.
+    const current = () => !stop.aborted && downloads.get(id) === controller;
+    downloads.set(id, controller);
     downloadFailed = null;
     try {
       const response = await api.fetch(originalPath(asset), { signal: stop });
       if (!response.ok) return await throwProblem(response, "The original could not be downloaded");
       const blob = await response.blob();
-      if (stop.aborted) return;
+      if (!current()) return;
       saveBlob(blob, filenameFrom(response.headers.get("content-disposition"), localId(id)));
     } catch {
-      if (!stop.aborted && assetId === id) downloadFailed = id;
+      if (current() && open && assetId === id) downloadFailed = id;
     } finally {
-      downloads.delete(controller);
-      downloading.delete(id);
+      if (downloads.get(id) === controller) downloads.delete(id);
     }
   }
 
