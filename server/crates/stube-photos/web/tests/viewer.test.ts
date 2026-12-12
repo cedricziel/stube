@@ -5361,6 +5361,198 @@ describe("Photos preview viewer", () => {
     }
   });
 
+  describe("a refresh keeps a loaded month's tiles visible", () => {
+    const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
+    const month = () => present(document.querySelector<HTMLElement>('[data-month-key="2026-07"]'));
+    const options = () => document.querySelectorAll('[role="option"]');
+    const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
+    const answer = (items: readonly Record<string, unknown>[]) => json({ items }, `"r${String(items.length)}"`);
+    /** Opens three photos and starts a refresh of July that the test answers. */
+    async function refreshing(items: readonly Record<string, unknown>[] = three()) {
+      const app = open(items);
+      await tiles();
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBe("true");
+      });
+      return { app, release };
+    }
+
+    it("revalidate_keeps_tiles_visible", async () => {
+      const { release } = await refreshing();
+
+      expect(options()).toHaveLength(3);
+      expect(screen.queryByRole("progressbar", { name: /Loading July/ })).toBeNull();
+
+      release(answer(three()));
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBeNull();
+      });
+      expect(options()).toHaveLength(3);
+    });
+
+    it("active_tile_stays_during_refresh", async () => {
+      const app = open(three());
+      await tiles();
+      grid().focus();
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      const active = grid().getAttribute("aria-activedescendant");
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBe("true");
+      });
+
+      expect(active).toBe(`asset-${assetId(2)}`);
+      expect(grid().getAttribute("aria-activedescendant")).toBe(active);
+      expect(document.getElementById(active ?? "")).not.toBeNull();
+      // The arrows keep working on the tiles that are shown.
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+      release(answer(three()));
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBeNull();
+      });
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+    });
+
+    it("refreshing_month_marks_busy", async () => {
+      const { release } = await refreshing();
+      expect(month().getAttribute("aria-busy")).toBe("true");
+      expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(1);
+
+      release(answer(three()));
+
+      await waitFor(() => {
+        expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      });
+    });
+
+    it("removed_tile_disappears_after_refresh", async () => {
+      const { release } = await refreshing();
+      expect(tile(2)).not.toBeNull();
+
+      release(answer([asset(1), asset(3)]));
+
+      await waitFor(() => {
+        expect(tile(2)).toBeNull();
+      });
+      expect(options()).toHaveLength(2);
+    });
+
+    it("failed_month_retry_shows_spinner_not_hidden_items", async () => {
+      const app = open(three());
+      await tiles();
+      app.failAlways(503, "2026-07", "urn:stube:problem:internal");
+      app.emit();
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      // Its items are kept for the viewer, not for the grid.
+      expect(options()).toHaveLength(0);
+      const release = app.hold();
+
+      await fireEvent.click(retry);
+
+      await waitFor(() => {
+        expect(screen.getByRole("progressbar", { name: /Loading July/ })).not.toBeNull();
+      });
+      expect(options()).toHaveLength(0);
+      expect(month().getAttribute("aria-busy")).toBeNull();
+      release(answer(three()));
+      await waitFor(() => {
+        expect(options()).toHaveLength(3);
+      });
+    });
+
+    it("transient_refresh_failure_keeps_viewer_and_hides_tiles", async () => {
+      const app = open(three());
+      const { options: shown } = await tiles();
+      await fireEvent.click(present(shown[1]));
+      const dialog = await screen.findByRole("dialog");
+      app.failNext(503);
+      app.emit();
+
+      await waitFor(() => {
+        expect(month().textContent).toContain("Gone");
+      });
+
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+      expect(options()).toHaveLength(0);
+    });
+
+    it("forbidden_refresh_drops_tiles", async () => {
+      const { release } = await refreshing();
+      expect(options()).toHaveLength(3);
+
+      release(new Response(JSON.stringify({ type: "about:blank", title: "Gone", status: 403 }), {
+        status: 403,
+        headers: { "content-type": "application/problem+json" },
+      }));
+
+      await waitFor(() => {
+        expect(options()).toHaveLength(0);
+      });
+      expect(month().getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("selection_survives_refresh_with_visible_tiles", async () => {
+      const app = open(three());
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(1)));
+      await fireEvent.click(present(tile(2)));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("2 selected");
+      });
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBe("true");
+      });
+
+      // The tiles are there and stay chosen while the month is read, and after it.
+      expect(tile(1)?.getAttribute("aria-selected")).toBe("true");
+      expect(tile(2)?.getAttribute("aria-selected")).toBe("true");
+      release(answer(three()));
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBeNull();
+      });
+      expect(pageStatus().textContent).toBe("2 selected");
+      expect(tile(2)?.getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("bulk_archive_focus_settles_after_visible_refresh", async () => {
+      const app = open([1, 2, 3, 4, 5].map((n) => asset(n)));
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(2)));
+      await fireEvent.click(present(tile(3)));
+      const release = app.hold();
+      await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Archived 2 photos");
+      });
+      await waitFor(() => {
+        expect(month().getAttribute("aria-busy")).toBe("true");
+      });
+
+      // While the month is read the tiles are still there; the active tile moves after it.
+      expect(options()).toHaveLength(5);
+      expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(3)}`);
+      release(answer([asset(1), asset(4), asset(5)]));
+
+      await waitFor(() => {
+        expect(grid().getAttribute("aria-activedescendant")).toBe(`asset-${assetId(4)}`);
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(grid());
+      });
+      expect(options()).toHaveLength(3);
+    });
+  });
+
   it("grid_navigation_skips_error_month_items", async () => {
     const months = ["2026-07", "2026-06", "2026-05"];
     const app = open([
