@@ -3594,6 +3594,351 @@ describe("Photos preview viewer", () => {
     });
   });
 
+  describe("Bulk state", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
+    const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
+    const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
+    const status = () => pageStatus().textContent;
+    const toolbar = () => screen.queryByRole("toolbar", { name: "Selection" });
+    const action = (name: string) => screen.queryByRole("button", { name });
+    const listReads = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?")).length;
+    /** Opens the timeline in select mode and selects these tiles by click. */
+    async function selectTiles(
+      items: readonly Record<string, unknown>[],
+      pick: readonly number[],
+      route = "/",
+    ) {
+      const app = open(items, gone, { kind: "user" }, route);
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      for (const n of pick) await fireEvent.click(present(tile(n)));
+      return app;
+    }
+    const plain = (...ns: number[]) => ns.map((n) => asset(n));
+    const problem = (code: number, title: string | undefined, type = "about:blank") =>
+      new Response(JSON.stringify({ type, ...(title === undefined ? {} : { title }), status: code }), {
+        status: code,
+        headers: { "content-type": "application/problem+json" },
+      });
+    /** Holds every state write until the test answers it. */
+    const held = (app: ReturnType<typeof open>) => {
+      const answers: ((response: Response) => void)[] = [];
+      app.answerState(
+        () =>
+          new Promise<Response>((resolve) => {
+            answers.push(resolve);
+          }),
+      );
+      return answers;
+    };
+    const updated = (ids: string[], missing: string[] = []) =>
+      json(
+        {
+          results: [
+            ...ids.map((id) => ({ id, status: "updated" })),
+            ...missing.map((id) => ({ id, status: "not-found" })),
+          ],
+        },
+        '"s"',
+      );
+
+    it("bulk_favourite_posts_selected_ids", async () => {
+      const app = await selectTiles(plain(1, 2, 3, 4), [1, 3]);
+      expect(screen.getByRole("toolbar", { name: "Selection" })).not.toBeNull();
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      expect(app.writes).toHaveLength(1);
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(3).id], favourite: true });
+    });
+
+    it("bulk_label_unfavourite_when_all_favourite", async () => {
+      const app = await selectTiles(
+        [asset(1, { favourite: true }), asset(2, { favourite: true }), asset(3)],
+        [1, 2],
+      );
+      expect(action("Unfavourite")).not.toBeNull();
+      expect(action("Favourite")).toBeNull();
+
+      await fireEvent.click(present(tile(3)));
+      expect(action("Favourite")).not.toBeNull();
+      expect(action("Unfavourite")).toBeNull();
+      await fireEvent.click(present(tile(3)));
+      await fireEvent.click(present(action("Unfavourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Unfavourited 2 photos");
+      });
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], favourite: false });
+    });
+
+    it("mixed_results_summary_counts_not_found", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      app.answerState(() => updated([asset(1).id], [asset(2).id]));
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 1 photo; 1 is no longer available");
+      });
+    });
+
+    it("forbidden_shows_problem_title", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      app.answerState(() => problem(403, "You can't change these photos", "urn:stube:problem:forbidden"));
+      const button = present(action("Favourite"));
+      button.focus();
+
+      await fireEvent.click(button);
+
+      await waitFor(() => {
+        expect(status()).toBe("You can't change these photos");
+      });
+      // The selection, the mode and the focus stay.
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+      expect(toolbar()).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("empty_problem_title_uses_fixed_message", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      for (const title of ["", undefined, "  "]) {
+        app.answerState(() => problem(500, title));
+
+        await fireEvent.click(present(action("Favourite")));
+
+        await waitFor(() => {
+          expect(status()).toBe("The photos couldn't be favourited");
+        });
+        await waitFor(() => {
+          expect(present(action("Favourite")).getAttribute("aria-busy")).toBeNull();
+        });
+        expect(picked(1)).toBe("true");
+        // Say it again: the same message twice is said twice.
+        await fireEvent.click(present(tile(1)));
+        await fireEvent.click(present(tile(1)));
+      }
+    });
+
+    it("proxy_json_error_uses_fixed_message", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      // A gateway's answer, not the server's problem: its title is not for the member.
+      app.answerState(
+        () =>
+          new Response(JSON.stringify({ title: "Bad Gateway", status: 502 }), {
+            status: 502,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("The photos couldn't be favourited");
+      });
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+    });
+
+    it("network_failure_keeps_selection_with_message", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      app.answerState(() => Promise.reject(new TypeError("Failed to fetch")));
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("The photos couldn't be favourited");
+      });
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+      expect(toolbar()).not.toBeNull();
+      expect(present(action("Favourite")).getAttribute("aria-busy")).toBeNull();
+    });
+
+    it("bulk_answer_without_results_keeps_selection_with_message", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      app.answerState(() => json({}, '"s"'));
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("The photos couldn't be favourited");
+      });
+      expect([1, 2].map(picked)).toEqual(["true", "true"]);
+    });
+
+    it("bulk_actions_serialised_and_busy", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      const answers = held(app);
+      const favourite = present(action("Favourite"));
+      favourite.focus();
+
+      await fireEvent.click(favourite);
+
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      expect(favourite.getAttribute("aria-busy")).toBe("true");
+      expect(favourite.getAttribute("aria-disabled")).toBe("true");
+      await fireEvent.click(favourite);
+      expect(app.writes).toHaveLength(1);
+      expect(document.activeElement).toBe(favourite);
+      // Choosing tiles stays possible while it runs.
+      await fireEvent.click(present(tile(3)));
+      expect(picked(3)).toBe("true");
+
+      present(answers[0])(updated([asset(1).id, asset(2).id]));
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      expect(app.writes).toHaveLength(1);
+    });
+
+    it("late_bulk_response_after_view_change_ignored", async () => {
+      const app = await selectTiles(plain(1, 2), [1, 2]);
+      const answers = held(app);
+      await fireEvent.click(present(action("Favourite")));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+
+      await fireEvent.click(radio("Favourites"));
+      await waitFor(() => {
+        expect(status()).toBe("0 selected");
+      });
+      const reads = listReads(app);
+      present(answers[0])(updated([asset(1).id, asset(2).id]));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      // No summary, and no read for a write that no longer belongs to this view.
+      expect(status()).toBe("0 selected");
+      expect(listReads(app)).toBe(reads);
+    });
+
+    it("selection_change_during_bulk_keeps_new_ids", async () => {
+      const app = await selectTiles(plain(1, 2, 3, 4), [1, 2]);
+      const answers = held(app);
+      await fireEvent.click(present(action("Favourite")));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      await fireEvent.click(present(tile(3)));
+      await fireEvent.click(present(tile(2)));
+
+      present(answers[0])(updated([asset(1).id, asset(2).id]));
+
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      // Only what was sent left the selection: tile 3 was chosen meanwhile and stays, tile 2 was
+      // let go meanwhile and is not chosen again.
+      await waitFor(() => {
+        expect([1, 2, 3, 4].map(picked)).toEqual(["false", "false", "true", "false"]);
+      });
+      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true");
+      expect(toolbar()).not.toBeNull();
+    });
+
+    it("escape_during_bulk_still_reports_the_result", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      const answers = held(app);
+      await fireEvent.click(present(action("Favourite")));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      grid().focus();
+      await fireEvent.keyDown(grid(), { key: "Escape" });
+      await waitFor(() => {
+        expect(status()).toBe("0 selected");
+      });
+      const reads = listReads(app);
+
+      present(answers[0])(updated([asset(1).id, asset(2).id]));
+
+      // The write happened, so it is said and the list is read again; the mode stays left.
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      await waitFor(() => {
+        expect(listReads(app)).toBeGreaterThan(reads);
+      });
+      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("success_removes_sent_ids_and_revalidates", async () => {
+      const app = await selectTiles(plain(1, 2, 3), [1, 2]);
+      const reads = listReads(app);
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      expect(toolbar()).toBeNull();
+      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+      expect(grid().getAttribute("aria-multiselectable")).toBeNull();
+      expect([1, 2].map(picked)).toEqual(["false", "false"]);
+      await waitFor(() => {
+        expect(listReads(app)).toBeGreaterThan(reads);
+      });
+      // The photos are favourites now, as the read says.
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(1)));
+      await waitFor(() => {
+        expect(action("Unfavourite")).not.toBeNull();
+      });
+    });
+
+    it("summary_not_overwritten_by_exit_announcement", async () => {
+      await selectTiles(plain(1, 2), [1, 2]);
+      const record = recordStatus(pageStatus());
+
+      await fireEvent.click(present(action("Favourite")));
+
+      await waitFor(() => {
+        expect(status()).toBe("Favourited 2 photos");
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // The summary is the one thing said: neither "0 selected" nor a count follows it.
+      expect(record.stop().filter((text) => text !== "")).toEqual(["Favourited 2 photos"]);
+      expect(status()).toBe("Favourited 2 photos");
+    });
+
+    it("no_bulk_for_link_sessions", async () => {
+      open(plain(1, 2), gone, { kind: "link" });
+      await tiles();
+
+      expect(toolbar()).toBeNull();
+      expect(action("Favourite")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    });
+
+    it("bulk_toolbar_absent_outside_select_mode_or_empty", async () => {
+      open(plain(1, 2), gone);
+      await tiles();
+      expect(toolbar()).toBeNull();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      expect(toolbar()).toBeNull();
+
+      await fireEvent.click(present(tile(1)));
+      expect(toolbar()).not.toBeNull();
+      expect(toolbar()?.textContent).toContain("1 selected");
+
+      await fireEvent.click(present(tile(1)));
+      expect(toolbar()).toBeNull();
+      await fireEvent.click(present(tile(2)));
+      expect(toolbar()).not.toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      expect(toolbar()).toBeNull();
+    });
+  });
+
   describe("Favourite", () => {
     const NAME = "Favourite";
     const button = () => screen.queryByRole("button", { name: NAME });

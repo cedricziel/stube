@@ -187,6 +187,35 @@ A range or a month waiting for months to load SHALL apply nothing and clear the 
 - **WHEN** a range or a month is waiting for a month to load and the member toggles a tile, selects another range, deselects the month, presses `Esc` or changes view
 - **THEN** the waiting range is dropped and the grid is no longer busy
 
+### Requirement: Bulk state of the selection
+
+While select mode holds a selection, a "Selection" toolbar SHALL offer Favourite, or Unfavourite when every selected photo is a favourite, to members only. An action SHALL send one state write of at most 500 ids, one at a time, say what it did in the page's status region, remove only what it sent from the selection, and on failure keep the selection and say the problem's title or a fixed message.
+
+#### Scenario: Favourite the selection
+
+- **WHEN** a member selects photos and presses Favourite
+- **THEN** one `POST /api/photos/v1/assets/state` carries their ids and `favourite: true`, the status says "Favourited 2 photos", the toolbar action is busy and ignores presses meanwhile, and the timeline is read again
+
+#### Scenario: Mixed results
+
+- **WHEN** the answer says `updated` for some ids and `not-found` or a status this client does not know for others
+- **THEN** only `updated` counts as done and the status says "Favourited 1 photo; 1 is no longer available"
+
+#### Scenario: A write that fails
+
+- **WHEN** the write answers `application/problem+json` with a title, or a status without one, or fails by network, or answers anything else
+- **THEN** the selection and select mode stay, the action is free again and the status says the problem's title when the server sent one and "The photos couldn't be favourited" otherwise, so a proxy's JSON error is not shown as the server's problem
+
+#### Scenario: What was chosen meanwhile stays
+
+- **WHEN** the member selects or deselects tiles while a write runs
+- **THEN** when it succeeds only the ids it sent leave the selection, select mode ends if nothing is left, and the summary is the last thing said, with neither "0 selected" nor a count after it
+
+#### Scenario: A write for a view left behind
+
+- **WHEN** the view changes while a write runs
+- **THEN** its answer says nothing and causes no read
+
 ### Requirement: Selection and bulk actions
 
 The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
