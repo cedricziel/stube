@@ -120,7 +120,7 @@ Requires: authorization group 10 ("REST: shares"), authorization group 12 ("Shar
 
 Requires: search-and-activity group 4 ("Index submission and drain"), search-and-activity group 12 ("Activity recording and lifecycle").
 
-- [x] 15.1 Contribute `SearchSource`s and the `files.index` job (managed text extraction ≤ 1 MiB, facets, `DocumentSource`; external content waits for task 24.3's safe reads); prove with `text_file_is_found_by_content`, `invisible_file_never_appears_in_search` and `trashed_subtree_leaves_search`
+- [x] 15.1 Contribute `SearchSource`s and the `files.index` job (managed text extraction ≤ 1 MiB, facets, `DocumentSource`; external content waits for task 24.3's safe reads); prove with `text_file_is_found_by_content`, `invisible_file_never_appears_in_search`, `trashed_subtree_leaves_search`, `nested_folders_leave_and_return_with_their_ancestor`, `individually_trashed_descendant_stays_out_after_ancestor_restore`, `empty_text_file_is_searchable_by_title` and `hosts_in_one_process_index_their_own_files`
 - [ ] 15.2 Implement `GET /search` with `folder` scoping by ancestor filtering of core hits (bounded scan, `truncated`), and index no paths or ancestor IDs; prove with `search_below_folder_returns_only_descendants`, `search_below_invisible_folder_is_not_found`, `bounded_scan_marks_page_truncated` and `search_never_reveals_invisible_ancestor_names_or_ids`
 - [ ] 15.3 Record activities for user actions only; prove with `upload_records_create_activity_visible_to_viewers`, `move_records_origin_and_target` and `scan_records_no_activity`
 
