@@ -1,12 +1,7 @@
 //! `photos.pair`: reconciles Live Photo pairs for a set of assets (design D3, "Lifecycle").
 //!
-//! The job writes only while `[modules.photos] live_photos_pairing` is on, and nothing
-//! enqueues it yet: the call sites arrive with the triggers (layer 3b).
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "lifecycle layer 3b triggers pairing")
-)]
+//! The job writes only while `[modules.photos] live_photos_pairing` is on. Derive and
+//! identify enqueue it when an asset becomes ready or its identifier is stored.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -14,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
+    EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobKind, JobOutcome, JobPayload,
 };
 use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
 use uuid::Uuid;
@@ -46,7 +41,9 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
 }
 
 /// Enqueues `photos.pair` for `seeds` in the caller's transaction, in jobs of at most
-/// [`MAX_PAIR_SEEDS`] sorted, distinct ids. Does nothing while the gate is off.
+/// [`MAX_PAIR_SEEDS`] sorted, distinct ids. Does nothing while the gate is off or Photos is
+/// disabled for the household: the jobs service refuses before any statement, so the
+/// caller's transaction stays usable.
 pub(crate) async fn enqueue_pair(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
@@ -64,11 +61,16 @@ pub(crate) async fn enqueue_pair(
             seeds: chunk.to_vec(),
         })
         .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
-        ctx.jobs()
+        match ctx
+            .jobs()
             .map_err(|_| error_code("jobs-unavailable"))?
             .enqueue(tx, request)
             .await
-            .map_err(|_| error_code("pair-enqueue"))?;
+        {
+            Ok(_) => {}
+            Err(JobError::ModuleDisabled) => return Ok(()),
+            Err(_) => return Err(error_code("pair-enqueue")),
+        }
     }
     Ok(())
 }
@@ -178,12 +180,11 @@ mod tests {
     fn context(
         db: &stube_db::Db,
         config: serde_json::Value,
-        jobs: Arc<JobsRecorder>,
+        jobs: Arc<dyn Jobs>,
     ) -> Arc<OnceLock<ModuleCtx>> {
         let manifest =
             Manifest::new("photos", "0.1.0").capabilities(&[Capability::Db, Capability::Jobs]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
-        let jobs: Arc<dyn Jobs> = jobs;
         let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), "photos").unwrap(),
@@ -229,7 +230,7 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let (still, video) = seeded(db, home).await;
-        let cell = context(db, json!({}), Arc::default());
+        let cell = context(db, json!({}), Arc::new(JobsRecorder::default()));
 
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
@@ -242,7 +243,11 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let (still, video) = seeded(db, home).await;
-        let cell = context(db, json!({"live_photos_pairing": true}), Arc::default());
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
 
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
@@ -284,6 +289,67 @@ mod tests {
                 })
                 .collect();
         assert_eq!(sizes, vec![64, 1]);
+    }
+
+    #[derive(Debug)]
+    struct DisabledJobs;
+
+    impl Jobs for DisabledJobs {
+        fn enqueue<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: EnqueueRequest,
+        ) -> BoxFuture<'a, Result<JobId, JobError>> {
+            Box::pin(async { Err(JobError::ModuleDisabled) })
+        }
+
+        fn cancel<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: JobId,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn upsert_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: stube_sdk::jobs::ScheduleRequest,
+        ) -> BoxFuture<'a, Result<stube_sdk::jobs::ScheduleId, JobError>> {
+            Box::pin(async { Ok(stube_sdk::jobs::ScheduleId::new()) })
+        }
+
+        fn delete_schedule<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn enqueue_pair_is_a_no_op_while_photos_is_disabled_and_keeps_the_transaction_usable() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(DisabledJobs),
+        );
+        let mut tx = begin(db, home).await;
+
+        enqueue_pair(cell.get().unwrap(), &mut tx, &[Uuid::now_v7()])
+            .await
+            .unwrap();
+
+        let one: i32 = sqlx::query_scalar("SELECT 1")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(one, 1);
+        tx.commit().await.unwrap();
     }
 
     #[derive(Debug)]

@@ -1555,6 +1555,26 @@ pub(crate) mod tests {
         events: Arc<EventRecorder>,
         blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
+        context_with_config(
+            serde_json::Value::Null,
+            db,
+            content,
+            modules,
+            jobs,
+            events,
+            blobs,
+        )
+    }
+
+    fn context_with_config(
+        config: serde_json::Value,
+        db: &stube_db::Db,
+        content: Arc<dyn Content>,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
+    ) -> ModuleCtx {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Blobs,
@@ -1566,7 +1586,7 @@ pub(crate) mod tests {
         let jobs_service: Arc<dyn Jobs> = jobs;
         let events_service: Arc<dyn Events> = events;
         let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
-        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
@@ -2878,6 +2898,7 @@ pub(crate) mod tests {
         outcome: JobOutcome,
         reads: usize,
         jobs: usize,
+        kinds: Vec<String>,
         events: usize,
     }
 
@@ -2889,10 +2910,32 @@ pub(crate) mod tests {
         content: FixtureContent,
         modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
     ) -> IdentifyRun {
+        run_identify_with(
+            serde_json::Value::Null,
+            db,
+            home,
+            asset,
+            content_version,
+            content,
+            modules,
+        )
+        .await
+    }
+
+    async fn run_identify_with(
+        config: serde_json::Value,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+        content_version: i64,
+        content: FixtureContent,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+    ) -> IdentifyRun {
         let reads = Arc::new(Mutex::new(Vec::new()));
         let jobs = Arc::new(JobsRecorder::default());
         let events = Arc::new(EventRecorder::default());
-        let ctx = context_with_services(
+        let ctx = context_with_config(
+            config,
             db,
             Arc::new(Recording {
                 inner: content,
@@ -2918,10 +2961,18 @@ pub(crate) mod tests {
             )
             .await;
         let reads = reads.lock().unwrap().len();
+        let kinds: Vec<String> = jobs
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.kind.clone())
+            .collect();
         IdentifyRun {
             outcome,
             reads,
-            jobs: jobs.0.lock().unwrap().len(),
+            jobs: kinds.len(),
+            kinds,
             events: events.0.lock().unwrap().len(),
         }
     }
@@ -2979,6 +3030,38 @@ pub(crate) mod tests {
                 "{name}: no derive, no event"
             );
         }
+    }
+
+    async fn identify_pair_kinds(gate: bool) -> Vec<String> {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", 8).await;
+        update_asset(db, home, asset, MAKE_READY).await;
+
+        let run = run_identify_with(
+            json!({"live_photos_pairing": gate}),
+            db,
+            home,
+            asset,
+            1,
+            fixture(live_photo_jpeg(LIVE_IDENTIFIER), "image/jpeg"),
+            all_modules(),
+        )
+        .await;
+
+        assert!(matches!(run.outcome, JobOutcome::Done));
+        run.kinds
+    }
+
+    #[tokio::test]
+    async fn identify_enqueues_pairing_for_a_ready_asset_it_updated() {
+        assert_eq!(identify_pair_kinds(true).await, vec!["photos.pair"]);
+    }
+
+    #[tokio::test]
+    async fn identify_enqueues_no_pairing_while_the_gate_is_off() {
+        assert_eq!(identify_pair_kinds(false).await, Vec::<String>::new());
     }
 
     #[tokio::test]

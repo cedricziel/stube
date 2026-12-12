@@ -477,10 +477,29 @@ async fn derive(
             .map_err(|_| DeriveFailure::Retry("database"))?;
         return Ok(());
     };
+    publish_ready(ctx, &mut tx, owner, payload.asset, revision).await?;
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
+    tx.commit()
+        .await
+        .map_err(|_| DeriveFailure::Retry("database"))?;
+    Ok(())
+}
+
+/// Publishes the derivatives event for an asset that just became `ready` and enqueues its
+/// pairing, because a ready asset is a Live Photo candidate.
+async fn publish_ready(
+    ctx: &ModuleCtx,
+    tx: &mut stube_sdk::HouseholdTx,
+    owner: GlobalId,
+    asset: Uuid,
+    revision: i64,
+) -> Result<(), DeriveFailure> {
     ctx.events()
         .map_err(|_| DeriveFailure::Retry("events-unavailable"))?
         .publish(
-            &mut tx,
+            tx,
             NewEvent::new(
                 "dev.stube.photos.asset.updated",
                 owner,
@@ -490,13 +509,9 @@ async fn derive(
         )
         .await
         .map_err(|_| DeriveFailure::Retry("event-publish"))?;
-    job.complete_in(&mut tx)
+    crate::pairing_job::enqueue_pair(ctx, tx, &[asset])
         .await
-        .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
-    tx.commit()
-        .await
-        .map_err(|_| DeriveFailure::Retry("database"))?;
-    Ok(())
+        .map_err(|_| DeriveFailure::Retry("pair-enqueue"))
 }
 
 async fn write_source(
@@ -1280,6 +1295,13 @@ mod db_tests {
     }
 
     fn fail_ctx(db: &stube_db::Db) -> (ModuleCtx, Arc<JobsRecorder>) {
+        fail_ctx_with(db, serde_json::Value::Null)
+    }
+
+    fn fail_ctx_with(
+        db: &stube_db::Db,
+        config: serde_json::Value,
+    ) -> (ModuleCtx, Arc<JobsRecorder>) {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Events,
@@ -1289,7 +1311,7 @@ mod db_tests {
         let events: Arc<dyn Events> = Arc::new(NoEvents);
         let jobs = Arc::new(JobsRecorder::default());
         let jobs_dyn: Arc<dyn Jobs> = jobs.clone();
-        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Events, events)
             .service(Capability::Jobs, jobs_dyn)
@@ -1299,6 +1321,51 @@ mod db_tests {
             .build()
             .unwrap();
         (ctx, jobs)
+    }
+
+    async fn publish_ready_kinds(gate: bool) -> (Uuid, Vec<(String, String)>) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "derive-pair").await;
+        let (ctx, recorder) = fail_ctx_with(db, serde_json::json!({"live_photos_pairing": gate}));
+        let asset = insert_pending_asset(db, home, "IMG_P.HEIC").await;
+        let owner = stube_sdk::GlobalId::from_parts("photos", "asset", asset).unwrap();
+        let mut tx = ctx
+            .begin(&TxScope::for_job(home, "photos.derive"))
+            .await
+            .unwrap();
+
+        super::publish_ready(&ctx, &mut tx, owner, asset, 2)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let requests = recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| (request.kind.clone(), request.payload.clone()))
+            .collect();
+        (asset, requests)
+    }
+
+    #[tokio::test]
+    async fn derive_success_enqueues_pairing_when_the_gate_is_on() {
+        let (asset, requests) = publish_ready_kinds(true).await;
+
+        assert_eq!(
+            requests,
+            vec![(
+                "photos.pair".to_owned(),
+                serde_json::json!({"seeds": [asset]}).to_string()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn derive_success_enqueues_nothing_for_pairing_when_the_gate_is_off() {
+        assert_eq!(publish_ready_kinds(false).await.1, vec![]);
     }
 
     fn extract_enqueues(recorder: &JobsRecorder) -> Vec<(Uuid, i64)> {
