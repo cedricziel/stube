@@ -9,6 +9,7 @@
   "close": "x",
   "download": "download",
   "error": "circle-x",
+  "favourite": "heart",
   "file": "file",
   "file-text": "file-text",
   "files": "folder",

@@ -33,6 +33,8 @@
     refresh = 0,
     openFile,
     canDownload,
+    canFavourite,
+    onfavourite,
     signal,
     onclose,
   }: {
@@ -48,6 +50,10 @@
     openFile: (fileId: string) => Promise<void>;
     /** Whether this session may fetch originals; share links may not, yet. */
     canDownload: boolean;
+    /** Whether this session may favourite; share links have no account to keep it for. */
+    canFavourite: boolean;
+    /** Reads the timeline again after a favourite changed; resolves once it has. */
+    onfavourite?: () => Promise<void>;
     /** Ends with the module; a download in flight stops with it. */
     signal: AbortSignal;
     onclose?: () => void;
@@ -225,6 +231,7 @@
       originalStatus,
       String(liveShown),
       String(sourceFile !== undefined),
+      String(canFavourite),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -328,17 +335,109 @@
     if (downloadFailed !== null && downloadFailed !== asset?.id) downloadFailed = null;
   });
 
+  /**
+   * Favourite writes in flight, by asset id. Navigating away leaves them running and their
+   * result is kept off the asset then on screen; closing the viewer aborts and forgets them.
+   */
+  const favouriting = new SvelteMap<string, AbortController>();
+  /** The asset whose last favourite write failed; it belongs to that asset alone. */
+  let favouriteFailed = $state<string | null>(null);
+  /**
+   * The value each write confirmed, by asset id, with the number of that write. It is shown over
+   * the list's own value; a read that is late, stale or failed does not take it back, and neither
+   * does moving to another asset. It is settled once the timeline was read again after its write,
+   * and only then may the list's agreement, or its no longer holding the asset, clear it. A newer
+   * write replaces it, so the older write's read can not clear the newer one.
+   */
+  const confirmed = new SvelteMap<
+    string,
+    { readonly value: boolean; readonly write: number; readonly settled: boolean }
+  >();
+  let writes = 0;
+  const pressed = $derived(
+    asset === undefined ? false : (confirmed.get(asset.id)?.value ?? asset.favourite),
+  );
+  const favouriteBusy = $derived(asset !== undefined && favouriting.has(asset.id));
+  const favouriteError = $derived(favouriteFailed !== null && favouriteFailed === asset?.id);
+
+  $effect(() => {
+    if (favouriteFailed !== null && favouriteFailed !== asset?.id) favouriteFailed = null;
+  });
+
+  $effect(() => {
+    for (const [id, entry] of [...confirmed]) {
+      if (!entry.settled) continue;
+      const item = items.find((candidate) => candidate.id === id);
+      if (!item || item.favourite === entry.value) confirmed.delete(id);
+    }
+  });
+
+  function cancelFavourites(): void {
+    for (const controller of favouriting.values()) controller.abort();
+    favouriting.clear();
+    favouriteFailed = null;
+    confirmed.clear();
+  }
+
+  /** Sets the shown asset's favourite through the state route; the flag flips only on success. */
+  async function toggleFavourite(): Promise<void> {
+    if (!asset || favouriting.has(asset.id)) return;
+    const { id } = asset;
+    const value = !pressed;
+    const controller = new AbortController();
+    const stop = AbortSignal.any([controller.signal, signal]);
+    const current = () => !stop.aborted && favouriting.get(id) === controller;
+    favouriting.set(id, controller);
+    favouriteFailed = null;
+    let saved = false;
+    let write = 0;
+    try {
+      const response = await api.fetch("/api/photos/v1/assets/state", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assets: [id], favourite: value }),
+        signal: stop,
+      });
+      if (!response.ok) return await throwProblem(response, "The favourite could not be saved");
+      const answer = (await response.json()) as { results?: { status?: string }[] };
+      if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
+      saved = current();
+      if (saved) {
+        write = ++writes;
+        confirmed.set(id, { value, write, settled: false });
+      }
+    } catch {
+      if (current() && open && assetId === id) favouriteFailed = id;
+    } finally {
+      if (favouriting.get(id) === controller) favouriting.delete(id);
+    }
+    if (saved) {
+      try {
+        await onfavourite?.();
+      } finally {
+        const entry = confirmed.get(id);
+        if (entry?.write === write) confirmed.set(id, { ...entry, settled: true });
+      }
+    }
+  }
+
   function cancelDownloads(): void {
     for (const controller of downloads.values()) controller.abort();
     downloads.clear();
     downloadFailed = null;
   }
 
-  // The viewer stays mounted while closed: a closed viewer holds no download and no error.
+  // The viewer stays mounted while closed: a closed viewer holds no download, write or error.
   $effect(() => {
-    if (!open) untrack(cancelDownloads);
+    if (!open) {
+      untrack(cancelDownloads);
+      untrack(cancelFavourites);
+    }
   });
-  $effect(() => cancelDownloads);
+  $effect(() => () => {
+    cancelDownloads();
+    cancelFavourites();
+  });
 
   /** Fetches the original through the session's transport, then saves it under the server's name. */
   async function download(): Promise<void> {
@@ -522,6 +621,9 @@
         {#if downloadError}
           <p class="notice download" role="status">The original couldn't be downloaded</p>
         {/if}
+        {#if favouriteError}
+          <p class="notice favourite-failed" role="status">The favourite couldn't be saved</p>
+        {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
@@ -568,6 +670,17 @@
         icon={zoomed ? "minimize" : "maximize"}
         aria-pressed={zoomed}
         onclick={() => { zoomTo(!zoomed); }}
+      />
+    {/if}
+    {#if canFavourite && asset}
+      <IconButton
+        class="favourite"
+        label="Favourite"
+        icon="favourite"
+        aria-pressed={pressed}
+        aria-busy={favouriteBusy || undefined}
+        aria-disabled={favouriteBusy || undefined}
+        onclick={() => void toggleFavourite()}
       />
     {/if}
     {#if canDownload && asset}
@@ -688,6 +801,18 @@
     background: var(--surface-raised);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  .notice.favourite-failed {
+    inset-block-start: calc(var(--space-3) + 2 * var(--control-md));
+  }
+  :global(.favourite[aria-pressed="true"]) {
+    color: var(--ink);
+  }
+  :global(.favourite[aria-pressed="true"] svg) {
+    fill: currentColor;
+  }
+  :global(.favourite[aria-disabled="true"]) {
+    cursor: progress;
   }
   .notice.download {
     inset-block-start: calc(var(--space-3) + var(--control-md));

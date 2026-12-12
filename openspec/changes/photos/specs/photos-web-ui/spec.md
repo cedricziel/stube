@@ -277,6 +277,26 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a member session views an asset, photo, video or Live Photo
 - **THEN** a "Download original" button is offered; nothing is requested until it is pressed, then the original is fetched through the session's transport from that asset's `/original?v=<thumb_v>` (never the motion clip), held in memory, and saved under the server's `Content-Disposition` filename (the asset id when there is none) while the button shows a busy state and ignores repeat presses; it follows navigation, a download keeps running when the member navigates, while closing the viewer (`Esc`, the Close button or any other way) cancels it, so it saves nothing and leaves no error or busy state for the next open, and a failure shows the status "The original couldn't be downloaded", keeps focus on the button and leaves the dialog open; a link session gets no such button
 
+#### Scenario: Favourite in the viewer
+
+- **WHEN** a member session views an asset and presses "Favourite"
+- **THEN** the button's `aria-pressed` follows the asset's own favourite state and flips only after `POST /api/photos/v1/assets/state` with `{"assets": [<global id>], "favourite": <the other value>}` answers `updated`; while it runs the button is busy and ignores presses, the month the asset is in is read again afterwards, after any read already running (a read that began before the write may carry the old value), the confirmed value stays shown until the timeline agrees with it or no longer lists the asset, a late, stale or failed read neither takes it back nor closes the viewer, and a failure leaves the state, shows the status "The favourite couldn't be saved" and keeps focus on the button; a result for an asset no longer shown changes nothing on screen, and closing the viewer cancels the write; a link session gets no such button
+
+#### Scenario: A newer confirmation is not undone by an older read
+
+- **WHEN** a member favourites an asset, presses again before the timeline read that followed the first write has answered, and the second write is answered `updated`
+- **THEN** the second value stays shown when the first read answers with the first value, the confirmation is dropped only once the timeline was read after the second write and agrees with it (or no longer lists the asset), and the next press sends the other value
+
+#### Scenario: A month that is gone or not allowed removes its items
+
+- **WHEN** a month read answers 403 or 404 (or another client error besides 408 and 429) while its assets are listed or open in the viewer
+- **THEN** the month keeps none of its items, the month shows its problem, and a shown asset in it counts as removed, so the viewer shows the next one or closes
+
+#### Scenario: A transient failure keeps the items in the viewer only
+
+- **WHEN** a month read fails because of the network, a status of 500 or above, 408 or 429
+- **THEN** the month shows its problem and keeps its items for the viewer, which stays open, while the grid's keyboard navigation, `aria-activedescendant` and `Enter` reach only the tiles the grid shows and skip the months it does not
+
 #### Scenario: Read-only viewer
 
 - **WHEN** a member sees the asset only through a shared album

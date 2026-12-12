@@ -59,26 +59,38 @@
     });
   });
 
-  const loadedEntries = $derived(
+  // The grid walks the tiles it shows, which are those of ready months. The viewer also walks the
+  // items a month holds while it is read again or failed in a way that may pass: a failed read
+  // removes nothing. A month keeps no items when the failure says it is gone or not allowed (see
+  // `keepsItems`).
+  const entriesOf = (statuses: readonly MonthState["status"][]) =>
     buckets.flatMap((bucket, monthIndex) => {
       const month = contents[bucket.key];
-      return month?.status === "ready" || month?.status === "loading"
+      return month && statuses.includes(month.status)
         ? month.items.map((asset, offset) => ({ asset, monthIndex, offset }))
         : [];
-    }),
+    });
+  const gridEntries = $derived(entriesOf(["ready"]));
+  const viewerEntries = $derived(entriesOf(["ready", "loading", "error"]));
+  const viewerAssets = $derived(viewerEntries.map((entry) => entry.asset));
+  const gridActiveIndex = $derived(
+    gridEntries.findIndex((entry) => entry.asset.id === activeAssetId),
   );
-  const loadedAssets = $derived(loadedEntries.map((entry) => entry.asset));
-  const activeEntryIndex = $derived(
-    loadedEntries.findIndex((entry) => entry.asset.id === activeAssetId),
-  );
-  const activeEntry = $derived(loadedEntries[activeEntryIndex]);
+  const gridActive = $derived(gridEntries[gridActiveIndex]);
+  const activeEntry = $derived(viewerEntries.find((entry) => entry.asset.id === activeAssetId));
   const activeTileId = $derived.by(() => {
-    const layout = activeEntry && monthLayouts[activeEntry.monthIndex];
-    if (!activeEntry || !layout || contents[layout.bucket.key]?.status !== "ready") return undefined;
+    const layout = gridActive && monthLayouts[gridActive.monthIndex];
+    if (!gridActive || !layout || contents[layout.bucket.key]?.status !== "ready") return undefined;
     const { firstItem, lastItem } = itemWindow(layout);
-    return activeEntry.offset >= firstItem && activeEntry.offset < lastItem
-      ? tileId(activeEntry.asset)
+    return gridActive.offset >= firstItem && gridActive.offset < lastItem
+      ? tileId(gridActive.asset)
       : undefined;
+  });
+
+  // While the viewer is open the grid does not scroll, but the arrows walk months; later reads
+  // and the reveal on close follow the month the viewer is in.
+  $effect(() => {
+    if (viewerOpen && activeEntry) activeIndex = activeEntry.monthIndex;
   });
 
   const pending: {
@@ -87,6 +99,8 @@
     resolve: () => void;
   }[] = [];
   const inFlight = new SvelteMap<string, Promise<void>>();
+  /** The one forced read per month that waits for the read in flight. */
+  const refetching = new SvelteMap<string, Promise<void>>();
   const failedThumbnails = new SvelteSet<string>();
   let activeRequests = 0;
 
@@ -109,6 +123,16 @@
       observer?.disconnect();
     };
   });
+
+  /**
+   * Whether a month whose read failed keeps the items it had: a failure that may pass (the network,
+   * a server error, a timeout, rate limiting) removes nothing; any other answer, such as not found
+   * or forbidden, says the month is gone or not allowed any more.
+   */
+  function keepsItems(error: unknown): boolean {
+    if (!(error instanceof ProblemError)) return true;
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
 
   function pump(): void {
     while (activeRequests < 3 && pending.length > 0) {
@@ -157,13 +181,14 @@
                   { title: "The month could not be loaded", status: 500 },
                   new Response(null, { status: 500 }),
                 );
+          const keep = keepsItems(error);
           contents = {
             ...contents,
             [job.bucket.key]: {
               status: "error",
-              items: job.previous?.items ?? [],
-              etag: job.previous?.etag ?? null,
-              sourceEtag: job.previous?.sourceEtag ?? null,
+              items: keep ? (job.previous?.items ?? []) : [],
+              etag: keep ? (job.previous?.etag ?? null) : null,
+              sourceEtag: keep ? (job.previous?.sourceEtag ?? null) : null,
               problem: failure,
             },
           };
@@ -182,13 +207,28 @@
     if (!force && current?.status === "ready" && current.sourceEtag === bucket.etag)
       return Promise.resolve();
     const running = inFlight.get(bucket.key);
-    if (running) return running;
+    if (running) {
+      if (!force) return running;
+      // A read that began before the change this load follows may answer with the old data, so a
+      // forced load waits for it and reads again; those that wait share the one read after it.
+      let after = refetching.get(bucket.key);
+      if (!after) {
+        const key = bucket.key;
+        after = running.then(() => {
+          refetching.delete(key);
+          const latest = buckets.find((candidate) => candidate.key === key);
+          return latest ? loadMonth(latest, true) : Promise.resolve();
+        });
+        refetching.set(key, after);
+      }
+      return after;
+    }
 
     contents = {
       ...contents,
       [bucket.key]: {
         status: "loading",
-        items: current?.status === "error" ? [] : (current?.items ?? []),
+        items: current?.items ?? [],
         etag: current?.etag ?? null,
         sourceEtag: current?.sourceEtag ?? null,
       },
@@ -241,8 +281,16 @@
 
   async function revalidate(): Promise<void> {
     revalidations += 1;
+    // The viewer arrows through every loaded month, so the asset on screen may sit outside the
+    // ones the grid is scrolled to.
+    const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
     await refreshList();
-    await loadAround(activeIndex, true);
+    const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
+    const bucket = buckets[at];
+    await Promise.all([
+      loadAround(activeIndex, true),
+      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, true) : undefined,
+    ]);
   }
 
   function scrollToMonth(index: number): void {
@@ -280,9 +328,9 @@
   }
 
   function revealActive(): void {
-    const layout = activeEntry && monthLayouts[activeEntry.monthIndex];
-    if (!activeEntry || !layout || !viewport) return;
-    const top = layout.top + headerHeight + Math.floor(activeEntry.offset / columns) * targetRowHeight;
+    const layout = gridActive && monthLayouts[gridActive.monthIndex];
+    if (!gridActive || !layout || !viewport) return;
+    const top = layout.top + headerHeight + Math.floor(gridActive.offset / columns) * targetRowHeight;
     const bottom = top + targetRowHeight;
     let next = scrollTop;
     if (top - headerHeight < scrollTop) next = top - headerHeight;
@@ -292,11 +340,14 @@
   }
 
   function moveActive(delta: number): void {
-    if (loadedEntries.length === 0) return;
-    const from = activeEntryIndex >= 0
-      ? activeEntryIndex + delta
-      : loadedEntries.findIndex((entry) => entry.monthIndex === activeIndex);
-    const entry = loadedEntries[Math.min(loadedEntries.length - 1, Math.max(0, from))];
+    if (gridEntries.length === 0) return;
+    const first = gridEntries.findIndex((entry) => entry.monthIndex >= activeIndex);
+    const from = gridActiveIndex >= 0
+      ? gridActiveIndex + delta
+      : first >= 0
+        ? first
+        : gridEntries.length - 1;
+    const entry = gridEntries[Math.min(gridEntries.length - 1, Math.max(0, from))];
     if (!entry) return;
     activeAssetId = entry.asset.id;
     activeIndex = entry.monthIndex;
@@ -306,7 +357,7 @@
 
   function onTimelineClick(event: MouseEvent): void {
     const tile = (event.target as Element).closest("[role=option]");
-    const asset = loadedAssets.find((candidate) => tileId(candidate) === tile?.id);
+    const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile?.id)?.asset;
     if (!asset) return;
     viewport?.focus();
     activeAssetId = asset.id;
@@ -324,7 +375,7 @@
     if (step !== undefined) {
       event.preventDefault();
       moveActive(step);
-    } else if ((event.key === "Enter" || event.key === " ") && activeEntry) {
+    } else if ((event.key === "Enter" || event.key === " ") && gridActive) {
       event.preventDefault();
       viewerOpen = true;
     } else {
@@ -498,11 +549,13 @@
     <Viewer
       bind:open={viewerOpen}
       bind:assetId={activeAssetId}
-      items={loadedAssets}
+      items={viewerAssets}
       api={ctx.api}
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
       canDownload={ctx.session.kind !== "link"}
+      canFavourite={ctx.session.kind !== "link"}
+      onfavourite={revalidate}
       signal={ctx.signal}
       onclose={revealActive}
     />

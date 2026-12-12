@@ -44,6 +44,10 @@ function present<T>(value: T | null | undefined): T {
 
 const gone = () => new Response(null, { status: 404 });
 
+const monthOf = (item: Record<string, unknown>): string => String(item["taken_local"]).slice(0, 7);
+
+const bodyOf = (init?: RequestInit): string => (typeof init?.body === "string" ? init.body : "");
+
 function open(
   initial: readonly Record<string, unknown>[],
   details: (id: string) => Response | Promise<Response> = gone,
@@ -51,6 +55,7 @@ function open(
 ) {
   let items = initial;
   let month: (() => Response | Promise<Response>) | undefined;
+  let monthKey = "2026-07";
   const listeners: ((event: CollectionEvent) => void)[] = [];
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
@@ -69,19 +74,43 @@ function open(
     new Response("original-bytes", {
       headers: { "content-disposition": 'attachment; filename="IMG_0001.jpg"' },
     });
+  let state: (init?: RequestInit) => Response | Promise<Response> = (init) => {
+    const body = JSON.parse(bodyOf(init)) as { assets: string[]; favourite?: boolean };
+    // A write that succeeds is what the next read sees, as on the server.
+    items = items.map((item) =>
+      body.assets.includes(String(item["id"])) && body.favourite !== undefined
+        ? { ...item, favourite: body.favourite }
+        : item,
+    );
+    return json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"');
+  };
+  const writes: { body: Record<string, unknown>; init: RequestInit | undefined }[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, "http://stube.test");
     const { pathname } = url;
     // The same key format as the SDK's own fake, so `ctx.calls.api` sees every request.
     ctx.calls.api.push(`${(init?.method ?? "GET").toUpperCase()} ${pathname}${url.search}`);
+    if (pathname === "/api/photos/v1/assets/state") {
+      writes.push({ body: JSON.parse(bodyOf(init)) as Record<string, unknown>, init });
+      return Promise.resolve(state(init));
+    }
     if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
       return Promise.resolve(original(init));
-    if (pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(
-        json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"'),
-      );
-    if (pathname === "/api/photos/v1/timeline/buckets/2026-07")
-      return Promise.resolve(month?.() ?? json({ items }, '"c"'));
+    if (pathname === "/api/photos/v1/timeline/buckets") {
+      const keys = [...new Set(items.map(monthOf))].sort().reverse();
+      const buckets = keys.map((key) => {
+        const own = items.filter((item) => monthOf(item) === key);
+        const flagged = own.filter((item) => item["favourite"] === true).length;
+        return { key, count: own.length, etag: `"b${String(own.length)}-${String(flagged)}"` };
+      });
+      return Promise.resolve(json({ buckets }, `"list${JSON.stringify(buckets)}"`));
+    }
+    const monthPath = /^\/api\/photos\/v1\/timeline\/buckets\/(\d{4}-\d{2})$/.exec(pathname);
+    if (monthPath?.[1]) {
+      const own = items.filter((item) => monthOf(item) === monthPath[1]);
+      const answer = monthPath[1] === monthKey ? month?.() : undefined;
+      return Promise.resolve(answer ?? json({ items: own }, `"c${String(JSON.stringify(own).length)}"`));
+    }
     const detail = /^\/api\/photos\/v1\/assets\/([^/]+)$/.exec(pathname);
     return Promise.resolve(detail?.[1] ? details(detail[1]) : gone());
   };
@@ -89,7 +118,8 @@ function open(
   mounted.push(() => {
     void handle.unmount();
   });
-  const answerOnce = (answer: () => Response | Promise<Response>) => {
+  const answerOnce = (answer: () => Response | Promise<Response>, key = "2026-07") => {
+    monthKey = key;
     month = () => {
       month = undefined;
       return answer();
@@ -97,6 +127,12 @@ function open(
   };
   return {
     ctx,
+    /** Every `POST .../assets/state` the module sent. */
+    writes,
+    /** Answers `POST .../assets/state` with `answer` from now on. */
+    answerState(answer: (init?: RequestInit) => Response | Promise<Response>) {
+      state = answer;
+    },
     /** Answers `GET .../original` with `answer` from now on. */
     answerOriginal(answer: (init?: RequestInit) => Response | Promise<Response>) {
       original = answer;
@@ -109,22 +145,38 @@ function open(
       this.emit();
     },
     /** Holds the next month request until the returned function answers it. */
-    hold() {
+    hold(key = "2026-07") {
       let answer!: (response: Response) => void;
       const held = new Promise<Response>((resolve) => {
         answer = resolve;
       });
-      answerOnce(() => held);
+      answerOnce(() => held, key);
       return answer;
     },
-    failNext(status: number) {
+    failNext(status: number, key = "2026-07") {
       const problem = { type: "about:blank", title: "Gone", status };
-      answerOnce(() =>
+      answerOnce(
+        () =>
+          new Response(JSON.stringify(problem), {
+            status,
+            headers: { "content-type": "application/problem+json" },
+          }),
+        key,
+      );
+    },
+    /** Fails every request for the month from now on, as a server that stays down. */
+    failAlways(status: number, key: string) {
+      const problem = { type: "about:blank", title: "Gone", status };
+      monthKey = key;
+      month = () =>
         new Response(JSON.stringify(problem), {
           status,
           headers: { "content-type": "application/problem+json" },
-        }),
-      );
+        });
+    },
+    /** Answers the next month request with a network failure instead of a response. */
+    rejectNext(key = "2026-07") {
+      answerOnce(() => Promise.reject(new TypeError("Failed to fetch")), key);
     },
   };
 }
@@ -1194,6 +1246,415 @@ describe("Photos preview viewer", () => {
     });
   });
 
+  describe("Favourite", () => {
+    const NAME = "Favourite";
+    const button = () => screen.queryByRole("button", { name: NAME });
+    const next = () => fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const timelineReads = (app: ReturnType<typeof open>) =>
+      app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"));
+    const FAILED = "The favourite couldn't be saved";
+    const dialogText = () => screen.getByRole("dialog").textContent;
+
+    async function openFirst() {
+      const { options } = await tiles();
+      await fireEvent.click(present(options[0]));
+      return screen.findByRole("dialog");
+    }
+
+    /** Holds each state write until the test settles it. */
+    function hold(app: ReturnType<typeof open>) {
+      const requests: {
+        signal: AbortSignal | undefined;
+        resolve: (response: Response) => void;
+        reject: (error: unknown) => void;
+      }[] = [];
+      app.answerState(
+        (init) =>
+          new Promise<Response>((resolve, reject) => {
+            requests.push({ signal: init?.signal ?? undefined, resolve, reject });
+          }),
+      );
+      return requests;
+    }
+    const updated = (n: number) =>
+      json({ results: [{ id: asset(n).id, status: "updated" }] }, '"s"');
+
+    it("favourite_toggle_sets_state_for_current_asset", async () => {
+      const app = open(three());
+      await openFirst();
+      await next();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      expect(app.ctx.calls.api.filter((call) => call.includes("/assets/state"))).toEqual([
+        "POST /api/photos/v1/assets/state",
+      ]);
+      expect(app.writes).toHaveLength(1);
+      expect(app.writes[0]?.body).toEqual({ assets: [asset(2).id], favourite: true });
+      expect(app.writes[0]?.init?.method).toBe("POST");
+      expect(new Headers(app.writes[0]?.init?.headers).get("content-type")).toBe(
+        "application/json",
+      );
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(2).id], favourite: false });
+    });
+
+    it("favourite_pressed_only_after_success", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(present(button()).getAttribute("aria-disabled")).toBe("true");
+      expect(present(button()).getAttribute("aria-busy")).toBe("true");
+      await fireEvent.click(present(button()));
+      expect(requests).toHaveLength(1);
+
+      requests[0]?.resolve(updated(1));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(present(button()).hasAttribute("aria-disabled")).toBe(false);
+    });
+
+    it("favourite_failure_keeps_state_with_status", async () => {
+      const app = open(three());
+      await openFirst();
+      const failures: (() => Response | Promise<Response>)[] = [
+        () => new Response(null, { status: 500 }),
+        () => new Response(null, { status: 403 }),
+        () => Promise.reject(new TypeError("offline")),
+        () => json({ results: [{ id: asset(1).id, status: "not-found" }] }, '"s"'),
+      ];
+
+      for (const failure of failures) {
+        app.answerState(failure);
+        present(button()).focus();
+        await fireEvent.click(present(button()));
+
+        await waitFor(() => {
+          expect(screen.getByRole("status").textContent).toBe(FAILED);
+        });
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+        expect(document.activeElement).toBe(button());
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      }
+      await next();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("late_favourite_response_ignored_after_navigation", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await next();
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      const reads = timelineReads(app).length;
+
+      requests[0]?.resolve(updated(1));
+      await wait(30);
+
+      // Nothing about the first asset's write shows on the second.
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(requests[0]?.signal?.aborted).toBe(false);
+      // The write did happen, so the timeline is read again, without touching this asset.
+      expect(timelineReads(app).length).toBeGreaterThan(reads);
+    });
+
+    it("late_favourite_response_ignored_after_close", async () => {
+      const app = open(three());
+      const requests = hold(app);
+      await openFirst();
+      await fireEvent.click(present(button()));
+      await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      const reads = timelineReads(app).length;
+      expect(requests[0]?.signal?.aborted).toBe(true);
+
+      requests[0]?.reject(new DOMException("aborted", "AbortError"));
+      await wait(30);
+      await openFirst();
+
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(timelineReads(app)).toHaveLength(reads);
+    });
+
+    it("favourite_after_arrowing_across_months_refreshes_changed_month", async () => {
+      const months = ["2026-07", "2026-06", "2026-05", "2026-04"];
+      const app = open(
+        months.map((key, n) => asset(n + 1, { taken_local: `${key}-12T10:00:01` })),
+      );
+      await tiles();
+      const jump = async (to: number) => {
+        await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+          target: { value: String(to) },
+        });
+        await waitFor(() => {
+          expect(
+            document
+              .querySelector(`[data-month-key="${months[to] ?? ""}"]`)
+              ?.getAttribute("data-loaded"),
+          ).toBe("true");
+        });
+      };
+      // The month three away is loaded by scrolling there, and stays loaded when the member scrolls back.
+      await jump(3);
+      await jump(0);
+      const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+      await fireEvent.click(present(options[0]));
+      await screen.findByRole("dialog");
+      await next();
+      await next();
+      await next();
+      expect(screen.getByRole("dialog").textContent).toContain("4 of 4 loaded");
+      const reads = () =>
+        app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets/2026-04")).length;
+      const before = reads();
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(reads()).toBeGreaterThan(before);
+      });
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      await wait(30);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    /** The month `2026-07` as the server holds it before the write, for a read that was already running. */
+    const stale = (n: number) => json({ items: three().slice(0, n) }, '"stale"');
+    const monthReadsAfterWrite = (app: ReturnType<typeof open>) => {
+      const calls = app.ctx.calls.api;
+      const write = calls.indexOf("POST /api/photos/v1/assets/state");
+      return calls
+        .slice(write + 1)
+        .filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets/2026-07"));
+    };
+
+    it("confirmed_favourite_survives_stale_refresh", async () => {
+      const app = open(three());
+      // The write is answered `updated`, but the timeline still lists the old value.
+      app.answerState(() => updated(1));
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app).length).toBeGreaterThan(0);
+      });
+      await wait(30);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(2);
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(1).id], favourite: false });
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      });
+    });
+
+    it("forced_refresh_does_not_reuse_prewrite_read", async () => {
+      const app = open(three());
+      await openFirst();
+      // A read of the month starts before the member writes, and answers after it.
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(timelineReads(app).length).toBeGreaterThan(2);
+      });
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      release(stale(3));
+
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app).length).toBeGreaterThan(0);
+      });
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      await wait(30);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      expect(dialogText()).toContain("1 of 3 loaded");
+    });
+
+    it("failed_refresh_keeps_asset_in_viewer", async () => {
+      const app = open(three());
+      await openFirst();
+      app.failNext(500);
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(
+          document.querySelector('[data-month-key="2026-07"]')?.textContent,
+        ).toContain("Gone");
+      });
+      await wait(30);
+      expect(screen.queryByRole("dialog")).not.toBeNull();
+      expect(dialogText()).toContain("1 of 3 loaded");
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("confirmed_state_is_per_asset", async () => {
+      const app = open(three());
+      app.answerState(() => updated(1));
+      await openFirst();
+      const release = app.hold();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      await next();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      await fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      release(stale(3));
+      await wait(30);
+
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      await next();
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      expect(app.writes).toHaveLength(1);
+    });
+
+    it("newer_confirmation_survives_older_refresh", async () => {
+      const app = open(three());
+      await openFirst();
+      // The read that follows the first write is held, as is the one after the second.
+      const releaseFirst = app.hold();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app)).toHaveLength(1);
+      });
+      expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      const releaseSecond = app.hold();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(2);
+      });
+      expect(app.writes[1]?.body).toEqual({ assets: [asset(1).id], favourite: false });
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+      });
+
+      // The first read answers with the state before the second write.
+      releaseFirst(json({ items: [asset(1, { favourite: true }), asset(2), asset(3)] }, '"r1"'));
+      await waitFor(() => {
+        expect(monthReadsAfterWrite(app)).toHaveLength(2);
+      });
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      releaseSecond(json({ items: three() }, '"r2"'));
+      await waitFor(() => {
+        expect(present(button()).hasAttribute("aria-busy")).toBe(false);
+      });
+      await wait(0);
+      expect(present(button()).getAttribute("aria-pressed")).toBe("false");
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(3);
+      });
+      expect(app.writes[2]?.body).toEqual({ assets: [asset(1).id], favourite: true });
+    });
+
+    it("favourite_triggers_revalidation", async () => {
+      const app = open(three());
+      await openFirst();
+      const before = timelineReads(app).length;
+
+      await fireEvent.click(present(button()));
+
+      await waitFor(() => {
+        expect(timelineReads(app).length).toBeGreaterThan(before);
+      });
+      const calls = app.ctx.calls.api;
+      const write = calls.indexOf("POST /api/photos/v1/assets/state");
+      expect(calls.slice(write + 1).some((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"))).toBe(true);
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+    });
+
+    it("no_favourite_for_link_sessions", async () => {
+      const app = open(three(), gone, { kind: "link" });
+      await openFirst();
+
+      expect(button()).toBeNull();
+      await next();
+      expect(button()).toBeNull();
+      expect(app.ctx.calls.api.some((call) => call.includes("/assets/state"))).toBe(false);
+    });
+
+    it("favourite_keeps_download_and_live_working", async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      const created: Blob[] = [];
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: (blob: Blob) => {
+          created.push(blob);
+          return "blob:test";
+        },
+      });
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => undefined });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+      const app = open([asset(1, { has_motion: true }), asset(2)]);
+      await openFirst();
+
+      await fireEvent.click(present(button()));
+      await waitFor(() => {
+        expect(present(button()).getAttribute("aria-pressed")).toBe("true");
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
+      expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
+      await fireEvent.click(screen.getByRole("button", { name: "Download original" }));
+
+      await waitFor(() => {
+        expect(created).toHaveLength(1);
+      });
+      expect(app.writes).toHaveLength(1);
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
+    });
+  });
+
   describe("Download original", () => {
     const NAME = "Download original";
     const button = () => screen.queryByRole("button", { name: NAME });
@@ -1625,19 +2086,94 @@ describe("Photos preview viewer", () => {
     expect(listbox.getAttribute("aria-activedescendant")).not.toBe(`asset-${assetId(2)}`);
   });
 
-  it("viewer_closes_when_month_refresh_fails", async () => {
-    const app = open(three());
-    const { listbox, options } = await tiles();
-    await fireEvent.click(present(options[1]));
-    await screen.findByRole("dialog");
-    app.failNext(404);
-    app.emit();
+  for (const status of [404, 403]) {
+    it(`viewer_closes_when_month_refresh_${String(status)}s`, async () => {
+      const app = open(three());
+      const { listbox, options } = await tiles();
+      await fireEvent.click(present(options[1]));
+      await screen.findByRole("dialog");
+      app.failNext(status);
+      app.emit();
 
+      // The month is gone or no longer allowed: its items go, and with them the shown asset.
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(document.querySelector('[data-month-key="2026-07"]')?.textContent).toContain("Gone");
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+      expect(document.activeElement).toBe(listbox);
+    });
+  }
+
+  describe("viewer_stays_when_month_refresh_fails", () => {
+    const cases: [string, (app: ReturnType<typeof open>) => void, string][] = [
+      ["500", (app) => { app.failNext(500); }, "Gone"],
+      ["network_rejection", (app) => { app.rejectNext(); }, "The month could not be loaded"],
+    ];
+    for (const [name, fail, title] of cases) {
+      it(name, async () => {
+        const app = open(three());
+        const { options } = await tiles();
+        await fireEvent.click(present(options[1]));
+        const dialog = await screen.findByRole("dialog");
+        fail(app);
+        app.emit();
+
+        await waitFor(() => {
+          expect(document.querySelector('[data-month-key="2026-07"]')?.textContent).toContain(title);
+        });
+        // A failure that may pass removes nothing: the asset stays, and so does the viewer.
+        expect(screen.queryByRole("dialog")).toBe(dialog);
+        expect(dialog.textContent).toContain("2 of 3 loaded");
+      });
+    }
+  });
+
+  it("grid_navigation_skips_error_month_items", async () => {
+    const months = ["2026-07", "2026-06", "2026-05"];
+    const app = open([
+      asset(1, { taken_local: "2026-07-12T10:00:01" }),
+      asset(2, { taken_local: "2026-06-12T10:00:01" }),
+      asset(3, { taken_local: "2026-06-12T10:00:02" }),
+      asset(4, { taken_local: "2026-05-12T10:00:01" }),
+    ]);
+    await tiles();
+    await fireEvent.input(screen.getByRole("slider", { name: "Jump to month" }), {
+      target: { value: "1" },
+    });
+    await waitFor(() => {
+      for (const key of months)
+        expect(document.querySelector(`[data-month-key="${key}"]`)?.getAttribute("data-loaded")).toBe("true");
+    });
+    const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
+    await fireEvent.click(present(document.getElementById(`asset-${assetId(1)}`)));
+    await screen.findByRole("dialog");
+    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    expect(document.activeElement).toBe(listbox);
-    expectActiveDescendantRendered(listbox);
+    // June now fails to load again but keeps the two assets it had.
+    app.failAlways(500, "2026-06");
+    app.emit();
+    await waitFor(() => {
+      expect(document.querySelector('[data-month-key="2026-06"]')?.textContent).toContain("Gone");
+    });
+    const hidden = [`asset-${assetId(2)}`, `asset-${assetId(3)}`];
+
+    for (const [key, expected] of [
+      ["ArrowRight", 4],
+      ["ArrowLeft", 1],
+      ["ArrowDown", 4],
+      ["ArrowUp", 1],
+    ] as const) {
+      await fireEvent.keyDown(listbox, { key });
+      expect([key, listbox.getAttribute("aria-activedescendant")]).toEqual([key, `asset-${assetId(expected)}`]);
+      expect(hidden).not.toContain(listbox.getAttribute("aria-activedescendant"));
+    }
+    await fireEvent.keyDown(listbox, { key: "ArrowRight" });
+    await fireEvent.keyDown(listbox, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector("img.preview")?.getAttribute("src")).toContain(assetId(4));
   });
 
   describe("info panel", () => {
