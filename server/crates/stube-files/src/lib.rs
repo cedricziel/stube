@@ -1,6 +1,7 @@
 //! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
 //! and the web desktop. The web UI lives in `web/`.
 
+mod activity;
 pub mod archive;
 pub mod authz;
 pub mod changes;
@@ -100,6 +101,7 @@ impl Module for Files {
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
+                Capability::Activity,
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,
@@ -292,6 +294,7 @@ mod tests {
             [
                 Capability::Db,
                 Capability::Authz,
+                Capability::Activity,
                 Capability::Blobs,
                 Capability::Events,
                 Capability::Jobs,

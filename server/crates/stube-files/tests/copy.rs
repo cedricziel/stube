@@ -467,6 +467,51 @@ async fn file_copy_shares_blob_without_new_bytes() {
 }
 
 #[tokio::test]
+async fn copy_records_create_activity_for_requester() {
+    let world = World::new().await;
+    let source = world
+        .create_file(&world.alice, world.alice_root, "source.txt", b"copy me")
+        .await;
+
+    let (status, copy) = world
+        .copy(
+            &world.alice,
+            node_id(&source),
+            world.alice_root,
+            "copy.txt",
+            "copy-activity",
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    let copy_id = node_id(&copy);
+    let activity: Option<(String, String, Uuid, String, Uuid)> = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let activity = sqlx::query_as(
+            "SELECT type, actor_kind, actor_id, object_kind, object_id FROM core.activities \
+             WHERE household_id = core.current_household() AND object_id = $1",
+        )
+        .bind(copy_id)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        activity
+    };
+
+    assert_eq!(
+        activity,
+        Some((
+            "Create".to_owned(),
+            "core/account".to_owned(),
+            world.alice.account_id().unwrap().uuid(),
+            "files/file".to_owned(),
+            copy_id,
+        ))
+    );
+}
+
+#[tokio::test]
 async fn copy_does_not_carry_shares() {
     let world = World::new().await;
     let source = world

@@ -661,6 +661,88 @@ mod http {
             assert!(scoped_scan_truncated(201).await);
         }
 
+        /// Files owes the activity about the shared file itself, so the core's read-time
+        /// check on the object decides which viewers see it (covered by the feed's own
+        /// tests, search-and-activity group 13).
+        #[tokio::test(flavor = "multi_thread")]
+        async fn upload_records_create_activity_visible_to_viewers() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let file = create_markdown(&f, &token, root, "shared.txt", "viewable text");
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let activity: Option<(String, String, uuid::Uuid, String, uuid::Uuid)> = sqlx::query_as(
+                "SELECT type, actor_kind, actor_id, object_kind, object_id FROM core.activities \
+                 WHERE household_id = $1 AND object_id = $2 AND type = 'Create'",
+            )
+            .bind(f.home)
+            .bind(file)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                activity,
+                Some((
+                    "Create".to_owned(),
+                    "core/account".to_owned(),
+                    f.account.uuid(),
+                    "files/file".to_owned(),
+                    file,
+                ))
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn move_records_origin_and_target() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap();
+            let source = create_folder(&f, &token, root, "source");
+            let target = create_folder(&f, &token, root, "target");
+            let file = create_markdown(&f, &token, &source, "move.txt", "move me");
+            let response = f.rest_with_headers(
+                &token,
+                "PATCH",
+                &format!("/api/files/v1/nodes/{file}"),
+                &[("If-Match", "*".to_owned())],
+                Some(&json!({"parent": target}).to_string()),
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            let source = uuid::Uuid::parse_str(source.rsplit(':').next().unwrap()).unwrap();
+            let target = uuid::Uuid::parse_str(target.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let activity: Option<(String, Option<uuid::Uuid>, Option<uuid::Uuid>)> =
+                sqlx::query_as(
+                    "SELECT type, origin_id, target_id FROM core.activities \
+                 WHERE household_id = $1 AND object_id = $2 AND type = 'Move'",
+                )
+                .bind(f.home)
+                .bind(file)
+                .fetch_optional(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                activity,
+                Some(("Move".to_owned(), Some(source), Some(target)))
+            );
+            f.stop().await;
+        }
+
         /// The uuid part of a `module:kind:uuid` global id.
         fn local_id(global: &str) -> uuid::Uuid {
             uuid::Uuid::parse_str(global.rsplit(':').next().unwrap()).unwrap()

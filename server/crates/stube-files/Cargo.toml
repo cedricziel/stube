@@ -55,6 +55,7 @@ stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-search.workspace = true
 stube-web.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }

@@ -52,6 +52,7 @@ pub async fn migrated() -> TestDb {
             stube_authz::migrations(),
             stube_gateway::migrations(),
             stube_blobs::migrations(),
+            stube_search::migrations(),
             MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
@@ -1027,6 +1028,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Activity);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry
@@ -1120,6 +1122,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
+    registry.provide(Capability::Activity);
     registry.provide(Capability::Search);
     registry.register_core(Box::new(Core)).unwrap();
     registry
