@@ -15,9 +15,23 @@ mod net;
 mod http {
     mod tests {
         use super::super::fixture::{Fixture, ReindexGate, SearchNotes, SearchNotesWithGate};
-        use serde_json::json;
+        use serde_json::{Value, json};
         use std::sync::Arc;
         use stube_sdk::db::sqlx;
+        use stube_sdk::time::OffsetDateTime;
+        use stube_sdk::{GlobalId, time};
+
+        fn user(f: &Fixture) -> String {
+            f.token("user", "core:read demo:read demo:write", "/api", f.home)
+        }
+
+        fn activity_time(seconds_ago: i64) -> OffsetDateTime {
+            OffsetDateTime::now_utc() - time::Duration::seconds(seconds_ago)
+        }
+
+        fn activity_object(item: &Value) -> GlobalId {
+            item["id"].as_str().unwrap().parse().unwrap()
+        }
 
         #[tokio::test(flavor = "multi_thread")]
         async fn search_returns_visible_items() {
@@ -52,10 +66,75 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn activity_unauthenticated_is_401_problem() {
+            let f = Fixture::new().await;
+
+            let response = f.rest("invalid", "GET", "/api/v1/activity", None);
+
+            assert_eq!(response.status, 401, "{}", response.text);
+            assert_eq!(response.problem(), "urn:stube:problem:unauthenticated");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_feed_is_ordered_collection_page() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(
+                response.body["@context"][0],
+                "https://www.w3.org/ns/activitystreams"
+            );
+            assert_eq!(response.body["type"], "OrderedCollectionPage");
+            assert_eq!(
+                response.body["partOf"],
+                format!("http://{}/api/v1/activity", f.addr)
+            );
+            assert_eq!(response.body["orderedItems"].as_array().unwrap().len(), 1);
+            assert_eq!(response.body["orderedItems"][0]["type"], "Update");
+            assert!(response.body["next_cursor"].as_str().is_some());
+            assert!(response.body["next"].as_str().unwrap().contains("cursor="));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn activity_cursor_of_other_user_is_invalid_cursor_problem() {
+            let f = Fixture::new().await;
+            let item = super::super::fixture::create_item(&f, &user(&f), "Activity item");
+            let object = activity_object(&item);
+            f.seed_activity("Create", &object, activity_time(60)).await;
+            f.seed_activity("Update", &object, activity_time(0)).await;
+            let response = f.rest(&user(&f), "GET", "/api/v1/activity?limit=1", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let cursor = response.body["next_cursor"].as_str().unwrap();
+            let other = f.other_member_token("core:read demo:read", "/api").await;
+
+            let response = f.rest(
+                &other,
+                "GET",
+                &format!("/api/v1/activity?limit=1&cursor={cursor}"),
+                None,
+            );
+
+            assert_eq!(response.status, 400, "{}", response.text);
+            assert_eq!(
+                response.problem(),
+                "urn:stube:problem:search:invalid-cursor"
+            );
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn link_principal_settings_is_403_problem() {
             let f = Fixture::new().await;
             let link_uuid = uuid::Uuid::now_v7();
-            let link_id = stube_sdk::GlobalId::from_parts("core", "link", link_uuid).unwrap();
+            let link_id = GlobalId::from_parts("core", "link", link_uuid).unwrap();
             let mut tx = f.db().instance_tx().await.unwrap();
             sqlx::query(
                 "INSERT INTO core.share_links \

@@ -378,7 +378,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
-    let (registry, handles) = registry_with_core(modules, blobs.max_upload_size.0)?;
+    let (registry, handles) =
+        registry_with_core(modules, blobs.max_upload_size.0, Some(&core.public_url))?;
     let (
         identity_api,
         manifest,
@@ -670,6 +671,7 @@ type CoreHandles = (
 pub(crate) fn registry_with_core(
     modules: Vec<Box<dyn Module>>,
     blobs_max: u64,
+    public_url: Option<&url::Url>,
 ) -> Result<(Registry, CoreHandles), stube_sdk::RegistryError> {
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
@@ -703,6 +705,7 @@ pub(crate) fn registry_with_core(
         &objects,
         &search,
         blobs_max,
+        public_url,
     )))?;
     for module in modules {
         registry.register(module)?;
@@ -755,6 +758,7 @@ pub fn contributions_for(modules: Vec<Box<dyn Module>>) -> Result<AllContributio
     let (registry, _) = registry_with_core(
         modules,
         stube_blobs::BlobsConfig::default().max_upload_size.0,
+        None,
     )?;
     let order = registry.resolve(&ModulesConfig::default())?;
     Ok(contributions::collect(&order, &validators())
@@ -775,6 +779,7 @@ pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<
     let (registry, _) = registry_with_core(
         modules,
         stube_blobs::BlobsConfig::default().max_upload_size.0,
+        None,
     )?;
     let order = registry.resolve(&ModulesConfig::default())?;
     let collected =
@@ -801,7 +806,10 @@ pub(crate) fn core_module(
     objects: &crate::objects::ApiHandle,
     search: &stube_search::ApiHandle,
     blobs_max: u64,
+    public_url: Option<&url::Url>,
 ) -> CoreModule {
+    let activity_public_url =
+        public_url.map_or_else(|| "http://localhost:8080".to_owned(), ToString::to_string);
     CoreModule::new()
         .with_part("identity", stube_identity::api::contribute(identity_api))
         .with_part("web", stube_web::manifest::contribute(manifest))
@@ -824,11 +832,16 @@ pub(crate) fn core_module(
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("search", stube_search::contribute(search))
         .with_part("search-rest", crate::search::contribute(search, objects))
+        .with_part(
+            "activity-rest",
+            crate::activity::contribute(search, activity_public_url.clone()),
+        )
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
             identity_api.clone(),
             objects.clone(),
             search.clone(),
+            activity_public_url,
         ))
 }
 

@@ -73,7 +73,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 14. Activity REST and MCP
 
-- [ ] 14.1 Register `GET /api/v1/activity` returning an `OrderedCollectionPage`, and `core_activity` with a `ParityCase`; prove with `http::tests::activity_feed_is_ordered_collection_page`, `activity_unauthenticated_is_401_problem`, `activity_cursor_of_other_user_is_invalid_cursor_problem`, `parity::core_activity_matches_rest`, `mcp::tests::core_activity_invisible_object_is_404_problem`, then regenerate the Dart client and verify `make dart-check` passes.
+- [x] 14.1 Register `GET /api/v1/activity` returning an `OrderedCollectionPage`, and `core_activity` with a `ParityCase`; prove with `http::tests::activity_feed_is_ordered_collection_page`, `activity_unauthenticated_is_401_problem`, `activity_cursor_of_other_user_is_invalid_cursor_problem`, `parity::core_activity_matches_rest`, `mcp::tests::core_activity_invisible_object_is_404_problem`, then regenerate the Dart client and verify `make dart-check` passes.
 
 ## 15. Integration
 

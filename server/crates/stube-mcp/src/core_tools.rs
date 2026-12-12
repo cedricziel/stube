@@ -14,6 +14,9 @@ pub const RESOLVE: &str = "resolve";
 /// Searches objects visible to the caller.
 pub const SEARCH: &str = "search";
 
+/// Reads the caller's `ActivityStreams` household feed.
+pub const ACTIVITY: &str = "activity";
+
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
@@ -126,7 +129,44 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
         search_tool(annotations)?,
+        activity_tool(annotations)?,
     ])
+}
+
+fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        ACTIVITY,
+        "Activity feed",
+        "Reads recent visible household activity as an ActivityStreams collection page.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "object": {"type": "string", "description": "Filter to a visible global object ID"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "cursor": {"type": "string"}
+        },
+        "additionalProperties": false
+    }))
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "@context": {"type": "array"},
+            "type": {"type": "string", "const": "OrderedCollectionPage"},
+            "id": {"type": "string"},
+            "partOf": {"type": "string"},
+            "orderedItems": {"type": "array", "items": {"type": "object"}},
+            "next": {"type": ["string", "null"]},
+            "next_cursor": {"type": ["string", "null"]}
+        },
+        "required": ["@context", "type", "id", "partOf", "orderedItems", "next_cursor"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .extra_scopes(["core:read"])
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/activity")
+    .build()
 }
 
 fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

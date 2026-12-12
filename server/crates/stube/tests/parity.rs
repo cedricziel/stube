@@ -17,14 +17,16 @@ use parity::{
     Fixture, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names, tools,
 };
 use serde_json::json;
+use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 5] = [
+const CASES: [&str; 6] = [
     "demo_get",
     "core_whoami",
     "core_list_households",
     "core_resolve",
     "core_search",
+    "core_activity",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.
@@ -231,6 +233,29 @@ async fn core_search_denied_returns_no_items() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn core_activity_matches_rest() {
+    let f = Fixture::new().await;
+    let item = create_item(&f, &user(&f), "Activity item");
+    let object = item_id(&item);
+    f.seed_activity("Create", &object, OffsetDateTime::now_utc())
+        .await;
+    let rest = f.rest(&user(&f), "GET", "/api/v1/activity", None);
+    let mcp = f.mcp_call(&agent(&f), "core_activity", &json!({}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    let mut mcp_body = mcp.structured().clone();
+    let mut rest_body = rest.body;
+    // Both calls represent the same page; the REST id is the request URL.
+    mcp_body.as_object_mut().unwrap().remove("id");
+    rest_body.as_object_mut().unwrap().remove("id");
+    project(&mut mcp_body);
+    project(&mut rest_body);
+    assert_eq!(mcp_body, rest_body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_search_admin_tools_listed() {
     let f = fixture().await;
     let token = f.token("agent", "core:read core:admin", "/mcp", f.home);
@@ -273,6 +298,32 @@ mod mcp {
             assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
             assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
             assert_eq!(mcp.tool_problem()["status"], 400);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn core_activity_invisible_object_is_404_problem() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+            let object =
+                stube_sdk::GlobalId::from_parts("notes", "note", uuid::Uuid::now_v7()).unwrap();
+
+            let response = f.mcp_call(
+                &token,
+                "core_activity",
+                &json!({"object": object.to_string()}),
+            );
+
+            assert_eq!(
+                response.body["result"]["isError"], true,
+                "{}",
+                response.text
+            );
+            assert_eq!(
+                response.tool_problem()["type"],
+                "urn:stube:problem:not-found"
+            );
+            assert_eq!(response.tool_problem()["status"], 404);
             f.stop().await;
         }
     }

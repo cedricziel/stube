@@ -160,6 +160,63 @@ impl Fixture {
         global_id
     }
 
+    /// Inserts one activity for an object visible to the fixture account.
+    pub async fn seed_activity(
+        &self,
+        kind: &str,
+        object: &GlobalId,
+        published: stube_sdk::time::OffsetDateTime,
+    ) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "activity.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.activities \
+               (household_id, id, type, actor_kind, actor_id, object_kind, object_id, published) \
+             VALUES ($1, $2, $3, 'core/account', $4, $5, $6, $7)",
+        )
+        .bind(self.home)
+        .bind(Uuid::now_v7())
+        .bind(kind)
+        .bind(self.account)
+        .bind(format!("{}/{}", object.module(), object.type_name()))
+        .bind(object.uuid())
+        .bind(published)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Creates a second household member and returns a user token for it.
+    pub async fn other_member_token(&self, scopes: &str, audience: &str) -> String {
+        let account = AccountId::new();
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, 'Other', now())",
+        )
+        .bind(account)
+        .bind(format!("parity-{}", Uuid::now_v7()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, 'member', now())",
+        )
+        .bind(self.home)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        token(
+            &self.key, &self.addr, account, self.home, scopes, "user", audience,
+        )
+    }
+
     /// Stops the server.
     pub async fn stop(mut self) {
         if let Some(running) = self.running.take() {

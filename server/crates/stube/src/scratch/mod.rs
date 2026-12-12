@@ -621,7 +621,8 @@ mod tests {
             }
         }
 
-        let (registry, _) = crate::server::registry_with_core(vec![Box::new(Music)], 1024).unwrap();
+        let (registry, _) =
+            crate::server::registry_with_core(vec![Box::new(Music)], 1024, None).unwrap();
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())
             .unwrap();
