@@ -97,6 +97,11 @@ impl JobHandler for PairJob {
                     code: ErrorCode::PAYLOAD_INVALID,
                 };
             };
+            if payload.seeds.is_empty() || payload.seeds.len() > MAX_PAIR_SEEDS {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            }
             let Some(ctx) = context.get() else {
                 return retry("not-ready");
             };
@@ -144,7 +149,9 @@ async fn pair(
 }
 
 /// Deadlocks, serialization failures, lock timeouts and a race on the one-clip-per-still
-/// index retry; other database errors fail the job, and connection errors retry.
+/// index retry; other database errors fail the job. Every non-database error (pool timeout,
+/// I/O, protocol) retries too: those are transient infrastructure errors, and a permanent
+/// bug in the statements would show up as a database error.
 pub(crate) fn classify(error: &sqlx::Error) -> JobOutcome {
     let Some(database) = error.as_database_error() else {
         return retry("database");
@@ -352,6 +359,31 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn pair_job_rejects_oversized_or_empty_payloads() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let cell = context(
+            db,
+            json!({"live_photos_pairing": true}),
+            Arc::new(JobsRecorder::default()),
+        );
+        let too_many: Vec<Uuid> = (0..=MAX_PAIR_SEEDS).map(|_| Uuid::now_v7()).collect();
+
+        for seeds in [vec![], too_many] {
+            let outcome = run(&cell, home, &seeds).await;
+            assert!(
+                matches!(
+                    outcome,
+                    JobOutcome::Permanent { code } if code == ErrorCode::PAYLOAD_INVALID
+                ),
+                "{} seeds",
+                seeds.len()
+            );
+        }
+    }
+
     #[derive(Debug)]
     struct Synthetic(&'static str, Option<&'static str>);
 
@@ -471,7 +503,8 @@ mod tests {
         loop {
             let waiting: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity \
-                 WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE m_photos.assets SET motion_of%'",
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query LIKE 'UPDATE m_photos.assets SET motion_of%'",
             )
             .fetch_one(db.pool())
             .await
