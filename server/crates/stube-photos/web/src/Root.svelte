@@ -652,8 +652,8 @@
       refresh={revalidations}
       openFile={(id: string) => ctx.objects.open(id)}
       canDownload={ctx.session.kind !== "link"}
-      canFavourite={ctx.session.kind !== "link"}
-      onfavourite={revalidate}
+      canChangeState={ctx.session.kind !== "link"}
+      onstate={revalidate}
       signal={ctx.signal}
       onclose={revealActive}
     />
