@@ -343,13 +343,19 @@
   /** The asset whose last favourite write failed; it belongs to that asset alone. */
   let favouriteFailed = $state<string | null>(null);
   /**
-   * The value each write confirmed, by asset id. It is shown over the list's own value until the
-   * list agrees with it, or no longer holds the asset; a read that is late, stale or failed does
-   * not take it back, and neither does moving to another asset.
+   * The value each write confirmed, by asset id, with the number of that write. It is shown over
+   * the list's own value; a read that is late, stale or failed does not take it back, and neither
+   * does moving to another asset. It is settled once the timeline was read again after its write,
+   * and only then may the list's agreement, or its no longer holding the asset, clear it. A newer
+   * write replaces it, so the older write's read can not clear the newer one.
    */
-  const confirmed = new SvelteMap<string, boolean>();
+  const confirmed = new SvelteMap<
+    string,
+    { readonly value: boolean; readonly write: number; readonly settled: boolean }
+  >();
+  let writes = 0;
   const pressed = $derived(
-    asset === undefined ? false : (confirmed.get(asset.id) ?? asset.favourite),
+    asset === undefined ? false : (confirmed.get(asset.id)?.value ?? asset.favourite),
   );
   const favouriteBusy = $derived(asset !== undefined && favouriting.has(asset.id));
   const favouriteError = $derived(favouriteFailed !== null && favouriteFailed === asset?.id);
@@ -359,9 +365,10 @@
   });
 
   $effect(() => {
-    for (const [id, value] of [...confirmed]) {
+    for (const [id, entry] of [...confirmed]) {
+      if (!entry.settled) continue;
       const item = items.find((candidate) => candidate.id === id);
-      if (!item || item.favourite === value) confirmed.delete(id);
+      if (!item || item.favourite === entry.value) confirmed.delete(id);
     }
   });
 
@@ -383,6 +390,7 @@
     favouriting.set(id, controller);
     favouriteFailed = null;
     let saved = false;
+    let write = 0;
     try {
       const response = await api.fetch("/api/photos/v1/assets/state", {
         method: "POST",
@@ -394,14 +402,22 @@
       const answer = (await response.json()) as { results?: { status?: string }[] };
       if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
-      if (saved) confirmed.set(id, value);
+      if (saved) {
+        write = ++writes;
+        confirmed.set(id, { value, write, settled: false });
+      }
     } catch {
       if (current() && open && assetId === id) favouriteFailed = id;
     } finally {
       if (favouriting.get(id) === controller) favouriting.delete(id);
     }
     if (saved) {
-      await onfavourite?.();
+      try {
+        await onfavourite?.();
+      } finally {
+        const entry = confirmed.get(id);
+        if (entry?.write === write) confirmed.set(id, { ...entry, settled: true });
+      }
     }
   }
 
