@@ -443,18 +443,33 @@ async fn motion_route(
     let Some(stored_etag) = clip.file_etag.as_deref() else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
-    let range = requested_range(&headers, stored_etag);
+    stream_file(&ctx, &scope, &headers, clip.id, clip.file_id, stored_etag).await
+}
+
+/// Streams the file of asset `asset_id` with the range and validators of the request.
+///
+/// The bytes are read with the asset as `via`, so the caller needs `view` on the asset and
+/// not on the file. `stored_etag` is the version the asset was extracted from; bytes of any
+/// other version are refused, because `read_for` takes no version.
+async fn stream_file(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    headers: &HeaderMap,
+    asset_id: Uuid,
+    file_id: Uuid,
+    stored_etag: &str,
+) -> Result<Response, Problem> {
+    let range = requested_range(headers, stored_etag);
     let ranged = !matches!(range, ByteRange::Full);
-    let asset = global_asset_id(clip.id)?;
-    let file = stube_sdk::GlobalId::from_parts("files", "file", clip.file_id)
+    let asset = global_asset_id(asset_id)?;
+    let file = stube_sdk::GlobalId::from_parts("files", "file", file_id)
         .map_err(|error| Problem::internal(&error))?;
     let read = ctx
         .content()
         .map_err(|error| Problem::internal(&error))?
-        .read_for(&scope, &file, &asset, range)
+        .read_for(scope, &file, &asset, range)
         .await
         .map_err(source_unavailable)?;
-    // `read_for` takes no version, so a clip replaced since the check is caught here.
     if read.meta.etag != stored_etag {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -507,8 +522,8 @@ struct PairedClip {
 }
 
 /// The range the request selects. `If-Range` (RFC 9110 §13.1.5) keeps it only when it is
-/// a strong entity tag equal to the clip's known strong tag; a date, a weak tag or a
-/// mismatch serves the whole clip.
+/// a strong entity tag equal to the file's known strong tag; a date, a weak tag or a
+/// mismatch serves the whole file.
 fn requested_range(headers: &HeaderMap, stored_etag: &str) -> ByteRange {
     let Some(range) = headers
         .get(header::RANGE)
@@ -677,7 +692,7 @@ fn global_asset_id(id: Uuid) -> Result<stube_sdk::GlobalId, Problem> {
 }
 
 /// One byte range of RFC 9110 (`bytes=1000-1999`, `bytes=1000-`, `bytes=-500`); several
-/// ranges, or anything malformed, select the whole clip.
+/// ranges, or anything malformed, select the whole file.
 fn parse_range(value: &str) -> ByteRange {
     let Some((first, last)) = value
         .strip_prefix("bytes=")
