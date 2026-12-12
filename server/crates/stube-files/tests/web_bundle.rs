@@ -32,6 +32,7 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Activity);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -75,6 +76,7 @@ fn contributes_the_purge_and_retention_jobs() {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Activity);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))

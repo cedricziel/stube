@@ -602,6 +602,33 @@ async fn a_scan_waits_for_the_attempt_holding_the_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn scan_records_no_activity() {
+    let world = World::new().await;
+    world.write("readme.txt", b"found by scan");
+    let before = activity_count(&world).await;
+
+    world.scan().await;
+
+    assert!(
+        world.row("readme.txt").await.is_some(),
+        "the scan created the file"
+    );
+    assert_eq!(activity_count(&world).await, before);
+}
+
+async fn activity_count(world: &World) -> i64 {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.activities WHERE household_id = core.current_household()",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    count
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
     let world = World::new().await;
     world.write("one/a.txt", b"moved");

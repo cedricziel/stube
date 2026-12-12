@@ -208,6 +208,7 @@ pub(crate) async fn copy_dav_in(
         &root_name,
     )
     .await?;
+    crate::activity::record_created(ctx, tx, principal, Kind::parse(&root.kind)?, target).await?;
     record_copy_node(tx, target, root_source, target).await?;
     accept_sources(ctx, tx, principal, root_source, target).await?;
     let requester = principal.account_id().ok_or_else(forbidden)?;
@@ -252,6 +253,14 @@ async fn copy(
             destination_parent,
             &rows[0],
             &root_name,
+        )
+        .await?;
+        crate::activity::record_created(
+            ctx,
+            &mut tx,
+            principal,
+            Kind::parse(&rows[0].kind)?,
+            root_id,
         )
         .await?;
         let authz = ctx.authz()?;
@@ -439,10 +448,16 @@ async fn copy_rows(
         let new_id = copy_node(ctx, tx, principal, destination_space, parent, row, &name).await?;
         copies.insert(row.id, new_id);
     }
-    copies
+    let root = copies
         .get(&root_source)
         .copied()
-        .ok_or_else(|| Problem::internal(&MissingCopiedRoot))
+        .ok_or_else(|| Problem::internal(&MissingCopiedRoot))?;
+    let root_kind = rows.iter().find(|row| row.id == root_source).map_or_else(
+        || Err(Problem::internal(&MissingCopiedRoot)),
+        |row| Kind::parse(&row.kind),
+    )?;
+    crate::activity::record_created(ctx, tx, principal, root_kind, root).await?;
+    Ok(root)
 }
 
 async fn copy_node(

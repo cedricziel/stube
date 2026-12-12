@@ -155,6 +155,7 @@ pub async fn create(
                 (StatusCode::OK, existing, Verb::Updated)
             }
         };
+    record_activity(ctx, &mut tx, principal, id, verb).await?;
     let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
     let item = settle(
@@ -210,6 +211,7 @@ pub async fn replace(
         file.previous.as_ref(),
     )
     .await?;
+    record_activity(ctx, &mut tx, principal, id, Verb::Updated).await?;
     let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
     settle(
@@ -406,6 +408,7 @@ async fn write_inner(
     let version = content_version(&mut tx, id).await?;
     store_meta(&mut tx, id, &meta, version, options.media_type).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
+    record_activity(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
     tx.commit().await?;
     Ok((status, item))
@@ -768,6 +771,29 @@ async fn published(
         change,
         id,
         changed,
+    )
+    .await
+}
+
+async fn record_activity(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    verb: Verb,
+) -> Result<(), Problem> {
+    let kind = match verb {
+        Verb::Created => stube_sdk::activity::ActivityType::Create,
+        _ => stube_sdk::activity::ActivityType::Update,
+    };
+    crate::activity::record_user(
+        ctx,
+        tx,
+        principal,
+        kind,
+        crate::activity::node_id(Kind::File, id)?,
+        None,
+        None,
     )
     .await
 }

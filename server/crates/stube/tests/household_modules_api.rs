@@ -1742,6 +1742,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry.provide(stube_sdk::Capability::Search);
+    registry.provide(stube_sdk::Capability::Activity);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
