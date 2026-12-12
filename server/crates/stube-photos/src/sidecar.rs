@@ -127,8 +127,10 @@ pub(super) fn touched(moves: &[(Option<Uuid>, Option<Uuid>)]) -> BTreeSet<Uuid> 
 }
 
 /// Settles one sidecar row that an older pairing rule wrote and returns the assets to
-/// re-extract: the previous and new owner when the owner changed, and every look-alike
-/// that is not the owner, because it may have imported this sidecar before it lost it.
+/// re-extract: the owner, even when it did not change, because it may have picked its
+/// metadata before the full file name took priority; the previous owner when the owner
+/// changed; and every look-alike, because it may have imported this sidecar before it
+/// lost it.
 ///
 /// A row is settled once: the revision mark makes a second call return nothing. The
 /// work is bounded by `RECOVERY_LOOKALIKES` and stays inside the caller's household.
@@ -152,6 +154,7 @@ pub(super) async fn recover(
     let moves = assign_owners(tx, Scope::Sidecar(file)).await?;
     let owner = moves.first().map_or(previous, |(_, owner)| *owner);
     let mut stale = touched(&moves);
+    stale.extend(owner);
     let lookalikes: Vec<Uuid> = sqlx::query_scalar(LOOKALIKES)
         .bind(tx.household())
         .bind(&folder)
@@ -160,6 +163,6 @@ pub(super) async fn recover(
         .bind(RECOVERY_LOOKALIKES)
         .fetch_all(tx.conn())
         .await?;
-    stale.extend(lookalikes.into_iter().filter(|asset| Some(*asset) != owner));
+    stale.extend(lookalikes);
     Ok(stale)
 }
