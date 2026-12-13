@@ -38,6 +38,25 @@ class FakeBrowser implements BrowserAuthenticator {
     _callback,
   ).replace(queryParameters: {'code': 'code-1', 'state': 'other', 'iss': home});
 
+  /// A callback from another issuer than the server's.
+  static Uri otherIssuer(Uri request) => Uri.parse(_callback).replace(
+    queryParameters: {
+      'code': 'code-1',
+      'state': request.queryParameters['state']!,
+      'iss': 'https://evil.example.org',
+    },
+  );
+
+  /// A callback in which the server's page says the person was not allowed in, or failed.
+  static Uri Function(Uri) refused(String error) =>
+      (request) => Uri.parse(_callback).replace(
+        queryParameters: {
+          'error': error,
+          'state': request.queryParameters['state']!,
+          'iss': home,
+        },
+      );
+
   /// A person who closed the browser.
   static Uri? close(Uri request) => null;
 
@@ -64,6 +83,12 @@ class FakeServer {
 
   /// The token requests the app made.
   final tokenRequests = <Map<String, String>>[];
+
+  /// Answers the token request with this status and no tokens, when set.
+  int? tokenStatus;
+
+  /// Puts another attempt's nonce in the ID token, so the app must refuse it.
+  bool wrongNonce = false;
 
   http.Client get client => MockClient((request) async {
     switch (request.url.path) {
@@ -93,13 +118,18 @@ class FakeServer {
         });
       case '/oauth/token':
         tokenRequests.add(request.bodyFields);
-        return _json(_tokens());
+        final status = tokenStatus;
+        return status != null
+            ? http.Response('SENTINEL /data/user/0/secret', status)
+            : _json(_tokens());
     }
     return http.Response('', 404);
   });
 
   Map<String, Object?> _tokens() {
-    final nonce = browser.opened.last.queryParameters['nonce'];
+    final nonce = wrongNonce
+        ? 'other'
+        : browser.opened.last.queryParameters['nonce'];
     final input =
         '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
         '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';

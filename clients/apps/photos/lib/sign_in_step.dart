@@ -16,6 +16,7 @@ class SignInStep extends StatelessWidget {
     required this.onUseAnotherAddress,
     required this.onSignIn,
     this.notice,
+    this.signInFocus,
     this.declineLabel,
     this.onDecline,
     this.busy = false,
@@ -33,6 +34,9 @@ class SignInStep extends StatelessWidget {
 
   /// Opens the sign-in; null shows the button disabled while something is in flight.
   final VoidCallback? onSignIn;
+
+  /// The focus of the Sign in button, so a caller can put it back there after an attempt.
+  final FocusNode? signInFocus;
 
   /// The text of a button that turns the step down, for example "Don't follow https://new"; no
   /// such button when null.
@@ -78,6 +82,7 @@ class SignInStep extends StatelessWidget {
         ],
         SizedBox(height: tokens.space6),
         FilledButton(
+          focusNode: signInFocus,
           onPressed: onSignIn,
           style: touchTarget(),
           child: const Text('Sign in'),
