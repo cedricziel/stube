@@ -1269,4 +1269,17 @@ mod tests {
         assert_eq!(result.skipped, [skipped(clip, PhotosSkipReason::NotFound)]);
         assert_eq!(w.rows(album).await, 0);
     }
+
+    #[tokio::test]
+    async fn adding_clip_of_hidden_still_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip, _) = crate::http::tests::live_photo(w.db(), w.home, &w.owner).await;
+        w.hide(still, &w.owner).await;
+
+        let result = w.add(album, &[clip]).await.unwrap();
+
+        assert_eq!(result.skipped, [skipped(clip, PhotosSkipReason::NotFound)]);
+        assert_eq!(w.rows(album).await, 0);
+    }
 }

@@ -2470,4 +2470,53 @@ pub(crate) mod tests {
         assert_eq!(listed.items[0].count, 1);
         assert_eq!(got.cover, Some(global_asset(visible)));
     }
+
+    #[tokio::test]
+    async fn get_probe_cap_hit_between_clip_and_still_falls_back() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (_, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness_with(db, serde_json::json!({}), |authz| {
+            Arc::new(ProbeAuthz(authz))
+        });
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Edge").await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        item(&mut tx, album, clip, &owner).await;
+        // 63 newer photos nobody holds make 63 checks; the held clip's own check is the 64th, so
+        // the check on its still would be the 65th and the probe must not decide the clip.
+        unheld_items(&mut tx, album, &owner, 63).await;
+        LIBRARY_CHECKS.with(|n| n.set(0));
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
+        assert!(LIBRARY_CHECKS.with(std::cell::Cell::get) <= super::COVER_PROBE);
+    }
+
+    #[tokio::test]
+    async fn hidden_still_outside_album_withholds_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (still, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Clip only").await;
+        item(&mut tx, album, clip, &owner).await;
+        hide(&mut tx, still, &owner).await;
+
+        // The still is not in the album and the owner hides it, but it still withholds its clip.
+        let listed = list(&h.ctx, &mut tx, &owner, &query(None), MAX_SET)
+            .await
+            .unwrap();
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(listed.items[0].count, 0);
+        assert_eq!(listed.items[0].cover, None);
+        assert_eq!(got.cover, None);
+    }
 }
