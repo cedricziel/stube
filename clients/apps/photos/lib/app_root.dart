@@ -24,8 +24,22 @@ class _Services {
   final AccountSelection selection;
 }
 
+/// Another signed-in account the person can open from a page that is about something else. It is
+/// offered, never taken: nothing is selected until the person taps it.
+class _Open {
+  const _Open(this.session, this.label);
+
+  final AccountSession session;
+  final String label;
+}
+
 sealed class _Page {
   const _Page();
+
+  /// The signed-in accounts this page offers to open.
+  List<_Open> get openable => const [];
+
+  _Page withOpenable(List<_Open> openable) => this;
 }
 
 class _Opening extends _Page {
@@ -38,7 +52,23 @@ class _NotPrivate extends _Page {
 }
 
 class _TryAgain extends _Page {
-  const _TryAgain(this.message, {this.refresh, this.canRetry = true});
+  const _TryAgain(
+    this.message, {
+    this.refresh,
+    this.canRetry = true,
+    this.openable = const [],
+  });
+
+  @override
+  final List<_Open> openable;
+
+  @override
+  _Page withOpenable(List<_Open> openable) => _TryAgain(
+    message,
+    refresh: refresh,
+    canRetry: canRetry,
+    openable: openable,
+  );
 
   final String message;
 
@@ -51,16 +81,28 @@ class _TryAgain extends _Page {
 }
 
 class _Connect extends _Page {
-  const _Connect([this.notice]);
+  const _Connect([this.notice, this.openable = const []]);
 
   final String? notice;
+
+  @override
+  final List<_Open> openable;
+
+  @override
+  _Page withOpenable(List<_Open> openable) => _Connect(notice, openable);
 }
 
 class _SignIn extends _Page {
-  const _SignIn(this.server, this.notice);
+  const _SignIn(this.server, this.notice, [this.openable = const []]);
 
   final Server server;
   final String notice;
+
+  @override
+  final List<_Open> openable;
+
+  @override
+  _Page withOpenable(List<_Open> openable) => _SignIn(server, notice, openable);
 }
 
 class _SignedIn extends _Page {
@@ -87,6 +129,7 @@ class AppRoot extends StatefulWidget {
     this.createSessions,
     this.debugServers,
     this.selectionLog,
+    this.selectionWrite,
     super.key,
   });
 
@@ -111,6 +154,9 @@ class AppRoot extends StatefulWidget {
 
   /// Takes the code of a stored selection that could not be used, once each; the log when null.
   final void Function(String code)? selectionLog;
+
+  /// Writes the selection file; a test passes one that fails. The atomic writer when null.
+  final Future<void> Function(File file, String contents)? selectionWrite;
 
   @override
   State<AppRoot> createState() => _AppRootState();
@@ -170,6 +216,7 @@ class _AppRootState extends State<AppRoot> {
       AccountSelection(
         File('${base.path}/selection.json'),
         log: widget.selectionLog,
+        writeFile: widget.selectionWrite,
       ),
     );
   }
@@ -473,21 +520,41 @@ class _AppRootState extends State<AppRoot> {
     final pending = selection.pendingServer;
     final target = pending == null ? null : _serverNamed(pending, registry);
     if (target != null) {
-      return _SignIn(target, 'Sign in to ${canonicalOrigin(target.origin)}.');
+      final name = canonicalOrigin(target.origin);
+      return _SignIn(target, 'Sign in to $name.', [
+        for (final session in result.sessions)
+          if (canonicalOrigin(session.record.server) == name)
+            _Open(
+              session,
+              'Open ${_who(session.record)} (already signed in on $name)',
+            ),
+      ]);
     }
     if (key != null) {
+      final other = result.sessions.isEmpty ? null : result.sessions.first;
+      final open = other == null
+          ? const <_Open>[]
+          : [
+              _Open(
+                other,
+                'Open ${_who(other.record)} on '
+                '${canonicalOrigin(other.record.server)}',
+              ),
+            ];
       for (final record in result.signedOut) {
         if (record.accountKey == key) {
-          return _signInTo(
-                _serverOf(record, registry),
-                'You were signed out. Sign in again.',
-              ) ??
-              const _Connect(_serverUnknown);
+          return (_signInTo(
+                    _serverOf(record, registry),
+                    'You were signed out. Sign in again.',
+                  ) ??
+                  const _Connect(_serverUnknown))
+              .withOpenable(open);
         }
       }
       for (final entry in result.unavailable) {
         if (entry.record.accountKey == key) {
-          return _actionable(entry, registry) ?? _other(entry, registry);
+          return (_actionable(entry, registry) ?? _other(entry, registry))
+              .withOpenable(open);
         }
       }
     }
@@ -620,6 +687,16 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Who an account is, from its local record only.
+  static String _who(AccountRecord record) {
+    final name = record.name?.trim();
+    if (name != null && name.isNotEmpty) {
+      return name;
+    }
+    final email = record.email?.trim();
+    return email != null && email.isNotEmpty ? email : record.accountId;
+  }
+
   static Server? _serverOf(AccountRecord record, ServerRegistry registry) {
     final origin = canonicalOrigin(record.server);
     for (final server in registry.servers) {
@@ -630,8 +707,74 @@ class _AppRootState extends State<AppRoot> {
     return null;
   }
 
+  var _opening = false;
+
+  /// Opens an account the person chose from a page. The choice is saved best effort: a failed
+  /// write never stops the person from getting in, and says so in the log with its own code.
+  Future<void> _openAccount(AccountSession session) async {
+    if (_opening) {
+      return;
+    }
+    _opening = true;
+    try {
+      final store = _services!.selection;
+      try {
+        await store.select(session.record.accountKey);
+      } on Object {
+        store.noteUnusable('selection_write_failed');
+      }
+      if (mounted) {
+        setState(() => _page = _SignedIn(session));
+      }
+    } finally {
+      _opening = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final open = _page.openable;
+    final body = _body(context);
+    if (open.isEmpty) {
+      return body;
+    }
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Material(
+      child: Column(
+        children: <Widget>[
+          Expanded(child: body),
+          SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.4,
+              ),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  left: tokens.space6,
+                  right: tokens.space6,
+                  bottom: tokens.space4,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (final item in open)
+                      TextButton(
+                        onPressed: () => _openAccount(item.session),
+                        style: touchTarget(),
+                        child: Text(item.label, textAlign: TextAlign.center),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     final services = _services;
     return switch (_page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
