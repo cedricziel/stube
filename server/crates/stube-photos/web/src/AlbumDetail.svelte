@@ -220,6 +220,10 @@
           heading?.focus();
         }}
         onstale={stale}
+        canRemove={album.role === "owner"}
+        onremoved={() => {
+          void reread();
+        }}
       />
     {/key}
   {:else if status === "unavailable"}
