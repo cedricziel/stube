@@ -1,11 +1,11 @@
-//! Editing an album's details (photo-albums, owner-only phase): its title, description and
-//! sort order. Nothing else about an album is editable here: the cover, sharing and the
-//! item list have their own operations.
+//! Editing an album's details (photo-albums, owner-only phase): its title, description, sort
+//! order and cover. Nothing else about an album is editable here: sharing and the item list
+//! have their own operations.
 
 use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use stube_sdk::activity::{ActivityType, NewActivity};
 use stube_sdk::events::NewEvent;
 use stube_sdk::scope::TxScope;
@@ -16,7 +16,7 @@ use stube_sdk::{
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::album_items::{ALBUM_UPDATED, own_album};
+use crate::album_items::{ALBUM_UPDATED, asset_uuid, own_album, shown_items};
 use crate::albums::{self, Album, COLLECTION, MAX_DESCRIPTION, MAX_TITLE, SORTS, global_id};
 use crate::state::escape;
 
@@ -32,18 +32,66 @@ pub(crate) struct PhotosUpdateAlbum {
     /// `taken_desc`, `taken_asc` or `added_desc`. Never `null`.
     #[schema(nullable = false)]
     pub(crate) sort: Option<String>,
+    /// A global photo id sets the cover; `null` clears the chosen one, so the album falls back
+    /// to its newest photo; left out, the cover stays. The one field that may be `null`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(ignore)]
+    pub(crate) cover: Option<CoverChange>,
 }
+
+/// What an update does to the cover, when it names the cover at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CoverChange {
+    /// Choose this photo, a global id.
+    Set(String),
+    /// Drop the chosen cover: the album shows its newest photo again.
+    Clear,
+}
+
+/// A `cover` that is there is `Some`, `null` included, so it is told apart from one left out.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<CoverChange>, D::Error> {
+    let chosen = Option::<String>::deserialize(deserializer)?;
+    Ok(Some(chosen.map_or(CoverChange::Clear, CoverChange::Set)))
+}
+
+/// What every refusal of a cover says, whatever the reason: the photo is not in the album,
+/// the caller does not hold it, it is trashed or hidden, it is a clip its still withholds, or
+/// it belongs to another household. The reason would tell the caller what they may not know.
+const COVER_REFUSED: &str = "a cover is a photo this album shows you";
 
 impl PhotosUpdateAlbum {
     /// Reads a request body, as the route and the tool both do: a JSON object that names at
     /// least one of `title`, `description` and `sort`, each a string. Any other field, a
-    /// cover or a share link among them, is a fault of its own, pointing at it.
+    /// cover or a share link among them, is a fault of its own, pointing at it. The cover is
+    /// held back until the API names it: see [`Self::parse_with_cover`].
     pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
+        Self::read(body, false)
+    }
+
+    /// [`Self::parse`] that also reads `cover`, a string or `null`; the service tests use it
+    /// until a route and a tool do.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no route reads a cover until S4b")
+    )]
+    pub(crate) fn parse_with_cover(body: &[u8]) -> Result<Self, Problem> {
+        Self::read(body, true)
+    }
+
+    fn read(body: &[u8], with_cover: bool) -> Result<Self, Problem> {
         let fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         let mut update = Self::default();
         let mut faults = Vec::new();
         for (name, value) in fields {
+            if with_cover && name == "cover" {
+                match value {
+                    serde_json::Value::Null => update.cover = Some(CoverChange::Clear),
+                    serde_json::Value::String(id) => update.cover = Some(CoverChange::Set(id)),
+                    _ => faults.push(FieldError::new("/cover", "must be a string or null")),
+                }
+                continue;
+            }
             let slot = match name.as_str() {
                 "title" => &mut update.title,
                 "description" => &mut update.description,
@@ -65,9 +113,14 @@ impl PhotosUpdateAlbum {
             }
         }
         if faults.is_empty() && update == Self::default() {
+            let cover = if with_cover {
+                ", `sort` and `cover`"
+            } else {
+                " and `sort`"
+            };
             faults.push(FieldError::new(
                 "",
-                "name at least one of `title`, `description` and `sort`",
+                format!("name at least one of `title`, `description`{cover}"),
             ));
         }
         if faults.is_empty() {
@@ -77,8 +130,8 @@ impl PhotosUpdateAlbum {
         }
     }
 
-    /// The values after trimming the title, or the faults of the ones that do not fit.
-    fn checked(self) -> Result<Self, Problem> {
+    /// The values after trimming the title, with the faults of the ones that do not fit.
+    fn checked(self) -> (Self, Vec<FieldError>) {
         let mut faults = Vec::new();
         let title = self.title.map(|title| title.trim().to_owned());
         if let Some(title) = &title
@@ -105,11 +158,15 @@ impl PhotosUpdateAlbum {
                 format!("a sort is one of {}", SORTS.join(", ")),
             ));
         }
-        if faults.is_empty() {
-            Ok(Self { title, ..self })
-        } else {
-            Err(Problem::validation(faults))
+        if let Some(CoverChange::Set(cover)) = &self.cover
+            && asset_uuid(cover).is_none()
+        {
+            faults.push(FieldError::new(
+                "/cover",
+                "a cover is `stube:photos:asset:<uuid>`",
+            ));
         }
+        (Self { title, ..self }, faults)
     }
 }
 
@@ -185,36 +242,74 @@ pub(crate) async fn update(
     patch: PhotosUpdateAlbum,
 ) -> Result<Album, Problem> {
     let (account, sort) = own_album(ctx, tx, principal, id, true).await?;
-    let (title, description, revision): (String, String, i64) =
-        sqlx::query_as("SELECT title, description, revision FROM albums WHERE id = $1")
-            .bind(id)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+    let (title, description, cover, revision): (String, String, Option<Uuid>, i64) =
+        sqlx::query_as(
+            "SELECT title, description, cover_asset_id, revision FROM albums WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     precondition(revision)?;
-    let patch = patch.checked()?;
+    let patch = checked(ctx, tx, principal, id, account, patch).await?;
+    let new_cover = patch.cover.as_ref().map(|chosen| match chosen {
+        CoverChange::Set(id) => asset_uuid(id),
+        CoverChange::Clear => None,
+    });
     let changes = patch.title.as_ref().is_some_and(|new| *new != title)
         || patch
             .description
             .as_ref()
             .is_some_and(|new| *new != description)
-        || patch.sort.as_ref().is_some_and(|new| *new != sort);
+        || patch.sort.as_ref().is_some_and(|new| *new != sort)
+        || new_cover.is_some_and(|new| new != cover);
     if changes {
         let revision: i64 = sqlx::query_scalar(
             "UPDATE albums SET title = coalesce($2, title), \
              description = coalesce($3, description), sort = coalesce($4, sort), \
+             cover_asset_id = CASE WHEN $5 THEN $6 ELSE cover_asset_id END, \
              revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING revision",
         )
         .bind(id)
         .bind(patch.title)
         .bind(patch.description)
         .bind(patch.sort)
+        .bind(new_cover.is_some())
+        .bind(new_cover.flatten())
         .fetch_one(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
         record(ctx, tx, id, account, revision).await?;
     }
     albums::get(ctx, tx, principal, id).await
+}
+
+/// The patch with its values checked: every fault of a value that does not fit, and, for a
+/// cover that is well formed, whether the caller's own listing of the album shows it. A cover
+/// that it does not show is refused with one answer whatever the reason, so the refusal
+/// never says what the caller may not know.
+async fn checked(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    account: Uuid,
+    patch: PhotosUpdateAlbum,
+) -> Result<PhotosUpdateAlbum, Problem> {
+    let (patch, mut faults) = patch.checked();
+    if let Some(CoverChange::Set(cover)) = &patch.cover
+        && let Some(photo) = asset_uuid(cover)
+        && !shown_items(ctx, tx, principal, album, account, &[photo])
+            .await?
+            .contains(&photo)
+    {
+        faults.push(FieldError::new("/cover", COVER_REFUSED));
+    }
+    if faults.is_empty() {
+        Ok(patch)
+    } else {
+        Err(Problem::validation(faults))
+    }
 }
 
 /// What an edit that changed the album leaves behind: one `Update` activity, the event and
@@ -259,6 +354,7 @@ mod tests {
 
     use stube_db::Db;
     use stube_db::testing::TestDb;
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
     use stube_sdk::{HouseholdId, PageRequest};
 
@@ -266,7 +362,7 @@ mod tests {
 
     use super::*;
     use crate::album_listing::list_assets;
-    use crate::albums::tests::{Harness, album_of, harness, held, status};
+    use crate::albums::tests::{Harness, album_of, global_asset, harness, held, hide, status};
     use crate::test_support::{begin, household, member, migrated, wait_for_lock_waiter};
 
     struct World {
@@ -298,6 +394,21 @@ mod tests {
             title: title.map(str::to_owned),
             description: description.map(str::to_owned),
             sort: sort.map(str::to_owned),
+            cover: None,
+        }
+    }
+
+    fn cover_to(photo: Uuid) -> PhotosUpdateAlbum {
+        PhotosUpdateAlbum {
+            cover: Some(CoverChange::Set(global_asset(photo))),
+            ..PhotosUpdateAlbum::default()
+        }
+    }
+
+    fn clear_cover() -> PhotosUpdateAlbum {
+        PhotosUpdateAlbum {
+            cover: Some(CoverChange::Clear),
+            ..PhotosUpdateAlbum::default()
         }
     }
 
@@ -541,6 +652,10 @@ mod tests {
                 r#"{"cover_asset_id":"stube:photos:asset:x"}"#,
                 "/cover_asset_id",
             ),
+            // Until a route and a tool name it, the cover is a held field like any other.
+            (r#"{"cover":"stube:photos:asset:x"}"#, "/cover"),
+            (r#"{"cover":null}"#, "/cover"),
+            (r#"{"title":"a","cover":null}"#, "/cover"),
             (r#"{"title":"a","link_token":"x"}"#, "/link_token"),
             (r#"{"role":"owner"}"#, "/role"),
             (r#"{"title":7}"#, "/title"),
@@ -868,5 +983,549 @@ mod tests {
         assert_eq!(status(&second), 412);
         let row = w.row(album).await;
         assert_eq!((row.title.as_str(), row.revision), ("First", read + 1));
+    }
+
+    impl World {
+        /// A photo the owner holds, in `album`, taken at `taken`.
+        async fn photo_in(&self, album: Uuid, taken: &str) -> Uuid {
+            let mut tx = begin(self.db(), self.home).await;
+            let id = held(&mut tx, album, &self.owner, taken).await;
+            tx.commit().await.unwrap();
+            id
+        }
+
+        /// The cover the row holds: the chosen one, if any.
+        async fn chosen_cover(&self, album: Uuid) -> Option<Uuid> {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
+                .bind(album)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        }
+
+        /// The cover the owner is shown, by the album itself and by the list.
+        async fn shown_covers(&self, album: Uuid) -> (Option<String>, Option<String>) {
+            let mut tx = begin(self.db(), self.home).await;
+            let got = albums::get(&self.h.ctx, &mut tx, &self.owner, album)
+                .await
+                .unwrap();
+            let page = albums::list(
+                &self.h.ctx,
+                &mut tx,
+                &self.owner,
+                &albums::AlbumsQuery::default(),
+                1000,
+            )
+            .await
+            .unwrap();
+            let id = global_id(album).unwrap().to_string();
+            let listed = page.items.into_iter().find(|a| a.id == id).unwrap();
+            (got.cover, listed.cover)
+        }
+
+        /// A photo `who` holds in `home`, outside any album, and the file it comes from.
+        async fn photo_of(&self, who: &Principal, home: HouseholdId, taken: &str) -> (Uuid, Uuid) {
+            let mut tx = begin(self.db(), home).await;
+            let file = Uuid::now_v7();
+            let id = crate::http::tests::asset(&mut tx, who, file, taken).await;
+            tx.commit().await.unwrap();
+            (id, file)
+        }
+
+        /// Puts `photo` in `album` as a row, as an album that held it before a rule did.
+        async fn join(&self, album: Uuid, photo: Uuid) {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query(
+                "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(album)
+            .bind(photo)
+            .bind(self.owner.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn sql(&self, statement: &'static str, id: Uuid) {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query(statement)
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Takes `who`'s `viewer` tuple on `file` away: they lose `library` of its photos.
+        async fn revoke(&self, who: &Principal, file: Uuid) {
+            let viewer = TupleKey::new(
+                ObjectRef::new("files/file", file),
+                "viewer",
+                SubjectRef::new("core/account", who.account_id().unwrap().uuid()),
+            );
+            let mut tx = begin(self.db(), self.home).await;
+            crate::test_support::engine()
+                .write(&mut tx, who, &[], &[viewer])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// How many updated events, update activities and updated changes exist.
+        fn recorded(&self) -> (usize, usize, usize) {
+            (
+                self.updates().len(),
+                self.update_activities().len(),
+                self.updated_changes(),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_sets_cover_bumps_revision() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let newer = w.photo_in(album, "2026-07-12 10:00:00").await;
+        let before = w.row(album).await;
+        assert_eq!(w.shown_covers(album).await.0, Some(global_asset(newer)));
+
+        let edited = w.edit(album, cover_to(older)).await.unwrap();
+
+        assert_eq!(edited.cover, Some(global_asset(older)));
+        assert_eq!(edited.revision, before.revision + 1);
+        let after = w.row(album).await;
+        assert_eq!(after.revision, before.revision + 1);
+        assert!(after.updated_at > before.updated_at);
+        assert_eq!(w.chosen_cover(album).await, Some(older));
+        // Only the cover moved.
+        assert_eq!(
+            (&*after.title, &*after.description, &*after.sort),
+            (&*before.title, &*before.description, &*before.sort)
+        );
+        assert_eq!(w.recorded(), (1, 1, 1));
+        assert_eq!(
+            w.update_activities()[0].actor.uuid(),
+            w.owner.account_id().unwrap().uuid()
+        );
+    }
+
+    #[tokio::test]
+    async fn null_cover_falls_back_to_newest() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let newer = w.photo_in(album, "2026-07-12 10:00:00").await;
+        w.edit(album, cover_to(older)).await.unwrap();
+        assert_eq!(w.shown_covers(album).await.0, Some(global_asset(older)));
+
+        let cleared = w.edit(album, clear_cover()).await.unwrap();
+
+        assert_eq!(cleared.cover, Some(global_asset(newer)));
+        assert_eq!(w.chosen_cover(album).await, None);
+        assert_eq!(w.row(album).await.revision, 3);
+        assert_eq!(w.recorded(), (2, 2, 2));
+        let (got, listed) = w.shown_covers(album).await;
+        assert_eq!(
+            (got, listed),
+            (Some(global_asset(newer)), Some(global_asset(newer)))
+        );
+    }
+
+    #[tokio::test]
+    async fn omitted_cover_keeps_it() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        w.photo_in(album, "2026-07-12 10:00:00").await;
+        w.edit(album, cover_to(older)).await.unwrap();
+
+        // Every other field alone leaves the cover where it was.
+        for change in [
+            title("Alps"),
+            patch(None, Some("Snow"), None),
+            patch(None, None, Some("taken_asc")),
+        ] {
+            let edited = w.edit(album, change).await.unwrap();
+            assert_eq!(edited.cover, Some(global_asset(older)));
+            assert_eq!(w.chosen_cover(album).await, Some(older));
+        }
+        assert_eq!(w.row(album).await.revision, 5);
+    }
+
+    #[tokio::test]
+    async fn cover_and_title_change_together_in_one_revision() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        w.photo_in(album, "2026-07-12 10:00:00").await;
+        let mut both = cover_to(older);
+        both.title = Some("Alps".to_owned());
+
+        let edited = w.edit(album, both).await.unwrap();
+
+        assert_eq!((edited.title.as_str(), edited.revision), ("Alps", 2));
+        assert_eq!(edited.cover, Some(global_asset(older)));
+        assert_eq!(w.recorded(), (1, 1, 1));
+    }
+
+    #[tokio::test]
+    async fn noop_cover_keeps_revision() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        w.photo_in(album, "2026-07-12 10:00:00").await;
+
+        // No cover is chosen yet, so clearing it changes nothing.
+        let none = w.edit(album, clear_cover()).await.unwrap();
+        assert_eq!(none.revision, 1);
+        w.edit(album, cover_to(older)).await.unwrap();
+        let before = w.row(album).await;
+        let recorded = w.recorded();
+
+        let same = w.edit(album, cover_to(older)).await.unwrap();
+        let same_with_title = {
+            let mut patch = cover_to(older);
+            patch.title = Some("  Trip ".to_owned());
+            w.edit(album, patch).await.unwrap()
+        };
+
+        for answer in [&same, &same_with_title] {
+            assert_eq!(answer.revision, before.revision);
+            assert_eq!(answer.updated_at, before.updated_at);
+            assert_eq!(answer.cover, Some(global_asset(older)));
+        }
+        assert_eq!(w.row(album).await, before);
+        assert_eq!(w.recorded(), recorded);
+        // Even a no-op needs the revision the caller read.
+        let stale = w
+            .edit_with(&w.owner, album, expecting(9), cover_to(older))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&stale), 412);
+    }
+
+    #[tokio::test]
+    async fn hidden_trashed_revoked_absent_withheld_clip_and_foreign_cover_is_one_validation() {
+        let w = world().await;
+        let album = w.album().await;
+        let keep = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let hidden = w.photo_in(album, "2026-07-11 10:00:00").await;
+        let trashed = w.photo_in(album, "2026-07-12 10:00:00").await;
+        let (revoked, revoked_file) = w.photo_of(&w.owner, w.home, "2026-07-13 10:00:00").await;
+        w.join(album, revoked).await;
+        let (still, clip, _) = crate::http::tests::live_photo(w.db(), w.home, &w.owner).await;
+        w.join(album, still).await;
+        w.join(album, clip).await;
+        // Not in the album: a photo the owner holds, one another member holds, one no one has.
+        let outside = w.photo_of(&w.owner, w.home, "2026-07-14 10:00:00").await.0;
+        let other = member(w.db(), w.home, "member").await;
+        let theirs = w.photo_of(&other, w.home, "2026-07-14 11:00:00").await.0;
+        // A photo of another household, under an id the owner is told about nowhere.
+        let elsewhere = household(w.db(), "B").await;
+        let stranger = member(w.db(), elsewhere, "member").await;
+        let foreign = w
+            .photo_of(&stranger, elsewhere, "2026-07-14 12:00:00")
+            .await
+            .0;
+        let mut tx = begin(w.db(), w.home).await;
+        hide(&mut tx, hidden, &w.owner).await;
+        tx.commit().await.unwrap();
+        w.sql(
+            "UPDATE assets SET trashed_at = now() WHERE id = $1",
+            trashed,
+        )
+        .await;
+        w.revoke(&w.owner, revoked_file).await;
+        let before = w.row(album).await;
+
+        let mut problems = Vec::new();
+        for refused in [
+            hidden,
+            trashed,
+            revoked,
+            clip,
+            outside,
+            theirs,
+            foreign,
+            Uuid::now_v7(),
+        ] {
+            let problem = w.edit(album, cover_to(refused)).await.unwrap_err();
+            assert_eq!(status(&problem), 400, "{refused}");
+            assert_eq!(problem.type_uri(), "urn:stube:problem:validation");
+            let body = serde_json::to_string(&problem).unwrap();
+            assert!(body.contains("\"pointer\":\"/cover\""), "{body}");
+            assert!(body.contains(COVER_REFUSED), "{body}");
+            assert!(!body.contains(&refused.to_string()), "{body}");
+            problems.push(body);
+        }
+        // One answer for every reason, so none of them is told apart.
+        assert!(
+            problems.windows(2).all(|pair| pair[0] == pair[1]),
+            "{problems:?}"
+        );
+        w.assert_untouched(album, &before).await;
+        assert_eq!(w.chosen_cover(album).await, None);
+        // The paired still and a held photo are fine: the refusals are about the photos.
+        w.edit(album, cover_to(still)).await.unwrap();
+        w.edit(album, cover_to(keep)).await.unwrap();
+        assert_eq!(w.chosen_cover(album).await, Some(keep));
+    }
+
+    #[tokio::test]
+    async fn malformed_cover_is_validation_that_names_the_format() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let before = w.row(album).await;
+
+        for bad in [
+            String::new(),
+            photo.to_string(),
+            format!("stube:photos:album:{photo}"),
+            format!("stube:files:file:{photo}"),
+            "stube:photos:asset:nope".to_owned(),
+        ] {
+            let problem = w
+                .edit(
+                    album,
+                    PhotosUpdateAlbum {
+                        cover: Some(CoverChange::Set(bad.clone())),
+                        ..PhotosUpdateAlbum::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(status(&problem), 400, "{bad}");
+            let body = serde_json::to_string(&problem).unwrap();
+            assert!(body.contains("\"pointer\":\"/cover\""), "{bad}: {body}");
+        }
+        w.assert_untouched(album, &before).await;
+    }
+
+    /// What every caller who may not edit the album gets for a cover: the same status for a
+    /// real photo, a null, a stale revision and a made-up id, and nothing changed.
+    async fn assert_cover_refused(
+        w: &World,
+        who: &Principal,
+        album: Uuid,
+        photo: Uuid,
+        expected: u16,
+    ) {
+        let before = w.row(album).await;
+        for (precondition, attempt) in [
+            (before.revision, cover_to(photo)),
+            (before.revision + 5, cover_to(photo)),
+            (before.revision, cover_to(Uuid::now_v7())),
+            (before.revision, clear_cover()),
+        ] {
+            let problem = w
+                .edit_with(who, album, expecting(precondition), attempt)
+                .await
+                .unwrap_err();
+            assert_eq!(status(&problem), expected);
+        }
+        w.assert_untouched(album, &before).await;
+        assert_eq!(w.chosen_cover(album).await, None);
+    }
+
+    #[tokio::test]
+    async fn other_member_admin_guest_and_household_cover_is_404_and_link_is_403() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let other = member(w.db(), w.home, "member").await;
+        let admin = member(w.db(), w.home, "admin").await;
+        let guest = w.owner.clone().with_membership_role(Role::Guest);
+        let link = Principal::mint(
+            PrincipalKind::Link,
+            Jti::new("l"),
+            ["photos:read", "photos:write"].into_iter().collect(),
+        )
+        .with_household_id(w.home);
+
+        for who in [&other, &admin, &guest] {
+            assert_cover_refused(&w, who, album, photo, 404).await;
+        }
+        assert_cover_refused(&w, &link, album, photo, 403).await;
+
+        // Another household does not see the album at all.
+        let elsewhere = household(w.db(), "B").await;
+        let stranger = member(w.db(), elsewhere, "member").await;
+        let before = w.row(album).await;
+        let mut tx = begin(w.db(), elsewhere).await;
+        let problem = update(
+            &w.h.ctx,
+            &mut tx,
+            &stranger,
+            album,
+            expecting(1),
+            cover_to(photo),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(status(&problem), 404);
+        w.assert_untouched(album, &before).await;
+    }
+
+    #[tokio::test]
+    async fn cover_validation_after_authorization_and_revision() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let read = w.row(album).await.revision;
+        w.edit(album, title("Moved on")).await.unwrap();
+        let before = w.row(album).await;
+        let recorded = w.recorded();
+        let outside = Uuid::now_v7();
+        let other = member(w.db(), w.home, "member").await;
+
+        // A caller who may not see the album learns nothing from a bad cover: 404.
+        let denied = w
+            .edit_with(&other, album, expecting(read), cover_to(outside))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&denied), 404);
+        // A stale owner is told to re-read before the cover is judged: 412.
+        let stale = w
+            .edit_with(&w.owner, album, expecting(read), cover_to(outside))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&stale), 412);
+        let stale_good = w
+            .edit_with(&w.owner, album, expecting(read), cover_to(photo))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&stale_good), 412);
+        // A current owner is told what is wrong, the title's fault beside the cover's.
+        let mut both = cover_to(outside);
+        both.title = Some("   ".to_owned());
+        let invalid = w
+            .edit_with(&w.owner, album, expecting(before.revision), both)
+            .await
+            .unwrap_err();
+        assert_eq!(status(&invalid), 400);
+        let body = serde_json::to_string(&invalid).unwrap();
+        assert!(body.contains("\"pointer\":\"/title\""), "{body}");
+        assert!(body.contains("\"pointer\":\"/cover\""), "{body}");
+        assert_eq!(w.row(album).await, before);
+        assert_eq!(w.recorded(), recorded);
+    }
+
+    #[tokio::test]
+    async fn stale_cover_choice_never_overwrites_a_newer_cover() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let middle = w.photo_in(album, "2026-07-11 10:00:00").await;
+        w.photo_in(album, "2026-07-12 10:00:00").await;
+        let read = w.row(album).await.revision;
+        // Another device chooses a cover after this one read the album.
+        w.edit(album, cover_to(middle)).await.unwrap();
+
+        let stale = w
+            .edit_with(&w.owner, album, expecting(read), cover_to(older))
+            .await
+            .unwrap_err();
+        let stale_clear = w
+            .edit_with(&w.owner, album, expecting(read), clear_cover())
+            .await
+            .unwrap_err();
+
+        assert_eq!(status(&stale), 412);
+        assert_eq!(status(&stale_clear), 412);
+        assert_eq!(w.chosen_cover(album).await, Some(middle));
+        assert_eq!(w.row(album).await.revision, read + 1);
+    }
+
+    #[tokio::test]
+    async fn cover_shown_by_get_and_list() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let newer = w.photo_in(album, "2026-07-12 10:00:00").await;
+        assert_eq!(
+            w.shown_covers(album).await,
+            (Some(global_asset(newer)), Some(global_asset(newer)))
+        );
+
+        w.edit(album, cover_to(older)).await.unwrap();
+
+        assert_eq!(
+            w.shown_covers(album).await,
+            (Some(global_asset(older)), Some(global_asset(older)))
+        );
+    }
+
+    #[tokio::test]
+    async fn cover_event_has_no_ids() {
+        let w = world().await;
+        let album = w.album().await;
+        let older = w.photo_in(album, "2026-07-10 10:00:00").await;
+        w.photo_in(album, "2026-07-12 10:00:00").await;
+
+        w.edit(album, cover_to(older)).await.unwrap();
+        w.edit(album, clear_cover()).await.unwrap();
+
+        let events = w.updates();
+        assert_eq!(events.len(), 2);
+        for (event, revision) in events.iter().zip([2, 3]) {
+            let data: serde_json::Value = serde_json::from_str(&event.data).unwrap();
+            assert_eq!(
+                data,
+                serde_json::json!({ "revision": revision, "change": "details-updated" })
+            );
+            assert!(!event.data.contains(&older.to_string()), "{}", event.data);
+            assert_eq!(event.subject.uuid(), album);
+            assert_eq!(event.subject_version, Some(revision));
+        }
+        for activity in w.update_activities() {
+            assert!(activity.target.is_none());
+            assert!(!format!("{activity:?}").contains(&older.to_string()));
+        }
+    }
+
+    #[test]
+    fn parse_reads_cover_as_id_null_or_left_out() {
+        let id = global_asset(Uuid::now_v7());
+        let set = PhotosUpdateAlbum::parse_with_cover(format!(r#"{{"cover":"{id}"}}"#).as_bytes())
+            .unwrap();
+        assert_eq!(set.cover, Some(CoverChange::Set(id)));
+        // `null` alone is a request: it is told apart from a body that names nothing.
+        let cleared = PhotosUpdateAlbum::parse_with_cover(br#"{"cover":null}"#).unwrap();
+        assert_eq!(cleared.cover, Some(CoverChange::Clear));
+        let left_out = PhotosUpdateAlbum::parse_with_cover(br#"{"title":"a"}"#).unwrap();
+        assert_eq!(left_out.cover, None);
+        let both = PhotosUpdateAlbum::parse_with_cover(br#"{"title":"a","cover":null}"#).unwrap();
+        assert_eq!(
+            (both.title.as_deref(), both.cover),
+            (Some("a"), Some(CoverChange::Clear))
+        );
+
+        for (body, pointer) in [
+            (r#"{"cover":7}"#, "/cover"),
+            (r#"{"cover":["x"]}"#, "/cover"),
+            (r#"{"cover":{"id":"x"}}"#, "/cover"),
+            (r#"{"cover":true}"#, "/cover"),
+            (r#"{"cover":null,"cover_asset_id":null}"#, "/cover_asset_id"),
+            (r#"{"cover":null,"title":null}"#, "/title"),
+        ] {
+            let problem = PhotosUpdateAlbum::parse_with_cover(body.as_bytes()).unwrap_err();
+            let text = serde_json::to_string(&problem).unwrap();
+            assert!(
+                text.contains(&format!("\"pointer\":\"{pointer}\"")),
+                "{body}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn deserializing_keeps_null_apart_from_left_out() {
+        let null: PhotosUpdateAlbum = serde_json::from_str(r#"{"cover":null}"#).unwrap();
+        let out: PhotosUpdateAlbum = serde_json::from_str("{}").unwrap();
+        assert_eq!((null.cover, out.cover), (Some(CoverChange::Clear), None));
     }
 }

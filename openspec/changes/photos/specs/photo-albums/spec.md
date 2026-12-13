@@ -258,7 +258,7 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 
 ### Requirement: An owner edits an album's title, description and sort while albums are owner-only
 
-While an album is owner-only, `PATCH /albums/{id}` and `photos_update_album` SHALL let its owner change `title` (trimmed, 1 to 200 characters), `description` (at most 2000 characters, empty clears it) and `sort` (`taken_desc`, `taken_asc` or `added_desc`); a field left out is kept. A body that names no field, a value that does not fit, or any other field, the cover and share-link settings among them, SHALL be `400` `validation` with a pointer to that field. Delete, cover and sharing stay open.
+While an album is owner-only, `PATCH /albums/{id}` and `photos_update_album` SHALL let its owner change `title` (trimmed, 1 to 200 characters), `description` (at most 2000 characters, empty clears it) and `sort` (`taken_desc`, `taken_asc` or `added_desc`); a field left out is kept. A body that names no field, a value that does not fit, or any other field, a share-link setting among them, SHALL be `400` `validation` with a pointer to that field. Delete and sharing stay open.
 
 #### Scenario: Rename
 
@@ -274,6 +274,50 @@ While an album is owner-only, `PATCH /albums/{id}` and `photos_update_album` SHA
 
 - **WHEN** an owner sends `PATCH {"title": "   "}` or a `sort` that is none of the three orders
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` and the pointer of that field, and the album is unchanged
+
+### Requirement: An owner chooses an album's cover while albums are owner-only
+
+`PATCH /albums/{id}` and `photos_update_album` SHALL take an optional `cover`, the one field that may be `null`: left out keeps the cover, a global photo id chooses it, and `null` clears the choice, so the album shows its newest held photo again. Only a photo the owner's own listing shows SHALL be chosen. The cover SHALL be judged after the gate and the revision, like every value. A change SHALL record what a details edit records, with no photo id; choosing what is chosen changes nothing.
+
+#### Scenario: Choose a cover
+
+- **WHEN** an owner sends `PATCH {"cover": "<global id of a photo the album shows them>"}` with the current `If-Match`
+- **THEN** the response is 200 with that photo as `cover`, revision one higher and the new `ETag`, `GET` and the list show the same cover, and one `Update` activity, one event and one change were recorded
+
+#### Scenario: Clear the cover
+
+- **WHEN** an owner sends `PATCH {"cover": null}` after choosing a cover that is not the newest photo
+- **THEN** the response is 200 with the newest held photo as `cover`, and the stored choice is gone
+
+#### Scenario: A cover left out
+
+- **WHEN** an owner sends `PATCH {"title": "Alps"}` to an album with a chosen cover
+- **THEN** the cover is the one chosen before
+
+#### Scenario: A cover the listing does not show
+
+- **WHEN** an owner names as `cover` a photo that is hidden, trashed, revoked, not in the album, a withheld clip, or another household's
+- **THEN** each answer is the same 400 `validation` with the pointer `/cover` and one detail that names no id, so a refusal never says what the caller may not know, and the album is unchanged
+
+#### Scenario: Not a photo id
+
+- **WHEN** an owner names as `cover` a text that is not `stube:photos:asset:<uuid>`, or a value that is neither a string nor `null`
+- **THEN** the response is 400 `validation` with the pointer `/cover` and the album is unchanged
+
+#### Scenario: The event keeps the photo private
+
+- **WHEN** an owner chooses or clears a cover
+- **THEN** the event data holds the revision and `details-updated` and no photo id
+
+#### Scenario: A cover that is already chosen
+
+- **WHEN** an owner sends the cover that is chosen, or `null` when none is, with the current `If-Match`
+- **THEN** the response is 200 with the album and its unchanged `ETag`, and no revision, activity, event or change was recorded
+
+#### Scenario: A stale cover choice
+
+- **WHEN** an owner sends a cover with the `ETag` from before another device chose a cover
+- **THEN** the response is 412 and the cover the other device chose is kept
 
 ### Requirement: An edit of an album states the revision it read
 

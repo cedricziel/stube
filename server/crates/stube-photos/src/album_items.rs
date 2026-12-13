@@ -270,7 +270,7 @@ pub(crate) async fn remove(
 
 /// The ids among `ids` that the caller's own listing of `album` shows, which is what a removal
 /// may take out.
-async fn shown_items(
+pub(crate) async fn shown_items(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -566,6 +566,12 @@ impl PhotosRemoveAssets {
     }
 }
 
+/// The photo a global id `stube:photos:asset:<uuid>` names, or `None` for any other text.
+pub(crate) fn asset_uuid(id: &str) -> Option<Uuid> {
+    let id = id.parse::<GlobalId>().ok()?;
+    (id.module() == "photos" && id.type_name() == "asset").then(|| id.uuid())
+}
+
 /// The distinct photo ids `assets` names, in the order it first names them: 1 to [`MAX_ADD`]
 /// global photo ids, else a validation problem that points at what is wrong.
 fn distinct_ids(assets: &[String]) -> Result<Vec<Uuid>, Problem> {
@@ -579,13 +585,13 @@ fn distinct_ids(assets: &[String]) -> Result<Vec<Uuid>, Problem> {
     let mut ids = Vec::new();
     let mut faults = Vec::new();
     for (index, id) in assets.iter().enumerate() {
-        match id.parse::<GlobalId>() {
-            Ok(id) if id.module() == "photos" && id.type_name() == "asset" => {
-                if seen.insert(id.uuid()) {
-                    ids.push(id.uuid());
+        match asset_uuid(id) {
+            Some(id) => {
+                if seen.insert(id) {
+                    ids.push(id);
                 }
             }
-            _ => faults.push(FieldError::new(
+            None => faults.push(FieldError::new(
                 format!("/assets/{index}"),
                 "a photo is `stube:photos:asset:<uuid>`",
             )),
