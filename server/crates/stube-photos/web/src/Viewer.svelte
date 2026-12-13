@@ -276,8 +276,8 @@
   }
 
   // A swipe of one finger across the stage goes to the next or previous asset, as the arrow keys do.
-  // It is left to the browser at actual size, where the photo pans, and to the player's own controls;
-  // a second finger cancels it.
+  // It is left to the browser at actual size, where the photo pans, and to a player with controls,
+  // wherever on it the swipe starts; a second finger cancels it. The stage holds no other control.
   let swipe: { id: number; at: Point; time: number } | null = null;
   const touching = new SvelteSet<number>();
   // A finger that never lifted inside the stage must not cancel the swipes that follow.
@@ -286,23 +286,31 @@
     touching.clear();
     swipe = null;
   });
-  function swipeStart(event: PointerEvent): void {
+  function swipeStart(event: PointerEvent & { currentTarget: HTMLElement }): void {
     if (event.pointerType === "mouse") return;
+    // A primary pointer means no other pointer of its type is down, whatever was left behind.
+    if (event.isPrimary) touching.clear();
     touching.add(event.pointerId);
     if (touching.size > 1) {
       swipe = null;
       return;
     }
     const target = event.target instanceof Element ? event.target : null;
-    if (originalStatus === "ready" || target?.closest("video[controls], button, a, input, [role=slider]"))
-      return;
+    if (originalStatus === "ready" || target?.closest("video[controls]")) return;
     swipe = { id: event.pointerId, at: { x: event.clientX, y: event.clientY }, time: event.timeStamp };
+    // The release then comes to the stage even when it happens outside it or the pressed element is gone.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A pointer that is already gone has nothing to capture.
+    }
   }
   function swipeEnd(event: PointerEvent): void {
     touching.delete(event.pointerId);
     const started = swipe;
-    swipe = null;
-    if (event.type === "pointercancel" || started?.id !== event.pointerId) return;
+    if (started?.id === event.pointerId) swipe = null;
+    // A lost capture, like a cancel, ends the gesture without going anywhere.
+    if (event.type !== "pointerup" || started?.id !== event.pointerId) return;
     const step = swipeStep(started.at, { x: event.clientX, y: event.clientY }, event.timeStamp - started.time);
     if (step !== 0) move(step);
   }
@@ -657,6 +665,7 @@
         onpointerdown={swipeStart}
         onpointerup={swipeEnd}
         onpointercancel={swipeEnd}
+        onlostpointercapture={swipeEnd}
       >
         {#if playing}
           {#key asset.id}
@@ -899,8 +908,8 @@
     background: var(--surface-sunken);
     border-radius: var(--radius-md);
     overflow: hidden;
-    /* A sideways swipe is the viewer's, up and down is the page's. */
-    touch-action: pan-y;
+    /* A sideways swipe is the viewer's; up and down and the pinch zoom stay the browser's. */
+    touch-action: pan-y pinch-zoom;
   }
   .stage img,
   .stage video {
