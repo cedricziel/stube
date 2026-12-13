@@ -645,6 +645,28 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _fileBlake3Meta = const VerificationMeta(
+    'fileBlake3',
+  );
+  @override
+  late final GeneratedColumn<String> fileBlake3 = GeneratedColumn<String>(
+    'file_blake3',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _fileSizeMeta = const VerificationMeta(
+    'fileSize',
+  );
+  @override
+  late final GeneratedColumn<int> fileSize = GeneratedColumn<int>(
+    'file_size',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _takenAtMeta = const VerificationMeta(
     'takenAt',
   );
@@ -673,6 +695,8 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     uploadSize,
     fileId,
     fileName,
+    fileBlake3,
+    fileSize,
     takenAt,
   ];
   @override
@@ -793,6 +817,18 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta),
       );
     }
+    if (data.containsKey('file_blake3')) {
+      context.handle(
+        _fileBlake3Meta,
+        fileBlake3.isAcceptableOrUnknown(data['file_blake3']!, _fileBlake3Meta),
+      );
+    }
+    if (data.containsKey('file_size')) {
+      context.handle(
+        _fileSizeMeta,
+        fileSize.isAcceptableOrUnknown(data['file_size']!, _fileSizeMeta),
+      );
+    }
     if (data.containsKey('taken_at')) {
       context.handle(
         _takenAtMeta,
@@ -868,6 +904,14 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         DriftSqlType.string,
         data['${effectivePrefix}file_name'],
       ),
+      fileBlake3: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_blake3'],
+      ),
+      fileSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_size'],
+      ),
       takenAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}taken_at'],
@@ -930,6 +974,14 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
   /// The name of that Files entry.
   final String? fileName;
 
+  /// BLAKE3 of the content that Files entry holds. Set when the resource is
+  /// done and kept when a modification resets the row, so a later hash can tell
+  /// an edit (different content) from a metadata-only change (same content).
+  final String? fileBlake3;
+
+  /// Byte length of that content.
+  final int? fileSize;
+
   /// When the media was taken.
   final int? takenAt;
   const AssetRow({
@@ -948,6 +1000,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     this.uploadSize,
     this.fileId,
     this.fileName,
+    this.fileBlake3,
+    this.fileSize,
     this.takenAt,
   });
   @override
@@ -985,6 +1039,12 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     }
     if (!nullToAbsent || fileName != null) {
       map['file_name'] = Variable<String>(fileName);
+    }
+    if (!nullToAbsent || fileBlake3 != null) {
+      map['file_blake3'] = Variable<String>(fileBlake3);
+    }
+    if (!nullToAbsent || fileSize != null) {
+      map['file_size'] = Variable<int>(fileSize);
     }
     if (!nullToAbsent || takenAt != null) {
       map['taken_at'] = Variable<int>(takenAt);
@@ -1025,6 +1085,12 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       fileName: fileName == null && nullToAbsent
           ? const Value.absent()
           : Value(fileName),
+      fileBlake3: fileBlake3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fileBlake3),
+      fileSize: fileSize == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fileSize),
       takenAt: takenAt == null && nullToAbsent
           ? const Value.absent()
           : Value(takenAt),
@@ -1052,6 +1118,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       uploadSize: serializer.fromJson<int?>(json['uploadSize']),
       fileId: serializer.fromJson<String?>(json['fileId']),
       fileName: serializer.fromJson<String?>(json['fileName']),
+      fileBlake3: serializer.fromJson<String?>(json['fileBlake3']),
+      fileSize: serializer.fromJson<int?>(json['fileSize']),
       takenAt: serializer.fromJson<int?>(json['takenAt']),
     );
   }
@@ -1074,6 +1142,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       'uploadSize': serializer.toJson<int?>(uploadSize),
       'fileId': serializer.toJson<String?>(fileId),
       'fileName': serializer.toJson<String?>(fileName),
+      'fileBlake3': serializer.toJson<String?>(fileBlake3),
+      'fileSize': serializer.toJson<int?>(fileSize),
       'takenAt': serializer.toJson<int?>(takenAt),
     };
   }
@@ -1094,6 +1164,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     Value<int?> uploadSize = const Value.absent(),
     Value<String?> fileId = const Value.absent(),
     Value<String?> fileName = const Value.absent(),
+    Value<String?> fileBlake3 = const Value.absent(),
+    Value<int?> fileSize = const Value.absent(),
     Value<int?> takenAt = const Value.absent(),
   }) => AssetRow(
     localId: localId ?? this.localId,
@@ -1111,6 +1183,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     uploadSize: uploadSize.present ? uploadSize.value : this.uploadSize,
     fileId: fileId.present ? fileId.value : this.fileId,
     fileName: fileName.present ? fileName.value : this.fileName,
+    fileBlake3: fileBlake3.present ? fileBlake3.value : this.fileBlake3,
+    fileSize: fileSize.present ? fileSize.value : this.fileSize,
     takenAt: takenAt.present ? takenAt.value : this.takenAt,
   );
   AssetRow copyWithCompanion(AssetsCompanion data) {
@@ -1138,6 +1212,10 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           : this.uploadSize,
       fileId: data.fileId.present ? data.fileId.value : this.fileId,
       fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      fileBlake3: data.fileBlake3.present
+          ? data.fileBlake3.value
+          : this.fileBlake3,
+      fileSize: data.fileSize.present ? data.fileSize.value : this.fileSize,
       takenAt: data.takenAt.present ? data.takenAt.value : this.takenAt,
     );
   }
@@ -1160,6 +1238,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           ..write('uploadSize: $uploadSize, ')
           ..write('fileId: $fileId, ')
           ..write('fileName: $fileName, ')
+          ..write('fileBlake3: $fileBlake3, ')
+          ..write('fileSize: $fileSize, ')
           ..write('takenAt: $takenAt')
           ..write(')'))
         .toString();
@@ -1182,6 +1262,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     uploadSize,
     fileId,
     fileName,
+    fileBlake3,
+    fileSize,
     takenAt,
   );
   @override
@@ -1203,6 +1285,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           other.uploadSize == this.uploadSize &&
           other.fileId == this.fileId &&
           other.fileName == this.fileName &&
+          other.fileBlake3 == this.fileBlake3 &&
+          other.fileSize == this.fileSize &&
           other.takenAt == this.takenAt);
 }
 
@@ -1222,6 +1306,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
   final Value<int?> uploadSize;
   final Value<String?> fileId;
   final Value<String?> fileName;
+  final Value<String?> fileBlake3;
+  final Value<int?> fileSize;
   final Value<int?> takenAt;
   final Value<int> rowid;
   const AssetsCompanion({
@@ -1240,6 +1326,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.uploadSize = const Value.absent(),
     this.fileId = const Value.absent(),
     this.fileName = const Value.absent(),
+    this.fileBlake3 = const Value.absent(),
+    this.fileSize = const Value.absent(),
     this.takenAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1259,6 +1347,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.uploadSize = const Value.absent(),
     this.fileId = const Value.absent(),
     this.fileName = const Value.absent(),
+    this.fileBlake3 = const Value.absent(),
+    this.fileSize = const Value.absent(),
     this.takenAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : localId = Value(localId),
@@ -1282,6 +1372,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Expression<int>? uploadSize,
     Expression<String>? fileId,
     Expression<String>? fileName,
+    Expression<String>? fileBlake3,
+    Expression<int>? fileSize,
     Expression<int>? takenAt,
     Expression<int>? rowid,
   }) {
@@ -1301,6 +1393,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       if (uploadSize != null) 'upload_size': uploadSize,
       if (fileId != null) 'file_id': fileId,
       if (fileName != null) 'file_name': fileName,
+      if (fileBlake3 != null) 'file_blake3': fileBlake3,
+      if (fileSize != null) 'file_size': fileSize,
       if (takenAt != null) 'taken_at': takenAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1322,6 +1416,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Value<int?>? uploadSize,
     Value<String?>? fileId,
     Value<String?>? fileName,
+    Value<String?>? fileBlake3,
+    Value<int?>? fileSize,
     Value<int?>? takenAt,
     Value<int>? rowid,
   }) {
@@ -1341,6 +1437,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       uploadSize: uploadSize ?? this.uploadSize,
       fileId: fileId ?? this.fileId,
       fileName: fileName ?? this.fileName,
+      fileBlake3: fileBlake3 ?? this.fileBlake3,
+      fileSize: fileSize ?? this.fileSize,
       takenAt: takenAt ?? this.takenAt,
       rowid: rowid ?? this.rowid,
     );
@@ -1394,6 +1492,12 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     if (fileName.present) {
       map['file_name'] = Variable<String>(fileName.value);
     }
+    if (fileBlake3.present) {
+      map['file_blake3'] = Variable<String>(fileBlake3.value);
+    }
+    if (fileSize.present) {
+      map['file_size'] = Variable<int>(fileSize.value);
+    }
     if (takenAt.present) {
       map['taken_at'] = Variable<int>(takenAt.value);
     }
@@ -1421,6 +1525,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
           ..write('uploadSize: $uploadSize, ')
           ..write('fileId: $fileId, ')
           ..write('fileName: $fileName, ')
+          ..write('fileBlake3: $fileBlake3, ')
+          ..write('fileSize: $fileSize, ')
           ..write('takenAt: $takenAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2270,6 +2376,8 @@ typedef $$AssetsTableCreateCompanionBuilder = AssetsCompanion Function({
   Value<int?> uploadSize,
   Value<String?> fileId,
   Value<String?> fileName,
+  Value<String?> fileBlake3,
+  Value<int?> fileSize,
   Value<int?> takenAt,
   Value<int> rowid,
 });
@@ -2289,6 +2397,8 @@ typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
   Value<int?> uploadSize,
   Value<String?> fileId,
   Value<String?> fileName,
+  Value<String?> fileBlake3,
+  Value<int?> fileSize,
   Value<int?> takenAt,
   Value<int> rowid,
 });
@@ -2374,6 +2484,16 @@ class $$AssetsTableFilterComposer
 
   ColumnFilters<String> get fileName => $composableBuilder(
     column: $table.fileName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileBlake3 => $composableBuilder(
+    column: $table.fileBlake3,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileSize => $composableBuilder(
+    column: $table.fileSize,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2467,6 +2587,16 @@ class $$AssetsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get fileBlake3 => $composableBuilder(
+    column: $table.fileBlake3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileSize => $composableBuilder(
+    column: $table.fileSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get takenAt => $composableBuilder(
     column: $table.takenAt,
     builder: (column) => ColumnOrderings(column),
@@ -2535,6 +2665,14 @@ class $$AssetsTableAnnotationComposer
   GeneratedColumn<String> get fileName =>
       $composableBuilder(column: $table.fileName, builder: (column) => column);
 
+  GeneratedColumn<String> get fileBlake3 => $composableBuilder(
+    column: $table.fileBlake3,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fileSize =>
+      $composableBuilder(column: $table.fileSize, builder: (column) => column);
+
   GeneratedColumn<int> get takenAt =>
       $composableBuilder(column: $table.takenAt, builder: (column) => column);
 }
@@ -2582,6 +2720,8 @@ class $$AssetsTableTableManager
                 Value<int?> uploadSize = const Value.absent(),
                 Value<String?> fileId = const Value.absent(),
                 Value<String?> fileName = const Value.absent(),
+                Value<String?> fileBlake3 = const Value.absent(),
+                Value<int?> fileSize = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion(
@@ -2600,6 +2740,8 @@ class $$AssetsTableTableManager
                 uploadSize: uploadSize,
                 fileId: fileId,
                 fileName: fileName,
+                fileBlake3: fileBlake3,
+                fileSize: fileSize,
                 takenAt: takenAt,
                 rowid: rowid,
               ),
@@ -2620,6 +2762,8 @@ class $$AssetsTableTableManager
                 Value<int?> uploadSize = const Value.absent(),
                 Value<String?> fileId = const Value.absent(),
                 Value<String?> fileName = const Value.absent(),
+                Value<String?> fileBlake3 = const Value.absent(),
+                Value<int?> fileSize = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion.insert(
@@ -2638,6 +2782,8 @@ class $$AssetsTableTableManager
                 uploadSize: uploadSize,
                 fileId: fileId,
                 fileName: fileName,
+                fileBlake3: fileBlake3,
+                fileSize: fileSize,
                 takenAt: takenAt,
                 rowid: rowid,
               ),

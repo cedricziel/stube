@@ -44,7 +44,13 @@ void main() {
     expect(await _columns(ledger, 'asset'), [
       'local_id', 'resource', 'device_id', 'modified_at', 'size', 'blake3',
       'status', 'attempts', 'last_problem', 'upload_url', 'idem_key',
-      'upload_blake3', 'upload_size', 'file_id', 'file_name', 'taken_at', //
+      'upload_blake3',
+      'upload_size',
+      'file_id',
+      'file_name',
+      'file_blake3',
+      'file_size',
+      'taken_at', //
     ]);
     expect(await _columns(ledger, 'run'), [
       'id', 'started_at', 'ended_at', 'trigger', 'uploaded', 'skipped',

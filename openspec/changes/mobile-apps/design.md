@@ -126,10 +126,14 @@ CREATE TABLE asset (local_id TEXT NOT NULL, resource TEXT NOT NULL,   -- 'photo'
   status TEXT NOT NULL CHECK (status IN ('pending','hashing','uploading','linking','done','skipped','failed')),
   attempts INTEGER NOT NULL DEFAULT 0, last_problem TEXT, upload_url TEXT, idem_key TEXT,
   upload_blake3 TEXT, upload_size INTEGER,           -- the content upload_url/idem_key belong to; blake3/size are the latest fresh hash
-  file_id TEXT, file_name TEXT, taken_at INTEGER, PRIMARY KEY (device_id, local_id, resource));
+  file_id TEXT, file_name TEXT,
+  file_blake3 TEXT, file_size INTEGER,               -- the content the Files link holds: set at done, kept when a modification resets the row
+  taken_at INTEGER, PRIMARY KEY (device_id, local_id, resource));
 CREATE TABLE run (id INTEGER PRIMARY KEY, started_at INTEGER, ended_at INTEGER, trigger TEXT,
   uploaded INTEGER, skipped INTEGER, failed INTEGER, bytes INTEGER, stop_reason TEXT);
 ```
+
+`file_blake3` and `file_size` amend schema v1 in place (the ledger is unshipped, as with `upload_blake3`): content, not metadata, decides whether a changed asset needs a new upload, so the engine compares a fresh hash with `file_blake3` and keeps the existing Files link when they are equal.
 
 Per asset resource, the pipeline is:
 
