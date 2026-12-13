@@ -33,6 +33,16 @@ class FakeBrowser implements BrowserAuthenticator {
     },
   );
 
+  /// Like [approve], with a code that names this request's nonce, so a late answer to an earlier
+  /// request still gets an ID token that checks out.
+  static Uri approveOwn(Uri request) => Uri.parse(_callback).replace(
+    queryParameters: {
+      'code': 'for-${request.queryParameters['nonce']}',
+      'state': request.queryParameters['state']!,
+      'iss': home,
+    },
+  );
+
   /// A callback that carries another attempt's `state`.
   static Uri wrongState(Uri request) => Uri.parse(
     _callback,
@@ -81,6 +91,9 @@ class FakeServer {
   /// The browser whose last request holds the `nonce` the ID token must echo.
   late FakeBrowser browser;
 
+  /// Every path the app asked of the server, in order; a revocation would show here.
+  final paths = <String>[];
+
   /// The token requests the app made.
   final tokenRequests = <Map<String, String>>[];
 
@@ -90,27 +103,36 @@ class FakeServer {
   /// Puts another attempt's nonce in the ID token, so the app must refuse it.
   bool wrongNonce = false;
 
+  /// Holds the answer to the server's own discovery until it completes, when set: an address
+  /// being added is then in flight for as long as a test needs.
+  Completer<void>? discoveryGate;
+
   http.Client get client => MockClient((request) async {
+    paths.add(request.url.path);
+    if (request.url.path == '/.well-known/stube') {
+      await discoveryGate?.future;
+    }
+    final origin = request.url.origin;
     switch (request.url.path) {
       case '/.well-known/stube':
         return _json({
           'name': 'Home',
           'version': '0.1.0',
-          'public_url': home,
+          'public_url': origin,
           'modules': [
             {'id': 'files', 'version': '0.1.0', 'api': '/api/files/v1'},
             {'id': 'photos', 'version': '0.1.0', 'api': '/api/photos/v1'},
           ],
           'links': {
-            'openid-configuration': '$home/.well-known/openid-configuration',
+            'openid-configuration': '$origin/.well-known/openid-configuration',
           },
         });
       case '/.well-known/openid-configuration':
         return _json({
-          'issuer': home,
-          'authorization_endpoint': '$home/oauth/authorize',
-          'token_endpoint': '$home/oauth/token',
-          'jwks_uri': '$home/.well-known/jwks.json',
+          'issuer': origin,
+          'authorization_endpoint': '$origin/oauth/authorize',
+          'token_endpoint': '$origin/oauth/token',
+          'jwks_uri': '$origin/.well-known/jwks.json',
         });
       case '/.well-known/jwks.json':
         return _json({
@@ -121,14 +143,16 @@ class FakeServer {
         final status = tokenStatus;
         return status != null
             ? http.Response('SENTINEL /data/user/0/secret', status)
-            : _json(_tokens());
+            : _json(_tokens(request.bodyFields['code'] ?? ''));
     }
     return http.Response('', 404);
   });
 
-  Map<String, Object?> _tokens() {
+  Map<String, Object?> _tokens(String code) {
     final nonce = wrongNonce
         ? 'other'
+        : code.startsWith('for-')
+        ? code.substring(4)
         : browser.opened.last.queryParameters['nonce'];
     final input =
         '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'

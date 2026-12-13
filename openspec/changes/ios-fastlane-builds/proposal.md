@@ -10,6 +10,7 @@ Stube has two iOS Flutter apps, but no shared Fastlane setup. Release builds dep
 - Keep routine signing reads in match's read-only mode. Add only missing profiles to the existing match repository, preserve current certificates and profiles, and never run `match nuke`.
 - Document required credentials by name and source. Keep all secret values out of the repository and logs.
 - When Release Please creates a repository release, build both apps with that release version and upload them to TestFlight for internal testing.
+- Let the maintainer start an internal-only Photos TestFlight build by hand from `main`, before the first release exists, through an opt-in input on the signed archives workflow.
 - Keep production App Store submission and external beta review out of the release lane.
 
 The app identities remain `Photos` (`dev.stube.photos`) and `General` (`dev.stube.general`). The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`; those names do not change the apps' on-device display names. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.

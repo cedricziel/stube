@@ -146,6 +146,18 @@ class _SignedIn extends _Page {
 /// granted: on a refusal, even over records an earlier run left, nothing account-related is built,
 /// read or written, and the person can try again. Restoring only reads; whatever it cannot use is
 /// explained in plain words and nothing is deleted.
+///
+/// A sign-in never changes what was saved about other accounts. It adds or updates the account
+/// that signed in and signs nothing out, forgets nothing and revokes nothing. The selection file is
+/// written only by a successful, current choice: an Open, or a sign-in that was kept while the
+/// page was still open. A sign-in whose page was closed before it was kept may leave the new
+/// account stored, but never selected. So on the next start:
+///
+/// * a selected account that is live opens, whatever else is stored;
+/// * a selected account that is signed out or unavailable shows its own page, with an "Open"
+///   choice for each other live account (including one that signed in after the page closed);
+/// * with nothing selected, the oldest live account opens, which is the only live one when a
+///   single sign-in just finished.
 class AppRoot extends StatefulWidget {
   /// Creates the root.
   const AppRoot({
@@ -222,13 +234,41 @@ class AppRootState extends State<AppRoot> {
   @visibleForTesting
   String get addressDraft => _draft;
 
-  /// An Open is saving its choice; no other action starts until it is done.
+  /// Whether one explicit action is in flight: an Open or a Don't follow saving its choice, or a
+  /// sign-in being kept. They share this flag, so only one runs at a time. While it is set the
+  /// page's competing controls are disabled, and the system's Back is held by the sign-in page's
+  /// own pop scope and by the address screen's `holdBack`, on first run too. Whoever sets it
+  /// clears it when the action ends, however it ends.
   bool _saving = false;
+
+  /// The one browser sign-in at a time. Reaching its commit point holds every competing action
+  /// ([_saving]) until the sign-in is kept.
+  late final SignInFlow _flow = SignInFlow(
+    generation: () => _choice,
+    hold: _setSaving,
+    log: (code) => _services?.selection.noteUnusable(code),
+  );
 
   @override
   void initState() {
     super.initState();
     unawaited(_start());
+  }
+
+  @override
+  void dispose() {
+    _flow.dispose();
+    super.dispose();
+  }
+
+  /// Holds or releases every competing action. Through the state when the page is open, so what
+  /// is disabled follows; once it is closed only the flag changes.
+  void _setSaving(bool saving) {
+    if (mounted) {
+      setState(() => _saving = saving);
+    } else {
+      _saving = saving;
+    }
   }
 
   AccountSessions _newSessions(Directory base) {
@@ -843,7 +883,7 @@ class AppRootState extends State<AppRoot> {
       store.noteUnusable('selection_write_failed');
       saved = false;
     } finally {
-      _saving = false;
+      _setSaving(false);
     }
     if (!saved) {
       _show(
@@ -906,11 +946,7 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      } else {
-        _saving = false;
-      }
+      _setSaving(false);
     }
     if (mounted && turn == _choice) {
       unawaited(_start());
@@ -949,12 +985,14 @@ class AppRootState extends State<AppRoot> {
     String? declineLabel,
     VoidCallback? onDecline,
   }) => SignInPanel(
+    key: ValueKey(canonicalOrigin(server.origin)),
     server: server,
     title: title,
     notice: notice,
     sessions: services.sessions,
     browser: widget.browser,
     httpClient: widget.httpClient,
+    flow: _flow,
     busy: _saving,
     declineLabel: declineLabel,
     onDecline: onDecline,
@@ -1031,20 +1069,24 @@ class AppRootState extends State<AppRoot> {
           notice: notice,
           onAdded: pending == null ? null : (added) => _added(added, pending),
           onBack: back == null ? null : () => _backFromConnect(back),
+          holdBack: _saving,
           initialAddress: _draft,
           onAddressChanged: (value) => _draft = value,
         ),
-      final _SignIn page => _Centered(
-        child: _panel(
-          services!,
-          page.server,
-          'Sign in to ${canonicalOrigin(page.server.origin)}',
-          page.notice,
-          () => _useAnotherAddress(page),
-          declineLabel: page.pending == null
-              ? null
-              : "Don't follow ${canonicalOrigin(page.server.origin)}",
-          onDecline: page.pending == null ? null : () => _dontFollow(page),
+      final _SignIn page => PopScope(
+        canPop: !_saving,
+        child: _Centered(
+          child: _panel(
+            services!,
+            page.server,
+            'Sign in to ${canonicalOrigin(page.server.origin)}',
+            page.notice,
+            () => _useAnotherAddress(page),
+            declineLabel: page.pending == null
+                ? null
+                : "Don't follow ${canonicalOrigin(page.server.origin)}",
+            onDecline: page.pending == null ? null : () => _dontFollow(page),
+          ),
         ),
       ),
       _SignedIn(:final session, :final notice) => SignedInScreen(

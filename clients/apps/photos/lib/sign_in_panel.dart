@@ -11,6 +11,102 @@ const photosOAuthApp = OAuthApp(
   modules: ['photos', 'files'],
 );
 
+/// One browser sign-in, from the tap on Sign in to the account being kept or the attempt ending.
+class SignInAttempt {
+  SignInAttempt._(this._flow, this._turn);
+
+  final SignInFlow _flow;
+  final int _turn;
+  bool _left = false;
+
+  /// Set at the commit point: from then on only closing the page interrupts the attempt.
+  bool _kept = false;
+
+  /// Whether the person has not chosen anything else since the attempt started and the panel it
+  /// started from is still on screen. An abandoned attempt keeps nothing, writes nothing and shows
+  /// nothing.
+  bool get isCurrent => !_left && !_flow._closed && _turn == _flow.generation();
+}
+
+/// The one browser sign-in a page allows at a time. The page owns it; a panel only asks to
+/// start one and shows whether one is running.
+///
+/// A sign-in has two phases. Until it reaches its commit point (the call to
+/// [AccountSessions.adopt]) the person may do anything else on the page; doing so abandons it, and
+/// the next Sign in may start a new attempt while the old browser is still open. From the commit
+/// point until the account is kept, the page holds every competing action ([hold] tells it) and
+/// only closing the page can interrupt.
+class SignInFlow extends ChangeNotifier {
+  /// Creates the sign-in state of one page.
+  SignInFlow({required this.generation, required this.hold, required this.log});
+
+  /// Counts the person's explicit actions; an attempt that started at one value is abandoned when
+  /// this reads another.
+  final int Function() generation;
+
+  /// Called with true right before the sign-in is kept and with false right after, however it
+  /// ended; the page holds its competing actions in between.
+  final void Function(bool keeping) hold;
+
+  /// Takes the code of something worth logging; never anything the person or server said.
+  final void Function(String code) log;
+
+  SignInAttempt? _attempt;
+  bool _closed = false;
+
+  /// Whether a sign-in that was not abandoned is running; Sign in waits until it ends.
+  bool get running => _attempt?.isCurrent ?? false;
+
+  /// Starts an attempt, or null when one is running. An abandoned attempt does not count.
+  SignInAttempt? begin() {
+    if (_closed || running) {
+      return null;
+    }
+    final attempt = SignInAttempt._(this, generation());
+    _attempt = attempt;
+    notifyListeners();
+    return attempt;
+  }
+
+  /// The panel the attempt started from is gone: the attempt is abandoned. Nothing is notified: a
+  /// panel is gone while the tree is being rebuilt, and whatever shows next reads [running] when
+  /// it builds.
+  void leave(SignInAttempt attempt) {
+    if (!attempt._kept) {
+      attempt._left = true;
+    }
+  }
+
+  /// Marks [attempt] as the one being kept and holds the page.
+  void keep(SignInAttempt attempt) {
+    attempt._kept = true;
+    hold(true);
+  }
+
+  /// [attempt] is over, whatever its end. The page is released if it was holding.
+  void end(SignInAttempt attempt) {
+    if (attempt._kept) {
+      hold(false);
+    }
+    if (identical(_attempt, attempt)) {
+      _attempt = null;
+      _changed();
+    }
+  }
+
+  void _changed() {
+    if (!_closed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+}
+
 /// The sign-in step with its behaviour: opens the server's sign-in in the platform browser and
 /// keeps the sign-in through [AccountSessions.adopt] (mobile-apps group 17).
 ///
@@ -27,6 +123,7 @@ class SignInPanel extends StatefulWidget {
     required this.sessions,
     required this.browser,
     required this.httpClient,
+    required this.flow,
     required this.onSignedIn,
     required this.onUseAnotherAddress,
     this.notice,
@@ -54,6 +151,9 @@ class SignInPanel extends StatefulWidget {
   /// The client the token request goes through.
   final http.Client httpClient;
 
+  /// The sign-in that may run, shared by every panel of the page.
+  final SignInFlow flow;
+
   /// Whether something else on the page is in flight, so no sign-in starts.
   final bool busy;
 
@@ -80,25 +180,34 @@ class _SignInPanelState extends State<SignInPanel> {
   /// What the last attempt said; the page's own notice shows until an attempt ends without an
   /// account.
   String? _outcome;
-  bool _working = false;
+  SignInAttempt? _attempt;
   final _signInFocus = FocusNode();
 
   @override
   void dispose() {
+    final attempt = _attempt;
+    if (attempt != null) {
+      widget.flow.leave(attempt);
+    }
     _signInFocus.dispose();
     super.dispose();
   }
 
+  /// Everything the attempt needs is taken here, before the first await: what the widget says
+  /// later belongs to whatever the page shows by then.
   Future<void> _signIn() async {
-    if (_working || widget.busy) {
+    final flow = widget.flow;
+    final attempt = widget.busy ? null : flow.begin();
+    if (attempt == null) {
       return;
     }
-    setState(() {
-      _working = true;
-      _outcome = null;
-    });
+    _attempt = attempt;
+    final server = widget.server;
+    final sessions = widget.sessions;
+    final onSignedIn = widget.onSignedIn;
+    setState(() => _outcome = null);
     final client = OAuthClient(
-      server: widget.server,
+      server: server,
       app: photosOAuthApp,
       browser: widget.browser,
       httpClient: widget.httpClient,
@@ -106,9 +215,22 @@ class _SignInPanelState extends State<SignInPanel> {
     String? said;
     AccountSession? signedIn;
     try {
-      switch (await client.signIn()) {
+      SignInResult? result;
+      try {
+        result = await client.signIn();
+      } on Object {
+        result = null;
+      }
+      if (!mounted || !attempt.isCurrent) {
+        // The person chose something else while the browser was open: nothing is kept, written or
+        // shown. This check and the call to adopt share one turn of the event loop.
+        flow.log('sign_in_abandoned');
+        return;
+      }
+      switch (result) {
         case final SignInSucceeded done:
-          switch (await widget.sessions.adopt(widget.server, done)) {
+          flow.keep(attempt);
+          switch (await sessions.adopt(server, done)) {
             case SessionAdopted(:final session):
               signedIn = session;
             case AdoptFailed(:final failure):
@@ -118,21 +240,22 @@ class _SignInPanelState extends State<SignInPanel> {
           said = 'Sign-in was cancelled.';
         case SignInFailed(:final problem):
           said = _problemCopy(problem);
+        case null:
+          said = _unknown;
       }
     } on Object {
       said = _unknown;
+    } finally {
+      flow.end(attempt);
     }
     if (!mounted) {
       return;
     }
     if (signedIn != null) {
-      widget.onSignedIn(signedIn);
+      onSignedIn(signedIn);
       return;
     }
-    setState(() {
-      _working = false;
-      _outcome = said;
-    });
+    setState(() => _outcome = said);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _signInFocus.requestFocus();
@@ -141,16 +264,19 @@ class _SignInPanelState extends State<SignInPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => SignInStep(
-    server: widget.server,
-    title: widget.title,
-    notice: _outcome ?? widget.notice,
-    signInFocus: _signInFocus,
-    onSignIn: widget.busy || _working ? null : _signIn,
-    declineLabel: widget.declineLabel,
-    onDecline: widget.onDecline,
-    busy: widget.busy,
-    onUseAnotherAddress: widget.onUseAnotherAddress,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.flow,
+    builder: (context, _) => SignInStep(
+      server: widget.server,
+      title: widget.title,
+      notice: _outcome ?? widget.notice,
+      signInFocus: _signInFocus,
+      onSignIn: widget.busy || widget.flow.running ? null : _signIn,
+      declineLabel: widget.declineLabel,
+      onDecline: widget.onDecline,
+      busy: widget.busy,
+      onUseAnotherAddress: widget.onUseAnotherAddress,
+    ),
   );
 }
 
