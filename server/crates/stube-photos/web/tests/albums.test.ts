@@ -8,6 +8,7 @@ import {
   createAlbum,
   createKeyHolder,
   listAlbums,
+  retriesWithSameKey,
   serverFieldErrors,
   validateDraft,
 } from "../src/albums.ts";
@@ -224,5 +225,26 @@ describe("coverUrl", () => {
     expect(coverUrl(access, ASSET)).toBe(
       "/api/photos/v1/assets/00000000-0000-7000-8000-000000000002/thumbnail/thumb",
     );
+  });
+});
+
+describe("retriesWithSameKey", () => {
+  const failure = (status: number, type = "urn:stube:problem:internal") =>
+    new ProblemError({ type, title: "Failed", status }, new Response(null, { status }));
+
+  it("same_key_only_when_the_answer_was_not_stored", () => {
+    // No answer, a 5xx, and the answers the gateway never stores: a 429 (answered before the
+    // idempotency layer) and the 409 for a request with this key that is still running.
+    expect(retriesWithSameKey(new TypeError("offline"))).toBe(true);
+    expect(retriesWithSameKey(new DOMException("aborted", "AbortError"))).toBe(true);
+    expect(retriesWithSameKey(failure(500))).toBe(true);
+    expect(retriesWithSameKey(failure(503))).toBe(true);
+    expect(retriesWithSameKey(failure(409, "urn:stube:problem:conflict"))).toBe(true);
+    expect(retriesWithSameKey(failure(429, "urn:stube:problem:rate-limited"))).toBe(true);
+    // Every other answer is stored and would only be replayed.
+    expect(retriesWithSameKey(failure(400, "urn:stube:problem:validation"))).toBe(false);
+    expect(retriesWithSameKey(failure(403, "urn:stube:problem:forbidden"))).toBe(false);
+    expect(retriesWithSameKey(failure(409, "urn:stube:problem:photos:album-conflict"))).toBe(false);
+    expect(retriesWithSameKey(failure(422, "urn:stube:problem:idempotency-key-reused"))).toBe(false);
   });
 });

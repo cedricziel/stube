@@ -41,20 +41,42 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
 /** Opens this route at this width: three photos and two pages of albums behind the Albums tab. */
-async function openAt(width: number, route = "/", finalPage?: Promise<void>) {
+async function openAt(
+  width: number,
+  route = "/",
+  {
+    empty = false,
+    gate,
+    finalPage,
+  }: { empty?: boolean; gate?: Promise<void>; finalPage?: Promise<void> } = {},
+) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
   const requests: string[] = [];
-  ctx.api.fetch = (path) => {
+  ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     requests.push(url.pathname);
+    if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST")
+      return (gate ?? Promise.resolve()).then(
+        () =>
+        new Response(
+          JSON.stringify({
+            ...album(9),
+            title: (JSON.parse(typeof init.body === "string" ? init.body : "{}") as { title: string }).title,
+            sort: "manual",
+            revision: 1,
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        ),
+      );
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
+    if (url.pathname === "/api/photos/v1/albums" && empty) return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/albums") {
       if (url.searchParams.get("cursor") !== "c2")
         return Promise.resolve(json({ items: [album(1), album(2)], next_cursor: "c2" }));
@@ -98,6 +120,8 @@ describe("Albums at desktop width", () => {
     await userEvent.tab();
     expect(document.activeElement).toBe(navButton("Albums"));
     await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("New album");
+    await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {
@@ -111,6 +135,7 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
@@ -138,16 +163,17 @@ describe("Albums at desktop width", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await openAt(1280, "/albums", held);
+    await openAt(1280, "/albums", { finalPage: held });
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
     await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
+    await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
     expect(document.activeElement).toBe(navButton("Albums"));
 
     release();
@@ -223,6 +249,38 @@ describe("Albums at desktop width", () => {
     expect(picked()).toBe(2);
   });
 
+  it("create_album_with_keyboard", async () => {
+    await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("New album");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    expect((document.activeElement as HTMLInputElement).labels?.[0]?.textContent).toBe("Title");
+    await userEvent.keyboard("Summer{Enter}");
+
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("LI");
+    });
+    const tile = document.activeElement;
+    expect(tile?.textContent).toContain("Summer");
+    expect(document.querySelector("li")).toBe(tile);
+    const status = [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
+    await waitFor(() => {
+      expect(status?.textContent).toBe("Album created");
+    });
+  });
+
   it("albums_to_changed_view_loads_the_new_timeline", async () => {
     const { ctx, requests } = await openAt(1280);
     await waitFor(() => {
@@ -243,5 +301,34 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector('[aria-label="Loading Photos timeline"]')).toBeNull();
       expect(options()).toHaveLength(3);
     });
+  });
+
+  it("escape_while_pending_from_empty_state_keeps_focus", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAt(1280, "/albums", { empty: true, gate });
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("No albums yet");
+    });
+    await userEvent.click(page.getByRole("button", { name: "New album" }));
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    await userEvent.keyboard("Summer{Enter}");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(document.querySelector("dialog[open]")).not.toBeNull();
+    expect(document.querySelector<HTMLButtonElement>("dialog[open] button:disabled")?.textContent.trim()).toBe("Cancel");
+    release();
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("LI");
+    });
+    expect(document.activeElement?.textContent).toContain("Summer");
   });
 });
