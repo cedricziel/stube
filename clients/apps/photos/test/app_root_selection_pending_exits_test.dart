@@ -330,6 +330,7 @@ void main() {
     testWidgets('a_failed_clear_says_so_and_a_relaunch_offers_the_exits', (
       tester,
     ) async {
+      final semantics = tester.ensureSemantics();
       final alex = await adopt(tester, 'Alex');
       writeSelection(pending: _second);
       final before = selectionFile().readAsStringSync();
@@ -358,6 +359,11 @@ void main() {
         ),
         findsOneWidget,
       );
+      expectLiveNotice(
+        tester,
+        "Added $_third. This phone couldn't forget that you were moving to $_second.",
+      );
+      semantics.dispose();
       expect(selectionFile().readAsStringSync(), before);
 
       await pump(tester, result, network: network);
