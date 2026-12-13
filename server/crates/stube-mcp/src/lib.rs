@@ -2,6 +2,7 @@
 //! satisfy (mcp-host design D3), and the endpoint that serves them.
 
 pub mod approvals;
+pub mod audit;
 pub mod auth;
 pub mod catalog;
 pub mod config;
