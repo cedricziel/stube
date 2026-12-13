@@ -1,10 +1,12 @@
-import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/app_storage.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 const home = 'https://home.example.org';
 const subject = 'stube:identity:account:alex';
@@ -142,3 +144,29 @@ class Phone {
 
 /// A server that answers nothing: the app start must not need the network.
 http.Client silentNetwork() => MockClient((_) async => http.Response('', 404));
+
+/// Sets the platform for this test and puts it back before the framework checks that a test left
+/// its debug variables alone.
+void platform(TargetPlatform value) {
+  debugDefaultTargetPlatformOverride = value;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
+
+/// Real file and lock I/O does not run under the test clock; run it outside.
+Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
+    (await tester.runAsync(action)) as T;
+
+/// Lets what a tap or the start does in real I/O finish, one short real wait at a time, until
+/// nothing is loading.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 80; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    if (find.byType(StubeLoading).evaluate().isEmpty) {
+      await tester.pump(const Duration(milliseconds: 400));
+      return;
+    }
+  }
+}

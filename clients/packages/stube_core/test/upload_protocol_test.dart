@@ -448,4 +448,36 @@ void main() {
       );
     }
   });
+
+  test('nonpositive_chunk_bytes_are_rejected_at_runtime', () {
+    for (final bad in [0, -1]) {
+      expect(() => uploader(chunk: bad), throwsArgumentError, reason: '$bad');
+    }
+    expect(server.seen, isEmpty);
+  });
+
+  test('zero_byte_file_uploads_end_to_end', () async {
+    final result = await uploader().upload(
+      itemKey: 'item',
+      blake3: _hash,
+      size: 0,
+      source: BytesSource(const []),
+    );
+
+    expect(result, isA<UploadCompleted>());
+    expect((result as UploadCompleted).completion.size, 0);
+    expect(events, [
+      'POST /api/v1/blobs/check',
+      'save key',
+      'POST /api/v1/uploads',
+      'save path',
+      'PATCH /api/v1/uploads/${uploadId(1)}',
+    ]);
+    expect(server.requests('POST').last.headers['upload-length'], '0');
+    final patch = server.requests('PATCH').single;
+    expect(patch.body, isEmpty);
+    expect(patch.headers['upload-offset'], '0');
+    expect(patch.headers['upload-complete'], '?1');
+    expect(await store.load('item'), isNull);
+  });
 }

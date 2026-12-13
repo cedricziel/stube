@@ -35,9 +35,12 @@ class _NotPrivate extends _Page {
 }
 
 class _TryAgain extends _Page {
-  const _TryAgain(this.message);
+  const _TryAgain(this.message, {this.refresh});
 
   final String message;
+
+  /// A saved server whose sign-in setup could not be confirmed; trying again asks it once more.
+  final Server? refresh;
 }
 
 class _Connect extends _Page {
@@ -101,6 +104,7 @@ class _AppRootState extends State<AppRoot> {
   AppStorage? _storage;
   _Services? _services;
   _Page _page = const _Opening();
+  bool _checking = false;
 
   @override
   void initState() {
@@ -147,16 +151,37 @@ class _AppRootState extends State<AppRoot> {
     return _Services(registry, _newSessions(base));
   }
 
-  /// Opens the folder when it is not open, applies the exclusion again when it was refused, then
-  /// restores and routes. Safe to call again.
-  Future<void> _start() async {
+  /// Opens the folder when it is not open, then restores and routes. Safe to call again.
+  ///
+  /// Every attempt checks the backup exclusion exactly once: a launch does it inside
+  /// [AppRoot.openStorage], and a person's "Try again" on the refusal does it through
+  /// [AppStorage.retry] ([retryGrant]). A refusal is never retried by the app on its own, and a
+  /// second call while one is running does nothing. Nothing account-related exists before the
+  /// folder is granted.
+  Future<void> _start({bool retryGrant = false, Server? refresh}) async {
+    if (_checking) {
+      return;
+    }
+    _checking = true;
+    try {
+      await _run(retryGrant: retryGrant, refresh: refresh);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _run({required bool retryGrant, Server? refresh}) async {
     setState(() => _page = const _Opening());
     final _Services services;
     try {
-      var storage = _storage ??= await widget.openStorage();
-      if (storage.accounts is AccountFolderRefused) {
-        storage = _storage = await storage.retry();
+      final opened = _storage;
+      var storage = opened ?? await widget.openStorage();
+      if (opened != null &&
+          retryGrant &&
+          opened.accounts is AccountFolderRefused) {
+        storage = await opened.retry();
       }
+      _storage = storage;
       final folder = storage.accounts;
       if (folder is! AccountFolderGranted) {
         if (mounted) {
@@ -165,6 +190,9 @@ class _AppRootState extends State<AppRoot> {
         return;
       }
       services = _services ??= await _build(storage, folder.base);
+      if (refresh != null) {
+        await _refresh(services.registry, refresh);
+      }
     } on Object {
       if (mounted) {
         setState(
@@ -193,8 +221,27 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
-  /// A signed-in account wins; then one that has to sign in again; then the first one that could
-  /// not be used and why.
+  /// Asks a saved server for its sign-in setup again; a failure leaves the list as it was.
+  Future<void> _refresh(ServerRegistry registry, Server server) async {
+    try {
+      await registry.add(server.origin.toString());
+    } on Object {
+      // The restore that follows reports it again.
+    }
+  }
+
+  /// What the person sees after a restore, by a fixed priority. Within a tier the first entry in
+  /// restore order wins, and restore order is the order of the accounts file, oldest first, so
+  /// the same files always give the same screen.
+  ///
+  /// 1. A live session.
+  /// 2. Storage busy or unreadable: retry.
+  /// 3. A sign-in that one tap fixes: a signed-out account whose server is saved, then an
+  ///    unavailable one whose server is saved and whose cause is a sign-in that did not finish or
+  ///    a changed sign-in setup, or whose account another task holds (retry).
+  /// 4. Any other unavailable account, then signed-out accounts whose server is not saved.
+  /// 5. Saved account data that could not be read at all: the address screen, with a note.
+  /// 6. The address screen.
   _Page _route(RestoreResult result, ServerRegistry registry) {
     if (result.sessions.isNotEmpty) {
       return _SignedIn(result.sessions.first);
@@ -211,28 +258,81 @@ class _AppRootState extends State<AppRoot> {
       case RestoreStorage.ok:
         break;
     }
-    for (final entry in result.unavailable) {
-      final page = _unavailable(entry, registry);
+    return _firstOf(<_Page?>[
+          for (final record in result.signedOut)
+            _signInTo(
+              _serverOf(record, registry),
+              'You were signed out. Sign in again.',
+            ),
+          for (final entry in result.unavailable) _actionable(entry, registry),
+        ]) ??
+        _firstOf(<_Page?>[
+          for (final entry in result.unavailable) _other(entry, registry),
+          for (final _ in result.signedOut) const _Connect(_serverUnknown),
+        ]) ??
+        (result.unreadableEntries > 0
+            ? const _Connect(
+                "Some saved account data on this phone couldn't be read.",
+              )
+            : const _Connect());
+  }
+
+  static const _serverUnknown =
+      "This account's server isn't saved on this phone. "
+      'Enter its address to sign in again.';
+  static const _setupChanged =
+      "This server's sign-in setup is not the one you signed in to, so "
+      "the app won't use it. Check the address.";
+  static const _signInUnfinished =
+      "Your last sign-in didn't finish. Sign in again.";
+  static const _accountInUse =
+      'Another task is using your account. Try again in a moment.';
+
+  static _Page? _firstOf(Iterable<_Page?> pages) {
+    for (final page in pages) {
       if (page != null) {
         return page;
       }
     }
-    if (result.signedOut.isNotEmpty) {
-      final server = _serverOf(result.signedOut.first, registry);
-      if (server != null) {
-        return _SignIn(server, 'You were signed out. Sign in again.');
-      }
-    }
-    return const _Connect();
+    return null;
   }
 
-  _Page? _unavailable(UnavailableAccount entry, ServerRegistry registry) {
+  static _Page? _signInTo(Server? server, String notice) =>
+      server == null ? null : _SignIn(server, notice);
+
+  /// The entries a tap fixes: sign in again, or try again.
+  static _Page? _actionable(UnavailableAccount entry, ServerRegistry registry) {
+    final server = _serverOf(entry.record, registry);
+    switch (entry.reason) {
+      case UnavailableReason.pendingAdopt:
+        return _signInTo(server, _signInUnfinished);
+      case UnavailableReason.issuerMismatch:
+      case UnavailableReason.endpointMismatch:
+        return _signInTo(server, _setupChanged);
+      case UnavailableReason.accountLocked:
+        return const _TryAgain(_accountInUse);
+      case UnavailableReason.serverNotConfigured:
+      case UnavailableReason.recordInvalid:
+      case UnavailableReason.lockUnavailable:
+      case UnavailableReason.keystoreUnavailable:
+      case UnavailableReason.storageUnavailable:
+        return null;
+    }
+  }
+
+  /// Every reason, said plainly. A saved server that restore could not use is not "not saved":
+  /// its sign-in setup could not be confirmed, and asking again may fix it.
+  static _Page _other(UnavailableAccount entry, ServerRegistry registry) {
+    final server = _serverOf(entry.record, registry);
     switch (entry.reason) {
       case UnavailableReason.serverNotConfigured:
-        return const _Connect(
-          "This account's server isn't saved on this phone. "
-          'Enter its address to sign in again.',
-        );
+        return server == null
+            ? const _Connect(_serverUnknown)
+            : _TryAgain(
+                "Couldn't check ${canonicalOrigin(server.origin)} right now. "
+                'Try again.',
+                refresh: server,
+              );
       case UnavailableReason.recordInvalid:
         return const _Connect(
           "A saved account on this phone can't be used. "
@@ -240,22 +340,14 @@ class _AppRootState extends State<AppRoot> {
         );
       case UnavailableReason.issuerMismatch:
       case UnavailableReason.endpointMismatch:
-        return const _Connect(
-          "This server's sign-in setup is not the one you signed in to, so "
-          "the app won't use it. Check the address.",
-        );
+        return const _Connect(_setupChanged);
       case UnavailableReason.pendingAdopt:
-        final server = _serverOf(entry.record, registry);
-        return server == null
-            ? const _Connect()
-            : _SignIn(
-                server,
-                "Your last sign-in didn't finish. Sign in again.",
-              );
-      case UnavailableReason.accountLocked:
-        return const _TryAgain(
-          'Another task is using your account. Try again in a moment.',
+        return const _Connect(
+          "Your last sign-in didn't finish, and its server isn't saved on "
+          'this phone. Enter its address to sign in again.',
         );
+      case UnavailableReason.accountLocked:
+        return const _TryAgain(_accountInUse);
       case UnavailableReason.lockUnavailable:
       case UnavailableReason.keystoreUnavailable:
         return const _TryAgain(
@@ -285,9 +377,12 @@ class _AppRootState extends State<AppRoot> {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
         message: "Can't keep your account private on this device right now. Try again.",
-        onRetry: _start,
+        onRetry: () => _start(retryGrant: true),
       ),
-      _TryAgain(:final message) => _Message(message: message, onRetry: _start),
+      _TryAgain(:final message, :final refresh) => _Message(
+        message: message,
+        onRetry: () => _start(refresh: refresh),
+      ),
       _Connect(:final notice) => ServerConnectScreen(
         registry: services!.registry,
         notice: notice,

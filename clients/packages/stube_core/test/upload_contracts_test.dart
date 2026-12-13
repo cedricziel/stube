@@ -56,6 +56,13 @@ void main() {
       }
     });
 
+    test('a_plain_failure_never_claims_the_server_kind', () {
+      expect(
+        const UploadFailed(UploadFailureKind.server).kind,
+        UploadFailureKind.contractViolation,
+      );
+    });
+
     test('failures_are_retryable_when_a_later_call_can_succeed', () {
       const retryable = {
         UploadFailureKind.network,
