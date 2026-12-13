@@ -6,6 +6,10 @@ import 'dart:isolate';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
+bool get _isRoot =>
+    Platform.isLinux &&
+    Process.runSync('id', ['-u']).stdout.toString().trim() == '0';
+
 AccountRecord _record(String id, {String server = 'https://x.example.test'}) =>
     AccountRecord(server: Uri.parse(server), accountId: id);
 
@@ -213,6 +217,136 @@ void main() {
         await storage.upsert(_record('fresh'));
         expect(await storage.load(), hasLength(1));
       }
+    });
+  });
+
+  group('account file reads', () {
+    late File file;
+    late FileAccountStorage storage;
+
+    setUp(() {
+      file = File('${temp.path}/accounts.json');
+      storage = FileAccountStorage(file);
+    });
+
+    List<File> asides() => temp
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.contains('accounts.json.corrupt-'))
+        .toList();
+
+    test('missing_account_file_loads_as_empty_and_creates_nothing', () async {
+      expect(await storage.load(), isEmpty);
+      expect(file.existsSync(), isFalse);
+      expect(asides(), isEmpty);
+    });
+
+    test('undecodable_bytes_are_quarantined_byte_for_byte', () async {
+      // Invalid UTF-8 (a lone continuation byte, a truncated sequence) and
+      // invalid JSON: neither may be read as "missing" and overwritten.
+      final cases = <String, List<int>>{
+        // Valid JSON once a lenient decoder replaces the bad bytes.
+        'utf8': [
+          ...utf8.encode('{"accounts": [], "note": "'),
+          0xff,
+          0xc3,
+          0x28,
+          ...utf8.encode('"}'),
+        ],
+        'json': utf8.encode('{"accounts": [ nope'),
+      };
+      for (final entry in cases.entries) {
+        file.writeAsBytesSync(entry.value);
+
+        expect(await storage.load(), isEmpty, reason: entry.key);
+        expect(file.existsSync(), isFalse, reason: entry.key);
+        expect(
+          asides().single.readAsBytesSync(),
+          entry.value,
+          reason: entry.key,
+        );
+
+        // A following upsert writes a fresh file; the evidence stays intact.
+        await storage.upsert(_record('fresh'));
+        expect(await storage.load(), hasLength(1));
+        expect(asides().single.readAsBytesSync(), entry.value);
+        file.deleteSync();
+        asides().single.deleteSync();
+      }
+    });
+
+    test('quarantine_never_overwrites_an_earlier_quarantine', () async {
+      final fixed = DateTime.utc(2026);
+      final clocked = FileAccountStorage(file, clock: () => fixed);
+      for (final bytes in ['{one', '{two']) {
+        file.writeAsStringSync(bytes);
+        expect(await clocked.load(), isEmpty);
+      }
+
+      expect(asides().map((f) => f.readAsStringSync()).toList()..sort(), [
+        '{one',
+        '{two',
+      ]);
+    });
+
+    test('unreadable_account_file_is_a_typed_error_and_untouched', () async {
+      final bytes = utf8.encode('{"accounts": []}');
+      file.writeAsBytesSync(bytes);
+      Process.runSync('chmod', ['000', file.path]);
+      addTearDown(() => Process.runSync('chmod', ['600', file.path]));
+
+      await expectLater(
+        storage.load(),
+        throwsA(isA<AccountStorageReadError>()),
+      );
+      await expectLater(
+        storage.upsert(_record('x')),
+        throwsA(isA<AccountStorageReadError>()),
+      );
+      await expectLater(
+        storage.remove('x'),
+        throwsA(isA<AccountStorageReadError>()),
+      );
+
+      Process.runSync('chmod', ['600', file.path]);
+      expect(file.readAsBytesSync(), bytes);
+      expect(asides(), isEmpty);
+    }, skip: _isRoot ? 'root can read a file with mode 000' : false);
+
+    test('entries_it_cannot_decode_survive_upsert_and_remove', () async {
+      final known = _record('known').toJson()..['future_field'] = {'a': 1};
+      file.writeAsStringSync(
+        jsonEncode({
+          'accounts': [
+            known,
+            {'version': 9, 'something': 'new'},
+            'garbage',
+          ],
+        }),
+      );
+
+      final loaded = await storage.loadResult();
+      expect(loaded.records, hasLength(1));
+      expect(loaded.unreadable, 2);
+      expect(loaded.complete, isFalse);
+
+      await storage.upsert(_record('another'));
+      final after = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final entries = after['accounts'] as List<Object?>;
+      expect(entries, hasLength(4));
+      expect(entries[0], known, reason: 'unknown fields stay');
+      expect(entries[1], {'version': 9, 'something': 'new'});
+      expect(entries[2], 'garbage');
+      expect((entries[3]! as Map<String, dynamic>)['account_id'], 'another');
+
+      await storage.remove(_record('known').accountKey);
+      final left =
+          (jsonDecode(file.readAsStringSync())
+                  as Map<String, dynamic>)['accounts']
+              as List<Object?>;
+      expect(left, hasLength(3));
+      expect(left[0], {'version': 9, 'something': 'new'});
+      expect(left[1], 'garbage');
     });
   });
 }

@@ -297,12 +297,10 @@ void main() {
     expect(lock.existsSync(), isTrue, reason: 'the holder still owns it');
   });
 
-  test('a_leftover_lock_is_cleared_at_start', () async {
+  Future<TokenManager> lockedManager(_TokenServer server) async {
     final store = _RecordingStore()
       ..values['stube.refresh.account-1'] = 'refresh-0';
-    final server = await _TokenServer.start();
-    addTearDown(server.close);
-    final manager = TokenManager(
+    return TokenManager(
       secrets: store,
       accountKey: 'account-1',
       tokenEndpoint: server.tokenEndpoint,
@@ -310,15 +308,42 @@ void main() {
       lockDirectory: temp,
       lockTimeout: const Duration(milliseconds: 100),
     );
-    // A process that died mid-refresh left its lock behind.
-    File(
-      '${temp.path}/${base64Url.encode(utf8.encode('account-1')).replaceAll('=', '')}.lock',
-    ).writeAsStringSync('dead-owner');
-    expect(await manager.refresh(), isNull);
+  }
 
-    await manager.clearLock();
+  String lockPath() =>
+      '${temp.path}/${base64Url.encode(utf8.encode('account-1')).replaceAll('=', '')}.lock';
+
+  test('a_lock_left_by_a_killed_process_is_recovered_at_start', () async {
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    final manager = await lockedManager(server);
+    // A process that died mid-refresh left its lock behind.
+    final holder = await Process.start(Platform.resolvedExecutable, [
+      'test/support/lock_holder.dart',
+      lockPath(),
+    ]);
+    await holder.stdout
+        .transform(utf8.decoder)
+        .firstWhere((text) => text.contains('held'));
+    expect(await manager.refresh(), isNull);
+    holder.kill(ProcessSignal.sigkill);
+    await holder.exitCode;
+
+    expect(await manager.recoverLock(), LockRecovery.recovered);
 
     expect(await manager.refresh(), 'access-1');
+  });
+
+  test('a_lock_that_may_be_live_is_not_cleared_at_start', () async {
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    final manager = await lockedManager(server);
+    File(lockPath()).writeAsStringSync('dead-owner');
+
+    expect(await manager.recoverLock(), LockRecovery.unprovable);
+
+    expect(await manager.refresh(), isNull);
+    expect(File(lockPath()).readAsStringSync(), 'dead-owner');
   });
 
   test('a_rotation_without_expires_in_is_still_stored', () async {
