@@ -6,4 +6,5 @@ export 'src/upload/failure.dart';
 export 'src/upload/resumable_uploader.dart';
 export 'src/upload/session.dart';
 export 'src/upload/state_store.dart';
+export 'src/upload/timeouts.dart';
 export 'src/upload/upload_source.dart';

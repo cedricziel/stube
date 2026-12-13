@@ -3,10 +3,12 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
+import 'abort.dart';
 import 'exchange.dart';
 import 'failure.dart';
 import 'session.dart';
 import 'state_store.dart';
+import 'timeouts.dart';
 import 'upload_source.dart';
 import 'wire.dart';
 
@@ -45,6 +47,10 @@ class ResumableUploader {
   ///
   /// [newIdempotencyKey] makes the creation key; the default is 128 random bits.
   ///
+  /// [timeouts] bound every request: one that runs past its deadline is aborted and ends as
+  /// [UploadFailureKind.timedOut], which the call mends with a `HEAD` like any lost
+  /// connection.
+  ///
   /// [session] tells whether the account is still signed in. It is asked once, and only
   /// when a call ends in a `401 unauthenticated` (the client has then refreshed or given
   /// up, and a body is never replayed): [UploadSession.alive] is
@@ -60,6 +66,7 @@ class ResumableUploader {
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
     this._session,
+    this._timeouts = const UploadTimeouts(),
   }) : chunkBytes = _positive(chunkBytes),
        _client = client,
        _core = CoreApi(client),
@@ -74,6 +81,7 @@ class ResumableUploader {
   final UploadStateStore _store;
   final String Function() _newKey;
   final Future<UploadSession> Function()? _session;
+  final UploadTimeouts _timeouts;
 
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] (64 lowercase hex
   /// digits), remembering its progress under [itemKey].
@@ -149,7 +157,7 @@ class ResumableUploader {
     cancel.check();
     // Nothing is sent before the store is known to work.
     var state = await _load(itemKey);
-    final claimExpiresAt = await _checkPresent(blake3);
+    final claimExpiresAt = await _checkPresent(blake3, cancel);
     if (claimExpiresAt != null) {
       return UploadAlreadyPresent(
         claimExpiresAt,
@@ -334,9 +342,11 @@ class ResumableUploader {
       state.size == size &&
       (state.uploadPath == null || isUploadRoute(state.uploadPath!));
 
-  Future<DateTime?> _checkPresent(String blake3) async {
+  Future<DateTime?> _checkPresent(String blake3, _Cancel cancel) async {
+    cancel.check();
     final answer = await callUpload(
       () => _core.checkBlobs(body: BlobCheckRequest(hashes: [blake3])),
+      abort: _abortFor(cancel, _timeouts.request),
     );
     for (final present in answer.present) {
       if (present.blake3 == blake3) return present.expiresAt;
@@ -383,6 +393,12 @@ class ResumableUploader {
     SourceGuard? guard,
   }) {
     cancel.check();
+    final abort = _abortFor(
+      cancel,
+      contentLength == null
+          ? _timeouts.request
+          : _timeouts.chunk(contentLength),
+    );
     return callUpload(
       () => _client.send(
         method,
@@ -390,12 +406,18 @@ class ResumableUploader {
         headers: {'upload-draft-interop-version': _interopVersion, ...headers},
         body: body,
         contentLength: contentLength,
-        abortTrigger: cancel.trigger,
+        abortTrigger: abort.trigger,
       ),
       guard: guard,
-      cancelled: () => cancel.fired,
+      abort: abort,
     );
   }
+
+  RequestAbort _abortFor(_Cancel cancel, Duration deadline) => RequestAbort(
+    cancel: cancel.trigger,
+    deadline: deadline,
+    grace: _timeouts.abortGrace,
+  );
 
   static int _positive(int chunkBytes) => chunkBytes > 0
       ? chunkBytes
