@@ -1,7 +1,7 @@
 //! `POST /albums`, `GET /albums`, `GET /albums/{id}` and `POST /albums/{id}/assets`
 //! (photo-albums, owner-only phase): the routes over the album services, which the MCP tools
-//! `photos_create_album`, `photos_list_albums`, `photos_get_album` and `photos_add_to_album`
-//! share.
+//! `photos_create_album`, `photos_list_albums` and `photos_get_album` share; the tool
+//! `photos_add_to_album` will share the add service in a later layer (A3d).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -262,7 +262,10 @@ fn add_operation() -> stube_sdk::openapi::openapi::path::Operation {
         )
         .response(
             "403",
-            problem_response("`forbidden`: share links and principals without an account"),
+            problem_response(
+                "`forbidden`: a share link or a principal without an account; an album that is not \
+                 the caller's is `404`, never `403`",
+            ),
         )
         .response(
             "404",
@@ -324,7 +327,8 @@ async fn get_route(
         .map(Json)
 }
 
-/// `POST /albums/{id}/assets`; the counterpart is `photos_add_to_album`.
+/// `POST /albums/{id}/assets`; its MCP counterpart, `photos_add_to_album`, comes in a later
+/// layer (A3d).
 async fn add_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
