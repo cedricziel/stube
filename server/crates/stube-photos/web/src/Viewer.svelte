@@ -27,7 +27,6 @@
   import { swipeStep, type Point } from "./swipe.ts";
   import { filenameFrom, saveBlob } from "./save.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
-  import type { RemoveAnswer } from "./albums.ts";
 
   let {
     open = $bindable(false),
@@ -42,7 +41,8 @@
     canAddToAlbum = false,
     canRemove = false,
     onremove,
-    onremoved,
+    removing,
+    notice = null,
     onstate,
     onannounce,
     signal,
@@ -68,10 +68,12 @@
     canAddToAlbum?: boolean;
     /** Whether this view offers "Remove from album": an album of the member's own. */
     canRemove?: boolean;
-    /** Asks for the asset to leave the album; it changes nothing on screen. */
-    onremove?: (id: string) => Promise<RemoveAnswer>;
-    /** The asset is out of the album: the list drops it. Called whatever became of this viewer. */
-    onremoved?: (id: string, answer: RemoveAnswer) => void;
+    /** Asks for the asset to leave the album. The list answers for it, whatever becomes of this viewer. */
+    onremove?: (id: string) => void;
+    /** Whether the asset has a removal pending, which survives this viewer closing and opening again. */
+    removing?: (id: string) => boolean;
+    /** What the list says about a removal while this viewer is open; each `serial` is said once. */
+    notice?: { readonly message: string; readonly serial: number } | null;
     /** Reads the timeline again after a state write; resolves once it has. */
     onstate?: () => Promise<void>;
     /** Says what a change did once the viewer closed because of it, as the viewer is gone. */
@@ -584,38 +586,22 @@
     }
   }
 
-  /**
-   * Takes the shown asset out of the album. It leaves the list only once the server answered, and
-   * the list is told so after the viewer has put its own state in order: the nearest neighbour takes
-   * its place, and the viewer closes only when there is none. A viewer closed or moved on before the
-   * answer still tells the list, which is the one that has to change.
-   */
-  async function removeNow(): Promise<void> {
-    if (!canRemove || !onremove || !asset || writing.has(asset.id)) return;
-    const { id } = asset;
-    const controller = new AbortController();
-    const current = () => !signal.aborted && writing.get(id) === controller && assetId === id;
-    writing.set(id, controller);
-    writeFailed = null;
+  /** Whether the shown asset is being taken out of the album: a pending removal is the list's. */
+  const removeBusy = $derived(asset !== undefined && removing?.(asset.id) === true);
+  let noticed = 0;
+  // What the list says about a removal is shown once, here, for as long as the member stays on the
+  // photo; the list decides whether this viewer is the place to say it.
+  $effect(() => {
+    if (!open || !notice || notice.serial === noticed) return;
+    noticed = notice.serial;
+    note = notice.message;
+  });
+
+  /** Asks the list to take the shown asset out of the album; the list owns the request and its answer. */
+  function removeNow(): void {
+    if (!canRemove || !onremove || !asset || removeBusy) return;
     note = null;
-    try {
-      const answer = await onremove(id);
-      if (answer.kind === "failed") {
-        if (current() && open) writeFailed = { id, message: answer.message };
-        return;
-      }
-      if (current()) {
-        const at = items.findIndex((candidate) => candidate.id === id);
-        if (at >= 0)
-          leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
-        note = answer.message;
-      }
-      onremoved?.(id, answer);
-      await tick();
-      if (leaving?.id === id) leaving = null;
-    } finally {
-      if (writing.get(id) === controller) writing.delete(id);
-    }
+    onremove(asset.id);
   }
 
   function cancelDownloads(): void {
@@ -903,13 +889,7 @@
           <IconButton label="Add to album" icon="photos" onclick={openAdd} />
         {/if}
         {#if canRemove && onremove && asset}
-          <IconButton
-            label="Remove from album"
-            icon="close"
-            aria-busy={writeBusy || undefined}
-            aria-disabled={writeBusy || undefined}
-            onclick={() => void removeNow()}
-          />
+          <Button variant="quiet" loading={removeBusy} onclick={removeNow}>Remove from album</Button>
         {/if}
         {#if canDownload && asset}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
