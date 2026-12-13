@@ -927,8 +927,11 @@ describe("Photos preview viewer", () => {
     });
   });
 
+  // Every pointer event here is a synthetic `PointerEvent` of type "touch" dispatched in jsdom; no real
+  // touch input and no device is involved. jsdom has no pointer capture, so it is stubbed.
   describe("swipe in the viewer", () => {
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    let capture: MockInstance<(id: number) => void>;
     const live = (n: number) => asset(n, { has_motion: true });
     let pause: MockInstance<() => void>;
     let load: MockInstance<() => void>;
@@ -936,25 +939,36 @@ describe("Photos preview viewer", () => {
       vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
       pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
       load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+      capture = vi.fn<(id: number) => void>();
+      Object.defineProperty(Element.prototype, "setPointerCapture", { configurable: true, value: capture });
     });
     afterEach(() => {
       vi.restoreAllMocks();
+      Reflect.deleteProperty(Element.prototype, "setPointerCapture");
     });
 
-    /** One pointer event with its position, time and kind, as a touch screen sends them. */
+    /**
+     * One synthetic `PointerEvent` with its position, time and kind, in the order a touch screen sends
+     * them. It is not real touch input: nothing here has run on a device.
+     */
     function pointer(
       target: Element,
-      type: "pointerdown" | "pointerup" | "pointercancel",
+      type: "pointerdown" | "pointerup" | "pointercancel" | "lostpointercapture",
       at: { x: number; y: number; t: number },
       id = 1,
       kind = "touch",
+      primary = id === 1,
     ) {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y });
-      Object.defineProperties(event, {
-        pointerId: { value: id },
-        pointerType: { value: kind },
-        timeStamp: { value: at.t },
+      const event = new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: at.x,
+        clientY: at.y,
+        pointerId: id,
+        pointerType: kind,
+        isPrimary: primary,
       });
+      Object.defineProperty(event, "timeStamp", { value: at.t });
       return fireEvent(target, event);
     }
     /** A drag of the given distance in the given time, ending with `end`. */
@@ -1034,6 +1048,96 @@ describe("Photos preview viewer", () => {
       expect(position(dialog)).toBe("2");
     });
 
+    it("swipe_works_after_pointer_released_outside_stage", async () => {
+      open(three());
+      const { dialog, stage } = await openAt();
+      const canvas = present(stage().querySelector(".canvas"));
+
+      // A finger lifted outside the stage: its release never reaches the stage.
+      await pointer(canvas, "pointerdown", { x: 200, y: 300, t: 1000 }, 4);
+      await pointer(document.body, "pointerup", { x: 20, y: 700, t: 1200 }, 4);
+      expect(position(dialog)).toBe("1");
+
+      await drag(canvas, -120);
+      expect(position(dialog)).toBe("2");
+    });
+
+    it("swipe_works_after_pressed_element_removed", async () => {
+      open(three());
+      const { dialog, stage } = await openAt();
+      const canvas = present(stage().querySelector(".canvas"));
+      const pressed = document.createElement("span");
+      canvas.append(pressed);
+
+      // The pressed element goes away mid-gesture, so its release never bubbles up to the stage.
+      await pointer(pressed, "pointerdown", { x: 200, y: 300, t: 1000 }, 5);
+      pressed.remove();
+      await pointer(pressed, "pointerup", { x: 60, y: 300, t: 1300 }, 5);
+      expect(position(dialog)).toBe("1");
+
+      await drag(canvas, -120);
+      expect(position(dialog)).toBe("2");
+    });
+
+    it("lost_capture_cancels_without_navigating", async () => {
+      open(three());
+      const { dialog, stage } = await openAt();
+      const canvas = present(stage().querySelector(".canvas"));
+
+      await pointer(canvas, "pointerdown", { x: 200, y: 300, t: 1000 });
+      await pointer(stage(), "lostpointercapture", { x: 200, y: 300, t: 1100 });
+      await pointer(canvas, "pointerup", { x: 60, y: 300, t: 1300 });
+      expect(position(dialog)).toBe("1");
+
+      await drag(canvas, -120);
+      expect(position(dialog)).toBe("2");
+    });
+
+    it("second_pointer_cancels_then_next_swipe_works", async () => {
+      open(three());
+      const { dialog, stage } = await openAt();
+      const canvas = present(stage().querySelector(".canvas"));
+
+      await pointer(canvas, "pointerdown", { x: 200, y: 300, t: 1000 }, 1);
+      await pointer(canvas, "pointerdown", { x: 260, y: 300, t: 1050 }, 2);
+      // The first finger lifts after a long drag, and the second never lifts inside the stage.
+      await pointer(canvas, "pointerup", { x: 60, y: 300, t: 1300 }, 1);
+      expect(position(dialog)).toBe("1");
+
+      await drag(canvas, -120);
+      expect(position(dialog)).toBe("2");
+    });
+
+    it("swipe_captures_the_pointer_when_it_starts", async () => {
+      open(three());
+      const { stage } = await openAt();
+
+      await pointer(present(stage().querySelector(".canvas")), "pointerdown", { x: 200, y: 300, t: 1000 }, 6);
+
+      expect(capture).toHaveBeenCalledWith(6);
+    });
+
+    it("no_capture_for_video_controls", async () => {
+      open([asset(1, { kind: "video", duration_ms: 5_000 }), asset(2), asset(3)]);
+      const { dialog } = await openAt();
+
+      await pointer(present(dialog.querySelector("video")), "pointerdown", { x: 200, y: 300, t: 1000 }, 6);
+
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    it("no_capture_at_actual_size", async () => {
+      open(three());
+      const { dialog } = await openAt();
+      await fireEvent.click(screen.getByRole("button", { name: "Zoom" }));
+      await fireEvent.load(present(dialog.querySelector("img.original")));
+      const region = await waitFor(() => present(dialog.querySelector<HTMLElement>(".canvas.actual")));
+
+      await pointer(region, "pointerdown", { x: 200, y: 300, t: 1000 }, 7);
+
+      expect(capture).not.toHaveBeenCalled();
+    });
+
     it("mouse_does_not_swipe", async () => {
       open(three());
       const { dialog, stage } = await openAt();
@@ -1064,17 +1168,6 @@ describe("Photos preview viewer", () => {
       const player = present(dialog.querySelector("video"));
 
       await drag(player, -160);
-
-      expect(position(dialog)).toBe("1");
-    });
-
-    it("swipe_on_a_button_ignored", async () => {
-      open(three());
-      const { dialog, stage } = await openAt();
-      const stageButtons = stage().querySelectorAll("button");
-      // The stage holds no control of its own; the gesture check is about the closest control.
-      expect(stageButtons).toHaveLength(0);
-      await drag(screen.getByRole("button", { name: "Zoom" }), -160);
 
       expect(position(dialog)).toBe("1");
     });

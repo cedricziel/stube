@@ -60,7 +60,10 @@ async function openViewer() {
   return dialog;
 }
 
-/** A one-finger drag on the stage, as the browser reports a touch: a press, then a lift. */
+/**
+ * A one-finger drag on the stage as synthetic `PointerEvent`s of type "touch": a press, then a lift.
+ * They are dispatched from script in Chromium; this is not real touch input and no device is involved.
+ */
 async function touchDrag(dialog: HTMLElement, dx: number, dy: number) {
   const stage = dialog.querySelector(".stage");
   if (!stage) throw new Error("expected the stage");
@@ -87,8 +90,42 @@ describe("Photos viewer swipe in a real browser", () => {
       expect(dialog.textContent).toContain("1 of 3 loaded");
     });
     expect(dialog.contains(document.activeElement)).toBe(true);
-    // The stage keeps the page's vertical pan to the browser.
-    expect(getComputedStyle(dialog.querySelector(".stage") ?? dialog).touchAction).toBe("pan-y");
+  });
+
+  it("touch_action_keeps_pan_and_pinch_zoom", async () => {
+    const dialog = await openViewer();
+    const stage = dialog.querySelector(".stage");
+    const canvas = dialog.querySelector(".canvas");
+    if (!stage || !canvas) throw new Error("expected the stage");
+
+    // The browser keeps the page's vertical pan and its pinch zoom; only the sideways pan is the viewer's.
+    expect(getComputedStyle(stage).touchAction).toContain("pan-y");
+    expect(getComputedStyle(stage).touchAction).toContain("pinch-zoom");
+    expect(getComputedStyle(stage).touchAction).not.toContain("pan-x");
+    // At actual size the photo pans every way (the class is set by hand: no original loads here).
+    canvas.classList.add("actual");
+    expect(getComputedStyle(canvas).touchAction).toBe("auto");
+  });
+
+  it("swipe_works_after_a_release_outside_the_stage", async () => {
+    const dialog = await openViewer();
+    const stage = dialog.querySelector(".stage");
+    if (!stage) throw new Error("expected the stage");
+    const box = stage.getBoundingClientRect();
+    const init = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
+    stage.dispatchEvent(
+      new PointerEvent("pointerdown", { ...init, pointerId: 3, clientX: box.left + 40, clientY: box.top + 40 }),
+    );
+    // The lift happens outside the stage and the dialog, where the stage never hears of it.
+    document.body.dispatchEvent(
+      new PointerEvent("pointerup", { ...init, pointerId: 3, clientX: 2, clientY: 2 }),
+    );
+
+    await touchDrag(dialog, -120, 8);
+
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("2 of 3 loaded");
+    });
   });
 
   it("vertical_touch_drag_does_not_navigate", async () => {
