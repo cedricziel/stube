@@ -1,12 +1,25 @@
 import 'document.dart';
+import 'exceptions.dart';
+import 'guard.dart';
+import 'headers.dart';
 import 'models.dart' show className;
 import 'unsupported.dart';
 
 /// Emits one Dart source per tag: typed methods over the runtime client.
 ///
+/// An operation whose method, request body media or header parameter the generator cannot
+/// express fails generation unless [exceptions] lists it with that gap. With [strict], an
+/// entry naming no operation, or a gap its operation lost, fails too; the command line
+/// always runs strict.
+///
 /// Returns the files by name (`files.dart`, …), sorted by tag.
-Map<String, String> emitOperations(Map<String, Object?> document) {
+Map<String, String> emitOperations(
+  Map<String, Object?> document, {
+  Map<String, GeneratorException> exceptions = generatorExceptions,
+  bool strict = false,
+}) {
   final parsed = ApiDocument(document);
+  guardOperations(parsed, exceptions, strict: strict);
   final operations = <String, List<_Operation>>{};
   final paths = parsed.paths.keys.toList()..sort();
   for (final path in paths) {
@@ -187,8 +200,6 @@ _Operation _parse(
   }
   final body = _body(document, operation, pointer);
   final page = _pageItem(document, operation);
-  final hasEtag = _hasEtagHeader(operation);
-  final unsafe = method != 'get';
   return _Operation(
     tag: tags.first as String,
     method: method,
@@ -198,7 +209,7 @@ _Operation _parse(
     body: body,
     response: response,
     pageItem: page,
-    ifMatch: unsafe && hasEtag,
+    ifMatch: emitsIfMatch(method, operation),
   );
 }
 
@@ -369,21 +380,6 @@ Map<String, Object?> _jsonMedia(Map<String, Object?> content) => _map(
       const <String, Object?>{},
   '#/content/application/json',
 );
-
-bool _hasEtagHeader(Map<String, Object?> operation) {
-  final responses = objectAt(operation, 'responses');
-  for (final response in responses.values) {
-    if (response is! Map) continue;
-    final map = response.map((key, value) => MapEntry(key.toString(), value));
-    if (objectAt(
-      map,
-      'headers',
-    ).keys.any((key) => key.toLowerCase() == 'etag')) {
-      return true;
-    }
-  }
-  return false;
-}
 
 Map<String, Object?> _schema(Object? raw, String pointer) => _map(raw, pointer);
 
