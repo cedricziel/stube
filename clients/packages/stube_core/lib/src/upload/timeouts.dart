@@ -14,6 +14,8 @@ final class UploadTimeouts {
     int chunkBytesPerSecond = 32 * 1024,
     Duration noProgress = const Duration(seconds: 60),
     Duration abortGrace = const Duration(seconds: 15),
+    Duration probe = const Duration(seconds: 10),
+    Duration store = const Duration(seconds: 10),
   }) : request = _positive('request', request),
        chunkBase = _positive('chunkBase', chunkBase),
        chunkBytesPerSecond = chunkBytesPerSecond > 0
@@ -24,7 +26,9 @@ final class UploadTimeouts {
                'a rate is positive',
              ),
        noProgress = _positive('noProgress', noProgress),
-       abortGrace = _positive('abortGrace', abortGrace);
+       abortGrace = _positive('abortGrace', abortGrace),
+       probe = _positive('probe', probe),
+       store = _positive('store', store);
 
   static Duration _positive(String name, Duration value) =>
       value > Duration.zero
@@ -45,6 +49,14 @@ final class UploadTimeouts {
   /// every byte read starts the wait again, so a slow upload that keeps moving is not cut
   /// short while it is within its [chunk] deadline.
   final Duration noProgress;
+
+  /// How long the session probe may take before the call gives up on it and returns
+  /// `sessionUnavailable`.
+  final Duration probe;
+
+  /// How long one load, save or clear of the state store may take before the call stops
+  /// waiting for it.
+  final Duration store;
 
   /// How long to wait for an abort to settle before the call stops waiting for the request
   /// and ends it anyway.
