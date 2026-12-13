@@ -278,6 +278,9 @@ final class SourceGuard {
   /// The [length] bytes of [source] from [offset], failing when the source yields more
   /// or fewer.
   ///
+  /// The body ends, and the source is let go of, as soon as [length] bytes have come: a
+  /// source that never closes after its last byte cannot hold the request open.
+  ///
   /// Cancelling the stream cancels the source's own subscription at once, even while the
   /// source is silent: an aborted request must not leave a file open.
   Stream<List<int>> bind(UploadSource source, int offset, int length) {
@@ -307,17 +310,18 @@ final class SourceGuard {
                   } else {
                     onProgress?.call();
                     out.add(chunk);
-                    if (seen == length) onHandedOver?.call();
+                    if (seen == length) {
+                      // Every declared byte is with the transport: the body ends here,
+                      // whether or not the source ever closes.
+                      onHandedOver?.call();
+                      unawaited(subscription?.cancel());
+                      unawaited(out.close());
+                    }
                   }
                 },
                 onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
                 onDone: () {
-                  if (seen < length) {
-                    stop(UploadFailureKind.sourceChanged);
-                  } else {
-                    onHandedOver?.call();
-                    out.close();
-                  }
+                  if (seen < length) stop(UploadFailureKind.sourceChanged);
                 },
               );
         } on Object {
