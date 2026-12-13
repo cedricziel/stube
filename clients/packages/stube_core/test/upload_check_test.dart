@@ -14,6 +14,8 @@ final _hash = 'ab' * 32;
 
 bool _check(Seen r) => r.path == '/api/v1/blobs/check';
 
+bool _creation(Seen r) => r.method == 'POST' && r.path.endsWith('/uploads');
+
 /// A store that counts the writes made once the call has returned.
 class _WatchedStore extends InMemoryUploadStateStore {
   var returned = false;
@@ -32,36 +34,44 @@ class _WatchedStore extends InMemoryUploadStateStore {
   }
 }
 
-/// Holds the token `old` until a refresh makes it `new`.
+/// Holds the token `old` until a refresh makes it `fresh` (or fails when it is null).
 class _Auth implements AuthHandler {
+  _Auth({this.fresh = 'new'});
+
+  final String? fresh;
   var _token = 'old';
+  var refreshes = 0;
+  var signOuts = 0;
+  var stepUps = 0;
 
   @override
   String? get accessToken => _token;
 
   @override
-  Future<String?> refresh() async => _token = 'new';
+  Future<String?> refresh() async {
+    refreshes++;
+    final next = fresh;
+    if (next != null) _token = next;
+    return next;
+  }
 
   @override
-  Future<void> startStepUp() async {}
+  Future<void> startStepUp() async => stepUps++;
 
   @override
-  Future<void> signOut() async {}
+  Future<void> signOut() async => signOuts++;
 }
 
-http.StreamedResponse _unauthenticated() => http.StreamedResponse(
+http.StreamedResponse _problem(String type) => http.StreamedResponse(
   Stream.value(
-    utf8.encode(
-      jsonEncode({
-        'type': 'urn:stube:problem:unauthenticated',
-        'title': 't',
-        'status': 401,
-      }),
-    ),
+    utf8.encode(jsonEncode({'type': type, 'title': 't', 'status': 401})),
   ),
   401,
   headers: {'content-type': 'application/problem+json'},
 );
+
+http.StreamedResponse _unauthenticated() =>
+    _problem('urn:stube:problem:unauthenticated');
 
 void main() {
   late FakeUploadServer server;
@@ -75,26 +85,28 @@ void main() {
     AuthHandler? auth,
     Uri? base,
     Future<UploadSession> Function()? session,
-  }) =>
-      ResumableUploader(
-        client: StubeClient(
-          baseUrl: base ?? Uri.parse('https://home.example.org'),
-          bearerToken: auth == null ? () => 'tok' : null,
-          auth: auth,
-          httpClient: http,
-        ),
-        store: store,
-        chunkBytes: 4,
-        newIdempotencyKey: () => 'key',
-        timeouts: timeouts,
-        session: session,
-      ).upload(
-        itemKey: 'item',
-        blake3: _hash,
-        size: 4,
-        source: source,
-        cancel: cancel,
-      );
+  }) {
+    addTearDown(http.close);
+    return ResumableUploader(
+      client: StubeClient(
+        baseUrl: base ?? Uri.parse('https://home.example.org'),
+        bearerToken: auth == null ? () => 'tok' : null,
+        auth: auth,
+        httpClient: http,
+      ),
+      store: store,
+      chunkBytes: 4,
+      newIdempotencyKey: () => 'key',
+      timeouts: timeouts,
+      session: session,
+    ).upload(
+      itemKey: 'item',
+      blake3: _hash,
+      size: 4,
+      source: source,
+      cancel: cancel,
+    );
+  }
 
   setUp(() {
     server = FakeUploadServer();
@@ -133,43 +145,108 @@ void main() {
     expect(server.seen, hasLength(1));
   });
 
-  group('a 401 for the check', () {
-    test('is_retried_once_with_the_refreshed_token', () async {
-      server.intercept = (r) =>
-          _check(r) && r.headers['authorization'] == 'Bearer old'
-          ? _unauthenticated()
-          : null;
+  group('a refused token for the check', () {
+    // Every case: the check is sent once and nothing else is sent after it.
+    Future<
+      ({UploadResult result, int checks, int sent, int probes, _Auth? auth})
+    >
+    refused({
+      required _Auth? auth,
+      UploadSession probe = UploadSession.alive,
+      String type = 'urn:stube:problem:unauthenticated',
+    }) async {
+      server = FakeUploadServer()
+        ..intercept = (r) => _check(r) ? _problem(type) : null;
+      var probes = 0;
+      final result = await run(
+        AbortAwareClient(server.client),
+        auth: auth,
+        session: () async {
+          probes++;
+          return probe;
+        },
+      );
+      return (
+        result: result,
+        checks: server.seen.where(_check).length,
+        sent: server.seen.length,
+        probes: probes,
+        auth: auth,
+      );
+    }
+
+    test(
+      'after_a_refresh_is_not_sent_again_and_the_probe_says_what_is_left',
+      () async {
+        final expected = {
+          UploadSession.alive: UploadFailureKind.authRetry,
+          UploadSession.signedOut: UploadFailureKind.signInRequired,
+          UploadSession.indeterminate: UploadFailureKind.sessionUnavailable,
+        };
+        for (final MapEntry(key: probe, value: kind) in expected.entries) {
+          final auth = _Auth();
+          final seen = await refused(auth: auth, probe: probe);
+
+          expect((seen.result as UploadFailure).kind, kind, reason: '$probe');
+          expect(seen.checks, 1);
+          expect(seen.sent, 1, reason: 'no upload request');
+          expect(auth.refreshes, 1);
+          expect(auth.signOuts, 0);
+          expect(seen.probes, 1);
+          expect(await store.load('item'), isNull);
+        }
+      },
+    );
+
+    test('when_the_refresh_gives_nothing_is_not_sent_again_either', () async {
+      final auth = _Auth(fresh: null);
+
+      final seen = await refused(auth: auth);
+
+      expect((seen.result as UploadFailure).kind, UploadFailureKind.authRetry);
+      expect((seen.checks, seen.sent, seen.probes), (1, 1, 1));
+      expect((auth.refreshes, auth.signOuts, auth.stepUps), (1, 0, 0));
+    });
+
+    test('with_a_static_bearer_is_not_sent_again', () async {
+      final seen = await refused(auth: null);
+
+      expect((seen.result as UploadFailure).kind, UploadFailureKind.authRetry);
+      expect((seen.checks, seen.sent, seen.probes), (1, 1, 1));
+    });
+
+    test('a_step_up_starts_it_once_and_asks_no_probe', () async {
       final auth = _Auth();
 
-      final result = await run(AbortAwareClient(server.client), auth: auth);
+      final seen = await refused(
+        auth: auth,
+        type: 'urn:stube:problem:step-up-required',
+      );
 
-      expect(result, isA<UploadCompleted>());
-      final checks = server.seen.where(_check).toList();
-      expect(checks.map((r) => r.headers['authorization']), [
-        'Bearer old',
-        'Bearer new',
-      ]);
+      expect((seen.result as UploadFailure).kind, UploadFailureKind.authRetry);
+      expect((seen.checks, seen.sent, seen.probes), (1, 1, 0));
+      expect((auth.stepUps, auth.refreshes, auth.signOuts), (1, 0, 0));
     });
 
     test(
-      'a_second_401_goes_to_the_session_probe_after_two_checks_at_most',
+      'a_body_less_creation_refused_twice_refreshes_once_and_signs_out_once',
       () async {
-        server.intercept = (r) => _check(r) ? _unauthenticated() : null;
-        var probes = 0;
+        server.intercept = (r) => _creation(r) ? _unauthenticated() : null;
+        final auth = _Auth();
 
         final result = await run(
           AbortAwareClient(server.client),
-          auth: _Auth(),
-          session: () async {
-            probes++;
-            return UploadSession.alive;
-          },
+          auth: auth,
+          session: () async => UploadSession.signedOut,
         );
 
-        expect((result as UploadFailure).kind, UploadFailureKind.authRetry);
-        expect(server.seen.where(_check), hasLength(2));
-        expect(probes, 1);
-        expect(server.seen, hasLength(2), reason: 'nothing else was sent');
+        expect(
+          (result as UploadFailure).kind,
+          UploadFailureKind.signInRequired,
+        );
+        expect(server.seen.where(_creation), hasLength(2));
+        expect(server.seen.where(_check), hasLength(1));
+        expect((auth.refreshes, auth.signOuts), (1, 1));
       },
     );
   });

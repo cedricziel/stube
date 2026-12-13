@@ -10,6 +10,9 @@ class AbortAwareClient extends http.BaseClient {
   final http.Client _inner;
 
   @override
+  void close() => _inner.close();
+
+  @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     final trigger = request is http.Abortable ? request.abortTrigger : null;
     final sent = _inner.send(request);
