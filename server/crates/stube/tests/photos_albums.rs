@@ -229,16 +229,12 @@ async fn album_get_denied_variants() {
     f.stop().await;
 }
 
-/// An album's cover is the owner's only while they hold the photo: revoking their access to
-/// its file hides the cover on the next `GET`, over the real route.
-#[tokio::test(flavor = "multi_thread")]
-async fn album_cover_hidden_after_library_revoked_over_http() {
-    let f = fixture().await;
-    let album = create_album(&f);
+/// Puts a photo the owner holds into every album, as the cover when `cover`; returns the
+/// asset and the file `viewer` tuple whose removal revokes the owner's hold on it.
+async fn seed_item(f: &Fixture, cover: bool) -> (Uuid, TupleKey) {
     let (asset, file) = (Uuid::now_v7(), Uuid::now_v7());
-    let me = SubjectRef::new("core/account", f.account.uuid());
-    let owner = principal(f.account, &f, Role::Owner);
-    let mut tx = tx(&f).await;
+    let owner = principal(f.account, f, Role::Owner);
+    let mut tx = tx(f).await;
     sqlx::query(
         "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
          kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
@@ -251,11 +247,6 @@ async fn album_cover_hidden_after_library_revoked_over_http() {
     .execute(tx.conn())
     .await
     .unwrap();
-    sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $1")
-        .bind(asset)
-        .execute(tx.conn())
-        .await
-        .unwrap();
     // The cover counts only as an item of the album.
     sqlx::query(
         "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
@@ -265,6 +256,14 @@ async fn album_cover_hidden_after_library_revoked_over_http() {
     .execute(tx.conn())
     .await
     .unwrap();
+    if cover {
+        sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $1")
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    let me = SubjectRef::new("core/account", f.account.uuid());
     let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
     let source = TupleKey::new(
         ObjectRef::new("photos/asset", asset),
@@ -277,19 +276,120 @@ async fn album_cover_hidden_after_library_revoked_over_http() {
     ];
     engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
     tx.commit().await.unwrap();
+    (asset, viewer)
+}
+
+async fn remove_tuple(f: &Fixture, tuple: TupleKey) {
+    let owner = principal(f.account, f, Role::Owner);
+    let mut tx = tx(f).await;
+    engine()
+        .write(&mut tx, &owner, &[], &[tuple])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// An album's cover is the owner's only while they hold the photo: revoking their access to
+/// its file hides the cover on the next `GET`, over the real route.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_cover_hidden_after_library_revoked_over_http() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let (asset, viewer) = seed_item(&f, true).await;
     let path = album_path(&album);
     let shown = f.rest(&token(&f, f.account), "GET", &path, None);
     assert_eq!(shown.body["cover"], format!("stube:photos:asset:{asset}"));
 
-    let mut tx = self::tx(&f).await;
-    engine()
-        .write(&mut tx, &owner, &[], &[viewer])
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    remove_tuple(&f, viewer).await;
 
     let hidden = f.rest(&token(&f, f.account), "GET", &path, None);
     assert_eq!(hidden.status, 200, "{}", hidden.text);
     assert_eq!(hidden.body["cover"], Value::Null);
+    f.stop().await;
+}
+
+/// The list's count and cover are live too: they drop a photo the owner no longer holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_list_count_follows_library_revocation() {
+    let f = fixture().await;
+    create_album(&f);
+    let (asset, viewer) = seed_item(&f, false).await;
+    let owner = token(&f, f.account);
+    let shown = f.rest(&owner, "GET", "/api/photos/v1/albums", None);
+    assert_eq!(shown.status, 200, "{}", shown.text);
+    assert_eq!(shown.body["items"][0]["count"], 1);
+    assert_eq!(
+        shown.body["items"][0]["cover"],
+        format!("stube:photos:asset:{asset}")
+    );
+
+    remove_tuple(&f, viewer).await;
+
+    let hidden = f.rest(&owner, "GET", "/api/photos/v1/albums", None);
+    assert_eq!(hidden.body["items"][0]["count"], 0);
+    assert_eq!(hidden.body["items"][0]["cover"], Value::Null);
+    f.stop().await;
+}
+
+/// Everyone but the owner gets an empty list, and the owner loses the album when their
+/// role or their owner tuple goes, over the real routes.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_list_denied_variants() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let list = "/api/photos/v1/albums?filter=all";
+    let shown = f.rest(&token(&f, f.account), "GET", list, None);
+    assert_eq!(shown.body["items"][0]["id"], album["id"], "{}", shown.text);
+
+    f.join_other().await;
+    let elsewhere = f.token("user", SCOPES, "/api", f.other);
+    let people = [
+        ("another member", token(&f, member(&f, "member").await)),
+        ("an admin", token(&f, member(&f, "admin").await)),
+        ("a guest", token(&f, member(&f, "guest").await)),
+        ("another household", elsewhere),
+    ];
+    for (who, token) in people {
+        let seen = f.rest(&token, "GET", list, None);
+        assert_eq!(seen.status, 200, "{who}: {}", seen.text);
+        assert_eq!(seen.body["items"], json!([]), "{who}");
+    }
+
+    // The owner, demoted to a guest, sees nothing and cannot read the album.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let demoted = token(&f, f.account);
+    assert_eq!(f.rest(&demoted, "GET", list, None).body["items"], json!([]));
+    assert_eq!(f.rest(&demoted, "GET", &path, None).status, 404);
+
+    // Restored to a member without the owner tuple, they see nothing either.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'owner' WHERE account_id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let uuid: Uuid = album["id"]
+        .as_str()
+        .unwrap()
+        .parse::<GlobalId>()
+        .unwrap()
+        .uuid();
+    let tuple = TupleKey::new(
+        ObjectRef::new("photos/album", uuid),
+        "owner",
+        SubjectRef::new("core/account", f.account.uuid()),
+    );
+    remove_tuple(&f, tuple).await;
+    let orphan = token(&f, f.account);
+    assert_eq!(f.rest(&orphan, "GET", list, None).body["items"], json!([]));
+    assert_eq!(f.rest(&orphan, "GET", &path, None).status, 404);
     f.stop().await;
 }
