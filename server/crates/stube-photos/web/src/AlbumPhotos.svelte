@@ -6,6 +6,12 @@
   import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
   import {
     bulkRemoveFailure,
+    COVER_ALREADY_MESSAGE,
+    COVER_CHANGED_MESSAGE,
+    COVER_SET_MESSAGE,
+    coverEdit,
+    coverFailure,
+    createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
     removeAnswer,
@@ -13,7 +19,10 @@
     removeFromAlbum,
     removeSummary,
     retriesWithSameKey,
+    stamp,
     staleCursor,
+    updateAlbum,
+    type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
@@ -44,6 +53,11 @@
     onstale,
     canRemove = false,
     onremoved,
+    canSetCover = false,
+    albumRevision = 0,
+    albumCover = null,
+    onrefresh,
+    oncovered,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -64,6 +78,15 @@
     canRemove?: boolean;
     /** A photo left the album: the album is read again for its revision and cover. */
     onremoved?: () => void;
+    /** Whether the viewer offers "Set as album cover": the album is the member's own. */
+    canSetCover?: boolean;
+    /** The revision and the cover of the album as the screen last read them. */
+    albumRevision?: number;
+    albumCover?: string | null;
+    /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
+    onrefresh?: () => Promise<AlbumDetail | null>;
+    /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
+    oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -319,6 +342,74 @@
     if (left()) return;
     if (answer.kind === "failed") say(answer.message);
     else await removed(assetId, answer.message);
+  }
+
+  /** A cover change is pending: one per album, kept while the viewer closes and opens again. */
+  let coverPending = $state(false);
+  /** One key per revision and edit, kept while an answer may still be lost. */
+  const coverKeys = createEditKeyHolder();
+  /** Sends are bounded: a cover that other edits keep moving under is told as a failure. */
+  const COVER_SENDS = 3;
+
+  /**
+   * Makes one photo the album's cover, once while a change is pending (of any photo: the album has
+   * one cover). A retry sends the same key and bytes; an answer the server stored ends the key. A
+   * refusal as stale reads the album again: when the cover is still the one the member saw, the
+   * change goes out again at the new revision (the edit that moved the album was another one); when
+   * another device chose a cover meanwhile, nothing is sent and the member decides again. The one
+   * message that comes of it is said where the member can hear it (see `say`); an album that was
+   * left says nothing, and focus is never moved.
+   */
+  async function setCover(photo: string): Promise<void> {
+    if (!canSetCover || coverPending || left()) return;
+    coverPending = true;
+    try {
+      await sendCover(photo);
+    } finally {
+      coverPending = false;
+    }
+  }
+
+  async function sendCover(photo: string): Promise<void> {
+    const seen = albumCover;
+    let base = { revision: albumRevision, cover: albumCover };
+    for (let sends = 0; sends < COVER_SENDS; sends += 1) {
+      const edit = coverEdit(base, photo);
+      if (edit.cover === undefined) {
+        say(COVER_ALREADY_MESSAGE);
+        return;
+      }
+      const key = coverKeys.keyFor(id, base.revision, edit);
+      const sentAt = stamp();
+      try {
+        const saved = await updateAlbum(api, id, base.revision, edit, key, controller.signal);
+        coverKeys.release(key);
+        if (left()) return;
+        oncovered?.(saved, sentAt);
+        say(COVER_SET_MESSAGE);
+        return;
+      } catch (error) {
+        if (left()) return;
+        if (!retriesWithSameKey(error)) coverKeys.release(key);
+        const failure = coverFailure(error);
+        if (failure.kind !== "stale") {
+          say(failure.message);
+          return;
+        }
+        const fresh = (await onrefresh?.()) ?? null;
+        if (left()) return;
+        if (fresh === null) {
+          say("The cover couldn't be set. Try again.");
+          return;
+        }
+        if (fresh.cover !== seen) {
+          say(COVER_CHANGED_MESSAGE);
+          return;
+        }
+        base = { revision: fresh.revision, cover: fresh.cover };
+      }
+    }
+    say("The cover couldn't be set. Try again.");
   }
 
   /**
@@ -639,6 +730,9 @@
     {canRemove}
     onremove={(asset: string) => void remove(asset)}
     removing={(asset: string) => pending.has(asset)}
+    {canSetCover}
+    onsetcover={(asset: string) => void setCover(asset)}
+    {coverPending}
     {notice}
     onstate={revalidate}
     {onannounce}

@@ -123,6 +123,17 @@
     onannounce("Album saved");
   }
 
+  /**
+   * A cover change's answer is the album now: its header and the list's entry. It says nothing of its
+   * own: the viewer's status region or the page's carries the one message the change comes to.
+   */
+  function covered(edited: AlbumDetailData, sentAt: number): void {
+    const shown = album;
+    if (shown?.id === edited.id && edited.revision < shown.revision) return;
+    onedited(edited, sentAt);
+    if (shown?.id === edited.id) album = edited;
+  }
+
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown): ProblemError =>
     error instanceof ProblemError && error.type !== "about:blank"
@@ -224,6 +235,11 @@
         onremoved={() => {
           void reread();
         }}
+        canSetCover={album.role === "owner"}
+        albumRevision={album.revision}
+        albumCover={album.cover}
+        onrefresh={reread}
+        oncovered={covered}
       />
     {/key}
   {:else if status === "unavailable"}
