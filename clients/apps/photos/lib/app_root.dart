@@ -225,10 +225,22 @@ class AppRootState extends State<AppRoot> {
   /// An Open is saving its choice; no other action starts until it is done.
   bool _saving = false;
 
+  /// The one browser sign-in at a time, shared by every panel of the page.
+  late final SignInFlow _flow = SignInFlow(
+    generation: () => _choice,
+    log: (code) => _services?.selection.noteUnusable(code),
+  );
+
   @override
   void initState() {
     super.initState();
     unawaited(_start());
+  }
+
+  @override
+  void dispose() {
+    _flow.dispose();
+    super.dispose();
   }
 
   AccountSessions _newSessions(Directory base) {
@@ -949,12 +961,14 @@ class AppRootState extends State<AppRoot> {
     String? declineLabel,
     VoidCallback? onDecline,
   }) => SignInPanel(
+    key: ValueKey(canonicalOrigin(server.origin)),
     server: server,
     title: title,
     notice: notice,
     sessions: services.sessions,
     browser: widget.browser,
     httpClient: widget.httpClient,
+    flow: _flow,
     busy: _saving,
     declineLabel: declineLabel,
     onDecline: onDecline,
