@@ -936,6 +936,50 @@
         ],
         "type": "object"
       },
+      "BlobUploadCompletion": {
+        "description": "The completion result of an upload.",
+        "properties": {
+          "blake3": {
+            "description": "The stored content's BLAKE3 hash.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "claim_expires_at": {
+            "description": "When the account's claim on the blob lapses; attach it before then.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "media_type": {
+            "description": "The media type the client declared, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "description": "The content's SHA-256 digest, base64.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The content's size in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upload_id": {
+            "description": "The upload, as in its `Location`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload_id",
+          "blake3",
+          "sha256",
+          "size",
+          "claim_expires_at"
+        ],
+        "type": "object"
+      },
       "CheckRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /authz/check`.",
@@ -14601,8 +14645,164 @@
         ]
       },
       "patch": {
+        "description": "Appends bytes to an open upload at `Upload-Offset`, and completes it when the request carries `Upload-Complete: ?1`. The content type must be `application/partial-upload`. Completing answers `201` with the completion; repeating a completion (same offset, `Upload-Complete: ?1`) replays it.",
         "operationId": "appendUpload",
+        "parameters": [
+          {
+            "description": "The upload's id, the last segment of its `Location`",
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The bytes the client believes are stored; a different value is `409`",
+            "in": "header",
+            "name": "Upload-Offset",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`?1` when this request carries the last bytes, else `?0` (default)",
+            "in": "header",
+            "name": "Upload-Complete",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The content's BLAKE3 hash (64 lowercase hex characters) the upload must produce",
+            "in": "header",
+            "name": "Stube-Blake3",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional expected digests of the whole content (`sha-256=:<base64>:`)",
+            "in": "header",
+            "name": "Repr-Digest",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The SHA-256 digest of this request's body (`sha-256=:<base64>:`)",
+            "in": "header",
+            "name": "Content-Digest",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored answer of an earlier append with the same key; a different request with the key is `422`",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The upload draft's interop version this server implements",
+            "in": "header",
+            "name": "Upload-Draft-Interop-Version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/partial-upload": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The next bytes of the upload, starting at `Upload-Offset`",
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlobUploadCompletion"
+                }
+              }
+            },
+            "description": "The upload is complete and its blob stored",
+            "headers": {
+              "Upload-Complete": {
+                "description": "`?1`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "The upload's final size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The bytes are stored and the upload stays open",
+            "headers": {
+              "Upload-Complete": {
+                "description": "`?0`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "`max-size=<bytes>, max-age=<seconds>`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "The bytes durably stored after this append",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: a malformed `Upload-Complete`; `digest-mismatch`: a malformed or contradicted digest; `inconsistent-upload-length`: the body would pass `Upload-Length` or ends short of it (sent with `Upload-Complete: ?0`)"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -14621,7 +14821,47 @@
                 }
               }
             },
-            "description": "Missing scope or permission"
+            "description": "`forbidden`: the token lacks `core:write`"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: an unknown, foreign, cancelled, failed or expired upload"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`mismatching-upload-offset`: `Upload-Offset` is missing or not the stored offset (the problem carries `expected-offset` and `provided-offset`); `conflict`: another append to the upload is running; `upload-completed`: the upload is finished and the request is not a replay of its completion"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`payload-too-large`: the content would exceed the maximum size"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`unsupported-media-type`: the content type is not `application/partial-upload`"
           },
           "422": {
             "content": {
@@ -14631,7 +14871,7 @@
                 }
               }
             },
-            "description": "Invalid request"
+            "description": "`idempotency-key-reused`: the key belongs to a different append"
           },
           "429": {
             "content": {
@@ -14642,6 +14882,16 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "507": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`insufficient-storage`: a quota level has no room for the bytes"
           }
         },
         "security": [

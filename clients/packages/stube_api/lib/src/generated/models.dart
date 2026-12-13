@@ -841,6 +841,45 @@ class BlobPresent {
   };
 }
 
+/// The completion result of an upload.
+class BlobUploadCompletion {
+  const BlobUploadCompletion({
+    required this.blake3,
+    required this.claimExpiresAt,
+    this.mediaType,
+    required this.sha256,
+    required this.size,
+    required this.uploadId,
+  });
+
+  factory BlobUploadCompletion.fromJson(Map<String, dynamic> json) =>
+      BlobUploadCompletion(
+        blake3: json['blake3'] as String,
+        claimExpiresAt: DateTime.parse(json['claim_expires_at'] as String),
+        mediaType: json['media_type'] == null
+            ? null
+            : json['media_type'] as String,
+        sha256: json['sha256'] as String,
+        size: json['size'] as int,
+        uploadId: json['upload_id'] as String,
+      );
+
+  final String blake3;
+  final DateTime claimExpiresAt;
+  final String? mediaType;
+  final String sha256;
+  final int size;
+  final String uploadId;
+  Map<String, dynamic> toJson() => {
+    'blake3': blake3,
+    'claim_expires_at': claimExpiresAt.toUtc().toIso8601String(),
+    if (mediaType != null) 'media_type': mediaType!,
+    'sha256': sha256,
+    'size': size,
+    'upload_id': uploadId,
+  };
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({

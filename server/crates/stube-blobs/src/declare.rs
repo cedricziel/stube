@@ -33,6 +33,13 @@ pub(crate) fn header_parameter(name: &str, description: &str) -> Parameter {
     parameter
 }
 
+/// A request header parameter the handler cannot do without.
+pub(crate) fn required_header_parameter(name: &str, description: &str) -> Parameter {
+    let mut parameter = header_parameter(name, description);
+    parameter.required = Required::True;
+    parameter
+}
+
 /// The `upload_id` path parameter of the routes below `/uploads/{upload_id}`.
 pub(crate) fn upload_id_parameter() -> Parameter {
     let mut parameter = Parameter::new("upload_id");

@@ -23,6 +23,7 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use sha2::Digest as _;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::{
@@ -1078,7 +1079,7 @@ async fn complete_single(
         .commit_upload(&staged, media_type.as_deref(), Some(upload.id))
         .await
         .map_err(Problem::from)?;
-    let completion = Completion {
+    let completion = BlobUploadCompletion {
         upload_id: upload.id.to_string(),
         blake3: meta.hash.to_string(),
         sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
@@ -1354,15 +1355,23 @@ pub(crate) fn failure(problem: &Problem, upload_complete: Option<&str>) -> serde
 }
 
 /// The completion result of an upload.
-#[derive(Debug, Serialize)]
-struct Completion {
-    upload_id: String,
-    blake3: String,
-    sha256: String,
-    size: u64,
-    media_type: Option<String>,
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct BlobUploadCompletion {
+    /// The upload, as in its `Location`.
+    pub(crate) upload_id: String,
+    /// The stored content's BLAKE3 hash.
+    #[schema(pattern = "^[0-9a-f]{64}$")]
+    pub(crate) blake3: String,
+    /// The content's SHA-256 digest, base64.
+    pub(crate) sha256: String,
+    /// The content's size in bytes.
+    pub(crate) size: u64,
+    /// The media type the client declared, if any.
+    pub(crate) media_type: Option<String>,
+    /// When the account's claim on the blob lapses; attach it before then.
     #[serde(with = "time::serde::rfc3339")]
-    claim_expires_at: time::OffsetDateTime,
+    #[schema(value_type = String, format = DateTime)]
+    pub(crate) claim_expires_at: time::OffsetDateTime,
 }
 
 impl BlobStore {

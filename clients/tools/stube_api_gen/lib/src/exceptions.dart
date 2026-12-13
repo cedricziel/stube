@@ -54,6 +54,15 @@ const Map<String, GeneratorException> generatorExceptions = {
     {GeneratorGap.unemittedMethod},
     'OPTIONS is not emitted; the generated client does not discover upload capabilities.',
   ),
+  'appendUpload': GeneratorException(
+    {
+      GeneratorGap.unsupportedHeader,
+      GeneratorGap.nonJsonRequestBody,
+      GeneratorGap.mixedSuccessResponses,
+    },
+    '2026-12-13: the append sends Upload-Offset, Upload-Complete and the digest headers, an application/partial-upload body and answers 201 with the completion or 204 without a body; the resumable client of task 16.2 drives it by hand, so the method keeps its void signature.',
+    voidReturn: true,
+  ),
   'createUpload': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     '2026-12-13: Upload-Length, Upload-Complete, Stube-Blake3, Repr-Digest and the interop header are not arguments; the Dart client always creates with an empty body.',
