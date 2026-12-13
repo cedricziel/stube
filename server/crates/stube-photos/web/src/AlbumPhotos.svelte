@@ -4,7 +4,7 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
-  import { listAlbumAssets } from "./albums.ts";
+  import { listAlbumAssets, staleCursor } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
   import Viewer from "./Viewer.svelte";
   import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
@@ -21,6 +21,7 @@
     openFile,
     onannounce,
     ontitle,
+    onstale,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -30,6 +31,11 @@
     onannounce: (message: string) => void;
     /** Takes focus to the album's title: its photo or its button is gone. */
     ontitle: () => void;
+    /**
+     * A cursor was refused: the album's sort changed elsewhere. The caller reads the album again;
+     * if the sort is another, it replaces this screen with one for that sort.
+     */
+    onstale: () => Promise<void>;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -105,30 +111,68 @@
           new Response(null, { status: 500 }),
         );
 
+  /**
+   * Counts the times the listing started over. A page asked for before is of a listing that is gone:
+   * its answer, or its failure, is dropped.
+   */
+  let epoch = 0;
+  /** A stale cursor is being recovered from; another one met meanwhile is part of the same recovery. */
+  let recovering = false;
+
   async function load(): Promise<void> {
+    const mine = ++epoch;
     status = "loading";
     problem = null;
+    more = "idle";
+    moreProblem = null;
     try {
       const first = await listAlbumAssets(api, id, null, controller.signal);
+      if (mine !== epoch) return;
       items = first.items;
       nextCursor = first.nextCursor;
       cursors = [null];
       activeId = null;
       status = "ready";
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || mine !== epoch) return;
       problem = asProblem(error, "The photos could not be loaded");
       status = "error";
     }
   }
 
+  /**
+   * Starts over from the first page after a cursor was refused, once. The album is read again
+   * first: a sort that changed replaces this screen; the same sort means the cursor is lost for
+   * another reason, and the first page is read here. A failure of that read is shown as any other,
+   * and its retry reads the first page, never the cursor.
+   */
+  async function recover(): Promise<void> {
+    if (recovering) return;
+    recovering = true;
+    const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+    epoch += 1;
+    onannounce("This album's order changed. Showing it from the start.");
+    try {
+      await onstale();
+      // The button focus was on is gone with the old pages: the title takes it, whatever follows.
+      if (holdsFocus) ontitle();
+      await tick();
+      if (controller.signal.aborted) return;
+      await load();
+    } finally {
+      recovering = false;
+    }
+  }
+
   async function showMore(): Promise<void> {
-    if (more === "loading" || nextCursor === null) return;
+    if (more === "loading" || nextCursor === null || recovering) return;
     more = "loading";
     moreProblem = null;
     const cursor = nextCursor;
+    const mine = epoch;
     try {
       const next = await listAlbumAssets(api, id, cursor, controller.signal);
+      if (mine !== epoch) return;
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       // A page can repeat a photo that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
@@ -143,7 +187,11 @@
         onannounce("All photos shown");
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || mine !== epoch) return;
+      if (staleCursor(error)) {
+        void recover();
+        return;
+      }
       moreProblem = asProblem(error, "More photos could not be loaded");
       more = "error";
       onannounce("Couldn't load more photos");
@@ -177,6 +225,7 @@
   async function revalidate(): Promise<void> {
     const used = cursors;
     const generation = ++revalidation;
+    const mine = epoch;
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
     let last: string | null = null;
@@ -190,11 +239,21 @@
           }
         last = next.nextCursor;
       }
-    } catch {
-      // What is shown stays; the next write or a retry reads again.
+    } catch (error) {
+      // What is shown stays; the next write or a retry reads again. A cursor that is refused is
+      // never going to work again: the listing starts over.
+      if (
+        staleCursor(error) &&
+        !controller.signal.aborted &&
+        cursors === used &&
+        generation === revalidation &&
+        mine === epoch
+      )
+        void recover();
       return;
     }
-    if (controller.signal.aborted || cursors !== used || generation !== revalidation) return;
+    if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
+      return;
     items = fresh;
     nextCursor = last;
     revalidations += 1;

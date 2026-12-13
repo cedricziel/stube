@@ -187,6 +187,9 @@
         ontitle={() => {
           heading?.focus();
         }}
+        onstale={async () => {
+          await reread();
+        }}
       />
     {/key}
   {:else if status === "unavailable"}

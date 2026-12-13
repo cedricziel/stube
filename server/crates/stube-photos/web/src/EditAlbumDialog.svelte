@@ -252,16 +252,16 @@
         elsewhere = { ...elsewhere, sort: undefined };
       }}
     />
-    <div role="alert">
-      {#if message}<p class="message">
-          <Icon name="error" size="sm" />{message}
-        </p>{/if}
-    </div>
     <div role="status">
       {#if notice}<p class="notice">{notice}</p>{/if}{#if elsewhere.sort !== undefined}<p
           class="notice"
         >
-          Changed elsewhere to “{elsewhere.sort}”
+          Sort was changed elsewhere to “{elsewhere.sort}”
+        </p>{/if}
+    </div>
+    <div role="alert">
+      {#if message}<p class="message">
+          <Icon name="error" size="sm" />{message}
         </p>{/if}
     </div>
   </form>

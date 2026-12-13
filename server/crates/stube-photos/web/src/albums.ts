@@ -173,6 +173,15 @@ export function validateDraft(draft: AlbumDraft): Validated {
   return { ok: true, value: { title, description: draft.description } };
 }
 
+/**
+ * Whether a photo listing refused its cursor: the album's sort changed since the cursor was made, so
+ * no cursor of the old listing can be used again. A 400 for any other field is not this.
+ */
+export const staleCursor = (error: unknown): boolean =>
+  error instanceof ProblemError &&
+  error.status === 400 &&
+  error.errors.some((fault) => fault.pointer === "/cursor");
+
 let ticks = 0;
 /**
  * The next point on a clock that only counts. What happened before what, on this page, is told by

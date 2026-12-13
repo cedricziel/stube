@@ -194,7 +194,7 @@ describe.each([
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
-  it("a_pointer_choice_sends_the_sort_and_the_same_sort_chosen_again_sends_nothing", async () => {
+  it("a_pointer_choice_moves_focus_to_the_select_and_choosing_the_albums_own_sort_again_sends_nothing", async () => {
     const { patches } = await openAt(width);
     await openDialog();
     await combobox().click();
