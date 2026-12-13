@@ -343,6 +343,25 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     expect(sent).toHaveLength(0);
   });
 
+  it("arrow_up_and_down_move_between_the_albums_and_the_viewer_stays_on_the_photo", async () => {
+    const { sent } = await start(width);
+    await openPicker(2);
+    const first = screen.getByRole("radio", { name: /Album 1/ });
+    const second = screen.getByRole("radio", { name: /Album 2/ });
+    first.focus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(second);
+    expect(picker().contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(first);
+
+    await settle();
+    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 3");
+    expect(dialogsOpen()).toBe(2);
+    expect(sent).toHaveLength(0);
+  });
+
   it("leaving_for_albums_closes_both_dialogs_and_a_late_answer_changes_nothing", async () => {
     let release: (response: Response) => void = () => undefined;
     const held = new Promise<Response>((resolve) => {

@@ -807,64 +807,73 @@
   <p class="notice state-notice" role="status">{statusText}</p>
   </div>
   {#snippet actions()}
-    <IconButton
-      label="Info"
-      icon="info"
-      aria-expanded={infoOpen}
-      aria-controls={panelId}
-      onclick={() => (infoOpen = !infoOpen)}
-    />
-    {#if liveShown}
-      <IconButton
-        label="Play Live Photo"
-        icon={motionPlaying ? "pause" : "play"}
-        aria-pressed={motionPlaying}
-        onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
-      />
-    {/if}
-    {#if canZoom}
-      <IconButton
-        label="Zoom"
-        icon={zoomed ? "minimize" : "maximize"}
-        aria-pressed={zoomed}
-        onclick={() => { zoomTo(!zoomed); }}
-      />
-    {/if}
-    {#if canChangeState && asset}
-      <IconButton
-        class="favourite"
-        label="Favourite"
-        icon="favourite"
-        aria-pressed={pressed}
-        aria-busy={writeBusy || undefined}
-        aria-disabled={writeBusy || undefined}
-        onclick={() => void change("favourite", !pressed)}
-      />
-    {/if}
-    {#if canChangeState && asset && archivedNow !== undefined}
-      <IconButton
-        label={archivedNow ? "Unarchive" : "Archive"}
-        icon="archive"
-        aria-busy={writeBusy || undefined}
-        aria-disabled={writeBusy || undefined}
-        onclick={() => void change("archived", !archivedNow)}
-      />
-    {/if}
-    {#if canAddToAlbum && asset}
-      <IconButton label="Add to album" icon="photos" onclick={openAdd} />
-    {/if}
-    {#if canDownload && asset}
-      <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
-      <IconButton
-        label="Download original"
-        icon="download"
-        aria-busy={downloadBusy || undefined}
-        onclick={() => void download()}
-      />
-    {/if}
-    <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
-    <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
-    <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+    <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
+         their own and keep their size; Previous, Next and Close stay together. The DOM order is the tab
+         order. A wrapping variant of the shared `actions` row is for the second consumer. -->
+    <div class="viewer-actions">
+      <div class="tools">
+        <IconButton
+          label="Info"
+          icon="info"
+          aria-expanded={infoOpen}
+          aria-controls={panelId}
+          onclick={() => (infoOpen = !infoOpen)}
+        />
+        {#if liveShown}
+          <IconButton
+            label="Play Live Photo"
+            icon={motionPlaying ? "pause" : "play"}
+            aria-pressed={motionPlaying}
+            onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
+          />
+        {/if}
+        {#if canZoom}
+          <IconButton
+            label="Zoom"
+            icon={zoomed ? "minimize" : "maximize"}
+            aria-pressed={zoomed}
+            onclick={() => { zoomTo(!zoomed); }}
+          />
+        {/if}
+        {#if canChangeState && asset}
+          <IconButton
+            class="favourite"
+            label="Favourite"
+            icon="favourite"
+            aria-pressed={pressed}
+            aria-busy={writeBusy || undefined}
+            aria-disabled={writeBusy || undefined}
+            onclick={() => void change("favourite", !pressed)}
+          />
+        {/if}
+        {#if canChangeState && asset && archivedNow !== undefined}
+          <IconButton
+            label={archivedNow ? "Unarchive" : "Archive"}
+            icon="archive"
+            aria-busy={writeBusy || undefined}
+            aria-disabled={writeBusy || undefined}
+            onclick={() => void change("archived", !archivedNow)}
+          />
+        {/if}
+        {#if canAddToAlbum && asset}
+          <IconButton label="Add to album" icon="photos" onclick={openAdd} />
+        {/if}
+        {#if canDownload && asset}
+          <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
+          <IconButton
+            label="Download original"
+            icon="download"
+            aria-busy={downloadBusy || undefined}
+            onclick={() => void download()}
+          />
+        {/if}
+      </div>
+      <div class="steps">
+        <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
+        <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
+        <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+      </div>
+    </div>
   {/snippet}
 </Dialog>
 
@@ -875,6 +884,14 @@
 <style>
   .frame {
     position: relative;
+    /* What the dialog spends around the stage: its padding, title and the row of controls. On a phone
+       the controls take a second row. */
+    --viewer-chrome: calc(var(--space-16) * 3);
+  }
+  @media (max-width: 30rem) {
+    .frame {
+      --viewer-chrome: calc(var(--space-16) * 3 + var(--control-md) + var(--space-2));
+    }
   }
   .viewer {
     display: grid;
@@ -885,7 +902,7 @@
   }
   .info {
     min-inline-size: 0;
-    max-block-size: calc(100vh - var(--space-16) * 3);
+    max-block-size: calc(100vh - var(--viewer-chrome));
     overflow: auto;
     padding: var(--space-3);
     border-radius: var(--radius-md);
@@ -922,17 +939,17 @@
       grid-template-columns: 1fr;
     }
     .viewer.withInfo .stage {
-      block-size: calc((100vh - var(--space-16) * 3) / 2);
+      block-size: calc((100vh - var(--viewer-chrome)) / 2);
     }
     .info {
-      max-block-size: calc((100vh - var(--space-16) * 3) / 2 - var(--space-3));
+      max-block-size: calc((100vh - var(--viewer-chrome)) / 2 - var(--space-3));
     }
   }
   .stage {
     position: relative;
     display: grid;
     place-items: center;
-    block-size: calc(100vh - var(--space-16) * 3);
+    block-size: calc(100vh - var(--viewer-chrome));
     background: var(--surface-sunken);
     border-radius: var(--radius-md);
     overflow: hidden;
@@ -987,6 +1004,29 @@
   .state-notice:empty {
     padding: 0;
     background: none;
+  }
+  .viewer-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .tools,
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .tools {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .steps {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
   :global(.favourite[aria-pressed="true"]) {
     color: var(--ink);
