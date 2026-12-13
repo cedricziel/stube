@@ -1801,4 +1801,315 @@ mod tests {
             ("Trip".to_owned(), 1)
         );
     }
+
+    #[tokio::test]
+    async fn stale_patch_is_412_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "A"}),
+            None,
+        )
+        .await;
+
+        let (status, _, problem) = patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "B"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::PRECONDITION_FAILED, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:precondition-failed");
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("A".to_owned(), 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_with_the_etag_from_before_a_real_add_is_412() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let app = app(db.db(), owner);
+        let id = album.to_string();
+        let (_, read, _) = get(&app, &id).await;
+        let before = etag(&read).to_owned();
+        let added = add(
+            &app,
+            &id,
+            serde_json::json!({"assets": [global_asset(photos[0])]}),
+            None,
+        )
+        .await;
+        assert_eq!(added.0, http::StatusCode::OK, "{}", added.2);
+
+        let (status, _, problem) = patch_album(
+            &app,
+            &id,
+            Some(&before),
+            serde_json::json!({"title": "Too late"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::PRECONDITION_FAILED, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:precondition-failed");
+        assert_eq!(
+            album_row(db.db(), home, album).await,
+            ("Trip".to_owned(), 2)
+        );
+        assert_eq!(rows(db.db(), home, album).await, 1);
+        // Read again, the album takes the edit.
+        let (_, read, _) = get(&app, &id).await;
+        let (status, headers, edited) = patch_album(
+            &app,
+            &id,
+            Some(etag(&read)),
+            serde_json::json!({"title": "On time"}),
+            None,
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::OK, "{edited}");
+        assert_eq!(etag(&headers), "\"3\"");
+    }
+
+    #[tokio::test]
+    async fn noop_patch_is_200_with_the_same_etag() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+
+        let (status, headers, same) = patch_album(
+            &app,
+            &local(&album).to_string(),
+            Some("\"1\""),
+            serde_json::json!({"title": "Trip", "description": ""}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{same}");
+        assert_eq!((etag(&headers), &same), ("\"1\"", &album));
+    }
+
+    #[tokio::test]
+    async fn patch_gate_answers_404_and_403_before_any_precondition() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let (_, _, album) = post(
+            &app(db.db(), owner.clone()),
+            serde_json::json!({"title": "Trip"}),
+            None,
+        )
+        .await;
+        let id = local(&album).to_string();
+        let elsewhere = household(db.db(), "B").await;
+        let guest = owner
+            .clone()
+            .with_membership_role(stube_sdk::principal::Role::Guest);
+        let link = Principal::mint_link(
+            GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read", "photos:write"]
+                .into_iter()
+                .collect(),
+        );
+        let callers = [
+            ("another member", member(db.db(), home, "member").await, 404),
+            (
+                "an administrator",
+                member(db.db(), home, "admin").await,
+                404,
+            ),
+            ("a guest", guest, 404),
+            (
+                "another household",
+                member(db.db(), elsewhere, "member").await,
+                404,
+            ),
+            ("a link", link, 403),
+        ];
+
+        for (who, principal, expected) in callers {
+            let app = app(db.db(), principal);
+            // No `If-Match`, a stale one and a current one: the answer is the same.
+            for tag in [None, Some("\"9\""), Some("\"1\"")] {
+                let (status, _, problem) = patch_album(
+                    &app,
+                    &id,
+                    tag,
+                    serde_json::json!({"title": "Mine now"}),
+                    None,
+                )
+                .await;
+                assert_eq!(status.as_u16(), expected, "{who} {tag:?}: {problem}");
+            }
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_validation_is_400_problem_with_the_field() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+
+        for (body, pointer) in [
+            (
+                serde_json::json!({"cover_asset_id": "stube:photos:asset:x"}),
+                "/cover_asset_id",
+            ),
+            (
+                serde_json::json!({"link_allow_download": true}),
+                "/link_allow_download",
+            ),
+            (serde_json::json!({"title": "   "}), "/title"),
+            (serde_json::json!({"sort": "newest"}), "/sort"),
+            (serde_json::json!({}), ""),
+        ] {
+            let (status, _, problem) =
+                patch_album(&app, &id, Some("\"1\""), body.clone(), None).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{body}: {problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+            assert_eq!(problem["errors"][0]["pointer"], pointer, "{body}");
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn retried_patch_with_same_key_replays_one_edit() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let harness = harness(db.db());
+        let owner = member(db.db(), home, "member").await;
+        let app = app_over(db.db(), owner, &harness);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        let body = serde_json::json!({"title": "Alps"});
+
+        let first = patch_album(&app, &id, Some("\"1\""), body.clone(), Some("k1")).await;
+        // The retry names the revision the first call read, which is stale by now: only the
+        // replay can answer it.
+        let again = patch_album(&app, &id, Some("\"1\""), body, Some("k1")).await;
+
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        assert_eq!((again.0, &again.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(etag(&again.1), "\"2\"");
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
+        let updates = harness
+            .activity
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.kind == stube_sdk::activity::ActivityType::Update)
+            .count();
+        assert_eq!(updates, 1);
+    }
+
+    #[tokio::test]
+    async fn same_key_with_another_body_is_refused() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Alps"}),
+            Some("k1"),
+        )
+        .await;
+
+        let other = patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Coast"}),
+            Some("k1"),
+        )
+        .await;
+        let other_tag = patch_album(
+            &app,
+            &id,
+            Some("\"2\""),
+            serde_json::json!({"title": "Alps"}),
+            Some("k1"),
+        )
+        .await;
+
+        for refused in [&other, &other_tag] {
+            assert!(refused.0.is_client_error(), "{}", refused.2);
+            assert_ne!(refused.0, http::StatusCode::OK);
+            assert!(refused.1.get("idempotency-replayed").is_none());
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let (_, _, album) = post(
+            &app(db.db(), owner.clone()),
+            serde_json::json!({"title": "Trip"}),
+            None,
+        )
+        .await;
+        let id = local(&album).to_string();
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+        let failing = app_with(db.db(), owner.clone(), &broken);
+        let body = serde_json::json!({"title": "Alps"});
+
+        let failed = patch_album(&failing, &id, Some("\"1\""), body.clone(), Some("k1")).await;
+
+        assert_eq!(
+            failed.0,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            failed.2
+        );
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1),
+            "the edit must not outlive its lost replay"
+        );
+        let retried = patch_album(&app(db.db(), owner), &id, Some("\"1\""), body, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::OK, "{}", retried.2);
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
+    }
 }
