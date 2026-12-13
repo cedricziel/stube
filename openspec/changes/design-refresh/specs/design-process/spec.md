@@ -2,48 +2,60 @@
 
 ## Purpose
 
-Defines how Stube tracks the state of each surface's design, how new visual motifs enter the design system, how visual work is accepted, and which privacy and truthfulness rules every board and screen keeps. It is a process specification: it adds no endpoint, table or component.
+Defines how Stube records what exists, what is designed and what depends on what, how new visual motifs enter the design system, which targets visual work is checked against, and which privacy and truthfulness rules every board and screen keeps. It is a process specification: it adds no endpoint, table or component.
 
 ## ADDED Requirements
 
-### Requirement: Every surface carries one design status
+### Requirement: A surface records implementation, board and dependencies apart
 
-Every surface listed in the roadmap section of `docs/design/README.md` SHALL carry exactly one status: `designed` (a board exists), `shipped-needs-retrofit` (built to an older look, with a board available), `needs-design` (no board yet) or `blocked-on-implementation-prerequisite` (a board exists, but a named task group must land first). The README SHALL name that group beside a blocked surface.
+Each surface in the register of `docs/design/README.md` SHALL state three separate facts: its implementation (shipped, partly built with the built part named, or not built), its board (a named round 4 board, the interactive journey, or none), and its dependencies, split into references that do not block it and blockers that must land first. Every combination SHALL be allowed.
 
+#### Scenario: Shipped with no board
 
-#### Scenario: A surface has no board
+- **WHEN** a surface exists in code and no board covers it
+- **THEN** the register shows it as shipped with board none, and nothing in the process blocks work on it
 
-- **WHEN** a surface is `needs-design`
-- **THEN** UI work on it does not start until its board exists, and the status moves to `designed` in the same change that adds the board reference
+#### Scenario: A board for something not built
 
-#### Scenario: A surface waits on another group
+- **WHEN** a board exists for a screen whose group has no ticked task
+- **THEN** the register shows the board and marks the implementation not built
 
-- **WHEN** a board exists for sign-in but the group that provides the sign-in flow has not landed
-- **THEN** the surface is `blocked-on-implementation-prerequisite` and the README names that group
+#### Scenario: A retrofit with a reference
 
-#### Scenario: An unlisted surface
+- **WHEN** a Photos phone screen exists and mobile-apps group 17 is unfinished
+- **THEN** group 17 is listed as a reference, and retrofitting the existing screen does not wait on it
 
-- **WHEN** a person proposes UI work on a surface that has no status in the README
-- **THEN** the proposal adds the surface to the README with a status before any screen code is written
+### Requirement: An implementation label needs evidence
 
-### Requirement: A retrofit never gates unrelated work
+A surface SHALL be labelled shipped or partly built only when its source exists on `main` and the tasks of its owning group are ticked for that part. A board, a spec or unticked tasks SHALL NOT count as evidence. A surface whose source is absent SHALL be labelled not built, even when its group is planned.
 
-A `shipped-needs-retrofit` surface SHALL be tracked as a task, and SHALL NOT block a pull request that does not change that surface. A pull request that changes a retrofit surface SHALL either bring it to its board or leave the surface's status unchanged and say so.
+#### Scenario: A planned group
 
-#### Scenario: Unrelated PR near an old screen
+- **WHEN** a group is planned, has no ticked task and has no source on `main`
+- **THEN** its surface is labelled not built
 
-- **WHEN** a pull request adds a Music queue row while the Files browser is `shipped-needs-retrofit`
+#### Scenario: Part of a group exists
+
+- **WHEN** only a phone bottom tab bar of a larger web group is built
+- **THEN** the surface is labelled partly built and the register names the tab bar
+
+### Requirement: No blanket design gate
+
+Work built from the existing `ui-components` and tokens SHALL NOT need a board, a README entry, a matrix run or a design review. A retrofit SHALL be tracked as a task and SHALL NOT block a pull request that does not change that surface. New design work SHALL apply only to the surfaces it affects.
+
+#### Scenario: A feature from existing components
+
+- **WHEN** a pull request builds a settings page from existing components and no board covers it
+- **THEN** it needs no board and no register entry to merge
+
+#### Scenario: Unrelated pull request near an old screen
+
+- **WHEN** a pull request adds a Music queue row while the Files browser awaits a retrofit
 - **THEN** review does not ask for the Files browser to be restyled
-
-#### Scenario: A PR touches a retrofit surface
-
-- **WHEN** a pull request changes the Photos sign-in screen, which is `shipped-needs-retrofit`
-- **THEN** the description either shows the screen matches its board or states that the status is unchanged
 
 ### Requirement: New visual motifs enter through the tokens
 
-A new visual motif (the arch motif, date chips, filled rows, the queue, Android variants) SHALL be expressed as tokens in `docs/design/tokens.json`. The generated CSS and Dart output SHALL be regenerated in the same pull request, and the contrast check SHALL be re-run for both themes. A motif SHALL reuse the existing semantic colours and Atkinson Hyperlegible.
-
+A new visual motif (the arch motif, date chips, filled rows, the queue, Android variants) SHALL be expressed as tokens in `docs/design/tokens.json`, with the generated CSS and Dart output regenerated in the same pull request and the contrast check re-run for both themes. A motif SHALL reuse the existing semantic colours and Atkinson Hyperlegible. A shared mobile component SHALL be promoted into `stube_ui` on its second consumer, following the `ui-components` skill.
 
 #### Scenario: Date chips need a colour pair
 
@@ -60,81 +72,80 @@ A new visual motif (the arch motif, date chips, filled rows, the queue, Android 
 - **WHEN** a screen sets a colour, text size or inset as a literal instead of a token
 - **THEN** the existing visual checks (`make check-dart-visuals` for Flutter, the web lint for the shell) fail the pull request
 
-### Requirement: Shared mobile components are promoted on later consumers
-
-A mobile component SHALL stay local to its first screen, SHALL be promoted into `stube_ui` when a second screen needs it, and SHALL be promoted no later than the fourth consumer, following the `ui-components` skill.
-
 #### Scenario: Second consumer of a mobile component
 
 - **WHEN** the General app needs a component that only the Photos app has used
 - **THEN** the component is promoted into `stube_ui` as one implementation with variants, and the Photos app switches to it
 
-### Requirement: Visual acceptance uses one matrix
+### Requirement: Visual checks use stated targets
 
-A screen built to a board SHALL be accepted against one matrix, in addition to the acceptance its owning change defines: Day and Evening themes; Flutter at 320, 390 and 430 dp at text scale 1x and 2x on iOS and Android, and a tablet at 834 dp; web through Playwright at 1440, 1280, 712 and 390 px; keyboard focus; contrast; VoiceOver and TalkBack. The matrix SHALL point at mobile-apps groups 28, 29 and 34, photos group 24 and client-architecture group 37, and SHALL NOT restate their steps.
+Widths of 320, 390 and 430 dp for Flutter, 834 for tablet, and 1440, 1280, 712 and 390 px for the web SHALL be targets that a screen is built to, in Day and Evening themes. Manual VoiceOver and TalkBack checks SHALL happen at the milestones of the owning groups (mobile-apps groups 28, 29 and 34, photos group 24, client-architecture group 37), not on every pull request, and this requirement SHALL NOT restate their steps.
 
-
-#### Scenario: A phone screen is accepted
+#### Scenario: A phone screen at the compact target
 
 - **WHEN** a phone screen is proposed for merge
-- **THEN** its description reports the Day and Evening result at 320 dp with text scale 2x showing no overflow, 48 dp targets, and the semantics and focus move to a result or error
+- **THEN** its tests show no overflow at 320 dp with text scale 2x in both themes, with 48 dp targets and focus moved to a result or error
 
-#### Scenario: A web screen is accepted
+#### Scenario: A screen reader check is not run
 
-- **WHEN** a web screen is proposed for merge
-- **THEN** its description reports a Playwright run at 1440, 1280, 712 and 390 px and a keyboard-only pass
-
-#### Scenario: A check is not available
-
-- **WHEN** a device or screen reader result cannot be produced in CI
-- **THEN** the description says which check was not run, and the group's acceptance names the manual checklist that covers it
+- **WHEN** a screen reader result is not produced for a pull request
+- **THEN** the pull request is not blocked, and the owning group's milestone checklist covers it
 
 ### Requirement: Boards and screens keep the privacy and truthfulness invariants
 
-Every board and every screen built from one SHALL keep the invariants below, and a board that breaks one SHALL be sent back to the designer. They concern Photos and sharing views (XMP pairing, library-only paths, faces and places), the truth of what a screen offers (no sharing UI ahead of its backend, background copy that matches the platform) and input rules (the device name).
+Every board and every screen built from one SHALL keep the invariants below, and a board that breaks one SHALL be sent back to the designer. They concern the Photos and sharing views, what a screen may promise, and input rules.
 
-
-#### Scenario: A shared album board shows a map
-
-- **WHEN** a board for a link view shows place names while the album's `link_show_location` option is off, or on a single-asset link
-- **THEN** the board is sent back, and the screen shows no location
-
-#### Scenario: A person without the library relation
-
-- **WHEN** a link principal or a caller who lacks the `library` relation on a source opens an asset's info
-- **THEN** the info view shows no file path, source file or folder, because the photos design gives those only to callers who hold `library`
-
-#### Scenario: A link visitor sees people
+#### Scenario: Link views show no faces or people
 
 - **WHEN** a board for a link view lists faces or people
-- **THEN** the board is sent back, because a link principal gets 404 for faces and persons
+- **THEN** the board is sent back, because a link principal is denied faces and persons (photo-intelligence face recognition)
+
+#### Scenario: Single-asset links show no location
+
+- **WHEN** a board for a single-asset link shows a location or place name, even with the album location option on
+- **THEN** the board is sent back, because a single-asset link principal never sees location, place names or faces (photos library)
+
+#### Scenario: An album link shows a location
+
+- **WHEN** a board for an album link shows a location while `link_show_location` is off
+- **THEN** the board is sent back, because that option defaults to off and governs album links only
+
+#### Scenario: A caller without the library relation
+
+- **WHEN** a link principal or a caller without the `library` relation opens an asset's info
+- **THEN** no file path, source file or folder appears, because the photos design gives those only to callers who hold `library`
+
+#### Scenario: A sidecar with no known space
+
+- **WHEN** an XMP sidecar has no known Files space (`space_id` NULL) or sits in another space
+- **THEN** it pairs with nothing and its metadata is not shown (photos design D5, XMP space pairing SA-1 to SA-4)
 
 #### Scenario: Sharing before its backend
 
-- **WHEN** a board for album share lists members and invitations while albums are owner-only
-- **THEN** the surface is `blocked-on-implementation-prerequisite` and no member UI is built
-
-#### Scenario: A sidecar from another space
-
-- **WHEN** an XMP sidecar sits in a space different from its asset's
-- **THEN** the asset's info does not show the sidecar's metadata
-
-#### Scenario: Background copy on iOS
-
-- **WHEN** the backup status screen runs on iOS 17 to 25
-- **THEN** it does not promise that the first backup continues after the app is closed
+- **WHEN** a board lists album members or invitations while albums are owner-only (photos D11)
+- **THEN** no member UI is built; a single-asset link is the only sharing offered, through authorization group 11
 
 #### Scenario: Persisted data in a board
 
 - **WHEN** a board needs data kept on the phone
-- **THEN** it cites the decision that owns persisted mobile data and does not define its own model
+- **THEN** it follows mobile-apps D5 (local store and sync cursors) and D6 (the backup ledger) and defines no model of its own
 
-#### Scenario: A device name with a path separator
+#### Scenario: Network policy copy
+
+- **WHEN** a screen describes the network policy on Android
+- **THEN** it says Wi-Fi only is the default, a metered Wi-Fi network counts as cellular, and roaming never uploads (mobile-apps D7)
+
+#### Scenario: Scheduled and user-started backup on Android
+
+- **WHEN** a screen describes Android backup
+- **THEN** it keeps scheduled backup (periodic and new media) apart from "Back up now" and the first backup, which run as a user-initiated data transfer job with a progress notification on Android 14 and later, and as a foreground service of type `dataSync` on Android 10 to 13 (D7)
+
+#### Scenario: Backup copy on iOS
+
+- **WHEN** a screen describes the first backup or "Back up now" on iOS
+- **THEN** it follows D8: a continued processing task on iOS 26 and later, and the foreground and then a background session on iOS 17 to 25
+
+#### Scenario: A device name that Files would refuse
 
 - **WHEN** a person enters a device name that Files would refuse as a folder name
 - **THEN** the field shows the same refusal before the name becomes the folder `Photos/<device name>`
-
-#### Scenario: Background copy on Android
-
-- **WHEN** the backup status screen runs on Android
-- **THEN** it describes scheduled jobs, not a continued task

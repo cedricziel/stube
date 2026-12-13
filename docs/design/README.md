@@ -8,6 +8,7 @@ It does not hold component code. The web shell and `stube_ui` build the componen
 
 - [Design system](https://claude.ai/artifact/3bDWWvqgqsePL9Tx1cJDjx): the brand book, every token with a usage note, 22 component pages with live previews, the logos and the self-hosted fonts. Its `bundle.css` is reference CSS with the class prefix `st-`.
 - [Mockups](https://claude.ai/artifact/Pk3PGbWf6B5fqDLtgDfSys): a canvas of 12 artboards. Desktop boards are 1440×900, phone boards 390×844. Each board has a Day/Evening theme switch in its Tweaks.
+- Stube-Journey.html: the portable round 4 index (interactive journey and boards), held by the design owner; ask them for access. It has no link here.
 
 Both links are private until the owner shares them from the artifact's Share menu.
 
@@ -111,53 +112,56 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 ## Boards
 
-**The designer's round 4 delivery is Stube-Journey.html (round 4: an interactive journey plus 10 boards).** It follows the Principles above and adds boards for surfaces the earlier rounds left open. Boards are the reference for screens built after them. They are not a claim that a screen exists.
+**Round 4 is Stube-Journey.html: an interactive journey plus 10 boards.** The boards are titled, with their sizes: "Photos album" (1440×900), "Files and search" (1280×800), "Library", "Backup", "Backup · interrupted", "Viewer · set cover" (each 390×844), "Album · compact" (320×640), "Albums · tablet" (834×1194), and "Home" and "Music playlist" (each 390×844). Boards are the reference for screens built after them. They do not say a screen exists.
 
-**Every surface carries one status.** A status says what work may start, so the register below changes only when the facts change.
+**A surface has three facts, kept apart, and any combination is allowed.** A shipped surface can have no board, and a board can exist for a surface that is not built.
 
-- **Designed.** A board exists. Build the screen to it.
-- **Shipped, needs retrofit.** The screen exists in an older look and a board is available. The retrofit is tracked and does not block a pull request for another surface.
-- **Needs design.** No board yet. UI work on the surface starts only after its board exists.
-- **Blocked on an implementation prerequisite.** A board exists, but a named task group has to land first.
+- **Implementation:** shipped, partly built (with the built part named) or not built. A label needs evidence: source on `main` and ticked tasks in the owning group. A board, a spec or unticked tasks are not evidence.
+- **Board:** a named board, the interactive journey, or none.
+- **Depends on:** references (groups the screen reads from, which do not block it) and blockers (what must land first).
 
-New motifs (the arch motif, date chips, filled rows, the queue and the Android variants) enter through the tokens, as described in Change a token below. They reuse the semantic colours and Atkinson Hyperlegible. A shared mobile component moves into `stube_ui` when a second screen needs it.
+**No design gate applies to work that uses the existing `ui-components` and tokens.** A screen with no board can be built from those components without a README entry or a design review. A new motif (the arch motif, date chips, filled rows, the queue, Android variants) enters through the tokens, as in Change a token below, reusing the semantic colours and Atkinson Hyperlegible, and a shared mobile component moves into `stube_ui` on its second consumer. Widths of 320, 390 and 430 dp, 834 for tablet, and 1440, 1280, 712 and 390 px for the web are targets. VoiceOver and TalkBack are checked by hand at the milestones of the owning groups, not on every pull request.
 
-The rules, the acceptance matrix and the privacy invariants are in the [design-process spec](../../openspec/changes/design-refresh/specs/design-process/spec.md). The task groups that order the work are in the [design-refresh change](../../openspec/changes/design-refresh/tasks.md), and its [proposal](../../openspec/changes/design-refresh/proposal.md) gives the reasons. The group numbers below refer to each change's own `tasks.md` under `openspec/changes/`.
+The rules and the privacy invariants are in the [design-process spec](../../openspec/changes/design-refresh/specs/design-process/spec.md). The task groups are in the [design-refresh change](../../openspec/changes/design-refresh/tasks.md), and its [proposal](../../openspec/changes/design-refresh/proposal.md) gives the reasons. Group numbers refer to each change's own `tasks.md` under `openspec/changes/`; counts are ticked tasks of the group.
 
-### Roadmap by status
+### Register
 
-Status counts per board, not per area. Group numbers refer to each change's own `tasks.md` under `openspec/changes/`.
+| Surface | Implementation | Board | References and blockers |
+| --- | --- | --- | --- |
+| Photos phone: connect, sign-in step, signed-in | Partly built: `clients/apps/photos/lib/`; the sign-in itself is not built; mobile-apps 17 has 0 of 2 | Journey; retrofit to it | Does not wait on mobile-apps 17 |
+| Photos phone: welcome, permissions, select, name | Not built (mobile-apps 17.1) | Journey | Reference: mobile-apps 17 |
+| Photos phone: start-date counts, continue on this device | Not built (17.1, 17.2) | None | Reference: mobile-apps 17 |
+| Photos phone: Library | Not built (mobile-apps 19) | "Library" | Reference: mobile-apps 19 |
+| Photos phone: backup status and interruption | Not built (mobile-apps 18) | "Backup", "Backup · interrupted" | Reference: mobile-apps 18 |
+| Photos phone: failed, retry, processing, not backed up, pause notification | Not built (mobile-apps 18) | None | Reference: mobile-apps 18 |
+| Photos phone: viewer, set cover | Not built (mobile-apps 20) | "Viewer · set cover" | Reference: mobile-apps 20 |
+| Photos phone: search, info | Not built (mobile-apps 19, 20) | None | |
+| Photos phone: share | Not built (mobile-apps 20) | None | Single-asset links use authorization 11 (2 of 2); albums are owner-only (photos D11), so no album sharing UI until sharing lands |
+| Photos phone: albums, compact and tablet | Not built (mobile-apps 21.1, 30) | "Album · compact", "Albums · tablet" | Reference: mobile-apps 21 and 30 |
+| General app: Home | Not built (mobile-apps 25.1) | "Home" | |
+| General app: module index, household switcher, More | Not built (mobile-apps 25.2) | None | |
+| General app: links and share intents | Not built (mobile-apps 26) | None | |
+| iPad: Photos grid and viewer, Music | Not built (mobile-apps 32, 33) | None | |
+| Phone Music: playlist | Not built; no group builds a phone Music screen | "Music playlist" | Gap: music 26 is the web library, mobile-apps 33 is iPad only |
+| Photos web: timeline | Shipped: `server/crates/stube-photos/web/src/timeline.ts`; photos 21 has 3 of 3 | None | |
+| Photos web: viewer, selection, albums | Partly built: `Viewer.svelte`, `Albums.svelte`; photos 22 has 12 of 17 | "Photos album"; retrofit to it | |
+| Photos web: map, people, search, link views | Partly built: only the phone bottom tab bar (23.2a) | None | Link views wait on client-architecture 38 |
+| Shell: windows, dock, launcher, desktop state, tab layout | Partly built: `web/shell/src/wm`, `dock`, `launcher`; client-architecture 19 (2 of 3), 20 (3 of 3), 42 (4 of 4) | "Photos album", "Files and search" show windows and dock; retrofit | |
+| Shell: compact mode, keyboard model | Partly built: client-architecture 26 (1 of 2), 23 (2 of 3); `web/shell/src/keys` | None | |
+| Shell: mini-player and background surfaces | Not built: client-architecture 25 (0 of 3), music 27 | "Photos album", "Files and search" show a mini-player | Reference: shell-background-activity (0 ticked) |
+| Shell: search palette and quick search | Not built: command-palette 4 (0 of 3), 5 (0 of 5), client-architecture 34 (0 of 2) | "Files and search" | |
+| Shell: status bar, notifications, quick settings, lock, window overview | Not built: desktop-shell groups 1 to 12, none ticked | None | |
+| Settings and Admin web | Partly built: `web/system/src/settings`, `admin`; client-architecture 42.3 ticked, 30 to 32 not | None; retrofit once a board exists | |
+| Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None | Retrofit once a board exists |
+| Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
+| Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |
+| Files web | Shipped: `server/crates/stube-files/web/src`; files 28 to 30 have 12 of 14 | "Files and search"; retrofit deferred, no starts | Not mobile-apps 31 (iPad Files) |
 
-**Designed boards**
+### Scope gaps
 
-- Photos phone journey: welcome and permissions, backup interruption, library, select, name and album. Build in the order of mobile-apps groups 17, 18, 19, 21, 20.
-- Photos web, desktop album and cover menu (photos groups 22 and 23).
-- 1440 album/desktop and 1280 Files and search. They show the windows and dock, the mini-player and the search palette, and nothing more of the shell (client-architecture groups 19 and 25, music group 27 for the mini-player only, command-palette groups 4 and 5).
-- 390 Home. It maps to mobile-apps group 25, for the Home screen only.
-- 390 Music playlist. No group builds a phone Music screen: music group 26 is the web library only and mobile-apps group 33 is the iPad only.
-- 834 Albums. It maps to mobile-apps task 21.1 (album UI) and group 30 (iPad layout).
-
-**Shipped, needs retrofit**
-
-- Photos phone: connect, sign-in, signed-in.
-- Files, deferred: no starts.
-
-**Needs design**
-
-- Photos phone: start-date counts, continue on this device, failed, retry, processing and not-backed-up states, the pause notification, search, info and share. Share is also blocked on the sharing backend, because albums are private to their owner until then.
-- Photos web: map, people, mobile web and share.
-- Shell: the full shell, the compact and keyboard flows (client-architecture groups 26 and 23), the queue, shortcuts and commands, and desktop-shell.
-- General app: the module index, the household switcher and More (task 25.2), links and share (mobile-apps group 26).
-- iPad: the Photos grid and viewer (mobile-apps group 32) and Music (group 33).
-- Settings, the Admin apps, web sign-in and the public share page (client-architecture groups 30, 31, 32, 38, 40 and 41). Each needs a board and then a retrofit.
-
-**Scope gaps**
-
-- The persisted mobile data decision named in the brief is not in `openspec/changes`. mobile-apps D7 is Android scheduling. A board that needs persisted data cites the decision that owns it.
-- The XMP rule is the photos change's "XMP space pairing (SA-1 - SA-4)".
-- Files group 31 is the OpenAPI and Dart client; the visual iPad Files work is mobile-apps group 31.
-- No group builds a web sign-in screen. client-architecture group 13 is the BFF sign-in.
-- No group builds the phone Music screen.
+- The persisted mobile data decision named in the brief is not a design in `openspec/changes`. mobile-apps D5 is the local store and sync cursors and D6 is the backup engine with its ledger.
+- Files group 31 is the OpenAPI and Dart client; the iPad Files work is mobile-apps 31.
+- No group builds a phone Music screen, and none builds a web sign-in screen (client-architecture 13 is the BFF sign-in).
 
 ## Tokens
 
