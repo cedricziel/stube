@@ -669,6 +669,12 @@ The timeline grid SHALL choose its columns from the width of its container, not 
 - **WHEN** the content grows past the container's height so that a classic scrollbar would appear, or the container is hidden (measures no width) and shown again
 - **THEN** the columns and row height do not change because of the scrollbar, and the scroll position and active tile are those from before it was hidden
 
+#### Scenario: Phone scrubber
+
+- **WHEN** the page is 720 px wide or less
+- **THEN** the one "Jump to month" slider is a vertical rail beside the grid, newest month at the top, with a thumb and a rail at least 44 px wide, no overlap with the tiles and no horizontal scroll at 360 or 390 px; the month is its value text, and a bubble that is hidden from assistive technology names it while the thumb is dragged and for about a second after
+- **AND** dragging only scrolls the grid, and the target month and its neighbours are read when the pointer is released; Home, End, PageUp and PageDown work as in the header and Up and Down go to the newer and the older month; wider than 720 px the slider stays in the header as before
+
 ### Requirement: Public shared album and phone layout
 
 Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search) and a draggable scrubber thumb, with the grid of the Phone grid requirement.
