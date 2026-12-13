@@ -259,7 +259,14 @@ class FastlaneConfigTest(unittest.TestCase):
             workflow.index("name: Check the TestFlight request"),
             workflow.index("name: Prepare signing credentials"),
         )
-        self.assertNotIn("concurrency", workflow)
+        concurrency = workflow.split("    concurrency:\n", 1)[1].split("\n    env:", 1)[0]
+        group = next(
+            line for line in concurrency.splitlines() if line.strip().startswith("group:")
+        )
+        self.assertRegex(group, r"\$\{\{ inputs\.testflight && 'ios-testflight-photos' \|\|")
+        self.assertIn("github.run_id", group.split("||", 1)[1])
+        self.assertEqual(1, workflow.count("ios-testflight-photos"))
+        self.assertIn("cancel-in-progress: false", concurrency)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("readonly: true", FASTFILE.read_text())
 
@@ -271,6 +278,7 @@ class FastlaneConfigTest(unittest.TestCase):
         release = RELEASE_PLEASE_WORKFLOW.read_text()
         self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION"', release)
         self.assertNotIn("app:", release.split("fastlane ios testflight", 1)[1].split("\n", 1)[0])
+        self.assertNotIn("concurrency", release)
 
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()

@@ -29,6 +29,9 @@ jobs:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.testflight && 120 || 90 }}
+    concurrency:
+      group: ${{ inputs.testflight && 'ios-testflight-photos' || format('ios-archives-{0}', github.run_id) }}
+      cancel-in-progress: false
     env:
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
       APP: ${{ inputs.app || 'both' }}
