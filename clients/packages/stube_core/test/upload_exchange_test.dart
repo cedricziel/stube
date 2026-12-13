@@ -256,7 +256,7 @@ void main() {
       );
       expect(
         (await failing(TimeoutException('secret-bytes'))).kind,
-        UploadFailureKind.timedOut,
+        UploadFailureKind.network,
       );
       final problem = await failing(
         const StubeProblem(type: 'urn:x', title: 'secret-bytes', status: 500),

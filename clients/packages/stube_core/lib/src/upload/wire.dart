@@ -14,19 +14,42 @@ bool? parseUploadComplete(String? value) => switch (value) {
   _ => null,
 };
 
-/// The `max-size` member of an `Upload-Limit` dictionary, or null when there is not exactly
-/// one such member with a plain integer value (a repeated header line is joined by
-/// `, `, so a repeat shows up as a second member).
-int? parseMaxSize(String? value) {
+/// The one member [name] of an `Upload-Limit` dictionary: no member is fine (a null value),
+/// one with a plain integer is its value, and a repeat (a repeated header line is joined by
+/// `, `) or a malformed value is not valid.
+({int? value, bool valid}) _member(String? dictionary, String name) {
   int? found;
   var members = 0;
-  for (final member in (value ?? '').split(',')) {
+  for (final member in (dictionary ?? '').split(',')) {
     final parts = member.trim().split('=');
-    if (parts.first != 'max-size') continue;
+    if (parts.first != name) continue;
     members++;
     found = parts.length == 2 ? parseUploadInt(parts[1]) : null;
   }
-  return members == 1 ? found : null;
+  return members == 0
+      ? (value: null, valid: true)
+      : (value: found, valid: members == 1 && found != null);
+}
+
+/// The `max-size` member of an `Upload-Limit` dictionary, or null when there is not exactly
+/// one such member with a plain integer value.
+int? parseMaxSize(String? value) {
+  final member = _member(value, 'max-size');
+  return member.valid ? member.value : null;
+}
+
+/// The `min-append-size` and `max-append-size` members (each null when absent), or null
+/// when one is malformed or repeated, the maximum is zero, or the minimum exceeds it.
+({int? min, int? max})? parseAppendSizes(String? value) {
+  final min = _member(value, 'min-append-size');
+  final max = _member(value, 'max-append-size');
+  if (!min.valid || !max.valid) return null;
+  // An append of at most nothing can never finish, so it is not a limit.
+  if (max.value == 0) return null;
+  if (min.value != null && max.value != null && min.value! > max.value!) {
+    return null;
+  }
+  return (min: min.value, max: max.value);
 }
 
 /// The largest size the client declares: what [parseUploadInt] reads back.
