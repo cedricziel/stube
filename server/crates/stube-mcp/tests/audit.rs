@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{Request, header};
+use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use stube_db::households::Households;
@@ -92,6 +92,7 @@ impl Dispatch for Answer {
 }
 
 struct Harness {
+    audit: Arc<Audit>,
     test_db: TestDb,
     household: HouseholdId,
     account: AccountId,
@@ -100,6 +101,14 @@ struct Harness {
 
 impl Harness {
     async fn new(reply: Result<Value, Problem>, roll_back: bool) -> Self {
+        Self::configured(reply, roll_back, &McpConfig::default()).await
+    }
+
+    async fn configured(
+        reply: Result<Value, Problem>,
+        roll_back: bool,
+        config: &McpConfig,
+    ) -> Self {
         let test_db = TestDb::new().await.unwrap();
         migrate(
             test_db.db(),
@@ -128,7 +137,7 @@ impl Harness {
             .build()
             .unwrap();
         let app = endpoint::router(
-            &McpConfig::default(),
+            config,
             ORIGIN,
             Arc::new(Catalog::new([("demo_get".to_owned(), tool)])),
             Arc::new(Enablement::new(Arc::new(DemoOn))),
@@ -137,9 +146,10 @@ impl Harness {
                 reply,
                 roll_back,
             }),
-            audit,
+            Arc::clone(&audit),
         );
         Self {
+            audit,
             test_db,
             household,
             account: AccountId::new(),
@@ -149,6 +159,12 @@ impl Harness {
 
     /// Calls `demo_get` with `arguments`, given as JSON text so its key order is kept.
     async fn call(&self, arguments: &str) {
+        let status = self.send(arguments, &["demo:read"]).await;
+        assert!(status.is_success(), "{status}");
+    }
+
+    /// Sends the call as an agent holding `scopes` and returns the HTTP status.
+    async fn send(&self, arguments: &str, scopes: &[&str]) -> StatusCode {
         let body = format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"demo_get","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
         );
@@ -164,7 +180,7 @@ impl Harness {
         let principal = Principal::mint(
             PrincipalKind::Agent,
             Jti::new("t"),
-            Scopes::from_iter(["demo:read"]),
+            Scopes::from_iter(scopes.iter().copied()),
         )
         .with_household_id(self.household)
         .with_account_id(self.account)
@@ -177,10 +193,11 @@ impl Harness {
             version: 1,
         })));
         let response = self.app.clone().oneshot(request).await.unwrap();
-        assert!(response.status().is_success(), "{}", response.status());
+        let status = response.status();
         axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .unwrap();
+        status
     }
 
     /// Runs `sql` in the household's transaction and returns its rows.
@@ -296,4 +313,70 @@ async fn arguments_are_not_stored() {
     ] {
         assert!(!stored.contains(secret), "{secret} reached the audit row");
     }
+}
+
+/// Flushes every aggregated key, as the flusher does a minute later.
+async fn flush_a_minute_later(harness: &Harness) {
+    harness
+        .audit
+        .flush(std::time::Instant::now() + stube_mcp::aggregate::WINDOW)
+        .await;
+}
+
+#[tokio::test]
+async fn throttled_calls_aggregate_into_one_row() {
+    let mut config = McpConfig::default();
+    config.rate_limit.tool_calls_per_minute = 1;
+    config.rate_limit.tool_call_burst = 2;
+    let harness = Harness::configured(Ok(json!({})), false, &config).await;
+
+    let mut statuses = Vec::new();
+    for _ in 0..5 {
+        statuses.push(harness.send("{}", &["demo:read"]).await);
+    }
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
+            .count(),
+        3,
+        "{statuses:?}"
+    );
+    let before = harness
+        .rows("SELECT 1 FROM core.mcp_audit WHERE outcome = 'rate_limited'")
+        .await;
+    assert_eq!(before.len(), 0, "a throttled call wrote its own row");
+    flush_a_minute_later(&harness).await;
+
+    let rows = harness
+        .rows(
+            "SELECT tool, count, arguments_hmac IS NULL AS unhashed FROM core.mcp_audit \
+             WHERE outcome = 'rate_limited'",
+        )
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<String, _>("tool"), "demo_get");
+    assert_eq!(rows[0].get::<i32, _>("count"), 3);
+    assert!(rows[0].get::<bool, _>("unhashed"));
+    let served = harness
+        .rows("SELECT 1 FROM core.mcp_audit WHERE outcome = 'ok'")
+        .await;
+    assert_eq!(served.len(), 2);
+}
+
+#[tokio::test]
+async fn scope_denied_calls_aggregate_into_one_row() {
+    let harness = Harness::new(Ok(json!({})), false).await;
+
+    for _ in 0..3 {
+        assert_eq!(harness.send("{}", &[]).await, StatusCode::FORBIDDEN);
+    }
+    flush_a_minute_later(&harness).await;
+
+    let rows = harness
+        .rows("SELECT tool, count FROM core.mcp_audit WHERE outcome = 'denied_scope'")
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<String, _>("tool"), "demo_get");
+    assert_eq!(rows[0].get::<i32, _>("count"), 3);
 }

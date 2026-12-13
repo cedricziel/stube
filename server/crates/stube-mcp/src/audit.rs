@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use stube_db::ModuleTxSource;
@@ -15,6 +16,7 @@ use stube_sdk::sealer::{DerivedKey, Sealer};
 use stube_sdk::{AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Problem};
 use uuid::Uuid;
 
+use crate::aggregate::{Aggregator, Rejected};
 use crate::pipeline::{Output, PipelineError};
 
 /// The purpose the argument-hash key is derived for (design D4).
@@ -27,7 +29,7 @@ const IDEMPOTENCY_KEY: &str = "idempotency_key";
 const MAC_VERSION_BYTES: usize = 4;
 
 /// How a call ended; the values of the `outcome` column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Outcome {
     /// The tool returned a result.
@@ -228,11 +230,15 @@ impl AuditStore for Memory {
     }
 }
 
-/// The audit log: a store and the key that hashes arguments.
-#[derive(Clone)]
+/// How often the flusher looks for aggregated keys whose window closed.
+const FLUSH_EVERY: Duration = Duration::from_secs(10);
+
+/// The audit log: a store, the key that hashes arguments, and the aggregator for rejected
+/// calls.
 pub struct Audit {
     store: Arc<dyn AuditStore>,
     key: DerivedKey,
+    rejected: Aggregator,
 }
 
 impl std::fmt::Debug for Audit {
@@ -249,6 +255,7 @@ impl Audit {
         Self {
             store,
             key: sealer.derive(HMAC_PURPOSE, &[]),
+            rejected: Aggregator::default(),
         }
     }
 
@@ -275,6 +282,38 @@ impl Audit {
             .get(MAC_VERSION_BYTES..)?
             .try_into()
             .ok()
+    }
+
+    /// Counts a call rejected before dispatch; it becomes a row when its minute closes.
+    pub fn note_rejected(&self, call: Rejected<'_>) {
+        self.rejected.note(call, Instant::now());
+    }
+
+    /// Writes one row for every rejected key whose window closed by `now`. A failed write
+    /// is logged and its count is lost.
+    pub async fn flush(&self, now: Instant) {
+        for entry in self.rejected.take_due(now) {
+            if let Err(problem) = self.store.write(entry).await {
+                tracing::error!(
+                    problem = problem.type_uri(),
+                    "an aggregated MCP audit row was not written"
+                );
+            }
+        }
+    }
+
+    /// Flushes every few seconds until `audit` is dropped. Counts still open at shutdown
+    /// are lost.
+    pub fn spawn_flusher(audit: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let audit = Arc::downgrade(audit);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(FLUSH_EVERY);
+            loop {
+                ticks.tick().await;
+                let Some(audit) = audit.upgrade() else { return };
+                audit.flush(Instant::now()).await;
+            }
+        })
     }
 
     /// Writes `entry`. The write runs detached, so a request dropped mid-call still leaves
