@@ -162,7 +162,8 @@ pub(crate) fn ensure_member(principal: &Principal) -> Result<(), Problem> {
     Ok(())
 }
 
-fn escape(key: &str) -> String {
+/// `key` as one reference token of a JSON pointer (RFC 6901): `~` first, then `/`.
+pub(crate) fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 

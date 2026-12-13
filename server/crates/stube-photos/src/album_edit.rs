@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::album_items::{ALBUM_UPDATED, own_album};
 use crate::albums::{self, Album, COLLECTION, MAX_DESCRIPTION, MAX_TITLE, SORTS, global_id};
+use crate::state::escape;
 
 /// What an owner changes about an album; a field left out stays as it is.
 #[cfg_attr(
@@ -57,7 +58,7 @@ impl PhotosUpdateAlbum {
                 "sort" => &mut update.sort,
                 _ => {
                     faults.push(FieldError::new(
-                        format!("/{name}"),
+                        format!("/{}", escape(&name)),
                         "not a field an update can change",
                     ));
                     continue;
@@ -65,7 +66,10 @@ impl PhotosUpdateAlbum {
             };
             match value {
                 serde_json::Value::String(text) => *slot = Some(text),
-                _ => faults.push(FieldError::new(format!("/{name}"), "must be a string")),
+                _ => faults.push(FieldError::new(
+                    format!("/{}", escape(&name)),
+                    "must be a string",
+                )),
             }
         }
         if faults.is_empty() && update == Self::default() {
@@ -541,6 +545,22 @@ mod tests {
             PhotosUpdateAlbum::parse(br#"{"title":"a","description":"b","sort":"taken_asc"}"#)
                 .unwrap();
         assert_eq!(all, patch(Some("a"), Some("b"), Some("taken_asc")));
+    }
+
+    #[test]
+    fn parse_escapes_field_names_in_pointers() {
+        for (body, pointer) in [
+            (r#"{"a/b":1}"#, "/a~1b"),
+            (r#"{"a~b":1}"#, "/a~0b"),
+            (r#"{"~1":1}"#, "/~01"),
+        ] {
+            let problem = PhotosUpdateAlbum::parse(body.as_bytes()).unwrap_err();
+            let text = serde_json::to_string(&problem).unwrap();
+            assert!(
+                text.contains(&format!("\"pointer\":\"{pointer}\"")),
+                "{body}: {text}"
+            );
+        }
     }
 
     #[tokio::test]
