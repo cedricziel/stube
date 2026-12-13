@@ -78,6 +78,11 @@ async function openAt(width: number, title = "Album 1") {
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums")
       return Promise.resolve(json({ items: [], next_cursor: null }));
+    if (url.pathname.endsWith("/assets") && init?.method === "POST") {
+      // An add to the album is a change of the album: its revision moves, its words stay.
+      state.revision += 1;
+      return Promise.resolve(json({ added: 1 }));
+    }
     if (url.pathname.endsWith("/assets"))
       return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname.endsWith(UUID)) {
@@ -291,7 +296,7 @@ describe.each([
     expect(patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"1"']);
   });
 
-  it("after_a_real_add_a_stale_save_is_refused_and_the_draft_takes_the_new_words_it_did_not_touch", async () => {
+  it("after_a_concurrent_description_edit_a_stale_save_is_refused_and_the_draft_takes_the_new_words_it_did_not_touch", async () => {
     const { patches, state } = await openAt(width);
     await openDialog();
     await titleField().fill("B");
@@ -316,6 +321,39 @@ describe.each([
     expect(patches[1]?.key).not.toBe(patches[0]?.key);
     expect(state.description).toBe("D2");
     expect(heading()?.textContent).toBe("B");
+  });
+
+  it("after_a_real_add_a_stale_save_is_refused_without_a_changed_elsewhere_hint_and_the_draft_is_kept", async () => {
+    const { ctx, patches, state } = await openAt(width);
+    await openDialog();
+    await titleField().fill("B");
+    await page.getByRole("textbox", { name: "Description" }).fill("My words");
+    // A photo is added to the album from elsewhere: revision 2, the same title and description.
+    const added = await ctx.api.fetch(`/api/photos/v1/albums/${UUID}/assets`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect(added.ok).toBe(true);
+    expect(state).toMatchObject({ title: "Album 1", description: "By the sea", revision: 2 });
+
+    await page.getByRole("button", { name: "Save" }).click();
+
+    await waitFor(() => {
+      expect(alertText()).toBe("This album changed. Review and save again.");
+    });
+    // The album is read again after the refusal, and the draft is taken over it.
+    await settle();
+    expect(patches).toHaveLength(1);
+    expect(valueOf("Title")).toBe("B");
+    expect(valueOf("Description")).toBe("My words");
+    expect(dialogEl()?.textContent).not.toContain("Changed elsewhere");
+    expect(heading()?.textContent).toBe("Album 1");
+    await page.getByRole("button", { name: "Save" }).click();
+    await closed();
+    expect(patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
+    expect(patches[1]?.raw).toBe('{"title":"B","description":"My words"}');
+    expect(patches[1]?.key).not.toBe(patches[0]?.key);
+    expect(state).toMatchObject({ title: "B", description: "My words", revision: 3 });
   });
 
   it("an_answer_that_comes_after_leaving_the_album_takes_no_focus_and_changes_nothing", async () => {
