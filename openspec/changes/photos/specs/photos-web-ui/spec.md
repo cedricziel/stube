@@ -647,7 +647,7 @@ The map view SHALL use MapLibre GL's CSP build with its worker served as a same-
 
 ### Requirement: Phone grid
 
-The timeline grid SHALL choose its columns from the width of its container, not from a media query: three columns below 560 px and four up to 959 px, with square tiles of at least the touch-target token, and from 960 px as many columns of the desktop row height as fit. The columns SHALL never decrease as the width grows, and a resize SHALL keep the active tile in view, or else the scroll on the same part of the same month.
+The timeline grid SHALL choose its columns from the width of its container, not from a media query: three columns below 560 px and four up to 959 px, with square tiles of at least the touch-target token, and from 960 px as many columns of the desktop row height as fit. The columns SHALL never decrease as the width grows, and any resize, of the width or of the height alone, SHALL keep the active tile in view, or else the scroll on the same part of the same month.
 
 #### Scenario: Phone grid
 
