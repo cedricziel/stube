@@ -222,23 +222,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             ),
       body: connected == null
           ? _formPage(context, tokens)
-          : SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(tokens.space6),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: tokens.breakpointCompact,
-                    ),
-                    child: widget.signIn(
-                      connected,
-                      'Connected to ${canonicalOrigin(connected.origin)}',
-                      _addedNotice,
-                      _useAnotherAddress,
-                    ),
-                  ),
-                ),
-              ),
+          : widget.signIn(
+              connected,
+              'Connected to ${canonicalOrigin(connected.origin)}',
+              _addedNotice,
+              _useAnotherAddress,
             ),
     );
   }

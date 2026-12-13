@@ -1011,7 +1011,13 @@ class AppRootState extends State<AppRoot> {
     return Material(
       child: Column(
         children: <Widget>[
-          Expanded(child: body),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: body,
+            ),
+          ),
           SafeArea(
             top: false,
             child: ConstrainedBox(
@@ -1075,8 +1081,8 @@ class AppRootState extends State<AppRoot> {
         ),
       final _SignIn page => PopScope(
         canPop: !_saving,
-        child: _Centered(
-          child: _panel(
+        child: Scaffold(
+          body: _panel(
             services!,
             page.server,
             'Sign in to ${canonicalOrigin(page.server.origin)}',

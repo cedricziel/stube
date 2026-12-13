@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'touch_target.dart';
-
 /// The step between knowing a server and being signed in to it: which server, why the person is
 /// here, and the button that opens its sign-in (mobile-apps group 17).
 ///
@@ -57,48 +55,41 @@ class SignInStep extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final name = server.info.name.trim();
     final notice = this.notice;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Focus(
-          autofocus: true,
-          child: Semantics(
-            header: true,
-            liveRegion: true,
-            child: Text(title, style: text.titleLarge),
+    return StubeActionPage(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Focus(
+            autofocus: true,
+            child: Semantics(
+              header: true,
+              liveRegion: true,
+              child: Text(title, style: text.titleLarge),
+            ),
           ),
-        ),
-        if (name.isNotEmpty) ...<Widget>[
-          SizedBox(height: tokens.space2),
-          Text(name, style: text.bodyLarge),
+          if (name.isNotEmpty) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(name, style: text.bodyLarge),
+          ],
+          if (notice != null) ...<Widget>[
+            SizedBox(height: tokens.space4),
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.info(message: notice),
+            ),
+          ],
         ],
-        if (notice != null) ...<Widget>[
-          SizedBox(height: tokens.space4),
-          Semantics(
-            liveRegion: true,
-            child: Text(notice, style: text.bodyLarge),
-          ),
-        ],
-        SizedBox(height: tokens.space6),
+      ),
+      actions: <Widget>[
         FilledButton(
           focusNode: signInFocus,
           onPressed: onSignIn,
-          style: touchTarget(),
           child: const Text('Sign in'),
         ),
-        if (declineLabel case final label?) ...<Widget>[
-          SizedBox(height: tokens.space4),
-          TextButton(
-            onPressed: busy ? null : onDecline,
-            style: touchTarget(),
-            child: Text(label),
-          ),
-        ],
-        SizedBox(height: tokens.space4),
+        if (declineLabel case final label?)
+          TextButton(onPressed: busy ? null : onDecline, child: Text(label)),
         TextButton(
           onPressed: busy ? null : onUseAnotherAddress,
-          style: touchTarget(),
           child: const Text('Use a different address'),
         ),
       ],
