@@ -18,35 +18,57 @@ class SignedInScreen extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final name = session.record.name?.trim();
+    final serverName = session.server.info.name.trim();
     return Scaffold(
+      appBar: AppBar(title: const Text('Photos')),
       body: SafeArea(
         child: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(tokens.space6),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      name == null || name.isEmpty
-                          ? 'Signed in'
-                          : 'Signed in as $name',
-                      style: text.titleLarge,
-                    ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
+            child: ListView(
+              padding: EdgeInsets.all(tokens.space4),
+              children: <Widget>[
+                Semantics(
+                  header: true,
+                  child: Text(
+                    name == null || name.isEmpty
+                        ? 'Signed in'
+                        : 'Signed in as $name',
+                    style: text.titleLarge,
                   ),
-                  if (notice case final said?) ...<Widget>[
-                    SizedBox(height: tokens.space4),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(said, style: text.bodyMedium),
+                ),
+                SizedBox(height: tokens.space4),
+                StubeSettingsGroup(
+                  title: 'Account details',
+                  children: <Widget>[
+                    StubeValueTile(
+                      title: 'Server',
+                      value: [
+                        if (serverName.isNotEmpty) serverName,
+                        canonicalOrigin(session.record.server).toString(),
+                      ].join('\n'),
+                      icon: 'info',
                     ),
                   ],
+                ),
+                StubeSettingsGroup(
+                  title: 'Backup',
+                  children: const <Widget>[
+                    StubeValueTile(
+                      title: 'Photo backup',
+                      value: 'Not available yet',
+                      icon: 'photos',
+                    ),
+                  ],
+                ),
+                if (notice case final said?) ...<Widget>[
+                  SizedBox(height: tokens.space4),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(said, style: text.bodyMedium),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
