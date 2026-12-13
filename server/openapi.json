@@ -1925,6 +1925,42 @@
         ],
         "type": "object"
       },
+      "PhotosAddAssets": {
+        "additionalProperties": false,
+        "description": "Photos to add to an album, by global id.",
+        "properties": {
+          "assets": {
+            "description": "1 to 500 global asset ids, `stube:photos:asset:<uuid>`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PhotosAddedAssets": {
+        "description": "What an add did, in the order the request named the ids.",
+        "properties": {
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/PhotosSkippedAsset"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "skipped"
+        ],
+        "type": "object"
+      },
       "PhotosAlbum": {
         "description": "An album as its owner sees it.",
         "properties": {
@@ -2472,6 +2508,31 @@
         },
         "required": [
           "results"
+        ],
+        "type": "object"
+      },
+      "PhotosSkipReason": {
+        "description": "Why an id was not added.",
+        "enum": [
+          "not-found",
+          "forbidden",
+          "already-present"
+        ],
+        "type": "string"
+      },
+      "PhotosSkippedAsset": {
+        "description": "An id an add left out.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/PhotosSkipReason"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
         ],
         "type": "object"
       },
@@ -6574,6 +6635,134 @@
           {
             "oidc": [
               "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/albums/{id}/assets": {
+      "post": {
+        "description": "Adds up to 500 of the caller's photos to the caller's own album and answers which were added and which skipped. A skipped id is `not-found` (missing, in the trash, or not viewable by the caller), `forbidden` (viewable but not in the caller's library) or `already-present`; the reasons never say more than the caller may know. An add that adds nothing changes nothing. Retried with the same `Idempotency-Key` it replays.",
+        "operationId": "addAlbumAssets",
+        "parameters": [
+          {
+            "description": "The local Photos album UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosAddAssets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosAddedAssets"
+                }
+              }
+            },
+            "description": "What was added and what was skipped"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the album id is not a UUID, `assets` is empty, over 500 ids or holds an id that is not `stube:photos:asset:<uuid>`, or the body has an unknown field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: share links and principals without an account"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`photos:album-limit`: the album would pass 50 000 items, and nothing was added; or `conflict`: a request with the same `Idempotency-Key` is still running"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
             ]
           }
         ],
