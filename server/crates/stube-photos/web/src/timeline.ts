@@ -151,6 +151,24 @@ export const assetLabel = (asset: TimelineAsset): string =>
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
 export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
 
+/**
+ * The grid's columns and row height for a container `width`, of which `inset` is padding the tiles do
+ * not use. A phone (up to 720 px) shows three columns, four from 560 px, with square tiles that fill
+ * the rest of the width and never fall below the `touchTarget`. Above that the grid keeps four
+ * columns up to 959 px, still square, and from 960 px it is the desktop grid: as many columns of
+ * `baseRow` as fit. The columns never decrease as the width grows.
+ */
+export function gridGeometry(
+  width: number,
+  baseRow: number,
+  touchTarget = 44,
+  inset = 0,
+): { readonly columns: number; readonly rowHeight: number } {
+  if (width >= 960) return { columns: Math.max(4, Math.floor(width / baseRow)), rowHeight: baseRow };
+  const columns = width < 560 ? 3 : Math.max(4, Math.floor(width / baseRow));
+  return { columns, rowHeight: Math.max(touchTarget, (width - inset) / columns) };
+}
+
 export function estimateRows(count: number, columns: number): number {
   return Math.max(1, Math.ceil(count / Math.max(columns, 1)));
 }
