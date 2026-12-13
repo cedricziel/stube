@@ -10,6 +10,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
+  import AddToAlbum from "./AddToAlbum.svelte";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
@@ -37,6 +38,7 @@
     openFile,
     canDownload,
     canChangeState,
+    canAddToAlbum = false,
     onstate,
     onannounce,
     signal,
@@ -58,6 +60,8 @@
     canDownload: boolean;
     /** Whether this session may change the asset's own state; share links have no account for it. */
     canChangeState: boolean;
+    /** Whether this session may use albums; a link or a guest is not offered Add to album. */
+    canAddToAlbum?: boolean;
     /** Reads the timeline again after a state write; resolves once it has. */
     onstate?: () => Promise<void>;
     /** Says what a change did once the viewer closed because of it, as the viewer is gone. */
@@ -255,7 +259,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open) return;
+      if (!open || adding) return;
       const active = document.activeElement;
       const stranded =
         !active ||
@@ -458,6 +462,23 @@
   const archivedNow = $derived(valueOf("archived"));
   /** What the last archive or unarchive did, for the viewer to show until the member moves on. */
   let note = $state<string | null>(null);
+  /** The album picker is open for the asset it was opened on, which is `addIds`. */
+  let adding = $state(false);
+  let addIds: readonly string[] = $state.raw([]);
+  function openAdd(): void {
+    if (!canAddToAlbum || !asset) return;
+    addIds = [asset.id];
+    adding = true;
+  }
+  // The picker answers for the photo it was opened on, in the viewer it was opened in: once either
+  // has gone, so has the picker, and an answer that comes later finds it closed and is dropped.
+  $effect(() => {
+    if (adding && (!open || asset?.id !== addIds[0])) adding = false;
+  });
+  /** The photo is in the album and the picker has closed; the viewer says so until the member moves on. */
+  function added(message: string): void {
+    if (open && asset?.id === addIds[0]) note = message;
+  }
   /** What the viewer says about the asset on screen: one message at a time, the newest news first. */
   const statusText = $derived.by(() => {
     if (writeFailed && writeError) return writeFailed.message;
@@ -629,7 +650,7 @@
   ]);
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open || adding || event.altKey || event.ctrlKey || event.metaKey) return;
     // The player's own controls take the arrow keys, to seek.
     if (event.target instanceof Element && event.target.closest("video")) return;
     // The zoomed photo's scroller pans with the arrow keys and the page keys, natively.
@@ -786,67 +807,91 @@
   <p class="notice state-notice" role="status">{statusText}</p>
   </div>
   {#snippet actions()}
-    <IconButton
-      label="Info"
-      icon="info"
-      aria-expanded={infoOpen}
-      aria-controls={panelId}
-      onclick={() => (infoOpen = !infoOpen)}
-    />
-    {#if liveShown}
-      <IconButton
-        label="Play Live Photo"
-        icon={motionPlaying ? "pause" : "play"}
-        aria-pressed={motionPlaying}
-        onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
-      />
-    {/if}
-    {#if canZoom}
-      <IconButton
-        label="Zoom"
-        icon={zoomed ? "minimize" : "maximize"}
-        aria-pressed={zoomed}
-        onclick={() => { zoomTo(!zoomed); }}
-      />
-    {/if}
-    {#if canChangeState && asset}
-      <IconButton
-        class="favourite"
-        label="Favourite"
-        icon="favourite"
-        aria-pressed={pressed}
-        aria-busy={writeBusy || undefined}
-        aria-disabled={writeBusy || undefined}
-        onclick={() => void change("favourite", !pressed)}
-      />
-    {/if}
-    {#if canChangeState && asset && archivedNow !== undefined}
-      <IconButton
-        label={archivedNow ? "Unarchive" : "Archive"}
-        icon="archive"
-        aria-busy={writeBusy || undefined}
-        aria-disabled={writeBusy || undefined}
-        onclick={() => void change("archived", !archivedNow)}
-      />
-    {/if}
-    {#if canDownload && asset}
-      <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
-      <IconButton
-        label="Download original"
-        icon="download"
-        aria-busy={downloadBusy || undefined}
-        onclick={() => void download()}
-      />
-    {/if}
-    <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
-    <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
-    <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+    <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
+         their own and keep their size; Previous, Next and Close stay together. The DOM order is the tab
+         order. A wrapping variant of the shared `actions` row is for the second consumer. -->
+    <div class="viewer-actions">
+      <div class="tools">
+        <IconButton
+          label="Info"
+          icon="info"
+          aria-expanded={infoOpen}
+          aria-controls={panelId}
+          onclick={() => (infoOpen = !infoOpen)}
+        />
+        {#if liveShown}
+          <IconButton
+            label="Play Live Photo"
+            icon={motionPlaying ? "pause" : "play"}
+            aria-pressed={motionPlaying}
+            onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
+          />
+        {/if}
+        {#if canZoom}
+          <IconButton
+            label="Zoom"
+            icon={zoomed ? "minimize" : "maximize"}
+            aria-pressed={zoomed}
+            onclick={() => { zoomTo(!zoomed); }}
+          />
+        {/if}
+        {#if canChangeState && asset}
+          <IconButton
+            class="favourite"
+            label="Favourite"
+            icon="favourite"
+            aria-pressed={pressed}
+            aria-busy={writeBusy || undefined}
+            aria-disabled={writeBusy || undefined}
+            onclick={() => void change("favourite", !pressed)}
+          />
+        {/if}
+        {#if canChangeState && asset && archivedNow !== undefined}
+          <IconButton
+            label={archivedNow ? "Unarchive" : "Archive"}
+            icon="archive"
+            aria-busy={writeBusy || undefined}
+            aria-disabled={writeBusy || undefined}
+            onclick={() => void change("archived", !archivedNow)}
+          />
+        {/if}
+        {#if canAddToAlbum && asset}
+          <IconButton label="Add to album" icon="photos" onclick={openAdd} />
+        {/if}
+        {#if canDownload && asset}
+          <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
+          <IconButton
+            label="Download original"
+            icon="download"
+            aria-busy={downloadBusy || undefined}
+            onclick={() => void download()}
+          />
+        {/if}
+      </div>
+      <div class="steps">
+        <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
+        <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
+        <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+      </div>
+    </div>
   {/snippet}
 </Dialog>
+
+{#if canAddToAlbum}
+  <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
+{/if}
 
 <style>
   .frame {
     position: relative;
+    /* What the dialog spends around the stage: its padding, title and the row of controls. On a phone
+       the controls take a second row. */
+    --viewer-chrome: calc(var(--space-16) * 3);
+  }
+  @media (max-width: 30rem) {
+    .frame {
+      --viewer-chrome: calc(var(--space-16) * 3 + var(--control-md) + var(--space-2));
+    }
   }
   .viewer {
     display: grid;
@@ -857,7 +902,7 @@
   }
   .info {
     min-inline-size: 0;
-    max-block-size: calc(100vh - var(--space-16) * 3);
+    max-block-size: calc(100vh - var(--viewer-chrome));
     overflow: auto;
     padding: var(--space-3);
     border-radius: var(--radius-md);
@@ -894,17 +939,17 @@
       grid-template-columns: 1fr;
     }
     .viewer.withInfo .stage {
-      block-size: calc((100vh - var(--space-16) * 3) / 2);
+      block-size: calc((100vh - var(--viewer-chrome)) / 2);
     }
     .info {
-      max-block-size: calc((100vh - var(--space-16) * 3) / 2 - var(--space-3));
+      max-block-size: calc((100vh - var(--viewer-chrome)) / 2 - var(--space-3));
     }
   }
   .stage {
     position: relative;
     display: grid;
     place-items: center;
-    block-size: calc(100vh - var(--space-16) * 3);
+    block-size: calc(100vh - var(--viewer-chrome));
     background: var(--surface-sunken);
     border-radius: var(--radius-md);
     overflow: hidden;
@@ -959,6 +1004,29 @@
   .state-notice:empty {
     padding: 0;
     background: none;
+  }
+  .viewer-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .tools,
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .tools {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .steps {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
   :global(.favourite[aria-pressed="true"]) {
     color: var(--ink);

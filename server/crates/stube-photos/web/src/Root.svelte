@@ -1395,6 +1395,7 @@
       openFile={(id: string) => ctx.objects.open(id)}
       canDownload={ctx.session.kind !== "link"}
       canChangeState={ctx.session.kind !== "link"}
+      canAddToAlbum={albumsAllowed}
       onstate={revalidate}
       onannounce={(message: string) => {
         void announce(message);
