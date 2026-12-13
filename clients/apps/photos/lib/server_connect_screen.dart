@@ -21,6 +21,9 @@ class ServerConnectScreen extends StatefulWidget {
     required this.registry,
     this.notice,
     this.onAdded,
+    this.onBack,
+    this.initialAddress = '',
+    this.onAddressChanged,
     super.key,
   });
 
@@ -34,12 +37,22 @@ class ServerConnectScreen extends StatefulWidget {
   /// said quietly on that step; null says nothing.
   final Future<String?> Function(Server server)? onAdded;
 
+  /// Leaves for the page the person came from, without asking any server; null shows no back
+  /// button (there is nowhere to go back to).
+  final VoidCallback? onBack;
+
+  /// What the address field starts with, so what was typed survives a trip away and back.
+  final String initialAddress;
+
+  /// Told what the field holds as it changes, and an empty string once a server was saved.
+  final ValueChanged<String>? onAddressChanged;
+
   @override
   State<ServerConnectScreen> createState() => _ServerConnectScreenState();
 }
 
 class _ServerConnectScreenState extends State<ServerConnectScreen> {
-  final _address = TextEditingController();
+  late final _address = TextEditingController(text: widget.initialAddress);
   final _addressFocus = FocusNode();
   bool _busy = false;
   String? _error;
@@ -98,6 +111,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           said = null;
         }
         if (mounted) {
+          widget.onAddressChanged?.call('');
           setState(() {
             _connected = server;
             _addedNotice = said;
@@ -158,7 +172,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final connected = _connected;
+    final onBack = widget.onBack;
     return Scaffold(
+      appBar: onBack == null
+          ? null
+          : AppBar(leading: BackButton(onPressed: onBack)),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -213,7 +231,10 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           autofillHints: const [AutofillHints.url],
           autocorrect: false,
           textInputAction: TextInputAction.go,
-          onChanged: (_) => setState(() => _error = null),
+          onChanged: (value) {
+            widget.onAddressChanged?.call(value);
+            setState(() => _error = null);
+          },
           onSubmitted: (_) => _connect(),
           decoration: InputDecoration(
             labelText: 'Server address',

@@ -156,6 +156,7 @@ void main() {
     testWidgets('a_failing_save_keeps_the_account_says_so_and_starts_nothing', (
       tester,
     ) async {
+      final semantics = tester.ensureSemantics();
       final alex = await adopt(tester, 'Alex');
       writeSelection(account: dan.accountKey);
       final before = selectionFile().readAsStringSync();
@@ -172,6 +173,8 @@ void main() {
       await watch(tester, alright: onlyAlex);
 
       expect(text(quiet), findsOneWidget);
+      expectLiveNotice(tester, quiet);
+      semantics.dispose();
       expect(scripted.restores, restores, reason: 'no restore ran');
       expect(selectionFile().readAsStringSync(), before);
       expect(logged, ['selection_write_failed']);

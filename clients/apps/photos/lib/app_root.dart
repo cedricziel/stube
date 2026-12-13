@@ -200,6 +200,9 @@ class _AppRootState extends State<AppRoot> {
   /// happened, so the last action wins and a late answer is never seen, not even for a frame.
   int _choice = 0;
 
+  /// What was typed on the address screen; it survives a trip back and forth.
+  String _draft = '';
+
   /// An Open is saving its choice; no other action starts until it is done.
   bool _saving = false;
 
@@ -980,6 +983,9 @@ class _AppRootState extends State<AppRoot> {
           registry: services!.registry,
           notice: notice,
           onAdded: pending == null ? null : (added) => _added(added, pending),
+          onBack: back == null ? null : () => _backFromConnect(back),
+          initialAddress: _draft,
+          onAddressChanged: (value) => _draft = value,
         ),
       ),
       final _SignIn page => _Centered(

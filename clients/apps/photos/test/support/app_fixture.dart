@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -185,6 +186,31 @@ Future<void> elapse(WidgetTester tester) async {
     );
     await tester.pump(const Duration(milliseconds: 50));
   }
+}
+
+/// A quiet notice reads once, in a live region: exactly one semantics node says [said], and that
+/// node is a live region. The caller keeps semantics on (`tester.ensureSemantics()`).
+void expectLiveNotice(WidgetTester tester, String said) {
+  final nodes = <SemanticsNode>[];
+  void walk(SemanticsNode node) {
+    if (node.label == said) {
+      nodes.add(node);
+    }
+    node.visitChildren((child) {
+      walk(child);
+      return true;
+    });
+  }
+
+  walk(
+    tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!,
+  );
+  expect(nodes, hasLength(1), reason: 'one node says "$said"');
+  expect(
+    nodes.single.getSemanticsData().flagsCollection.isLiveRegion,
+    isTrue,
+    reason: '"$said" is a live region',
+  );
 }
 
 /// A saved server whose sign-in setup could not be confirmed: its address and name, no metadata.
