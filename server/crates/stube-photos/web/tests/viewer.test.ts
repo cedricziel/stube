@@ -5815,6 +5815,417 @@ describe("Photos preview viewer", () => {
       expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^33\.3/);
     });
 
+    describe("Phone scrubber", () => {
+      const slider = () => screen.getByRole<HTMLInputElement>("slider", { name: "Jump to month" });
+      /** One photo in each of 20 months, the newest first in the list: index 0 is 2025-12. */
+      const months = () =>
+        Array.from({ length: 20 }, (_, n) => {
+          const year = 2025 - Math.floor(n / 12);
+          const month = 12 - (n % 12);
+          return asset(n + 1, { taken_local: `${String(year)}-${String(month).padStart(2, "0")}-12T10:00:00` });
+        });
+      const keyOf = (index: number) => {
+        const year = 2025 - Math.floor(index / 12);
+        return `${String(year)}-${String(12 - (index % 12)).padStart(2, "0")}`;
+      };
+      const monthRequests = (app: ReturnType<typeof open>) =>
+        app.ctx.calls.api
+          .map((call) => /timeline\/buckets\/(\d{4}-\d{2})/.exec(call)?.[1])
+          .filter((key): key is string => key !== undefined);
+      async function onPhoneMonths(width = 390) {
+        const app = open(months());
+        await widen(width);
+        await waitFor(() => {
+          expect(slider().max).toBe("19");
+        });
+        await waitFor(() => {
+          expect(monthRequests(app)).toContain(keyOf(1));
+        });
+        return app;
+      }
+      /** A synthetic pointer event on the slider; no real touch or mouse input is involved. */
+      const press = (type: "pointerdown" | "pointerup" | "pointercancel", init: PointerEventInit = {}) =>
+        fireEvent(
+          slider(),
+          new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true, ...init }),
+        );
+
+      it("phone_scrubber_renders_in_rail_at_compact_width", async () => {
+        await onPhoneMonths(390);
+
+        expect(screen.getAllByRole("slider", { name: "Jump to month" })).toHaveLength(1);
+        expect(slider().closest(".rail")).not.toBeNull();
+        expect(slider().closest("header")).toBeNull();
+        await widen(720);
+        expect(slider().closest(".rail")).not.toBeNull();
+      });
+
+      it("desktop_scrubber_stays_in_header", async () => {
+        await onPhoneMonths(721);
+
+        expect(slider().closest("header")).not.toBeNull();
+        expect(document.querySelector(".rail")).toBeNull();
+        await widen(1280);
+        expect(slider().closest("header")).not.toBeNull();
+        expect(document.querySelector(".rail")).toBeNull();
+      });
+
+      it("scrubber_valuetext_is_month", async () => {
+        await onPhoneMonths(390);
+        const heading = (key: string) => document.querySelector(`[data-month-key="${key}"] h2`)?.textContent;
+
+        expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(0)));
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        await waitFor(() => {
+          expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(3)));
+        });
+        await widen(1280);
+        expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(3)));
+      });
+
+      it("phone_scrubber_drag_loads_only_target_and_neighbours", async () => {
+        const app = await onPhoneMonths(390);
+        const before = monthRequests(app).length;
+
+        // A synthetic drag across 17 months with the pointer down: the grid scrolls, nothing is read.
+        await press("pointerdown");
+        for (const value of [2, 5, 8, 11, 14, 17]) {
+          await fireEvent.input(slider(), { target: { value: String(value) } });
+        }
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await press("pointerup");
+        await waitFor(() => {
+          expect(monthRequests(app)).toEqual(expect.arrayContaining([keyOf(16), keyOf(17), keyOf(18)]));
+        });
+        const after = monthRequests(app).slice(before);
+        expect([...new Set(after)].sort()).toEqual([keyOf(16), keyOf(17), keyOf(18)].sort());
+      });
+
+      it("phone_scrubber_keyboard_matches_desktop", async () => {
+        const run = async () => {
+          const seen: string[] = [];
+          for (const key of ["End", "PageUp", "PageUp", "Home", "PageDown", "PageDown"]) {
+            await fireEvent.keyDown(slider(), { key });
+            seen.push(slider().value);
+          }
+          return seen;
+        };
+        await onPhoneMonths(390);
+        const phone = await run();
+        await widen(1280);
+        await fireEvent.keyDown(slider(), { key: "Home" });
+        const desktop = await run();
+
+        expect(phone).toEqual(["19", "18", "17", "0", "1", "2"]);
+        expect(desktop).toEqual(phone);
+      });
+
+      it("phone_scrubber_up_and_down_follow_the_vertical_rail", async () => {
+        await onPhoneMonths(390);
+        await fireEvent.input(slider(), { target: { value: "5" } });
+
+        // Newest at the top: Up goes towards it, Down away from it.
+        await fireEvent.keyDown(slider(), { key: "ArrowDown" });
+        expect(slider().value).toBe("6");
+        await fireEvent.keyDown(slider(), { key: "ArrowUp" });
+        await fireEvent.keyDown(slider(), { key: "ArrowUp" });
+        expect(slider().value).toBe("4");
+      });
+
+      it("scrubber_jump_keeps_its_month_when_the_scroll_event_follows", async () => {
+        await onPhoneMonths(390);
+        let top = 0;
+        Object.defineProperty(grid(), "scrollTop", {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = value;
+          },
+        });
+
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        // The month is shorter than half the grid, so the middle of the grid is already the next one.
+        await fireEvent.scroll(grid());
+
+        expect(slider().value).toBe("3");
+        // A scroll somewhere else is the member's own, and the month follows it.
+        top += 700;
+        await fireEvent.scroll(grid());
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeGreaterThan(3);
+        });
+      });
+
+      it("phone_scrubber_bubble_names_the_month_while_dragging", async () => {
+        await onPhoneMonths(390);
+        const bubble = () => present(document.querySelector(".rail .bubble"));
+        expect(bubble().getAttribute("aria-hidden")).toBe("true");
+        expect(bubble().classList.contains("shown")).toBe(false);
+
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        expect(bubble().classList.contains("shown")).toBe(true);
+        expect(bubble().textContent).toBe(slider().getAttribute("aria-valuetext"));
+
+        // It stays for about a second after the release, then goes.
+        await press("pointerup");
+        expect(bubble().classList.contains("shown")).toBe(true);
+        await waitFor(
+          () => {
+            expect(bubble().classList.contains("shown")).toBe(false);
+          },
+          { timeout: 2500 },
+        );
+      });
+
+      /** The grid scrolls as the member's own scroll, whatever the scrubber did. */
+      function scrollable() {
+        let top = 0;
+        Object.defineProperty(grid(), "scrollTop", {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = value;
+          },
+        });
+        return async (to: number) => {
+          top = to;
+          await fireEvent.scroll(grid());
+        };
+      }
+      /**
+       * A drag of the thumb to month 10 that `interrupt` ends without a release on the thumb. Nothing is
+       * read while it lasts; then the three months around 10 are read once each, and the grid scrolls on
+       * its own again.
+       */
+      async function interrupted(interrupt: () => Promise<unknown>) {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await interrupt();
+
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+        await scrollTo(700);
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeLessThan(10);
+        });
+        return { app, before };
+      }
+
+      it("secondary_button_press_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        // A context menu opens on the press and no release ever reaches the thumb.
+        await press("pointerdown", { pointerType: "mouse", button: 2, buttons: 2 });
+        // The grid is not held by a drag that never began: scrolling picks its month and reads it.
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+        expect(Number(slider().value)).toBeGreaterThan(5);
+      });
+
+      it("ctrl_click_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        await press("pointerdown", { pointerType: "mouse", button: 0, ctrlKey: true });
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+        expect(Number(slider().value)).toBeGreaterThan(5);
+      });
+
+      it("second_touch_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        await press("pointerdown", { pointerId: 2, isPrimary: false });
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+      });
+
+      it("context_menu_during_scrub_ends_it", async () => {
+        await interrupted(() => fireEvent.contextMenu(slider()));
+      });
+
+      it("release_outside_scrubber_ends_scrub_and_loads_once", async () => {
+        await interrupted(() =>
+          fireEvent(document.body, new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("cancel_outside_scrubber_ends_scrub", async () => {
+        await interrupted(() =>
+          fireEvent(document.body, new PointerEvent("pointercancel", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("lost_capture_ends_scrub", async () => {
+        await interrupted(() =>
+          fireEvent(slider(), new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("input_blur_ends_scrub", async () => {
+        await interrupted(() => fireEvent.blur(slider()));
+      });
+
+      it("window_blur_ends_scrub", async () => {
+        await interrupted(() => fireEvent.blur(window));
+      });
+
+      it("change_ends_scrub", async () => {
+        await interrupted(() => fireEvent.change(slider()));
+      });
+
+      it("release_and_change_load_once", async () => {
+        const app = await onPhoneMonths(390);
+        const before = monthRequests(app).length;
+
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await press("pointerup");
+        await fireEvent.change(slider());
+        await tick();
+
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+      });
+
+      it("breakpoint_remount_during_scrub_ends_it", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+        const bubble = () => present(document.querySelector(".rail .bubble"));
+        expect(bubble().classList.contains("shown")).toBe(true);
+
+        // The layout leaves the rail mid-drag, and the thumb is a new element that never sees a release.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          await widen(1280);
+          await vi.advanceTimersByTimeAsync(50);
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+          await widen(390);
+          await vi.advanceTimersByTimeAsync(50);
+          expect(bubble().classList.contains("shown")).toBe(true);
+          await vi.advanceTimersByTimeAsync(1100);
+          expect(bubble().classList.contains("shown")).toBe(false);
+        } finally {
+          vi.useRealTimers();
+        }
+        await scrollTo(700);
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeLessThan(10);
+        });
+      });
+
+      /** A pointer of another kind or id, as the page sees it: events on the body bubble up to the window. */
+      const elsewhere = (type: "pointerdown" | "pointerup" | "pointercancel" | "lostpointercapture", id: number, kind = "touch") =>
+        fireEvent(
+          type === "lostpointercapture" ? slider() : document.body,
+          new PointerEvent(type, { bubbles: true, pointerId: id, pointerType: kind, isPrimary: false }),
+        );
+      /**
+       * A drag with pointer `id` of `kind` that another pointer touches in the middle. Nothing is read until
+       * the release, then the three months around the last one are read once each.
+       */
+      async function dragWithBystander(width: number, kind: string, id: number, bystander: () => Promise<unknown>) {
+        const app = await onPhoneMonths(width);
+        const before = monthRequests(app).length;
+        await press("pointerdown", { pointerId: id, pointerType: kind });
+        for (const value of [4, 7]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        await bystander();
+        for (const value of [10, 13]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await press("pointerup", { pointerId: id, pointerType: kind });
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(12), keyOf(13), keyOf(14)].sort());
+        });
+      }
+
+      it("second_touch_release_keeps_drag_and_loads_once", async () => {
+        await dragWithBystander(390, "touch", 1, async () => {
+          await elsewhere("pointerdown", 2);
+          await elsewhere("pointerup", 2);
+        });
+      });
+
+      it("second_touch_cancel_keeps_drag", async () => {
+        await dragWithBystander(390, "touch", 1, async () => {
+          await elsewhere("pointerdown", 2);
+          await elsewhere("pointercancel", 2);
+        });
+      });
+
+      it("unrelated_lost_capture_keeps_drag", async () => {
+        await dragWithBystander(390, "touch", 1, () => elsewhere("lostpointercapture", 3));
+      });
+
+      it("desktop_drag_ignores_unrelated_pointer_release", async () => {
+        await dragWithBystander(1280, "mouse", 1, async () => {
+          await elsewhere("pointerup", 7, "pen");
+          await elsewhere("pointerup", 8, "touch");
+        });
+      });
+
+      it("desktop_drag_interrupted_by_window_blur_settles_once", async () => {
+        const app = await onPhoneMonths(1280);
+        const before = monthRequests(app).length;
+        await press("pointerdown", { pointerType: "mouse" });
+        for (const value of [4, 10]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        expect(monthRequests(app).length).toBe(before);
+
+        await fireEvent.blur(window);
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+        const settled = monthRequests(app).length;
+        // The release that comes later finds nothing to settle.
+        await press("pointerup", { pointerType: "mouse" });
+        await tick();
+        expect(monthRequests(app).length).toBe(settled);
+      });
+
+      it("scrubber_keeps_focus_across_the_breakpoint", async () => {
+        await onPhoneMonths(390);
+        slider().focus();
+
+        await widen(1280);
+
+        await waitFor(() => {
+          expect(document.activeElement).toBe(slider());
+        });
+        expect(slider().closest("header")).not.toBeNull();
+      });
+    });
+
     it("phone_width_virtualises_rows", async () => {
       await onPhone(240);
 
