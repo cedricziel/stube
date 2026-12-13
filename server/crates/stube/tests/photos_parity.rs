@@ -1293,3 +1293,108 @@ async fn photos_create_album_denied_matches_rest() {
     assert_eq!(album_count(&f).await, 0);
     f.stop().await;
 }
+
+/// Puts `asset` into the album the global id `album` names.
+async fn add_album_item(f: &Fixture, album: &Value, asset: Uuid) {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+         SELECT household_id, id, $2, owner_account FROM m_photos.albums WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&album_uuid(album)).unwrap())
+    .bind(asset)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_albums_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let create = |title: &str| {
+        let made = f.rest(
+            &user,
+            "POST",
+            "/api/photos/v1/albums",
+            Some(json!({"title": title})),
+        );
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body
+    };
+    let (first, _second) = (create("First"), create("Second"));
+    let asset = seed_asset(&f, f.home, f.account).await;
+    add_album_item(&f, &first, asset).await;
+
+    let rest = f.rest(&user, "GET", "/api/photos/v1/albums", None);
+    let mcp = f.mcp_call(&agent, "photos_list_albums", &json!({}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    let items = rest.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let with_item = items
+        .iter()
+        .find(|album| album["title"] == "First")
+        .unwrap();
+    assert_eq!(with_item["count"], 1);
+    assert_eq!(with_item["cover"], format!("stube:photos:asset:{asset}"));
+    // A page and its cursor read the same over both surfaces.
+    let rest = f.rest(&user, "GET", "/api/photos/v1/albums?limit=1", None);
+    let mcp = f.mcp_call(&agent, "photos_list_albums", &json!({"limit": 1}));
+    assert_eq!(mcp.structured()["items"], rest.body["items"]);
+    assert!(mcp.structured()["next_cursor"].is_string());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_albums_other_member_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    f.rest(
+        &user,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Private"})),
+    );
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+
+    let rest = f.rest(&other_user, "GET", "/api/photos/v1/albums?filter=all", None);
+    let mcp = f.mcp_call(
+        &other_agent,
+        "photos_list_albums",
+        &json!({"filter": "all"}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(rest.body, json!({"items": [], "next_cursor": null}));
+    assert_eq!(mcp.structured(), &rest.body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_albums_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+
+    let rest = f.rest(&user, "GET", "/api/photos/v1/albums?filter=mine", None);
+    let mcp = f.mcp_call(&agent, "photos_list_albums", &json!({"filter": "mine"}));
+
+    assert_eq!(rest.status, 400, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:validation");
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+    assert_eq!(mcp.tool_problem()["status"], 400);
+    assert_eq!(rest.body["errors"][0]["pointer"], "/filter");
+    assert_eq!(mcp.tool_problem()["errors"][0]["pointer"], "/filter");
+    f.stop().await;
+}
