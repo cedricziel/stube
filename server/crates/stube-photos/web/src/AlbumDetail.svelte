@@ -1,0 +1,163 @@
+<script lang="ts">
+  import { tick, untrack } from "svelte";
+  import { ProblemError } from "@stube/sdk";
+  import type { ApiAccess } from "@stube/sdk";
+  import { Button, ProblemView, Spinner } from "@stube/ui";
+  import { getAlbum, type AlbumDetail } from "./albums.ts";
+
+  /**
+   * One album: a way back, its title and description. `id` is `null` for a route that names no
+   * album, which is as unavailable as an album that is gone or that the member may not see; the two
+   * are worded alike, so the screen never tells more than an answer does.
+   */
+  let {
+    api,
+    signal,
+    id,
+    onback,
+  }: {
+    api: ApiAccess;
+    signal: AbortSignal;
+    id: string | null;
+    onback: () => void;
+  } = $props();
+
+  let section: HTMLElement | undefined = $state();
+  let heading: HTMLElement | undefined = $state();
+  let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
+  let album: AlbumDetail | null = $state(null);
+  let problem: ProblemError | null = $state(null);
+
+  /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
+  let current = 0;
+  let controller: AbortController | null = null;
+
+  $effect(() => {
+    const wanted = id;
+    untrack(() => {
+      void load(wanted);
+    });
+    return () => {
+      controller?.abort();
+    };
+  });
+
+  async function load(wanted: string | null): Promise<void> {
+    controller?.abort();
+    current += 1;
+    const mine = current;
+    album = null;
+    problem = null;
+    if (wanted === null) {
+      status = "unavailable";
+      await settle(mine);
+      return;
+    }
+    status = "loading";
+    const own = new AbortController();
+    controller = own;
+    try {
+      const found = await getAlbum(api, wanted, AbortSignal.any([signal, own.signal]));
+      if (mine !== current) return;
+      album = found;
+      status = "ready";
+    } catch (error) {
+      if (mine !== current || signal.aborted || own.signal.aborted) return;
+      if (error instanceof ProblemError && (error.status === 404 || error.status === 403)) {
+        status = "unavailable";
+      } else {
+        problem = asProblem(error);
+        status = "error";
+      }
+    }
+    await settle(mine);
+  }
+
+  /** A failure without a problem of its own is an internal one, which offers "Try again". */
+  const asProblem = (error: unknown): ProblemError =>
+    error instanceof ProblemError && error.type !== "about:blank"
+      ? error
+      : new ProblemError(
+          {
+            type: "urn:stube:problem:internal",
+            title: error instanceof ProblemError ? error.title : "The album could not be loaded",
+            status: error instanceof ProblemError ? error.status : 500,
+          },
+          new Response(null, { status: 500 }),
+        );
+
+  /** The heading takes focus once there is something to read, unless the member went elsewhere. */
+  async function settle(mine: number): Promise<void> {
+    await tick();
+    if (mine !== current || signal.aborted) return;
+    const held = document.activeElement;
+    if (held === null || held === document.body || section?.contains(held)) heading?.focus();
+  }
+</script>
+
+<section
+  bind:this={section}
+  class="detail"
+  aria-label="Album"
+  aria-busy={status === "loading" || undefined}
+  data-album-detail
+>
+  <div class="head">
+    <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+  </div>
+  {#if status === "loading"}
+    <div class="state"><Spinner label="Loading album" /></div>
+  {:else if status === "ready" && album}
+    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
+    {#if album.description}<p class="description">{album.description}</p>{/if}
+  {:else if status === "unavailable"}
+    <div class="state">
+      <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>
+        This album isn't available
+      </h1>
+    </div>
+  {:else if status === "error" && problem}
+    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>Album</h1>
+    <div class="state">
+      <ProblemView
+        {problem}
+        onretry={() => {
+          void load(id);
+        }}
+      />
+    </div>
+  {/if}
+</section>
+
+<style>
+  .detail {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-height: 0;
+    padding: var(--space-4) var(--space-6);
+    overflow-y: auto;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+  }
+  .title {
+    margin: 0;
+    outline: none;
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  .description {
+    margin: 0;
+    color: var(--ink-muted);
+    font: var(--type-body);
+    letter-spacing: var(--type-body-tracking);
+  }
+  .state {
+    display: grid;
+    flex: 1;
+    place-items: center;
+  }
+</style>
