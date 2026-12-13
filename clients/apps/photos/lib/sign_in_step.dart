@@ -14,9 +14,8 @@ class SignInStep extends StatelessWidget {
     required this.server,
     required this.title,
     required this.onUseAnotherAddress,
+    required this.onSignIn,
     this.notice,
-    this.onSignIn,
-    this.signInHint,
     this.declineLabel,
     this.onDecline,
     this.busy = false,
@@ -32,11 +31,8 @@ class SignInStep extends StatelessWidget {
   /// Why the person is here, in plain words; null when nothing needs saying.
   final String? notice;
 
-  /// Opens the sign-in; null shows the button disabled, with [signInHint] under it.
+  /// Opens the sign-in; null shows the button disabled while something is in flight.
   final VoidCallback? onSignIn;
-
-  /// What to say under a disabled button.
-  final String? signInHint;
 
   /// The text of a button that turns the step down, for example "Don't follow https://new"; no
   /// such button when null.
@@ -56,7 +52,6 @@ class SignInStep extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final name = server.info.name.trim();
-    final hint = signInHint;
     final notice = this.notice;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -87,10 +82,6 @@ class SignInStep extends StatelessWidget {
           style: touchTarget(),
           child: const Text('Sign in'),
         ),
-        if (hint != null) ...<Widget>[
-          SizedBox(height: tokens.space2),
-          Text(hint, style: text.bodyMedium),
-        ],
         if (declineLabel case final label?) ...<Widget>[
           SizedBox(height: tokens.space4),
           TextButton(

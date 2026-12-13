@@ -23,6 +23,7 @@ class StubeApp extends StatefulWidget {
     this.secrets,
     this.lockTimeout,
     this.createSessions,
+    this.browser,
     this.debugServers,
     this.selectionLog,
     this.selectionWrite,
@@ -44,6 +45,9 @@ class StubeApp extends StatefulWidget {
 
   /// Builds the account sessions over a granted folder; a test passes one that records calls.
   final AccountSessions Function(Directory base)? createSessions;
+
+  /// Opens the server's sign-in page; the platform's authentication browser when null.
+  final BrowserAuthenticator? browser;
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
@@ -78,6 +82,7 @@ class _StubeAppState extends State<StubeApp> {
         secrets: _secrets,
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,
+        browser: widget.browser ?? const FlutterBrowserAuthenticator(),
         debugServers: widget.debugServers,
         selectionLog: widget.selectionLog,
         selectionWrite: widget.selectionWrite,

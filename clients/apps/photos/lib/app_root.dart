@@ -11,7 +11,7 @@ import 'account_selection.dart';
 import 'app_storage.dart';
 import 'server_connect_screen.dart';
 import 'server_switch_dialog.dart';
-import 'sign_in_step.dart';
+import 'sign_in_panel.dart';
 import 'signed_in_screen.dart';
 import 'touch_target.dart';
 
@@ -152,6 +152,7 @@ class AppRoot extends StatefulWidget {
     required this.httpClient,
     required this.openStorage,
     required this.secrets,
+    required this.browser,
     this.lockTimeout,
     this.createSessions,
     this.debugServers,
@@ -168,6 +169,9 @@ class AppRoot extends StatefulWidget {
 
   /// Where refresh tokens are kept.
   final SecretStore secrets;
+
+  /// Opens the server's sign-in page.
+  final BrowserAuthenticator browser;
 
   /// How long a start waits for another task's lock; the account defaults when null.
   final Duration? lockTimeout;
@@ -934,6 +938,30 @@ class AppRootState extends State<AppRoot> {
     return null;
   }
 
+  /// The sign-in step for [server]. Once the sign-in is kept the account opens like one chosen
+  /// from a list: shown at once, then saved as the one to open next time.
+  Widget _panel(
+    _Services services,
+    Server server,
+    String title,
+    String? notice,
+    VoidCallback useAnotherAddress, {
+    String? declineLabel,
+    VoidCallback? onDecline,
+  }) => SignInPanel(
+    server: server,
+    title: title,
+    notice: notice,
+    sessions: services.sessions,
+    browser: widget.browser,
+    httpClient: widget.httpClient,
+    busy: _saving,
+    declineLabel: declineLabel,
+    onDecline: onDecline,
+    onSignedIn: _openAccount,
+    onUseAnotherAddress: useAnotherAddress,
+  );
+
   @override
   Widget build(BuildContext context) {
     final open = _page.openable;
@@ -998,6 +1026,8 @@ class AppRootState extends State<AppRoot> {
       _Connect(:final notice, :final back, :final pending) =>
         ServerConnectScreen(
           registry: services!.registry,
+          signIn: (server, title, notice, useAnotherAddress) =>
+              _panel(services, server, title, notice, useAnotherAddress),
           notice: notice,
           onAdded: pending == null ? null : (added) => _added(added, pending),
           onBack: back == null ? null : () => _backFromConnect(back),
@@ -1005,17 +1035,16 @@ class AppRootState extends State<AppRoot> {
           onAddressChanged: (value) => _draft = value,
         ),
       final _SignIn page => _Centered(
-        child: SignInStep(
-          server: page.server,
-          title: 'Sign in to ${canonicalOrigin(page.server.origin)}',
-          notice: page.notice,
-          signInHint: 'Sign-in comes in the next update.',
+        child: _panel(
+          services!,
+          page.server,
+          'Sign in to ${canonicalOrigin(page.server.origin)}',
+          page.notice,
+          () => _useAnotherAddress(page),
           declineLabel: page.pending == null
               ? null
               : "Don't follow ${canonicalOrigin(page.server.origin)}",
           onDecline: page.pending == null ? null : () => _dontFollow(page),
-          busy: _saving,
-          onUseAnotherAddress: () => _useAnotherAddress(page),
         ),
       ),
       _SignedIn(:final session, :final notice) => SignedInScreen(

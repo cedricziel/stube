@@ -7,7 +7,6 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'server_switch_dialog.dart';
-import 'sign_in_step.dart';
 import 'touch_target.dart';
 
 /// The first screen: the person types the address of their Stube server and the app checks it
@@ -19,6 +18,7 @@ class ServerConnectScreen extends StatefulWidget {
   /// Creates the screen over [registry].
   const ServerConnectScreen({
     required this.registry,
+    required this.signIn,
     this.notice,
     this.onAdded,
     this.onBack,
@@ -29,6 +29,16 @@ class ServerConnectScreen extends StatefulWidget {
 
   /// Fetches and validates the server at the entered address.
   final ServerRegistry registry;
+
+  /// The sign-in step for a server that was just connected, with its [title] and quiet [notice];
+  /// [useAnotherAddress] goes back to the address form.
+  final Widget Function(
+    Server server,
+    String title,
+    String? notice,
+    VoidCallback useAnotherAddress,
+  )
+  signIn;
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
   final String? notice;
@@ -213,13 +223,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
               constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
               child: connected == null
                   ? _form(context, tokens)
-                  : SignInStep(
-                      server: connected,
-                      title:
-                          'Connected to ${canonicalOrigin(connected.origin)}',
-                      notice: _addedNotice,
-                      signInHint: 'Sign-in comes in the next update.',
-                      onUseAnotherAddress: _useAnotherAddress,
+                  : widget.signIn(
+                      connected,
+                      'Connected to ${canonicalOrigin(connected.origin)}',
+                      _addedNotice,
+                      _useAnotherAddress,
                     ),
             ),
           ),
