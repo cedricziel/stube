@@ -5555,6 +5555,73 @@ describe("Photos preview viewer", () => {
       });
       expect(active()).toBe(before);
     });
+
+    /** The container is this wide and this tall from now on; one resize event tells the grid. */
+    const resize = async (width: number, height: number) => {
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => height });
+      await widen(width);
+    };
+    /** Opens at 390 px with the first tile active and its row at the bottom edge of a 600 px viewport. */
+    async function activeAtBottom() {
+      await onPhone(240, 390);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 12; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      return { timeline, scroll };
+    }
+    /** Whether the active tile's row lies inside a viewport of this height at this scroll position. */
+    const rowInView = (top: number, height: number) => {
+      const node = document.getElementById(active() ?? "");
+      if (!node) return false;
+      const row = 64 + Number.parseFloat(node.style.top);
+      return row >= top - 1 && row + Number.parseFloat(node.style.height) <= top + height + 1;
+    };
+
+    it("height_shrink_keeps_visible_active_tile_in_view", async () => {
+      const { scroll } = await activeAtBottom();
+      expect(rowInView(scroll.top, 600)).toBe(true);
+
+      await resize(390, 300);
+
+      // Only the height changed: the columns and the row height did not, yet the tile has to stay in view.
+      await waitFor(() => {
+        expect(rowInView(scroll.top, 300)).toBe(true);
+      });
+    });
+
+    it("height_shrink_with_offscreen_active_keeps_scroll", async () => {
+      const { timeline, scroll } = await activeAtBottom();
+      scroll.top = 20_000;
+      await fireEvent.scroll(timeline);
+      const where = scroll.top;
+      expect(rowInView(where, 600)).toBe(false);
+
+      await resize(390, 300);
+      await tick();
+      await tick();
+
+      // A height change alone does not move the grid, and the active tile stays where it was.
+      expect(scroll.top).toBe(where);
+      expect(rowInView(where, 300)).toBe(false);
+    });
+
+    it("width_and_height_change_uses_previous_height_for_visibility", async () => {
+      const { scroll } = await activeAtBottom();
+      expect(rowInView(scroll.top, 600)).toBe(true);
+
+      await resize(720, 300);
+
+      // The tile was in view at 600 px, so it is kept in view at 300 px, whatever the new columns are.
+      await waitFor(() => {
+        expect(rowInView(scroll.top, 300)).toBe(true);
+      });
+    });
   });
 
   describe("Media type filter", () => {
