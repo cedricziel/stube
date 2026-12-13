@@ -63,6 +63,66 @@ pub(crate) struct PhotosAddedAssets {
     pub(crate) skipped: Vec<PhotosSkippedAsset>,
 }
 
+/// Photos to remove from an album, by global id.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotosRemoveAssets {
+    /// 1 to 500 global asset ids, `stube:photos:asset:<uuid>`.
+    #[serde(default)]
+    pub(crate) assets: Vec<String>,
+}
+
+/// Why an id was not removed. One reason covers every case, so an answer never tells a photo
+/// the caller cannot see from one the album does not hold.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PhotosRemoveSkipReason {
+    /// The album does not show the photo to the caller.
+    NotFound,
+}
+
+/// An id a removal left alone.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct PhotosRemoveSkipped {
+    pub(crate) id: String,
+    pub(crate) reason: PhotosRemoveSkipReason,
+}
+
+/// What a removal did, in the order the request named the ids.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct PhotosRemovedAssets {
+    pub(crate) removed: Vec<String>,
+    pub(crate) skipped: Vec<PhotosRemoveSkipped>,
+}
+
 /// [`add`] in its own household transaction, as the route and the tool call it. A route that
 /// holds an idempotency `completion` has the replay stored in that transaction, so the items
 /// and their replay commit together or not at all.
@@ -146,9 +206,119 @@ pub(crate) async fn add(
         }
     }
     if !outcome.added.is_empty() {
-        record(ctx, tx, album, account, &outcome.added).await?;
+        let change = Change::new(ActivityType::Add, "assets-added", &outcome.added);
+        record(ctx, tx, album, account, change).await?;
     }
     Ok(outcome)
+}
+
+/// Takes the photos `request` names out of the caller's own album, as a membership change only:
+/// no photo, file, tuple or permission is touched.
+///
+/// The gate and the lock are [`add`]'s. Only what the caller's own listing of the album shows
+/// can be removed: a photo that is held in their library, not in the trash, not hidden by them
+/// (design D8) and not a clip its still withholds. Every other id, trashed, revoked, hidden,
+/// withheld or not in the album, is `not-found` and left as it is, so the answer never says which.
+///
+/// Removing a still also deletes the row of its paired clip, if the album holds one and the pair
+/// still holds; the clip's id is in neither the answer nor the event. A cover that names a
+/// removed photo or clip is cleared, so the cover is the newest held photo again. Only a removal
+/// that took something out changes anything: the revision, one `Remove` activity,
+/// `dev.stube.photos.album.updated` and the change are recorded together.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+pub(crate) async fn remove(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    request: PhotosRemoveAssets,
+) -> Result<PhotosRemovedAssets, Problem> {
+    let (account, _) = own_album(ctx, tx, principal, album, true).await?;
+    let ids = distinct_ids(&request.assets)?;
+    let shown = shown_items(ctx, tx, principal, album, account, &ids).await?;
+    let mut outcome = PhotosRemovedAssets::default();
+    let mut eligible = Vec::new();
+    for id in ids {
+        if shown.contains(&id) {
+            eligible.push(id);
+        } else {
+            outcome.skipped.push(PhotosRemoveSkipped {
+                id: asset_id(id)?,
+                reason: PhotosRemoveSkipReason::NotFound,
+            });
+        }
+    }
+    if eligible.is_empty() {
+        return Ok(outcome);
+    }
+    let gone: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "DELETE FROM album_items WHERE album_id = $1 AND (asset_id = ANY($2) OR asset_id IN ( \
+           SELECT a.id FROM m_photos.assets a JOIN m_photos.assets still \
+             ON still.household_id = a.household_id AND still.id = a.motion_of \
+           WHERE still.id = ANY($2) AND ",
+        crate::timeline::pair_holds!("a", "still"),
+        ")) RETURNING asset_id"
+    ))
+    .bind(album)
+    .bind(&eligible)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    for id in eligible {
+        outcome.removed.push(asset_id(id)?);
+    }
+    let change = Change::new(ActivityType::Remove, "assets-removed", &outcome.removed);
+    record(ctx, tx, album, account, change.clearing(&gone)).await?;
+    Ok(outcome)
+}
+
+/// The ids among `ids` that the caller's own listing of `album` shows, which is what a removal
+/// may take out.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the REST route and the MCP tool call it in the next layer"
+    )
+)]
+async fn shown_items(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, Problem> {
+    let held: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.asset_id FROM album_items i JOIN m_photos.assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE i.album_id = $1 AND i.asset_id = ANY($2) AND a.trashed_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                            WHERE s.household_id = a.household_id AND s.asset_id = a.id \
+                              AND s.account_id = $3 AND s.hidden)",
+    )
+    .bind(album)
+    .bind(ids)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let withheld = withheld_clips(ctx, tx, principal, &held).await?;
+    let authz = ctx.authz()?;
+    let mut shown = HashSet::new();
+    for id in held {
+        let object = ObjectRef::new("photos/asset", id);
+        if !withheld.contains(&id) && authz.check(tx, principal, "library", &object).await? {
+            shown.insert(id);
+        }
+    }
+    Ok(shown)
 }
 
 /// The gate: a household role that may use albums, album `view` and the owner row, which it
@@ -286,20 +456,47 @@ async fn classify(
     Ok((outcome, candidates))
 }
 
-/// What an add that changed the album leaves behind: the revision, one `Add` activity, the
-/// event and the change, the change last so the collection's counter stays locked until commit.
+/// What changed an album's items: the activity it records, the `change` its event names and the
+/// photos it names, and the rows whose cover, if one of them is it, it clears.
+struct Change<'a> {
+    kind: ActivityType,
+    name: &'static str,
+    assets: &'a [String],
+    cleared: &'a [Uuid],
+}
+
+impl<'a> Change<'a> {
+    fn new(kind: ActivityType, name: &'static str, assets: &'a [String]) -> Self {
+        Self {
+            kind,
+            name,
+            assets,
+            cleared: &[],
+        }
+    }
+
+    fn clearing(self, cleared: &'a [Uuid]) -> Self {
+        Self { cleared, ..self }
+    }
+}
+
+/// What a change to the album's items leaves behind: the revision (and a cover that is gone),
+/// one activity, the event and the change, the change last so the collection's counter stays
+/// locked until commit.
 async fn record(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     album: Uuid,
     account: Uuid,
-    added: &[String],
+    change: Change<'_>,
 ) -> Result<(), Problem> {
     let revision: i64 = sqlx::query_scalar(
-        "UPDATE albums SET revision = revision + 1, updated_at = now() \
+        "UPDATE albums SET revision = revision + 1, updated_at = now(), \
+                cover_asset_id = CASE WHEN cover_asset_id = ANY($2) THEN NULL ELSE cover_asset_id END \
          WHERE id = $1 RETURNING revision",
     )
     .bind(album)
+    .bind(change.cleared)
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -310,14 +507,16 @@ async fn record(
         .map_err(|error| Problem::internal(&error))?
         .record(
             tx,
-            NewActivity::new(ActivityType::Add, actor, global.clone()).target(global.clone()),
+            NewActivity::new(change.kind, actor, global.clone())
+                .target(global.clone())
+                .origin(global.clone()),
         )
         .await
         .map_err(|error| Problem::internal(&error))?;
     let data = serde_json::json!({
         "revision": revision,
-        "change": "assets-added",
-        "assets": added,
+        "change": change.name,
+        "assets": change.assets,
     });
     ctx.events()
         .map_err(|error| Problem::internal(&error))?
@@ -365,33 +564,39 @@ impl PhotosAddAssets {
 
     /// The distinct photo ids, in the order the request first names them.
     fn ids(&self) -> Result<Vec<Uuid>, Problem> {
-        if self.assets.is_empty() || self.assets.len() > MAX_ADD {
-            return Err(Problem::validation([FieldError::new(
-                "/assets",
-                format!("name 1 to {MAX_ADD} photos"),
-            )]));
-        }
-        let mut seen = HashSet::new();
-        let mut ids = Vec::new();
-        let mut faults = Vec::new();
-        for (index, id) in self.assets.iter().enumerate() {
-            match id.parse::<GlobalId>() {
-                Ok(id) if id.module() == "photos" && id.type_name() == "asset" => {
-                    if seen.insert(id.uuid()) {
-                        ids.push(id.uuid());
-                    }
+        distinct_ids(&self.assets)
+    }
+}
+
+/// The distinct photo ids `assets` names, in the order it first names them: 1 to [`MAX_ADD`]
+/// global photo ids, else a validation problem that points at what is wrong.
+fn distinct_ids(assets: &[String]) -> Result<Vec<Uuid>, Problem> {
+    if assets.is_empty() || assets.len() > MAX_ADD {
+        return Err(Problem::validation([FieldError::new(
+            "/assets",
+            format!("name 1 to {MAX_ADD} photos"),
+        )]));
+    }
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    let mut faults = Vec::new();
+    for (index, id) in assets.iter().enumerate() {
+        match id.parse::<GlobalId>() {
+            Ok(id) if id.module() == "photos" && id.type_name() == "asset" => {
+                if seen.insert(id.uuid()) {
+                    ids.push(id.uuid());
                 }
-                _ => faults.push(FieldError::new(
-                    format!("/assets/{index}"),
-                    "a photo is `stube:photos:asset:<uuid>`",
-                )),
             }
+            _ => faults.push(FieldError::new(
+                format!("/assets/{index}"),
+                "a photo is `stube:photos:asset:<uuid>`",
+            )),
         }
-        if faults.is_empty() {
-            Ok(ids)
-        } else {
-            Err(Problem::validation(faults))
-        }
+    }
+    if faults.is_empty() {
+        Ok(ids)
+    } else {
+        Err(Problem::validation(faults))
     }
 }
 
@@ -1281,5 +1486,558 @@ mod tests {
 
         assert_eq!(result.skipped, [skipped(clip, PhotosSkipReason::NotFound)]);
         assert_eq!(w.rows(album).await, 0);
+    }
+    fn rm_body(ids: &[Uuid]) -> PhotosRemoveAssets {
+        PhotosRemoveAssets {
+            assets: ids.iter().map(|id| global_asset(*id)).collect(),
+        }
+    }
+
+    fn not_found(id: Uuid) -> PhotosRemoveSkipped {
+        PhotosRemoveSkipped {
+            id: global_asset(id),
+            reason: PhotosRemoveSkipReason::NotFound,
+        }
+    }
+
+    impl World {
+        /// One removal in its own committed transaction, as the route runs it.
+        async fn remove_with(
+            &self,
+            who: &Principal,
+            album: Uuid,
+            ids: &[Uuid],
+        ) -> Result<PhotosRemovedAssets, Problem> {
+            let mut tx = begin(self.db(), self.home).await;
+            let removed = remove(&self.h.ctx, &mut tx, who, album, rm_body(ids)).await?;
+            tx.commit().await.unwrap();
+            Ok(removed)
+        }
+
+        async fn remove(&self, album: Uuid, ids: &[Uuid]) -> PhotosRemovedAssets {
+            self.remove_with(&self.owner, album, ids).await.unwrap()
+        }
+
+        /// A live photo's still and clip, both rows of `album`, as an album that held the clip
+        /// before the pair formed does.
+        async fn live_in(&self, album: Uuid) -> (Uuid, Uuid) {
+            let (still, clip, _) =
+                crate::http::tests::live_photo(self.db(), self.home, &self.owner).await;
+            let account = self.owner.account_id().unwrap().uuid();
+            let mut tx = begin(self.db(), self.home).await;
+            insert_items(&mut tx, album, &[still, clip], account)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            (still, clip)
+        }
+
+        async fn set_cover(&self, album: Uuid, cover: Uuid) {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+                .bind(cover)
+                .bind(album)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn cover_column(&self, album: Uuid) -> Option<Uuid> {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
+                .bind(album)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        }
+
+        /// What `owner`'s list shows of `album`: its count and cover.
+        async fn shown(&self, album: Uuid) -> (i64, Option<String>) {
+            let mut tx = begin(self.db(), self.home).await;
+            let page = crate::albums::list(
+                &self.h.ctx,
+                &mut tx,
+                &self.owner,
+                &crate::albums::AlbumsQuery::default(),
+                1000,
+            )
+            .await
+            .unwrap();
+            let summary = page
+                .items
+                .iter()
+                .find(|a| a.id == global_album(album))
+                .unwrap();
+            (summary.count, summary.cover.clone())
+        }
+
+        fn removals(&self) -> Vec<(ActivityType, Uuid, Option<Uuid>)> {
+            self.activities()
+                .into_iter()
+                .filter(|(kind, _, _)| *kind == ActivityType::Remove)
+                .collect()
+        }
+    }
+
+    fn global_album(id: Uuid) -> String {
+        global_id(id).unwrap().to_string()
+    }
+
+    /// The change an event names and the photos it carries, as the feed's data says.
+    fn change_of(event: &NewEvent) -> (String, serde_json::Value) {
+        let data: serde_json::Value = serde_json::from_str(&event.data).unwrap();
+        (
+            data["change"].as_str().unwrap().to_owned(),
+            data["assets"].clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn owner_removes_item_and_records_one_remove() {
+        let w = world().await;
+        let album = w.album().await;
+        let (first, second) = (w.photo().await, w.photo().await);
+        w.add(album, &[first, second]).await.unwrap();
+
+        let result = w.remove(album, &[first]).await;
+
+        assert_eq!(result.removed, [global_asset(first)]);
+        assert_eq!(result.skipped, Vec::<PhotosRemoveSkipped>::new());
+        assert_eq!(w.rows(album).await, 1);
+        assert_eq!(w.revision(album).await, 3);
+        assert_eq!(w.removals(), [(ActivityType::Remove, album, Some(album))]);
+        assert_eq!(w.updates().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn noop_remove_keeps_revision_and_records_nothing() {
+        let w = world().await;
+        let album = w.album().await;
+        let (held, outside) = (w.photo().await, w.photo().await);
+        w.add(album, &[held]).await.unwrap();
+        let updates = (w.updates().len(), w.updated_changes());
+
+        let result = w.remove(album, &[outside, Uuid::now_v7()]).await;
+
+        assert_eq!(result.removed, Vec::<String>::new());
+        assert_eq!(result.skipped.len(), 2);
+        assert_eq!(w.rows(album).await, 1);
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!((w.updates().len(), w.updated_changes()), updates);
+        assert_eq!(w.removals().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn hidden_trashed_revoked_and_absent_ids_are_not_found_and_kept() {
+        let w = world().await;
+        let album = w.album().await;
+        let (hidden, trashed, revoked, absent) = (
+            w.photo().await,
+            w.photo().await,
+            w.photo_of(&w.owner).await,
+            w.photo().await,
+        );
+        w.add(album, &[hidden, trashed, revoked.0]).await.unwrap();
+        w.hide(hidden, &w.owner).await;
+        trash(&w, trashed).await;
+        revoke_file(&w, &w.owner, revoked.1).await;
+        let unknown = Uuid::now_v7();
+
+        let result = w
+            .remove(album, &[hidden, trashed, revoked.0, absent, unknown])
+            .await;
+
+        assert_eq!(result.removed, Vec::<String>::new());
+        assert_eq!(
+            result.skipped,
+            [hidden, trashed, revoked.0, absent, unknown].map(not_found)
+        );
+        assert_eq!(w.rows(album).await, 3);
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!(w.removals().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn withheld_clip_id_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip) = w.live_in(album).await;
+
+        let result = w.remove(album, &[clip]).await;
+
+        assert_eq!(result.removed, Vec::<String>::new());
+        assert_eq!(result.skipped, [not_found(clip)]);
+        assert_eq!(w.rows(album).await, 2);
+        assert_eq!(w.revision(album).await, 1);
+        // The clip's still is the one thing a removal could name.
+        assert_eq!(w.remove(album, &[still]).await.removed.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn removing_still_removes_paired_clip_row() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip) = w.live_in(album).await;
+
+        let result = w.remove(album, &[still]).await;
+
+        assert_eq!(result.removed, [global_asset(still)]);
+        assert_eq!(w.rows(album).await, 0);
+        let updates = w.updates();
+        let (change, assets) = change_of(&updates[0]);
+        assert_eq!(change, "assets-removed");
+        assert_eq!(assets, serde_json::json!([global_asset(still)]));
+        let said = format!("{result:?}{:?}", updates[0].data);
+        assert!(!said.contains(&clip.to_string()));
+    }
+
+    #[tokio::test]
+    async fn clip_row_stays_removable_when_its_pair_no_longer_holds() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip) = w.live_in(album).await;
+        let mut tx = begin(w.db(), w.home).await;
+        sqlx::query("UPDATE assets SET folder_path = 'moved' WHERE id = $1")
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let both = w.remove(album, &[still]).await;
+        assert_eq!(both.removed, [global_asset(still)]);
+        assert_eq!(w.rows(album).await, 1);
+
+        let alone = w.remove(album, &[clip]).await;
+        assert_eq!(alone.removed, [global_asset(clip)]);
+        assert_eq!(w.rows(album).await, 0);
+    }
+
+    #[tokio::test]
+    async fn removing_cover_clears_it_and_falls_back() {
+        let w = world().await;
+        let album = w.album().await;
+        let (older, newer) = (w.photo().await, w.photo().await);
+        w.add(album, &[older, newer]).await.unwrap();
+        w.set_cover(album, older).await;
+        assert_eq!(w.shown(album).await.1, Some(global_asset(older)));
+
+        w.remove(album, &[older]).await;
+
+        assert_eq!(w.cover_column(album).await, None);
+        assert_eq!(w.shown(album).await.1, Some(global_asset(newer)));
+    }
+
+    #[tokio::test]
+    async fn removing_still_clears_a_cover_that_names_its_clip() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip) = w.live_in(album).await;
+        let other = w.photo().await;
+        w.add(album, &[other]).await.unwrap();
+        w.set_cover(album, clip).await;
+
+        w.remove(album, &[still]).await;
+
+        assert_eq!(w.cover_column(album).await, None);
+        assert_eq!(w.shown(album).await.1, Some(global_asset(other)));
+    }
+
+    #[tokio::test]
+    async fn a_cover_that_is_not_removed_stays() {
+        let w = world().await;
+        let album = w.album().await;
+        let (kept, gone) = (w.photo().await, w.photo().await);
+        w.add(album, &[kept, gone]).await.unwrap();
+        w.set_cover(album, kept).await;
+
+        w.remove(album, &[gone]).await;
+
+        assert_eq!(w.cover_column(album).await, Some(kept));
+    }
+
+    #[tokio::test]
+    async fn count_follows_removal() {
+        let w = world().await;
+        let album = w.album().await;
+        let photos = [w.photo().await, w.photo().await, w.photo().await];
+        w.add(album, &photos).await.unwrap();
+        let (live, _) = w.live_in(album).await;
+        assert_eq!(w.shown(album).await.0, 4);
+
+        w.remove(album, &[photos[0], live]).await;
+
+        assert_eq!(w.shown(album).await.0, 2);
+    }
+
+    #[tokio::test]
+    async fn removed_event_and_change_carry_removed_ids() {
+        let w = world().await;
+        let album = w.album().await;
+        let (a, b, c) = (w.photo().await, w.photo().await, w.photo().await);
+        w.add(album, &[a, b, c]).await.unwrap();
+        let before = w.updated_changes();
+
+        w.remove(album, &[c, a]).await;
+
+        let updates = w.updates();
+        assert_eq!(updates.len(), 2);
+        let last = &updates[1];
+        assert_eq!(last.subject.uuid(), album);
+        assert_eq!(last.subject_version, Some(3));
+        let (change, assets) = change_of(last);
+        assert_eq!(change, "assets-removed");
+        assert_eq!(
+            assets,
+            serde_json::json!([global_asset(c), global_asset(a)])
+        );
+        let data: serde_json::Value = serde_json::from_str(&last.data).unwrap();
+        assert_eq!(data["revision"], 3);
+        assert_eq!(w.updated_changes(), before + 1);
+        let changes = w.h.changes.0.lock().unwrap();
+        let last = changes.last().unwrap();
+        assert_eq!(
+            (last.0.as_str(), last.1[0].0.uuid()),
+            ("photos/albums", album)
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_writes_no_tuples() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        let count = |w: &World| {
+            let (db, home) = (w.db().clone(), w.home);
+            async move {
+                let mut tx = begin(&db, home).await;
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM core.authz_tuples")
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap()
+            }
+        };
+        let before = count(&w).await;
+
+        w.remove(album, &[photo]).await;
+
+        assert_eq!(count(&w).await, before);
+    }
+
+    #[tokio::test]
+    async fn remove_keeps_assets_and_files() {
+        let w = world().await;
+        let album = w.album().await;
+        let (photo, _) = w.photo_of(&w.owner).await;
+        let (still, clip) = w.live_in(album).await;
+        w.add(album, &[photo]).await.unwrap();
+        let assets = |w: &World| {
+            let (db, home) = (w.db().clone(), w.home);
+            async move {
+                let mut tx = begin(&db, home).await;
+                sqlx::query_as::<_, (Uuid, Option<Uuid>, bool)>(
+                    "SELECT id, motion_of, trashed_at IS NULL FROM assets ORDER BY id",
+                )
+                .fetch_all(tx.conn())
+                .await
+                .unwrap()
+            }
+        };
+        let before = assets(&w).await;
+
+        w.remove(album, &[photo, still]).await;
+
+        assert_eq!(assets(&w).await, before);
+        assert_eq!(before.len(), 3);
+        assert!(before.iter().any(|(id, _, _)| *id == clip));
+    }
+
+    #[tokio::test]
+    async fn other_member_admin_and_other_household_remove_is_404() {
+        let w = world().await;
+        let album = w.album().await;
+        let other = member(w.db(), w.home, "member").await;
+        let admin = member(w.db(), w.home, "admin").await;
+        let elsewhere = household(w.db(), "B").await;
+        let stranger = member(w.db(), elsewhere, "member").await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+
+        for who in [&other, &admin] {
+            let problem = w.remove_with(who, album, &[photo]).await.unwrap_err();
+            assert_eq!(status(&problem), 404);
+        }
+        let mut tx = begin(w.db(), elsewhere).await;
+        let problem = remove(&w.h.ctx, &mut tx, &stranger, album, rm_body(&[photo]))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&problem), 404);
+        let unknown = w
+            .remove_with(&w.owner, Uuid::now_v7(), &[photo])
+            .await
+            .unwrap_err();
+        assert_eq!(status(&unknown), 404);
+        assert_eq!((w.rows(album).await, w.revision(album).await), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn guest_roleless_former_owner_and_missing_owner_tuple_remove_is_404() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        let guest = w.owner.clone().with_membership_role(Role::Guest);
+        let roleless = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("r"),
+            ["photos:read", "photos:write"].into_iter().collect(),
+        )
+        .with_account_id(w.owner.account_id().unwrap())
+        .with_household_id(w.home);
+
+        for who in [&guest, &roleless] {
+            let problem = w.remove_with(who, album, &[photo]).await.unwrap_err();
+            assert_eq!(status(&problem), 404);
+        }
+        let owner_tuple = TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "owner",
+            SubjectRef::new("core/account", w.owner.account_id().unwrap().uuid()),
+        );
+        let mut tx = begin(w.db(), w.home).await;
+        crate::test_support::engine()
+            .write(&mut tx, &w.owner, &[], &[owner_tuple])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let problem = w.remove_with(&w.owner, album, &[photo]).await.unwrap_err();
+        assert_eq!(status(&problem), 404);
+        assert_eq!((w.rows(album).await, w.revision(album).await), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn link_remove_is_403() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        let link = Principal::mint(
+            PrincipalKind::Link,
+            Jti::new("l"),
+            ["photos:read"].into_iter().collect(),
+        )
+        .with_household_id(w.home);
+
+        let problem = w.remove_with(&link, album, &[photo]).await.unwrap_err();
+
+        assert_eq!(status(&problem), 403);
+        assert_eq!(w.rows(album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn remove_validation_names_what_is_wrong() {
+        let w = world().await;
+        let album = w.album().await;
+        for (assets, pointer) in [
+            (Vec::new(), "/assets"),
+            (vec![global_asset(Uuid::now_v7()); 501], "/assets"),
+            (vec!["nonsense".to_owned()], "/assets/0"),
+        ] {
+            let mut tx = begin(w.db(), w.home).await;
+            let problem = remove(
+                &w.h.ctx,
+                &mut tx,
+                &w.owner,
+                album,
+                PhotosRemoveAssets { assets },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(status(&problem), 400);
+            assert!(format!("{problem:?}").contains(pointer), "{problem:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_add_and_remove_serialize() {
+        let w = world().await;
+        let album = w.album().await;
+        let (held, fresh) = (w.photo().await, w.photo().await);
+        w.add(album, &[held]).await.unwrap();
+
+        // An add that has not committed holds the album row: the removal waits for it.
+        let mut open = begin(w.db(), w.home).await;
+        add(&w.h.ctx, &mut open, &w.owner, album, body(&[fresh]), LIMIT)
+            .await
+            .unwrap();
+        let ids = [held];
+        let after = w.remove_with(&w.owner, album, &ids);
+        tokio::pin!(after);
+        let waiter = wait_for_lock_waiter(w.db(), "FOR UPDATE");
+        tokio::pin!(waiter);
+        tokio::select! {
+            () = &mut waiter => {}
+            done = &mut after => panic!("the removal finished without waiting: {done:?}"),
+        }
+        open.commit().await.unwrap();
+        let removed = tokio::time::timeout(Duration::from_secs(10), after)
+            .await
+            .expect("the removal did not finish after the add committed")
+            .unwrap();
+
+        assert_eq!(removed.removed, [global_asset(held)]);
+        assert_eq!(w.rows(album).await, 1);
+        assert_eq!(w.revision(album).await, 4);
+
+        // And a removal that has not committed holds it against an add.
+        let mut open = begin(w.db(), w.home).await;
+        remove(&w.h.ctx, &mut open, &w.owner, album, rm_body(&[fresh]))
+            .await
+            .unwrap();
+        let after = w.add_with(&w.owner, album, body(&[held]), LIMIT);
+        tokio::pin!(after);
+        let waiter = wait_for_lock_waiter(w.db(), "FOR UPDATE");
+        tokio::pin!(waiter);
+        tokio::select! {
+            () = &mut waiter => {}
+            done = &mut after => panic!("the add finished without waiting: {done:?}"),
+        }
+        open.commit().await.unwrap();
+        let added = tokio::time::timeout(Duration::from_secs(10), after)
+            .await
+            .expect("the add did not finish after the removal committed")
+            .unwrap();
+        assert_eq!(added.added, [global_asset(held)]);
+        assert_eq!((w.rows(album).await, w.revision(album).await), (1, 6));
+    }
+
+    #[tokio::test]
+    async fn forced_rls_keeps_remove_inside_household() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        let elsewhere = household(w.db(), "B").await;
+        let stranger = member(w.db(), elsewhere, "member").await;
+        let mut tx = begin(w.db(), elsewhere).await;
+        let theirs = album_of(&w.h, &mut tx, &stranger, "Theirs").await;
+        tx.commit().await.unwrap();
+
+        // Their album, with this household's photo id: nothing of this household is reachable.
+        let mut tx = begin(w.db(), elsewhere).await;
+        let result = remove(&w.h.ctx, &mut tx, &stranger, theirs, rm_body(&[photo]))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(result.skipped, [not_found(photo)]);
+        // And this household's album from theirs.
+        let mut tx = begin(w.db(), elsewhere).await;
+        let problem = remove(&w.h.ctx, &mut tx, &stranger, album, rm_body(&[photo]))
+            .await
+            .unwrap_err();
+        assert_eq!(status(&problem), 404);
+        assert_eq!((w.rows(album).await, w.revision(album).await), (1, 2));
     }
 }
