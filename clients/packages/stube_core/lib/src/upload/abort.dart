@@ -14,6 +14,7 @@ final class RequestAbort {
     required Future<void>? cancel,
     required Duration deadline,
     required this.grace,
+    this._noProgress,
   }) {
     _deadline = Timer(deadline, () => _fire(byCaller: false));
     cancel?.then((_) => _fire(byCaller: true));
@@ -22,11 +23,14 @@ final class RequestAbort {
   /// How long to wait for a fired abort to settle.
   final Duration grace;
 
+  final Duration? _noProgress;
   final _trigger = Completer<void>();
   final _gaveUp = Completer<Never>();
   Timer? _deadline;
+  Timer? _watchdog;
   Timer? _backstop;
   var _done = false;
+  var _bodyHandedOver = false;
   var _byCaller = false;
 
   /// Completes (normally) when the request is to be aborted.
@@ -40,6 +44,25 @@ final class RequestAbort {
 
   /// Whether the caller, not a deadline, fired the abort.
   bool get byCaller => _byCaller;
+
+  /// Notes that the body moved: the no-progress wait starts (the transport began to pull
+  /// the body) or starts again (a chunk went through). It does nothing once the body has
+  /// been handed over entirely, or without a no-progress wait.
+  void touch() {
+    final wait = _noProgress;
+    if (wait == null || _done || _bodyHandedOver || _trigger.isCompleted) {
+      return;
+    }
+    _watchdog?.cancel();
+    _watchdog = Timer(wait, () => _fire(byCaller: false));
+  }
+
+  /// Ends the no-progress wait for good: the last byte of the body is with the transport,
+  /// and what remains (the server's answer) is bounded by the deadline alone.
+  void bodyHandedOver() {
+    _bodyHandedOver = true;
+    _watchdog?.cancel();
+  }
 
   void _fire({required bool byCaller}) {
     if (_done || _trigger.isCompleted) return;
@@ -56,6 +79,7 @@ final class RequestAbort {
   void dispose() {
     _done = true;
     _deadline?.cancel();
+    _watchdog?.cancel();
     _backstop?.cancel();
   }
 }

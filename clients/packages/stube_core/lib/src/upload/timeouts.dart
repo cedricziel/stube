@@ -12,6 +12,7 @@ final class UploadTimeouts {
     Duration request = const Duration(seconds: 60),
     Duration chunkBase = const Duration(seconds: 60),
     int chunkBytesPerSecond = 32 * 1024,
+    Duration noProgress = const Duration(seconds: 60),
     Duration abortGrace = const Duration(seconds: 15),
   }) : request = _positive('request', request),
        chunkBase = _positive('chunkBase', chunkBase),
@@ -22,6 +23,7 @@ final class UploadTimeouts {
                'chunkBytesPerSecond',
                'a rate is positive',
              ),
+       noProgress = _positive('noProgress', noProgress),
        abortGrace = _positive('abortGrace', abortGrace);
 
   static Duration _positive(String name, Duration value) =>
@@ -38,6 +40,11 @@ final class UploadTimeouts {
 
   /// The slowest rate an append is expected to keep up.
   final int chunkBytesPerSecond;
+
+  /// How long an append may go without a byte of its body being read before it is aborted;
+  /// every byte read starts the wait again, so a slow upload that keeps moving is not cut
+  /// short while it is within its [chunk] deadline.
+  final Duration noProgress;
 
   /// How long to wait for an abort to settle before the call stops waiting for the request
   /// and ends it anyway.

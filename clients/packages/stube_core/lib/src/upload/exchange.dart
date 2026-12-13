@@ -254,6 +254,13 @@ final class SourceGuard {
   /// Why the source stopped, once it did.
   UploadFailure? failure;
 
+  /// Called when the transport starts to pull the body and each time the source yields
+  /// bytes: the body is moving.
+  void Function()? onProgress;
+
+  /// Called once the last byte of the body is with the transport.
+  void Function()? onHandedOver;
+
   /// The [length] bytes of [source] from [offset], failing when the source yields more
   /// or fewer.
   ///
@@ -274,6 +281,7 @@ final class SourceGuard {
 
     out = StreamController<List<int>>(
       onListen: () {
+        onProgress?.call();
         try {
           subscription = source
               .open(offset, length)
@@ -283,7 +291,9 @@ final class SourceGuard {
                   if (seen > length) {
                     stop(UploadFailureKind.sourceChanged);
                   } else {
+                    onProgress?.call();
                     out.add(chunk);
+                    if (seen == length) onHandedOver?.call();
                   }
                 },
                 onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
@@ -291,6 +301,7 @@ final class SourceGuard {
                   if (seen < length) {
                     stop(UploadFailureKind.sourceChanged);
                   } else {
+                    onHandedOver?.call();
                     out.close();
                   }
                 },

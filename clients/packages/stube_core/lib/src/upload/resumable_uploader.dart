@@ -439,7 +439,11 @@ class ResumableUploader {
       contentLength == null
           ? _timeouts.request
           : _timeouts.chunk(contentLength),
+      noProgress: guard == null ? null : _timeouts.noProgress,
     );
+    guard
+      ?..onProgress = abort.touch
+      ..onHandedOver = abort.bodyHandedOver;
     return callUpload(
       () => _client.send(
         method,
@@ -454,10 +458,15 @@ class ResumableUploader {
     );
   }
 
-  RequestAbort _abortFor(_Cancel cancel, Duration deadline) => RequestAbort(
+  RequestAbort _abortFor(
+    _Cancel cancel,
+    Duration deadline, {
+    Duration? noProgress,
+  }) => RequestAbort(
     cancel: cancel.trigger,
     deadline: deadline,
     grace: _timeouts.abortGrace,
+    noProgress: noProgress,
   );
 
   static int _positive(int chunkBytes) => chunkBytes > 0
