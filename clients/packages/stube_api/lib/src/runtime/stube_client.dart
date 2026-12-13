@@ -174,7 +174,10 @@ class StubeClient {
   ///
   /// [path] must be a server path with one leading `/`; one that names another origin, such
   /// as a server-supplied absolute `Location`, throws [ArgumentError] before any request, as
-  /// does a caller header named `authorization`, `cookie` or `host`. The bearer token comes
+  /// does a caller header that the client or the transport owns: `authorization`, `cookie`,
+  /// `host` and the framing headers `content-length`, `transfer-encoding`, `connection`,
+  /// `expect`, `te` and `upgrade`. [contentLength] is the only way to frame a [body]; a
+  /// source that ends short of it or runs past it fails the request. The bearer token comes
   /// from the [AuthHandler] or [bearerToken] and is never sent over plain `http://` to a
   /// host other than loopback.
   ///
@@ -183,6 +186,13 @@ class StubeClient {
   /// neither a `409` nor a dropped connection, which is rethrown. Every status, including
   /// `3xx`, `4xx` and `5xx`, is returned as the [http.Response] so the caller can read
   /// `Location`, `Upload-Offset` and a `409` itself; no [StubeProblem] is thrown for them.
+  ///
+  /// [body] is read lazily: the transport listens to it only once the connection is open,
+  /// and stops reading while the socket is full, so a large source is never buffered here
+  /// and one whose connection fails is never opened. An error from the source fails the
+  /// request. Completing [abortTrigger] before the response arrives closes the connection,
+  /// cancels the source and throws [http.RequestAbortedException]. (On the web, where the
+  /// browser client buffers the body and ignores redirect settings, neither holds.)
   ///
   /// The exception is a `401` when [auth] is set. `step-up-required` starts the step-up
   /// flow and throws the problem. `unauthenticated` refreshes the token: without a [body]
@@ -195,6 +205,7 @@ class StubeClient {
     Map<String, String> headers = const {},
     Stream<List<int>>? body,
     int? contentLength,
+    Future<void>? abortTrigger,
   }) async {
     final uri = _sameOriginUri(path);
     for (final name in headers.keys) {
@@ -210,15 +221,13 @@ class StubeClient {
     var refreshed = false;
     while (true) {
       _checkTransport(uri, token);
-      final request = _sendRequest(method, uri, body, contentLength)
-        ..followRedirects = false
-        ..maxRedirects = 0
-        ..headers.addAll(headers);
+      final request =
+          _sendRequest(method, uri, body, contentLength, abortTrigger)
+            ..followRedirects = false
+            ..maxRedirects = 0
+            ..headers.addAll(headers);
       if (token != null) {
         request.headers['authorization'] = 'Bearer $token';
-      }
-      if (request is http.StreamedRequest) {
-        unawaited(body!.pipe(request.sink).catchError((Object _) {}));
       }
       final response = await http.Response.fromStream(
         await _http.send(request),
@@ -247,18 +256,32 @@ class StubeClient {
     }
   }
 
-  static const _reservedHeaders = {'authorization', 'cookie', 'host'};
+  static const _reservedHeaders = {
+    'authorization',
+    'cookie',
+    'host',
+    'content-length',
+    'transfer-encoding',
+    'connection',
+    'expect',
+    'te',
+    'upgrade',
+  };
 
   static http.BaseRequest _sendRequest(
     String method,
     Uri uri,
     Stream<List<int>>? body,
     int? contentLength,
+    Future<void>? abortTrigger,
   ) {
-    if (body == null) {
-      return http.Request(method, uri);
+    if (body != null) {
+      return _LazyBodyRequest(method, uri, body, contentLength, abortTrigger);
     }
-    return http.StreamedRequest(method, uri)..contentLength = contentLength;
+    if (abortTrigger != null) {
+      return http.AbortableRequest(method, uri, abortTrigger: abortTrigger);
+    }
+    return http.Request(method, uri);
   }
 
   /// [path] resolved against [baseUrl], which it may not leave.
@@ -441,5 +464,30 @@ class StubeClient {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+}
+
+/// A request whose [body] is handed to the transport as is: nothing reads it until the
+/// transport has opened the connection and listens, which gives it the socket's backpressure.
+class _LazyBodyRequest extends http.BaseRequest with http.Abortable {
+  _LazyBodyRequest(
+    super.method,
+    super.url,
+    this._body,
+    int? contentLength,
+    this.abortTrigger,
+  ) {
+    this.contentLength = contentLength;
+  }
+
+  final Stream<List<int>> _body;
+
+  @override
+  final Future<void>? abortTrigger;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(_body);
   }
 }
