@@ -311,30 +311,84 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           SizedBox(height: tokens.space4),
           Semantics(
             liveRegion: true,
-            child: Text(notice, style: text.bodyLarge),
+            child: _MessageBlock(icon: 'info', message: notice),
           ),
         ],
         SizedBox(height: tokens.space6),
-        TextField(
-          controller: _address,
-          focusNode: _addressFocus,
-          readOnly: _busy,
-          keyboardType: TextInputType.url,
-          autofillHints: const [AutofillHints.url],
-          autocorrect: false,
-          textInputAction: TextInputAction.go,
-          onChanged: (value) {
-            widget.onAddressChanged?.call(value);
-            setState(() => _error = null);
-          },
-          onSubmitted: (_) => _connect(),
-          decoration: InputDecoration(
-            labelText: 'Server address',
-            hintText: 'home.example.org',
-            errorText: _error,
-            errorMaxLines: 4,
+        Semantics(
+          hint: _error,
+          validationResult: _error == null
+              ? SemanticsValidationResult.none
+              : SemanticsValidationResult.invalid,
+          child: TextField(
+            controller: _address,
+            focusNode: _addressFocus,
+            readOnly: _busy,
+            keyboardType: TextInputType.url,
+            autofillHints: const [AutofillHints.url],
+            autocorrect: false,
+            textInputAction: TextInputAction.go,
+            onChanged: (value) {
+              widget.onAddressChanged?.call(value);
+              setState(() => _error = null);
+            },
+            onSubmitted: (_) => _connect(),
+            decoration: InputDecoration(
+              labelText: 'Server address',
+              hintText: 'home.example.org',
+              prefix: _address.text.contains('://')
+                  ? null
+                  : Text(
+                      'https://',
+                      style: text.bodyLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+              error: _error == null
+                  ? null
+                  // Visual only: the field itself carries the message as its hint and says it is
+                  // invalid, so a screen reader reads it once, where focus lands.
+                  : ExcludeSemantics(
+                      child: _MessageBlock(
+                        icon: 'error',
+                        message: _error!,
+                        isError: true,
+                      ),
+                    ),
+            ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// A message under the field or the lead: an icon of the shared set and the words, so colour is
+/// never the only thing that says what kind of message it is.
+class _MessageBlock extends StatelessWidget {
+  const _MessageBlock({
+    required this.icon,
+    required this.message,
+    this.isError = false,
+  });
+
+  final String icon;
+  final String message;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final color = isError ? scheme.error : scheme.onSurfaceVariant;
+    final style = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: color);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        StubeIcon(icon, size: tokens.iconSm, color: color),
+        SizedBox(width: tokens.space2),
+        Expanded(child: Text(message, style: style)),
       ],
     );
   }
