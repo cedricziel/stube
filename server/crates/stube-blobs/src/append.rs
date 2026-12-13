@@ -19,7 +19,11 @@ use http::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use http::{Method, StatusCode};
 use sha2::Digest as _;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::{
     AccountId, BlobError, CoreProblem, HouseholdId, Problem, RouteMeta, RouteSpec, ScopeLevel,
     TxScope,
@@ -29,10 +33,14 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 use crate::api::BlobsApiHandle;
+use crate::declare::{
+    header_parameter, problem_response, required_header_parameter, response_with_headers,
+    upload_id_parameter,
+};
 use crate::store::{BlobStore, Commit};
 use crate::upload::{
-    IDEMPOTENCY_KEY, INCONSISTENT_UPLOAD_LENGTH, INTEROP, INTEROP_VERSION, UPLOAD_COMPLETE,
-    UPLOAD_LIMIT, UPLOAD_OFFSET,
+    BlobUploadCompletion, IDEMPOTENCY_KEY, INCONSISTENT_UPLOAD_LENGTH, INTEROP, INTEROP_VERSION,
+    UPLOAD_COMPLETE, UPLOAD_LIMIT, UPLOAD_OFFSET,
 };
 
 /// The media type an append must carry.
@@ -46,18 +54,15 @@ const STEP: u64 = 8 * 1024 * 1024;
 /// The upload append route.
 #[must_use]
 pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
-    let operation = OperationBuilder::new()
-        .operation_id(Some("appendUpload"))
-        .tag("uploads")
-        .build();
     vec![
         RouteSpec::new(
             1,
             Method::PATCH,
             "/uploads/{upload_id}",
             any(append).layer(Extension(handle.clone())),
-            operation,
+            append_operation(),
         )
+        .with_components(components())
         .with_meta(
             RouteMeta::rest(&Method::PATCH)
                 .with_scope(ScopeLevel::ExtraOnly)
@@ -65,6 +70,161 @@ pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
                 .streaming(),
         ),
     ]
+}
+
+/// The `OpenAPI` components of the append route.
+fn components() -> Components {
+    let mut components = Components::new();
+    components.schemas.insert(
+        "BlobUploadCompletion".to_owned(),
+        BlobUploadCompletion::schema(),
+    );
+    components
+}
+
+const INTEROP_DESCRIPTION: &str = "The upload draft's interop version this server implements";
+
+/// `PATCH /uploads/{upload_id}`: what the handler reads and answers.
+fn append_operation() -> Operation {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.description = Some("The next bytes of the upload, starting at `Upload-Offset`".to_owned());
+    body.content.insert(
+        PARTIAL_UPLOAD.to_owned(),
+        Content::new(Some(RefOr::T(Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+                .build(),
+        ))))
+        .into(),
+    );
+    let operation = OperationBuilder::new()
+        .operation_id(Some("appendUpload"))
+        .tag("uploads")
+        .description(Some(
+            "Appends bytes to an open upload at `Upload-Offset`, and completes it when the \
+             request carries `Upload-Complete: ?1`. The content type must be \
+             `application/partial-upload`. Completing answers `201` with the completion; \
+             repeating a completion (same offset, `Upload-Complete: ?1`) replays it.",
+        ))
+        .parameter(upload_id_parameter())
+        .parameter(required_header_parameter(
+            "Upload-Offset",
+            "The bytes the client believes are stored; a different value is `409`",
+        ))
+        .parameter(header_parameter(
+            "Upload-Complete",
+            "`?1` when this request carries the last bytes, else `?0` (default)",
+        ))
+        .parameter(header_parameter(
+            "Stube-Blake3",
+            "The content's BLAKE3 hash (64 lowercase hex characters) the upload must produce",
+        ))
+        .parameter(header_parameter(
+            "Repr-Digest",
+            "Optional expected digests of the whole content (`sha-256=:<base64>:`)",
+        ))
+        .parameter(header_parameter(
+            "Content-Digest",
+            "The SHA-256 digest of this request's body (`sha-256=:<base64>:`)",
+        ))
+        .parameter(header_parameter(
+            "Idempotency-Key",
+            "Replays the stored answer of an earlier append with the same key; a different request with the key is `422`",
+        ))
+        .parameter(header_parameter(
+            "Upload-Draft-Interop-Version",
+            INTEROP_DESCRIPTION,
+        ))
+        .request_body(Some(body))
+        .response(
+            "201",
+            completion_response(),
+        )
+        .response(
+            "204",
+            response_with_headers(
+                "The bytes are stored and the upload stays open",
+                &[
+                    ("Upload-Offset", "The bytes durably stored after this append"),
+                    ("Upload-Complete", "`?0`"),
+                    ("Upload-Limit", "`max-size=<bytes>, max-age=<seconds>`"),
+                    ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+                ],
+            ),
+        );
+    append_problems(operation).build()
+}
+
+/// The problem responses of the append.
+fn append_problems(operation: OperationBuilder) -> OperationBuilder {
+    operation
+        .response(
+            "400",
+            problem_response(
+                "`validation`: a malformed `Upload-Complete`; `digest-mismatch`: a malformed or \
+                 contradicted digest; `inconsistent-upload-length`: the body would pass \
+                 `Upload-Length` or ends short of it (sent with `Upload-Complete: ?0`)",
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: the token lacks `core:write`"),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: an unknown, foreign, cancelled, failed or expired upload",
+            ),
+        )
+        .response(
+            "409",
+            problem_response(
+                "`mismatching-upload-offset`: `Upload-Offset` is missing or not the stored offset \
+                 (the problem carries `expected-offset` and `provided-offset`); `conflict`: \
+                 another append to the upload is running; `upload-completed`: the upload is \
+                 finished and the request is not a replay of its completion",
+            ),
+        )
+        .response(
+            "413",
+            problem_response("`payload-too-large`: the content would exceed the maximum size"),
+        )
+        .response(
+            "415",
+            problem_response(
+                "`unsupported-media-type`: the content type is not `application/partial-upload`",
+            ),
+        )
+        .response(
+            "422",
+            problem_response("`idempotency-key-reused`: the key belongs to a different append"),
+        )
+        .response(
+            "507",
+            problem_response("`insufficient-storage`: a quota level has no room for the bytes"),
+        )
+}
+
+/// The `201` of a completing append: the completion JSON.
+fn completion_response() -> stube_sdk::openapi::openapi::response::Response {
+    let mut response = response_with_headers(
+        "The upload is complete and its blob stored",
+        &[
+            ("Upload-Offset", "The upload's final size"),
+            ("Upload-Complete", "`?1`"),
+            ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+        ],
+    );
+    response.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+            "BlobUploadCompletion",
+        ))))
+        .into(),
+    );
+    response
 }
 
 /// One upload's append lock.
@@ -518,17 +678,22 @@ async fn complete_upload(
         })
         .await
         .map_err(Problem::from)?;
-    let completion = serde_json::json!({
-        "upload_id": id.to_string(),
-        "blake3": meta.hash.to_string(),
-        "sha256": base64::engine::general_purpose::STANDARD.encode(meta.sha256),
-        "size": size,
-        "media_type": upload.media_type,
-        "claim_expires_at": store
+    // The same struct the single-request creation answers with, so both paths emit the
+    // declared completion contract (an RFC 3339 `claim_expires_at`).
+    let completion = BlobUploadCompletion {
+        upload_id: id.to_string(),
+        blake3: meta.hash.to_string(),
+        sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
+        size,
+        media_type: upload.media_type.clone(),
+        claim_expires_at: store
             .claim_expiry(scope, account, &meta.hash)
             .await
-            .map_err(Problem::from)?,
-    });
+            .map_err(Problem::from)?
+            .unwrap_or_else(time::OffsetDateTime::now_utc),
+    };
+    let completion =
+        serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
     store
         .mark_complete(scope, account, id, &meta.hash, size, &completion, replay)
         .await
@@ -861,12 +1026,12 @@ fn replay_completion(upload: &crate::upload::Upload) -> Response {
             (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
             (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
         ],
-        Json(
+        Json(crate::upload::legacy_claim_normalized(
             upload
                 .last_response
                 .clone()
                 .unwrap_or(serde_json::Value::Null),
-        ),
+        )),
     )
         .into_response()
 }
@@ -958,5 +1123,95 @@ mod tests {
                 scope: stube_sdk::QuotaScope::Instance
             }
         );
+    }
+
+    fn append_route() -> RouteSpec {
+        routes(&BlobsApiHandle::default(), 1 << 20).remove(0)
+    }
+
+    fn is_problem(response: &serde_json::Value) -> bool {
+        response["content"]["application/problem+json"]["schema"]["$ref"]
+            == "#/components/schemas/Problem"
+    }
+
+    #[test]
+    fn append_operation_declares_partial_upload_body_and_completion() {
+        let route = append_route();
+        let op = serde_json::to_value(&route.op).unwrap();
+        let schemas = serde_json::to_value(&route.components.schemas).unwrap();
+
+        let parameters = op["parameters"].as_array().unwrap();
+        let find = |name: &str| parameters.iter().find(|p| p["name"] == name).unwrap();
+        assert_eq!(find("upload_id")["in"], "path");
+        assert_eq!(find("upload_id")["required"], true);
+        assert_eq!(find("Upload-Offset")["required"], true);
+        for name in [
+            "Upload-Complete",
+            "Stube-Blake3",
+            "Repr-Digest",
+            "Content-Digest",
+            "Idempotency-Key",
+            "Upload-Draft-Interop-Version",
+        ] {
+            assert_eq!(find(name)["in"], "header", "{name}");
+            assert_eq!(find(name)["required"], false, "{name}");
+        }
+
+        let body = &op["requestBody"];
+        assert_eq!(body["required"], true);
+        let media = body["content"].as_object().unwrap();
+        assert_eq!(
+            media.keys().collect::<Vec<_>>(),
+            ["application/partial-upload"]
+        );
+        assert_eq!(
+            media["application/partial-upload"]["schema"],
+            serde_json::json!({"type": "string", "format": "binary"})
+        );
+
+        let created = &op["responses"]["201"];
+        assert_eq!(
+            created["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/BlobUploadCompletion"
+        );
+        let no_content = &op["responses"]["204"];
+        assert!(no_content.get("content").is_none(), "{no_content}");
+        let mut names: Vec<_> = no_content["headers"].as_object().unwrap().keys().collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "Upload-Complete",
+                "Upload-Draft-Interop-Version",
+                "Upload-Limit",
+                "Upload-Offset"
+            ]
+        );
+        for status in ["400", "403", "404", "409", "413", "415", "422", "507"] {
+            assert!(is_problem(&op["responses"][status]), "{status}");
+        }
+
+        let completion = &schemas["BlobUploadCompletion"];
+        let mut required: Vec<_> = completion["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        required.sort_unstable();
+        assert_eq!(
+            required,
+            ["blake3", "claim_expires_at", "sha256", "size", "upload_id"]
+        );
+        let properties = &completion["properties"];
+        assert_eq!(properties["blake3"]["pattern"], "^[0-9a-f]{64}$");
+        assert_eq!(properties["claim_expires_at"]["format"], "date-time");
+        assert_eq!(properties["size"]["type"], "integer");
+        assert_eq!(
+            properties["media_type"]["type"],
+            serde_json::json!(["string", "null"])
+        );
+        assert_eq!(properties["sha256"]["type"], "string");
+        assert_eq!(properties["upload_id"]["type"], "string");
     }
 }
