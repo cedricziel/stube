@@ -258,14 +258,17 @@ pub(crate) async fn get(
 const COVER_PROBE: usize = 64;
 
 /// The cover of one album for `principal`, without listing the library: the explicit cover
-/// if it is a live item that `principal` has not hidden (design D8), then the newest live items by `taken_local`, the greater id first on
-/// a tie, each checked for `library` in turn, up to [`COVER_PROBE`] items. Past that, the
-/// library is listed and the cover chosen as [`held_items`] does.
+/// if it is a live item that `principal` has not hidden (design D8), then the newest live items
+/// by `taken_local`, the greater id first on a tie, each checked for `library` in turn. A Live
+/// Photo clip whose still the caller holds is not an asset of its own, so it costs a second
+/// check, on the still, and is skipped. The probe makes at most [`COVER_PROBE`] checks, and
+/// never decides a clip from a partial check. Past that, the library is listed and the cover
+/// chosen as [`held_items`] does.
 ///
-/// After [`COVER_PROBE`] unheld items, if the caller's library exceeds `max_library_set`,
-/// `get` returns `cover: null` even when a later item is accessible; this is an exception to
-/// D11's newest-item default. Every other failure, of authorization or the database, is
-/// returned.
+/// After [`COVER_PROBE`] checks without a cover, if the caller's library exceeds
+/// `max_library_set`, `get` returns `cover: null` even when a later item is accessible; this
+/// is an exception to D11's newest-item default. Every other failure, of authorization or the
+/// database, is returned.
 async fn cover_of(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -277,8 +280,15 @@ async fn cover_of(
         .account_id()
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?
         .uuid();
-    let items: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT x.id FROM album_items i JOIN albums a \
+    // `pair_still` is the live still that withholds a clip, if its pair holds.
+    let items: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(concat!(
+        "SELECT x.id, CASE WHEN x.motion_of IS NOT NULL AND EXISTS ( \
+                SELECT 1 FROM m_photos.assets still \
+                 WHERE still.household_id = x.household_id AND still.id = x.motion_of \
+                   AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("x", "still"),
+        ") THEN x.motion_of END AS pair_still \
+         FROM album_items i JOIN albums a \
            ON a.household_id = i.household_id AND a.id = i.album_id \
          JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
          WHERE i.album_id = $1 AND x.trashed_at IS NULL \
@@ -286,21 +296,39 @@ async fn cover_of(
                             WHERE s.household_id = x.household_id AND s.asset_id = x.id \
                               AND s.account_id = $3 AND s.hidden) \
          ORDER BY COALESCE(x.id = a.cover_asset_id, false) DESC, x.taken_local DESC, x.id DESC \
-         LIMIT $2",
-    )
+         LIMIT $2"
+    ))
     .bind(album)
     .bind(i64::try_from(COVER_PROBE).unwrap_or(i64::MAX))
     .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    for id in &items {
-        let object = ObjectRef::new("photos/asset", *id);
-        if authz.check(tx, principal, "library", &object).await? {
-            return Ok(Some(*id));
+    let mut checks = 0;
+    let mut examined = true;
+    'probe: for (id, pair_still) in &items {
+        for (n, object) in [Some(*id), *pair_still].into_iter().flatten().enumerate() {
+            if checks == COVER_PROBE {
+                examined = false;
+                break 'probe;
+            }
+            checks += 1;
+            let held = authz
+                .check(
+                    tx,
+                    principal,
+                    "library",
+                    &ObjectRef::new("photos/asset", object),
+                )
+                .await?;
+            // An unheld item is passed over; a held still withholds its clip.
+            if held == (n == 1) {
+                continue 'probe;
+            }
         }
+        return Ok(Some(*id));
     }
-    if items.len() < COVER_PROBE {
+    if examined && items.len() < COVER_PROBE {
         return Ok(None);
     }
     match library_ids(tx, authz, principal, library_limit(ctx)?).await {
@@ -544,32 +572,35 @@ struct Held {
 }
 
 /// The count and cover of each of `albums` over the photos in `library`. Only items that
-/// are held, not in the trash and not hidden by `account` (design D8) count. The cover is the explicit `cover_asset_id` when it
-/// is one of those items, and otherwise the one with the latest `taken_local`, the greater
-/// id breaking a tie; an album with none has no cover.
+/// are held, not in the trash, not hidden by `account` (design D8) and not a Live Photo clip
+/// that its still withholds, as the timeline does, count. The cover is the explicit
+/// `cover_asset_id` when it is one of those items, and otherwise the one with the latest
+/// `taken_local`, the greater id breaking a tie; an album with none has no cover.
 async fn held_items(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
     library: &[Uuid],
     account: Uuid,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
-    let rows: Vec<Held> = sqlx::query_as(
-        "WITH held AS (SELECT i.album_id, x.id AS asset_id, x.taken_local \
-                         FROM album_items i JOIN assets x \
-                           ON x.household_id = i.household_id AND x.id = i.asset_id \
-                        WHERE i.album_id = ANY($1) AND x.id = ANY($2) AND x.trashed_at IS NULL \
+    let rows: Vec<Held> = sqlx::query_as(concat!(
+        "WITH held AS (SELECT i.album_id, a.id AS asset_id, a.taken_local \
+                         FROM album_items i JOIN assets a \
+                           ON a.household_id = i.household_id AND a.id = i.asset_id \
+                        WHERE i.album_id = ANY($2) AND a.id = ANY($1::uuid[]) \
+                          AND a.trashed_at IS NULL \
                           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
-                                           WHERE s.household_id = x.household_id AND s.asset_id = x.id \
-                                             AND s.account_id = $3 AND s.hidden)) \
-         SELECT a.id, count(h.asset_id) AS count, \
-                (array_agg(h.asset_id ORDER BY COALESCE(h.asset_id = a.cover_asset_id, false) DESC, \
+                                           WHERE s.household_id = a.household_id AND s.asset_id = a.id \
+                                             AND s.account_id = $3 AND s.hidden) AND ",
+        crate::timeline::not_a_withheld_clip!(),
+        ") SELECT al.id, count(h.asset_id) AS count, \
+                (array_agg(h.asset_id ORDER BY COALESCE(h.asset_id = al.cover_asset_id, false) DESC, \
                                                h.taken_local DESC, h.asset_id DESC) \
                    FILTER (WHERE h.asset_id IS NOT NULL))[1] AS cover \
-           FROM albums a LEFT JOIN held h ON h.album_id = a.id \
-          WHERE a.id = ANY($1) GROUP BY a.id, a.cover_asset_id",
-    )
-    .bind(albums)
+           FROM albums al LEFT JOIN held h ON h.album_id = al.id \
+          WHERE al.id = ANY($2) GROUP BY al.id, al.cover_asset_id"
+    ))
     .bind(library)
+    .bind(albums)
     .bind(account)
     .fetch_all(tx.conn())
     .await
@@ -2154,5 +2185,286 @@ pub(crate) mod tests {
         let got = get(&tight.ctx, &mut tx, &owner, album).await.unwrap();
 
         assert_eq!(got.cover, Some(global_asset(visible)));
+    }
+
+    thread_local! {
+        /// The `library` checks the current test made, and the object whose check fails.
+        static LIBRARY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static FAIL_CHECK_OF: std::cell::Cell<Option<Uuid>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// An authorization service that counts the `library` checks of the test's thread and fails
+    /// the one on `FAIL_CHECK_OF`.
+    struct ProbeAuthz(Arc<dyn Authz>);
+
+    impl Authz for ProbeAuthz {
+        fn check<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+            if permission == "library" {
+                LIBRARY_CHECKS.with(|n| n.set(n.get() + 1));
+                if FAIL_CHECK_OF.with(std::cell::Cell::get) == Some(object.id) {
+                    return Box::pin(async { Err(AuthzError::Forbidden) });
+                }
+            }
+            self.0.check(tx, p, permission, object)
+        }
+
+        fn check_batch<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            objects: &'a [ObjectRef],
+        ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+            self.0.check_batch(tx, p, permission, objects)
+        }
+
+        fn access<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            required: &'a str,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<Access, AuthzError>> {
+            self.0.access(tx, p, required, object)
+        }
+
+        fn list_objects<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            type_name: &'a str,
+            cursor: Option<&'a str>,
+            limit: u16,
+        ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
+            self.0
+                .list_objects(tx, p, permission, type_name, cursor, limit)
+        }
+
+        fn list_subjects<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            object: &'a ObjectRef,
+            permission: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>> {
+            self.0.list_subjects(tx, object, permission)
+        }
+
+        fn write<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            actor: &'a Principal,
+            add: &'a [TupleWrite],
+            remove: &'a [TupleKey],
+        ) -> BoxFuture<'a, Result<(), AuthzError>> {
+            self.0.write(tx, actor, add, remove)
+        }
+
+        fn remove_object<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            actor: &'a Principal,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<(), AuthzError>> {
+            self.0.remove_object(tx, actor, object)
+        }
+
+        fn acl_epoch<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<u64, AuthzError>> {
+            self.0.acl_epoch(tx)
+        }
+    }
+
+    /// `n` Live Photos of `owner` (still and clip, both held), the clips taken at `taken`, in
+    /// the clip ids' order.
+    async fn live_clips(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        owner: &Principal,
+        n: usize,
+    ) -> Vec<(Uuid, Uuid)> {
+        let mut pairs = Vec::new();
+        for _ in 0..n {
+            let (still, clip, _) = crate::http::tests::live_photo(db, home, owner).await;
+            pairs.push((still, clip));
+        }
+        pairs
+    }
+
+    #[tokio::test]
+    async fn get_probe_skips_withheld_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (_, clip) = live_clips(db, home, &owner, 1).await[0];
+        let tight = harness_with(db, serde_json::from_str(TIGHT).unwrap(), |authz| authz);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&tight, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, clip, &owner).await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+
+        // The clip is newer, but its still is held, so the clip is not an asset of its own.
+        let got = get(&tight.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
+    }
+
+    #[tokio::test]
+    async fn get_probe_counts_still_checks_toward_the_64_cap() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let pairs = live_clips(db, home, &owner, 40).await;
+        let h = harness_with(db, serde_json::json!({}), |authz| {
+            Arc::new(ProbeAuthz(authz))
+        });
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Many").await;
+        for (_, clip) in &pairs {
+            item(&mut tx, album, *clip, &owner).await;
+        }
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        LIBRARY_CHECKS.with(|n| n.set(0));
+
+        // 40 withheld clips need two checks each; the probe stops at 64 and lists the library.
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
+        assert!(LIBRARY_CHECKS.with(std::cell::Cell::get) <= super::COVER_PROBE);
+    }
+
+    #[tokio::test]
+    async fn fallback_never_picks_withheld_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (_, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Deep").await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        item(&mut tx, album, clip, &owner).await;
+        // 64 newer photos nobody holds use up the probe; the library is then listed.
+        unheld_items(&mut tx, album, &owner, 64).await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(clip)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
+    }
+
+    #[tokio::test]
+    async fn probe_still_check_error_propagates() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (still, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness_with(db, serde_json::json!({}), |authz| {
+            Arc::new(ProbeAuthz(authz))
+        });
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, clip, &owner).await;
+        held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        FAIL_CHECK_OF.with(|id| id.set(Some(still)));
+
+        let problem = get(&h.ctx, &mut tx, &owner, album).await.unwrap_err();
+
+        assert_eq!(status(&problem), 403);
+    }
+
+    #[tokio::test]
+    async fn explicit_cover_on_withheld_clip_falls_back() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (_, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, clip, &owner).await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(clip)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let listed = list(&h.ctx, &mut tx, &owner, &query(None), MAX_SET)
+            .await
+            .unwrap();
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(listed.items[0].cover, Some(global_asset(visible)));
+        assert_eq!(listed.items[0].count, 1);
+        assert_eq!(got.cover, Some(global_asset(visible)));
+    }
+
+    #[tokio::test]
+    async fn get_probe_cap_hit_between_clip_and_still_falls_back() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (_, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness_with(db, serde_json::json!({}), |authz| {
+            Arc::new(ProbeAuthz(authz))
+        });
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Edge").await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        item(&mut tx, album, clip, &owner).await;
+        // 63 newer photos nobody holds make 63 checks; the held clip's own check is the 64th, so
+        // the check on its still would be the 65th and the probe must not decide the clip.
+        unheld_items(&mut tx, album, &owner, 63).await;
+        LIBRARY_CHECKS.with(|n| n.set(0));
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
+        assert!(LIBRARY_CHECKS.with(std::cell::Cell::get) <= super::COVER_PROBE);
+    }
+
+    #[tokio::test]
+    async fn hidden_still_outside_album_withholds_clip() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let (still, clip) = live_clips(db, home, &owner, 1).await[0];
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Clip only").await;
+        item(&mut tx, album, clip, &owner).await;
+        hide(&mut tx, still, &owner).await;
+
+        // The still is not in the album and the owner hides it, but it still withholds its clip.
+        let listed = list(&h.ctx, &mut tx, &owner, &query(None), MAX_SET)
+            .await
+            .unwrap();
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(listed.items[0].count, 0);
+        assert_eq!(listed.items[0].cover, None);
+        assert_eq!(got.cover, None);
     }
 }
