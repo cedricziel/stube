@@ -1769,3 +1769,254 @@ async fn photos_add_to_album_rejects_unreplayed_idempotency_key() {
     assert_eq!(album_rows(&f, &album).await, 0);
     f.stop().await;
 }
+
+/// `PATCH /albums/{id}` as `token`, with `If-Match` `revision` when given.
+fn patch_album(
+    f: &Fixture,
+    token: &str,
+    album: &Value,
+    revision: Option<i64>,
+    body: &Value,
+) -> parity::Reply {
+    let mut headers = vec![("Content-Type", "application/json".to_owned())];
+    if let Some(revision) = revision {
+        headers.push(("If-Match", format!("\"{revision}\"")));
+    }
+    f.rest_with_headers(
+        token,
+        "PATCH",
+        &format!("/api/photos/v1/albums/{}", album_uuid(album)),
+        &headers,
+        Some(&body.to_string()),
+    )
+}
+
+/// The arguments of `photos_update_album`: the REST body, the album and the revision.
+fn update_args(album: &Value, revision: i64, body: &Value) -> Value {
+    let mut args = body.clone();
+    let map = args.as_object_mut().unwrap();
+    map.insert("album".to_owned(), album["id"].clone());
+    map.insert("revision".to_owned(), json!(revision));
+    args
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (via_rest, via_mcp) = (new_album(&f, &user, "REST"), new_album(&f, &user, "MCP"));
+    let body = json!({"title": " Alps ", "description": "Snow", "sort": "taken_asc"});
+
+    let rest = patch_album(&f, &user, &via_rest, Some(1), &body);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 1, &body),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(rest.body["title"], "Alps");
+    assert_eq!(rest.body["revision"], 2);
+    assert_eq!(rest.headers["etag"], "\"2\"");
+    // What each surface wrote reads back the same, with the new tag.
+    for album in [&via_rest, &via_mcp] {
+        let read = f.rest(
+            &user,
+            "GET",
+            &format!("/api/photos/v1/albums/{}", album_uuid(album)),
+            None,
+        );
+        assert_eq!(read.headers["etag"], "\"2\"");
+        assert_eq!(read.body["sort"], "taken_asc");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_stale_revision_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+    let first = json!({"title": "Alps"});
+    assert_eq!(patch_album(&f, &user, &album, Some(1), &first).status, 200);
+    let stale = json!({"title": "Coast"});
+
+    let surfaces = Surfaces {
+        rest: patch_album(&f, &user, &album, Some(1), &stale),
+        mcp: f.mcp_call(
+            &agent,
+            "photos_update_album",
+            &update_args(&album, 1, &stale),
+        ),
+    };
+
+    assert_eq!(surfaces.rest.status, 412, "{}", surfaces.rest.text);
+    assert_eq!(
+        surfaces.rest.problem(),
+        "urn:stube:problem:precondition-failed"
+    );
+    assert_eq!(surfaces.mcp.status, 200, "{}", surfaces.mcp.text);
+    assert_eq!(
+        surfaces.mcp.tool_problem()["type"],
+        "urn:stube:problem:precondition-failed"
+    );
+    assert_eq!(surfaces.mcp.tool_problem()["status"], 412);
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(read.body["title"], "Alps");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Private");
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let body = json!({"title": "Mine now"});
+
+    // Neither a current nor a stale revision tells another member anything.
+    for revision in [1, 7] {
+        let surfaces = Surfaces {
+            rest: patch_album(&f, &other_user, &album, Some(revision), &body),
+            mcp: f.mcp_call(
+                &other_agent,
+                "photos_update_album",
+                &update_args(&album, revision, &body),
+            ),
+        };
+        assert_both_not_found(&surfaces, "another member");
+    }
+    // Nor does leaving the revision out: REST answers 404, not 428.
+    let rest = patch_album(&f, &other_user, &album, None, &body);
+    assert_eq!(rest.status, 404, "{}", rest.text);
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(read.body["title"], "Private");
+    assert_eq!(read.body["revision"], 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_noop_and_validation_match_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+
+    let same = json!({"title": "Trip", "sort": "taken_desc"});
+    let rest = patch_album(&f, &user, &album, Some(1), &same);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&album, 1, &same),
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(rest.body["revision"], 1);
+    assert_eq!(rest.headers["etag"], "\"1\"");
+
+    for body in [
+        json!({"title": "   "}),
+        json!({"sort": "newest"}),
+        json!({"description": "d".repeat(2001)}),
+    ] {
+        let rest = patch_album(&f, &user, &album, Some(1), &body);
+        let mcp = f.mcp_call(
+            &agent,
+            "photos_update_album",
+            &update_args(&album, 1, &body),
+        );
+        assert_eq!(rest.status, 400, "{body}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        assert_eq!(mcp.tool_problem()["status"], 400, "{}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["errors"][0]["pointer"],
+            rest.body["errors"][0]["pointer"],
+            "{body}"
+        );
+    }
+    // A body that names nothing to change, and a held field, are 400 on both surfaces.
+    let empty = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&album, 1, &json!({})),
+    );
+    assert_eq!(empty.tool_problem()["status"], 400, "{}", empty.text);
+    let cover = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(
+            &album,
+            1,
+            &json!({"cover_asset_id": "stube:photos:asset:x"}),
+        ),
+    );
+    assert_eq!(cover.tool_problem()["status"], 400, "{}", cover.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_needs_a_revision_over_mcp() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &json!({"album": album["id"], "title": "Alps"}),
+    );
+
+    assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+    assert_eq!(mcp.tool_problem()["status"], 400, "{}", mcp.text);
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(read.body["title"], "Trip");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_needs_write_scope() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+    let read_only = f.token_for(f.account, "agent", "core:read photos:read", "/mcp");
+
+    let mcp = f.mcp_call(
+        &read_only,
+        "photos_update_album",
+        &update_args(&album, 1, &json!({"title": "Alps"})),
+    );
+
+    // The host's header gate refuses a write tool to a token without the write scope.
+    assert_eq!(mcp.status, 403, "{}", mcp.text);
+    assert_eq!(mcp.problem(), "urn:stube:problem:forbidden", "{}", mcp.text);
+    assert!(!f.mcp_list(&read_only).text.contains("photos_update_album"));
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(read.body["title"], "Trip");
+    f.stop().await;
+}

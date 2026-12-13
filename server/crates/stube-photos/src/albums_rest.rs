@@ -1,14 +1,15 @@
-//! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `POST /albums/{id}/assets` and
-//! `GET /albums/{id}/assets` (photo-albums, owner-only phase): the routes over the album
-//! services, which the MCP tools `photos_create_album`, `photos_list_albums`,
-//! `photos_get_album`, `photos_list_album_assets` and `photos_add_to_album` share.
+//! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `PATCH /albums/{id}`,
+//! `POST /albums/{id}/assets` and `GET /albums/{id}/assets` (photo-albums, owner-only phase):
+//! the routes over the album services, which the MCP tools `photos_create_album`,
+//! `photos_list_albums`, `photos_get_album`, `photos_update_album`,
+//! `photos_list_album_assets` and `photos_add_to_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
@@ -21,10 +22,11 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page, PageRequest};
+use stube_sdk::{ETag, IdempotencyCompletion, IfMatch, ModuleCtx, Page, PageRequest};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::album_edit::{self, PhotosUpdateAlbum};
 use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
@@ -61,6 +63,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
         RouteSpec::new(
             1,
+            Method::PATCH,
+            "/albums/{id}",
+            patch(update_route),
+            update_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::PATCH).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
             Method::POST,
             "/albums/{id}/assets",
             post(add_route),
@@ -86,6 +97,7 @@ pub(crate) fn components() -> Components {
     for (name, schema) in [
         ("PhotosAlbum", Album::schema()),
         ("PhotosNewAlbum", NewAlbum::schema()),
+        ("PhotosUpdateAlbum", PhotosUpdateAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
         ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
@@ -143,6 +155,14 @@ fn created_response() -> ApiResponse {
     response
         .headers
         .insert("Location".to_owned(), location.into());
+    with_etag(response)
+}
+
+/// `response` with the `ETag` header an album carries: its revision, quoted.
+fn with_etag(mut response: ApiResponse) -> ApiResponse {
+    let mut etag = Header::new(string_schema());
+    etag.description = Some("The album's revision, `\"<revision>\"`, for `If-Match`".to_owned());
+    response.headers.insert("ETag".to_owned(), etag.into());
     response
 }
 
@@ -240,10 +260,10 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .parameter(id)
         .response(
             "200",
-            json_response(
+            with_etag(json_response(
                 "The album, with its cover only while the caller holds it",
                 "PhotosAlbum",
-            ),
+            )),
         )
         .response(
             "400",
@@ -307,6 +327,78 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
             problem_response(
                 "`library-too-large`: the caller's library exceeds the configured limit",
             ),
+        )
+        .build()
+}
+
+fn update_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut if_match = Parameter::new("If-Match");
+    if_match.parameter_in = ParameterIn::Header;
+    if_match.required = Required::True;
+    if_match.description =
+        Some("The album's `ETag` as the caller last read it, `\"<revision>\"`".to_owned());
+    if_match.schema = Some(string_schema());
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("PhotosUpdateAlbum")))).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("updateAlbum"))
+        .tag("photos")
+        .description(Some(
+            "Changes the title, description and sort of the caller's own album and answers it \
+             with its new `ETag`. A field left out is kept; a request that changes no value \
+             changes nothing and answers the album as it is. Changing `sort` ends the paging \
+             cursors of the album's photos. Retried with the same `Idempotency-Key` it replays.",
+        ))
+        .parameter(id)
+        .parameter(if_match)
+        .request_body(Some(body))
+        .response(
+            "200",
+            with_etag(json_response("The album after the edit", "PhotosAlbum")),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: the album id is not a UUID, the body names no field, a title \
+                 blank or over 200 characters, a description over 2000, an unknown sort, or a \
+                 field that cannot be edited, which the pointer names",
+            ),
+        )
+        .response(
+            "403",
+            problem_response(
+                "`forbidden`: a share link or a principal without an account; an album that is \
+                 not the caller's is `404`, never `403`",
+            ),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "409",
+            problem_response(
+                "`conflict`: a request with the same `Idempotency-Key` is still running",
+            ),
+        )
+        .response(
+            "412",
+            problem_response("`precondition-failed`: `If-Match` is not the album's current `ETag`"),
+        )
+        .response(
+            "428",
+            problem_response("`photos:precondition-required`: the request has no `If-Match`"),
         )
         .build()
 }
@@ -383,9 +475,11 @@ async fn create_route(
     let completion = completion.map(|Extension(completion)| completion);
     let album = albums::create_album(&ctx, &scope, &principal, new, completion.as_ref()).await?;
     let location = album.location();
+    let etag = album.etag();
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
+        etag,
         Json(album),
     )
         .into_response())
@@ -408,11 +502,45 @@ async fn get_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
-) -> Result<Json<Album>, Problem> {
+) -> Result<(ETag, Json<Album>), Problem> {
     let scope = TxScope::from_principal(&principal)?;
     albums::get_album(&ctx, &scope, &principal, id)
         .await
-        .map(Json)
+        .map(|album| (album.etag(), Json(album)))
+}
+
+/// `PATCH /albums/{id}`; the counterpart is `photos_update_album`. The `If-Match` it needs is
+/// judged after the caller is authorized, so a caller who may not see the album is told `404`
+/// whatever it sent.
+async fn update_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    if_match: IfMatch,
+    body: Bytes,
+) -> Result<(ETag, Json<Album>), Problem> {
+    let patch = PhotosUpdateAlbum::parse(&body)?;
+    let scope = TxScope::from_principal(&principal)?;
+    let completion = completion.map(|Extension(completion)| completion);
+    let precondition = |revision: i64| {
+        if !headers.contains_key(header::IF_MATCH) {
+            return Err(album_edit::precondition_required());
+        }
+        if_match.check(&ETag::strong(u64::try_from(revision).unwrap_or_default()))
+    };
+    album_edit::update_album(
+        &ctx,
+        &scope,
+        &principal,
+        id,
+        precondition,
+        patch,
+        completion.as_ref(),
+    )
+    .await
+    .map(|album| (album.etag(), Json(album)))
 }
 
 /// `GET /albums/{id}/assets`; the counterpart is `photos_list_album_assets`.
@@ -1464,5 +1592,389 @@ mod tests {
         assert_eq!(sizes, [2, 2, 1]);
         let newest_first: Vec<String> = photos.iter().rev().map(|id| global_asset(*id)).collect();
         assert_eq!(seen, newest_first);
+    }
+
+    /// `PATCH /albums/{id}`, with an `If-Match` when `if_match` is given.
+    async fn patch_album(
+        app: &Router,
+        album: &str,
+        if_match: Option<&str>,
+        body: serde_json::Value,
+        key: Option<&str>,
+    ) -> Reply {
+        let mut request = http::Request::builder()
+            .method(http::Method::PATCH)
+            .uri(format!("/api/photos/v1/albums/{album}"))
+            .header(http::header::AUTHORIZATION, "Bearer timeline-test")
+            .header(http::header::CONTENT_TYPE, "application/json");
+        if let Some(tag) = if_match {
+            request = request.header(http::header::IF_MATCH, tag);
+        }
+        if let Some(key) = key {
+            request = request.header("idempotency-key", format!("\"{key}\""));
+        }
+        let body = axum::body::Body::from(body.to_string());
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or_default(),
+        )
+    }
+
+    /// What an album's row holds: its title and revision.
+    async fn album_row(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        album: Uuid,
+    ) -> (String, i64) {
+        let mut tx = begin(db, home).await;
+        sqlx::query_as("SELECT title, revision FROM albums WHERE id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    fn etag(headers: &http::HeaderMap) -> &str {
+        headers[http::header::ETAG].to_str().unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_and_get_carry_the_revision_as_etag() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+
+        let (_, made, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let (status, read, _) = get(&app, &local(&album).to_string()).await;
+
+        assert_eq!(etag(&made), "\"1\"");
+        assert_eq!((status, etag(&read)), (http::StatusCode::OK, "\"1\""));
+    }
+
+    #[tokio::test]
+    async fn patch_with_the_current_etag_is_200_with_the_next() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+
+        let (status, headers, edited) = patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": " Alps ", "sort": "taken_asc"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{edited}");
+        assert_eq!(etag(&headers), "\"2\"");
+        assert_eq!(edited["title"], "Alps");
+        assert_eq!(edited["sort"], "taken_asc");
+        assert_eq!(edited["revision"], 2);
+        let (_, read, again) = get(&app, &id).await;
+        assert_eq!((etag(&read), &again), ("\"2\"", &edited));
+    }
+
+    #[tokio::test]
+    async fn patch_without_if_match_is_428_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+
+        let (status, _, problem) = patch_album(
+            &app,
+            &local(&album).to_string(),
+            None,
+            serde_json::json!({"title": "Alps"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::PRECONDITION_REQUIRED, "{problem}");
+        assert_eq!(
+            problem["type"],
+            "urn:stube:problem:photos:precondition-required"
+        );
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_patch_is_412_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "A"}),
+            None,
+        )
+        .await;
+
+        let (status, _, problem) = patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "B"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::PRECONDITION_FAILED, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:precondition-failed");
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("A".to_owned(), 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn noop_patch_is_200_with_the_same_etag() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+
+        let (status, headers, same) = patch_album(
+            &app,
+            &local(&album).to_string(),
+            Some("\"1\""),
+            serde_json::json!({"title": "Trip", "description": ""}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{same}");
+        assert_eq!((etag(&headers), &same), ("\"1\"", &album));
+    }
+
+    #[tokio::test]
+    async fn patch_gate_answers_404_and_403_before_any_precondition() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let (_, _, album) = post(
+            &app(db.db(), owner.clone()),
+            serde_json::json!({"title": "Trip"}),
+            None,
+        )
+        .await;
+        let id = local(&album).to_string();
+        let elsewhere = household(db.db(), "B").await;
+        let guest = owner
+            .clone()
+            .with_membership_role(stube_sdk::principal::Role::Guest);
+        let link = Principal::mint_link(
+            GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+            home,
+            Jti::new("link"),
+            ["core:read", "photos:read", "photos:write"]
+                .into_iter()
+                .collect(),
+        );
+        let callers = [
+            ("another member", member(db.db(), home, "member").await, 404),
+            (
+                "an administrator",
+                member(db.db(), home, "admin").await,
+                404,
+            ),
+            ("a guest", guest, 404),
+            (
+                "another household",
+                member(db.db(), elsewhere, "member").await,
+                404,
+            ),
+            ("a link", link, 403),
+        ];
+
+        for (who, principal, expected) in callers {
+            let app = app(db.db(), principal);
+            // No `If-Match`, a stale one and a current one: the answer is the same.
+            for tag in [None, Some("\"9\""), Some("\"1\"")] {
+                let (status, _, problem) = patch_album(
+                    &app,
+                    &id,
+                    tag,
+                    serde_json::json!({"title": "Mine now"}),
+                    None,
+                )
+                .await;
+                assert_eq!(status.as_u16(), expected, "{who} {tag:?}: {problem}");
+            }
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_validation_is_400_problem_with_the_field() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+
+        for (body, pointer) in [
+            (
+                serde_json::json!({"cover_asset_id": "stube:photos:asset:x"}),
+                "/cover_asset_id",
+            ),
+            (
+                serde_json::json!({"link_allow_download": true}),
+                "/link_allow_download",
+            ),
+            (serde_json::json!({"title": "   "}), "/title"),
+            (serde_json::json!({"sort": "newest"}), "/sort"),
+            (serde_json::json!({}), ""),
+        ] {
+            let (status, _, problem) =
+                patch_album(&app, &id, Some("\"1\""), body.clone(), None).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{body}: {problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+            assert_eq!(problem["errors"][0]["pointer"], pointer, "{body}");
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn retried_patch_with_same_key_replays_one_edit() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let harness = harness(db.db());
+        let owner = member(db.db(), home, "member").await;
+        let app = app_over(db.db(), owner, &harness);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        let body = serde_json::json!({"title": "Alps"});
+
+        let first = patch_album(&app, &id, Some("\"1\""), body.clone(), Some("k1")).await;
+        // The retry names the revision the first call read, which is stale by now: only the
+        // replay can answer it.
+        let again = patch_album(&app, &id, Some("\"1\""), body, Some("k1")).await;
+
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        assert_eq!((again.0, &again.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(etag(&again.1), "\"2\"");
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
+        let updates = harness
+            .activity
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.kind == stube_sdk::activity::ActivityType::Update)
+            .count();
+        assert_eq!(updates, 1);
+    }
+
+    #[tokio::test]
+    async fn same_key_with_another_body_is_refused() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Alps"}),
+            Some("k1"),
+        )
+        .await;
+
+        let other = patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Coast"}),
+            Some("k1"),
+        )
+        .await;
+        let other_tag = patch_album(
+            &app,
+            &id,
+            Some("\"2\""),
+            serde_json::json!({"title": "Alps"}),
+            Some("k1"),
+        )
+        .await;
+
+        for refused in [&other, &other_tag] {
+            assert!(refused.0.is_client_error(), "{}", refused.2);
+            assert_ne!(refused.0, http::StatusCode::OK);
+            assert!(refused.1.get("idempotency-replayed").is_none());
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let (_, _, album) = post(
+            &app(db.db(), owner.clone()),
+            serde_json::json!({"title": "Trip"}),
+            None,
+        )
+        .await;
+        let id = local(&album).to_string();
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+        let failing = app_with(db.db(), owner.clone(), &broken);
+        let body = serde_json::json!({"title": "Alps"});
+
+        let failed = patch_album(&failing, &id, Some("\"1\""), body.clone(), Some("k1")).await;
+
+        assert_eq!(
+            failed.0,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            failed.2
+        );
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1),
+            "the edit must not outlive its lost replay"
+        );
+        let retried = patch_album(&app(db.db(), owner), &id, Some("\"1\""), body, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::OK, "{}", retried.2);
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
     }
 }

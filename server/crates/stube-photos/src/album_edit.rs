@@ -4,11 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use axum::http::StatusCode;
 use serde::Deserialize;
 use stube_sdk::activity::{ActivityType, NewActivity};
 use stube_sdk::events::NewEvent;
+use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    ChangeKind, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem,
+    ChangeKind, CoreProblem, FieldError, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx,
+    Principal, Problem, StoredResponse,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -17,13 +20,6 @@ use crate::album_items::{ALBUM_UPDATED, own_album};
 use crate::albums::{self, Album, COLLECTION, MAX_DESCRIPTION, MAX_TITLE, SORTS, global_id};
 
 /// What an owner changes about an album; a field left out stays as it is.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, ToSchema)]
 pub(crate) struct PhotosUpdateAlbum {
     /// 1 to 200 characters, trimmed.
@@ -38,13 +34,6 @@ impl PhotosUpdateAlbum {
     /// Reads a request body, as the route and the tool both do: a JSON object that names at
     /// least one of `title`, `description` and `sort`, each a string. Any other field, a
     /// cover or a share link among them, is a fault of its own, pointing at it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the REST route and the MCP tool call it in the next layer"
-        )
-    )]
     pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
         let fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
@@ -118,13 +107,6 @@ impl PhotosUpdateAlbum {
 }
 
 /// The precondition of a revision the caller read: `412` when the album has moved on.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 pub(crate) fn expecting(revision: i64) -> impl FnOnce(i64) -> Result<(), Problem> {
     move |current| {
         if current == revision {
@@ -133,6 +115,46 @@ pub(crate) fn expecting(revision: i64) -> impl FnOnce(i64) -> Result<(), Problem
             Err(Problem::core(CoreProblem::PreconditionFailed))
         }
     }
+}
+
+/// The `428` of an edit that names no revision, for a route that was sent no `If-Match`.
+pub(crate) fn precondition_required() -> Problem {
+    Problem::module(
+        "photos",
+        "precondition-required",
+        StatusCode::PRECONDITION_REQUIRED,
+        "Precondition required",
+    )
+}
+
+/// [`update`] in its own household transaction, as the route and the tool call it. A route
+/// that holds an idempotency `completion` has the replay stored in that transaction, so the
+/// edit and its replay commit together or not at all.
+pub(crate) async fn update_album(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    precondition: impl FnOnce(i64) -> Result<(), Problem>,
+    patch: PhotosUpdateAlbum,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<Album, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let album = update(ctx, &mut tx, principal, id, precondition, patch).await?;
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&album).map_err(|error| Problem::internal(&error))?;
+        let stored = StoredResponse {
+            status: StatusCode::OK.as_u16(),
+            headers: vec![
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("etag".to_owned(), album.etag_text()),
+            ],
+            body: body.into(),
+        };
+        completion.complete(tx.conn(), &stored).await?;
+    }
+    tx.commit().await?;
+    Ok(album)
 }
 
 /// Changes the title, description and sort of the caller's own album `id`.
@@ -147,13 +169,6 @@ pub(crate) fn expecting(revision: i64) -> impl FnOnce(i64) -> Result<(), Problem
 /// revision, activity, event or change. Otherwise the revision, `updated_at`, one `Update`
 /// activity, `dev.stube.photos.album.updated` and the change are recorded together. The event
 /// carries the revision and what kind of change it was, never the title or the description.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 pub(crate) async fn update(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,

@@ -1,7 +1,8 @@
-//! `photos_create_album`, `photos_list_albums`, `photos_get_album`, `photos_list_album_assets`
-//! and `photos_add_to_album` (photo-albums, owner-only phase): the same services and the same
-//! authorization as `POST /albums`, `GET /albums`, `GET /albums/{id}`,
-//! `GET /albums/{id}/assets` and `POST /albums/{id}/assets`.
+//! `photos_create_album`, `photos_list_albums`, `photos_get_album`, `photos_update_album`,
+//! `photos_list_album_assets` and `photos_add_to_album` (photo-albums, owner-only phase): the
+//! same services and the same authorization as `POST /albums`, `GET /albums`,
+//! `GET /albums/{id}`, `PATCH /albums/{id}`, `GET /albums/{id}/assets` and
+//! `POST /albums/{id}/assets`.
 
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
@@ -9,6 +10,7 @@ use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::{ModuleCtx, PageRequest};
 use uuid::Uuid;
 
+use crate::album_edit::{self, PhotosUpdateAlbum};
 use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
@@ -18,7 +20,7 @@ use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
-pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
+pub(crate) fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
     let output = serde_json::to_value(Album::schema()).unwrap_or_default();
     let create = ToolSpec::builder(
         "create_album",
@@ -87,7 +89,48 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/albums")
     .build()?;
-    Ok([create, list, get, list_assets_tool()?, add_tool()?])
+    Ok([
+        create,
+        list,
+        get,
+        update_tool()?,
+        list_assets_tool()?,
+        add_tool()?,
+    ])
+}
+
+/// `photos_update_album`.
+fn update_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "update_album",
+        "Edit an album",
+        "Changes the title, description and sort of one of the caller's albums and returns it. \
+         `revision` is the album's revision as the caller last read it; if the album has moved on \
+         the answer is `precondition-failed`, so read it again first. Name at least one of \
+         `title` (trimmed, 1 to 200 characters), `description` (at most 2000; empty clears it) \
+         and `sort`; one left out is kept. Values that all equal the stored ones change \
+         nothing. Changing `sort` ends the paging cursors of the album's photos. An album that \
+         is unknown or not the caller's is `not-found`.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "album": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
+            "revision": {"type": "integer", "minimum": 1, "description": "The album's `revision` as last read."},
+            "title": {"type": "string", "description": "1 to 200 characters, trimmed."},
+            "description": {"type": "string", "maxLength": 2000},
+            "sort": {"type": "string", "enum": ["taken_desc", "taken_asc", "added_desc"]},
+        },
+        "required": ["album", "revision"],
+        "additionalProperties": false,
+    }))
+    .output_schema(serde_json::to_value(Album::schema()).unwrap_or_default())
+    // Idempotent in effect: the same call again is `precondition-failed` once it has changed
+    // the album, and changes nothing if it did not.
+    .annotations(ToolAnnotations::new(false, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("PATCH", "/albums/{id}")
+    .build()
 }
 
 /// `photos_list_album_assets`.
@@ -207,7 +250,7 @@ pub(crate) async fn call_tool(
                 .map_err(|error| Problem::internal(&error));
         }
         "list_album_assets" => {
-            let id = album_id(&args)?;
+            let id = album_id(&args, "id")?;
             let page: PageRequest = serde_json::from_value(args)
                 .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
             let page =
@@ -217,7 +260,7 @@ pub(crate) async fn call_tool(
                 .map_err(|error| Problem::internal(&error));
         }
         "add_to_album" => {
-            let id = album_id(&args)?;
+            let id = album_id(&args, "id")?;
             let mut body = args;
             if let Some(map) = body.as_object_mut() {
                 map.remove("id");
@@ -230,19 +273,47 @@ pub(crate) async fn call_tool(
             return serde_json::to_value(added).map_err(|error| Problem::internal(&error));
         }
         "get_album" => {
-            let id = album_id(&args)?;
+            let id = album_id(&args, "id")?;
             albums::get_album(ctx, tool.scope(), tool.principal(), id).await?
+        }
+        "update_album" => {
+            let id = album_id(&args, "album")?;
+            let revision = args
+                .get("revision")
+                .and_then(serde_json::Value::as_i64)
+                .ok_or_else(|| {
+                    Problem::validation([FieldError::new("/revision", "an integer revision")])
+                })?;
+            let mut body = args;
+            if let Some(map) = body.as_object_mut() {
+                map.remove("album");
+                map.remove("revision");
+            }
+            let body = serde_json::to_vec(&body).map_err(|error| Problem::internal(&error))?;
+            let patch = PhotosUpdateAlbum::parse(&body)?;
+            album_edit::update_album(
+                ctx,
+                tool.scope(),
+                tool.principal(),
+                id,
+                album_edit::expecting(revision),
+                patch,
+                None,
+            )
+            .await?
         }
         _ => return Err(Problem::core(CoreProblem::NotFound)),
     };
     serde_json::to_value(album).map_err(|error| Problem::internal(&error))
 }
 
-fn album_id(args: &serde_json::Value) -> Result<Uuid, Problem> {
-    args.get("id")
+fn album_id(args: &serde_json::Value, name: &str) -> Result<Uuid, Problem> {
+    args.get(name)
         .and_then(serde_json::Value::as_str)
         .and_then(|id| id.parse::<stube_sdk::GlobalId>().ok())
         .filter(|id| id.module() == "photos" && id.type_name() == "album")
         .map(|id| id.uuid())
-        .ok_or_else(|| Problem::validation([FieldError::new("/id", "not a photos album id")]))
+        .ok_or_else(|| {
+            Problem::validation([FieldError::new(format!("/{name}"), "not a photos album id")])
+        })
 }
