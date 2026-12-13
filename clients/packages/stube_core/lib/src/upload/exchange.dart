@@ -181,16 +181,29 @@ BlobUploadCompletion verifyReplayedCompletion(
 /// When [guard] saw the source fail, that is the reason, whatever the transport threw. An
 /// aborted request is `cancelled` when [cancelled] says the caller asked for it and
 /// `timedOut` otherwise; every other error that escapes is mapped, none is passed on.
+///
+/// An answer that arrives after the caller cancelled, inside the abort grace, is used only
+/// when [confirmsSuccess] says it is a success the server confirmed and nothing is left to
+/// do for it (the blob is present, the upload is complete): a cancel never turns that into
+/// a failure. Any other answer, failures included, ends the call `cancelled`.
 Future<T> callUpload<T>(
   Future<T> Function() request, {
   SourceGuard? guard,
   RequestAbort? abort,
+  bool Function(T answer)? confirmsSuccess,
 }) async {
   try {
     final pending = request();
-    return await (abort == null
+    final answer = await (abort == null
         ? pending
         : Future.any([pending, abort.gaveUp]));
+    if (abort == null ||
+        !abort.fired ||
+        !abort.byCaller ||
+        (confirmsSuccess?.call(answer) ?? false)) {
+      return answer;
+    }
+    // An answer the cancel makes useless: the call ends below, once the abort is disposed.
   } on Object catch (error) {
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
@@ -241,6 +254,7 @@ Future<T> callUpload<T>(
   } finally {
     abort?.dispose();
   }
+  throw _stop(UploadFailureKind.cancelled);
 }
 
 /// Ends a request body whose source failed; it carries no text.
@@ -261,22 +275,50 @@ final class SourceGuard {
   /// Called once the last byte of the body is with the transport.
   void Function()? onHandedOver;
 
-  /// The [length] bytes of [source] from [offset], failing when the source yields more
-  /// or fewer.
+  /// The [length] bytes of [source] from [offset]; the body fails with
+  /// [UploadFailureKind.sourceChanged] when the source closes before [length] or yields a
+  /// chunk that crosses it.
   ///
-  /// The body ends, and the source is let go of, as soon as [length] bytes have come: a
-  /// source that never closes after its last byte cannot hold the request open.
+  /// The body ends, and the source is let go of, as soon as exactly [length] bytes have
+  /// come: whatever the source would yield next is never read, so a source that never closes
+  /// after its last byte cannot hold the request open, and one that yields more is not
+  /// noticed.
   ///
-  /// Cancelling the stream cancels the source's own subscription at once, even while the
-  /// source is silent: an aborted request must not leave a file open.
+  /// The body ends once, whatever order the source's events come in and even when it
+  /// delivers them inside `listen`; a source whose cancel fails does not change the outcome
+  /// and the failure is not kept. Cancelling the stream cancels the source's own
+  /// subscription at once, even while the source is silent: an aborted request must not
+  /// leave a file open.
   Stream<List<int>> bind(UploadSource source, int offset, int length) {
     var seen = 0;
+    var ended = false;
     StreamSubscription<List<int>>? subscription;
     late final StreamController<List<int>> out;
 
+    var released = false;
+
+    /// Lets go of the source once it is held, whatever its cancel does.
+    Future<void> letGo() async {
+      if (subscription == null || released) return;
+      released = true;
+      try {
+        await subscription?.cancel();
+      } on Object {
+        // The outcome is decided; what the source says about closing is not kept.
+      }
+    }
+
+    /// Ends the body once: a later event of any kind is ignored.
+    bool end() {
+      if (ended) return false;
+      ended = true;
+      unawaited(letGo());
+      return true;
+    }
+
     void stop(UploadFailureKind kind) {
+      if (!end()) return;
       failure ??= UploadFailed(kind);
-      unawaited(subscription?.cancel());
       out
         ..addError(const _SourceStopped())
         ..close();
@@ -290,17 +332,17 @@ final class SourceGuard {
               .open(offset, length)
               .listen(
                 (chunk) {
+                  if (ended) return;
                   seen += chunk.length;
                   if (seen > length) {
                     stop(UploadFailureKind.sourceChanged);
                   } else {
                     onProgress?.call();
                     out.add(chunk);
-                    if (seen == length) {
+                    if (seen == length && end()) {
                       // Every declared byte is with the transport: the body ends here,
-                      // whether or not the source ever closes.
+                      // whether or not the source would ever close.
                       onHandedOver?.call();
-                      unawaited(subscription?.cancel());
                       unawaited(out.close());
                     }
                   }
@@ -310,13 +352,18 @@ final class SourceGuard {
                   if (seen < length) stop(UploadFailureKind.sourceChanged);
                 },
               );
+          // A source that delivered inside `listen` ended the body before it was held.
+          if (ended) unawaited(letGo());
         } on Object {
           stop(UploadFailureKind.sourceUnreadable);
         }
       },
       onPause: () => subscription?.pause(),
       onResume: () => subscription?.resume(),
-      onCancel: () => subscription?.cancel(),
+      onCancel: () {
+        ended = true;
+        return letGo();
+      },
     );
     return out.stream;
   }
