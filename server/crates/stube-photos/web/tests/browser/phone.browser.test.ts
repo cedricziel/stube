@@ -255,12 +255,16 @@ describe("Photos phone grid in a real browser", () => {
       const box = slider().getBoundingClientRect();
 
       expect(box.height).toBeGreaterThan(box.width);
-      // A click near the bottom of the rail is an old month (the last one is too short to scroll to the
-      // top of the grid, so the grid may settle one before it), then one near the top the newest.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: box.height - 4 } });
+      // The thumb is 44 px tall and its centre runs from 22 px below the top to 22 px above the bottom, so a
+      // click 22 px above the bottom is on the last month exactly, which is the oldest. The grid shows it
+      // too: the last month is too short to scroll to the top of the grid, and the thumb still stays on it.
+      await userEvent.click(slider(), { position: { x: box.width / 2, y: box.height - 22 } });
       await waitFor(() => {
-        expect(Number(slider().value)).toBeGreaterThanOrEqual(4);
+        expect(slider().value).toBe("5");
       });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(slider().value).toBe("5");
+      // And near the top the newest.
       await userEvent.click(slider(), { position: { x: box.width / 2, y: 4 } });
       await waitFor(() => {
         expect(slider().value).toBe("0");

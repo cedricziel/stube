@@ -5844,8 +5844,11 @@ describe("Photos preview viewer", () => {
         return app;
       }
       /** A synthetic pointer event on the slider; no real touch or mouse input is involved. */
-      const press = (type: "pointerdown" | "pointerup", id = 1) =>
-        fireEvent(slider(), new PointerEvent(type, { bubbles: true, pointerId: id, pointerType: "touch", isPrimary: true }));
+      const press = (type: "pointerdown" | "pointerup" | "pointercancel", init: PointerEventInit = {}) =>
+        fireEvent(
+          slider(),
+          new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true, ...init }),
+        );
 
       it("phone_scrubber_renders_in_rail_at_compact_width", async () => {
         await onPhoneMonths(390);
@@ -5975,6 +5978,170 @@ describe("Photos preview viewer", () => {
           },
           { timeout: 2500 },
         );
+      });
+
+      /** The grid scrolls as the member's own scroll, whatever the scrubber did. */
+      function scrollable() {
+        let top = 0;
+        Object.defineProperty(grid(), "scrollTop", {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = value;
+          },
+        });
+        return async (to: number) => {
+          top = to;
+          await fireEvent.scroll(grid());
+        };
+      }
+      /**
+       * A drag of the thumb to month 10 that `interrupt` ends without a release on the thumb. Nothing is
+       * read while it lasts; then the three months around 10 are read once each, and the grid scrolls on
+       * its own again.
+       */
+      async function interrupted(interrupt: () => Promise<unknown>) {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await interrupt();
+
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+        await scrollTo(700);
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeLessThan(10);
+        });
+        return { app, before };
+      }
+
+      it("secondary_button_press_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        // A context menu opens on the press and no release ever reaches the thumb.
+        await press("pointerdown", { pointerType: "mouse", button: 2, buttons: 2 });
+        // The grid is not held by a drag that never began: scrolling picks its month and reads it.
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+        expect(Number(slider().value)).toBeGreaterThan(5);
+      });
+
+      it("ctrl_click_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        await press("pointerdown", { pointerType: "mouse", button: 0, ctrlKey: true });
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+        expect(Number(slider().value)).toBeGreaterThan(5);
+      });
+
+      it("second_touch_does_not_start_scrub", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+
+        await press("pointerdown", { pointerId: 2, isPrimary: false });
+        await scrollTo(1900);
+
+        await waitFor(() => {
+          expect(monthRequests(app).length).toBeGreaterThan(before);
+        });
+      });
+
+      it("context_menu_during_scrub_ends_it", async () => {
+        await interrupted(() => fireEvent.contextMenu(slider()));
+      });
+
+      it("release_outside_scrubber_ends_scrub_and_loads_once", async () => {
+        await interrupted(() =>
+          fireEvent(document.body, new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("cancel_outside_scrubber_ends_scrub", async () => {
+        await interrupted(() =>
+          fireEvent(document.body, new PointerEvent("pointercancel", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("lost_capture_ends_scrub", async () => {
+        await interrupted(() =>
+          fireEvent(slider(), new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true })),
+        );
+      });
+
+      it("input_blur_ends_scrub", async () => {
+        await interrupted(() => fireEvent.blur(slider()));
+      });
+
+      it("window_blur_ends_scrub", async () => {
+        await interrupted(() => fireEvent.blur(window));
+      });
+
+      it("change_ends_scrub", async () => {
+        await interrupted(() => fireEvent.change(slider()));
+      });
+
+      it("release_and_change_load_once", async () => {
+        const app = await onPhoneMonths(390);
+        const before = monthRequests(app).length;
+
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await press("pointerup");
+        await fireEvent.change(slider());
+        await tick();
+
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+      });
+
+      it("breakpoint_remount_during_scrub_ends_it", async () => {
+        const app = await onPhoneMonths(390);
+        const scrollTo = scrollable();
+        const before = monthRequests(app).length;
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "10" } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+        const bubble = () => present(document.querySelector(".rail .bubble"));
+        expect(bubble().classList.contains("shown")).toBe(true);
+
+        // The layout leaves the rail mid-drag, and the thumb is a new element that never sees a release.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          await widen(1280);
+          await vi.advanceTimersByTimeAsync(50);
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+          await widen(390);
+          await vi.advanceTimersByTimeAsync(50);
+          expect(bubble().classList.contains("shown")).toBe(true);
+          await vi.advanceTimersByTimeAsync(1100);
+          expect(bubble().classList.contains("shown")).toBe(false);
+        } finally {
+          vi.useRealTimers();
+        }
+        await scrollTo(700);
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeLessThan(10);
+        });
       });
 
       it("scrubber_keeps_focus_across_the_breakpoint", async () => {
