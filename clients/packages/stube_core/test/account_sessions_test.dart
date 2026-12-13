@@ -381,6 +381,31 @@ void main() {
     });
   });
 
+  test('a_marker_left_by_an_earlier_adopt_outlives_a_later_rollback', () async {
+    await adoptOk(sessions(), refresh: 'refresh-PRIOR');
+    holdAccountsFileLock();
+    store.failWriteOf = (value) => value == 'refresh-PRIOR';
+    await sessions(storageLock: const Duration(milliseconds: 100))
+        .adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
+    expect(markerOf(_subject).existsSync(), isTrue, reason: 'journal stays');
+    store.failWriteOf = null;
+
+    // The next sign-in fails too but rolls back to a state nobody vouches
+    // for: the earlier journal must not be cleared by it.
+    final result = await sessions(
+      storageLock: const Duration(milliseconds: 100),
+    ).adopt(_server(), _signedIn(refresh: 'refresh-NEWER', sid: 'session-3'));
+
+    expect(result, _failed(AdoptFailure.accountNotSaved));
+    expect(markerOf(_subject).existsSync(), isTrue);
+    expect(secretOf(_subject), 'refresh-NEW', reason: 'rolled back to it');
+
+    File('${accountsFile().path}.lock').deleteSync();
+    await adoptOk(sessions(), refresh: 'refresh-FINAL', sid: 'session-4');
+    expect(markerOf(_subject).existsSync(), isFalse, reason: 'a commit clears');
+    expect(secretOf(_subject), 'refresh-FINAL');
+  });
+
   test('overlapping_adopts_keep_the_later_winner', () async {
     final loserWritten = Completer<void>();
     final openGate = Completer<void>();
