@@ -130,6 +130,9 @@ class Phone {
 
   File get accountsFile => File('${accounts.path}/accounts.json');
 
+  /// The selection file next to the accounts file.
+  File get accountsSelectionFile => File('${accounts.path}/selection.json');
+
   /// Files under the app folder with their contents, to see what an app start wrote.
   Map<String, String> files() => {
     if (root.existsSync())

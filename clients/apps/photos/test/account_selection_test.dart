@@ -317,7 +317,7 @@ void main() {
     });
 
     test(
-      'a_store_over_a_blocked_path_reports_without_the_path_and_keeps_working',
+      'a_store_over_a_path_that_cannot_be_read_refuses_without_the_path',
       () async {
         Directory('${file.path}/inner').createSync(recursive: true);
 
@@ -325,7 +325,7 @@ void main() {
             .select('k')
             .then<Object?>((_) => null, onError: (Object e) => e);
 
-        expect(failure, isA<SelectionWriteException>());
+        expect(failure, isA<SelectionUnavailable>());
         expect('$failure', isNot(contains(dir.path)));
         expect(temps(), isEmpty);
         expect(store.current, Selection.none);
@@ -355,6 +355,80 @@ void main() {
 
       expect(stored()['account'], anyOf('a', 'b'));
       expect(temps(), isEmpty);
+    });
+  });
+
+  group('a file that cannot be read', () {
+    late bool failReads;
+    late AccountSelection flaky;
+
+    setUp(() {
+      failReads = false;
+      flaky = AccountSelection(
+        file,
+        log: logged.add,
+        readFile: (f) async {
+          if (failReads) {
+            throw FileSystemException(_sentinel, f.path);
+          }
+          return f.readAsString();
+        },
+      );
+    });
+
+    test('a_transient_failure_does_not_cost_the_saved_account', () async {
+      seed(account: 'k', pending: _origin);
+      failReads = true;
+      expect(await flaky.load(), Selection.none);
+      failReads = false;
+
+      await flaky.dropPending();
+
+      expect(stored(), {'account': 'k', 'pendingServer': null});
+      expect(flaky.current, const Selection(account: 'k'));
+      expect(logged, ['selection_unreadable'], reason: 'said once, no path');
+    });
+
+    test(
+      'a_persistent_failure_refuses_every_change_and_recovers_later',
+      () async {
+        seed(account: 'k');
+        final before = file.readAsStringSync();
+        failReads = true;
+
+        for (final call in <Future<void> Function()>[
+          () => flaky.select('x'),
+          () => flaky.followPending(_origin),
+          () => flaky.dropPending(),
+        ]) {
+          final failure = await call().then<Object?>(
+            (_) => null,
+            onError: (Object e) => e,
+          );
+          expect(failure, isA<SelectionUnavailable>());
+          expect('$failure', isNot(contains(_sentinel)));
+        }
+
+        expect(file.readAsStringSync(), before);
+        expect(flaky.current, Selection.none);
+        expect(logged.join(), isNot(contains(_sentinel)));
+
+        failReads = false;
+        await flaky.followPending(_origin);
+
+        expect(stored(), {'account': 'k', 'pendingServer': _origin});
+      },
+    );
+
+    test('a_missing_or_invalid_file_stays_writable', () async {
+      await flaky.select('first');
+      expect(stored()['account'], 'first');
+
+      file.writeAsStringSync('null');
+      final again = AccountSelection(file, log: logged.add);
+      await again.select('second');
+
+      expect(stored(), {'account': 'second', 'pendingServer': null});
     });
   });
 }
