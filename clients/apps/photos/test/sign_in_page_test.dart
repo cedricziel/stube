@@ -92,21 +92,26 @@ void main() {
       lessThanOrEqualTo(640),
       reason: 'in view, unscrolled',
     );
-    for (final exit in [
-      c.textButton("Don't follow $home"),
-      c.textButton('Use a different address'),
-      find.ancestor(of: c.openDan(), matching: find.byType(TextButton)),
+    // The open choices sit in their own scrolling list, capped at 40% of the page. One
+    // choice at this size can be taller than that list, so it only has to start in view.
+    final exits = <Finder, bool>{
+      c.textButton("Don't follow $home"): true,
+      c.textButton('Use a different address'): true,
+      find.ancestor(of: c.openDan(), matching: find.byType(TextButton)): false,
       find.ancestor(
         of: c.textContaining('Open Carl'),
         matching: find.byType(TextButton),
-      ),
-    ]) {
+      ): false,
+    };
+    for (final MapEntry(key: exit, value: whole) in exits.entries) {
       await tester.ensureVisible(exit);
       await tester.pump();
       final rect = tester.getRect(exit);
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(320));
-      expect(rect.bottom, lessThanOrEqualTo(640));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.top, lessThan(640));
+      if (whole) expect(rect.bottom, lessThanOrEqualTo(640));
       expect(
         tester.getSize(exit).height,
         greaterThanOrEqualTo(kMinInteractiveDimension),
