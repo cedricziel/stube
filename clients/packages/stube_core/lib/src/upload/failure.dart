@@ -78,6 +78,9 @@ enum UploadFailureKind {
 
   /// The caller cancelled the upload.
   cancelled,
+
+  /// The hash is not 64 lowercase hex digits or the size is out of range; nothing was sent.
+  invalidInput,
 }
 
 /// A failed upload. Its [kind] says what to do next.
