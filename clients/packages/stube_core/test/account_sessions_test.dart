@@ -21,6 +21,7 @@ bool get _isRoot =>
 class _Store implements SecretStore {
   final values = <String, String>{};
   final reads = <String>[];
+  final deletes = <String>[];
   bool failReads = false;
   bool Function(String value)? failWriteOf;
   Future<void> Function(String value)? afterWrite;
@@ -44,7 +45,10 @@ class _Store implements SecretStore {
   }
 
   @override
-  Future<void> delete(String key) async => values.remove(key);
+  Future<void> delete(String key) async {
+    deletes.add(key);
+    values.remove(key);
+  }
 }
 
 class _Hooks implements SignOutHooks {
@@ -57,17 +61,18 @@ class _Hooks implements SignOutHooks {
   Future<void> cancelScheduledWork() async => calls.add('backup');
 }
 
-Server _server({String? issuer, String? revocation}) => Server(
-  origin: Uri.parse(_origin),
-  info: ServerInfo(name: 'Home', version: '1.0.0', modules: const {}),
-  metadata: OpenIdMetadata(
-    issuer: Uri.parse(issuer ?? _origin),
-    authorizationEndpoint: Uri.parse('$_origin/oauth/authorize'),
-    tokenEndpoint: Uri.parse('$_origin/oauth/token'),
-    jwksUri: Uri.parse('$_origin/oauth/jwks'),
-    revocationEndpoint: revocation == null ? null : Uri.parse(revocation),
-  ),
-);
+Server _server({String? issuer, String? revocation, String? tokenEndpoint}) =>
+    Server(
+      origin: Uri.parse(_origin),
+      info: ServerInfo(name: 'Home', version: '1.0.0', modules: const {}),
+      metadata: OpenIdMetadata(
+        issuer: Uri.parse(issuer ?? _origin),
+        authorizationEndpoint: Uri.parse('$_origin/oauth/authorize'),
+        tokenEndpoint: Uri.parse(tokenEndpoint ?? '$_origin/oauth/token'),
+        jwksUri: Uri.parse('$_origin/oauth/jwks'),
+        revocationEndpoint: revocation == null ? null : Uri.parse(revocation),
+      ),
+    );
 
 SignInSucceeded _signedIn({
   String subject = _subject,
@@ -100,6 +105,7 @@ void main() {
   late _Hooks hooks;
   late List<String> revoked;
   late List<String> refreshed;
+  Completer<void>? tokenGate;
 
   setUp(() async {
     base = await Directory.systemTemp.createTemp('stube-sessions-test');
@@ -107,6 +113,7 @@ void main() {
     hooks = _Hooks();
     revoked = [];
     refreshed = [];
+    tokenGate = null;
   });
 
   tearDown(() async {
@@ -121,6 +128,7 @@ void main() {
     }
     if (request.url.path == '/oauth/token') {
       refreshed.add(request.bodyFields['refresh_token']!);
+      await tokenGate?.future;
       return http.Response(
         jsonEncode({
           'access_token': 'access-rotated',
@@ -136,12 +144,14 @@ void main() {
   AccountSessions sessions({
     Duration lock = const Duration(seconds: 5),
     Duration storageLock = const Duration(seconds: 5),
+    Duration restoreLock = const Duration(seconds: 5),
   }) => AccountSessions(
     base: base,
     secrets: store,
     hooks: hooks,
     httpClient: client(),
     adoptLockTimeout: lock,
+    restoreLockTimeout: restoreLock,
     storageLockTimeout: storageLock,
   );
 
@@ -695,6 +705,506 @@ void main() {
     ]) {
       expect(everything, isNot(contains(secret)));
     }
+  });
+
+  group('restore', () {
+    const short = Duration(milliseconds: 100);
+
+    Future<AccountRecord> signedIn({
+      String subject = _subject,
+      String refresh = _refresh,
+      String sid = 'session-1',
+    }) async {
+      final record = (await adoptOk(
+        sessions(),
+        subject: subject,
+        refresh: refresh,
+        sid: sid,
+      )).session.record;
+      File('${folderOf(subject).path}/cache.db').writeAsStringSync('cache');
+      return record;
+    }
+
+    /// Every file under the base, and what the keystore holds.
+    Map<String, String> snapshot() => {
+      for (final e in base.listSync(recursive: true))
+        if (e is File) e.path: e.readAsStringSync(),
+      for (final e in store.values.entries) 'secret:${e.key}': e.value,
+    };
+
+    Future<RestoreResult> restore({
+      Duration lock = short,
+      Duration storageLock = const Duration(seconds: 5),
+      List<Server>? servers,
+    }) => sessions(
+      restoreLock: lock,
+      storageLock: storageLock,
+    ).restore(servers ?? [_server()]);
+
+    void expectNothingDeleted(Map<String, String> before) {
+      expect(store.deletes, isEmpty);
+      expect(snapshot(), before);
+    }
+
+    test('restore_returns_a_usable_session_and_changes_nothing', () async {
+      final record = await signedIn();
+      final before = snapshot();
+
+      final result = await restore();
+
+      expect(result.storage, RestoreStorage.ok);
+      expect(result.signedOut, isEmpty);
+      expect(result.unavailable, isEmpty);
+      final session = result.sessions.single;
+      expect(session.record.accountKey, record.accountKey);
+      expect(session.record.sessionId, 'session-1');
+      expect(await session.tokens.refresh(), 'access-rotated');
+      expect(refreshed, [_refresh]);
+      expect(before.keys.where((k) => k.endsWith('.lock')), isEmpty);
+    });
+
+    test(
+      'a_missing_secret_is_signed_out_and_keeps_record_and_folder',
+      () async {
+        final record = await signedIn();
+        store.values.clear();
+        final before = snapshot();
+
+        for (var restart = 0; restart < 2; restart++) {
+          final result = await restore();
+
+          expect(result.sessions, isEmpty);
+          expect(result.signedOut.single.accountKey, record.accountKey);
+          expect(result.unavailable, isEmpty);
+          expectNothingDeleted(before);
+        }
+        expect(folderOf(_subject).existsSync(), isTrue);
+      },
+    );
+
+    test('a_keystore_read_failure_is_typed_and_deletes_nothing', () async {
+      await signedIn();
+      final before = snapshot();
+      store.failReads = true;
+
+      final result = await restore();
+
+      expect(result.sessions, isEmpty);
+      expect(result.signedOut, isEmpty);
+      expect(
+        result.unavailable.single.reason,
+        UnavailableReason.keystoreUnavailable,
+      );
+      expectNothingDeleted(before);
+
+      store.failReads = false;
+      expect((await restore()).sessions, hasLength(1));
+    });
+
+    group('a server that does not match the account', () {
+      Future<void> expectUnavailable(
+        Server server,
+        UnavailableReason reason,
+      ) async {
+        await signedIn();
+        final before = snapshot();
+        store.reads.clear();
+
+        final result = await restore(servers: [server]);
+
+        expect(result.sessions, isEmpty);
+        expect(result.signedOut, isEmpty);
+        expect(result.unavailable.single.reason, reason);
+        expect(store.reads, isEmpty, reason: 'no credential was read');
+        expectNothingDeleted(before);
+      }
+
+      test('invalid_issuer_reads_no_secret_and_deletes_nothing', () async {
+        await expectUnavailable(
+          _server(issuer: 'https://evil.example.test'),
+          UnavailableReason.issuerMismatch,
+        );
+      });
+
+      test(
+        'invalid_token_endpoint_reads_no_secret_and_deletes_nothing',
+        () async {
+          await expectUnavailable(
+            _server(tokenEndpoint: 'https://evil.example.test/oauth/token'),
+            UnavailableReason.endpointMismatch,
+          );
+        },
+      );
+
+      test('an_unconfigured_server_is_unavailable_not_forgotten', () async {
+        await expectUnavailable(
+          Server(
+            origin: Uri.parse(_origin),
+            info: ServerInfo(name: 'Home', version: '1.0.0', modules: const {}),
+          ),
+          UnavailableReason.serverNotConfigured,
+        );
+      });
+    });
+
+    test('a_corrupt_accounts_file_then_a_restart_deletes_nothing', () async {
+      await signedIn();
+      accountsFile().writeAsStringSync('{{{ not json');
+      final before = Map.of(store.values);
+
+      for (var restart = 0; restart < 2; restart++) {
+        final result = await restore();
+
+        expect(result.storage, RestoreStorage.ok);
+        expect(result.sessions, isEmpty);
+        expect(result.signedOut, isEmpty);
+      }
+
+      expect(store.deletes, isEmpty);
+      expect(store.values, before, reason: 'the secret is kept');
+      expect(folderOf(_subject).existsSync(), isTrue);
+      expect(File('${folderOf(_subject).path}/cache.db').existsSync(), isTrue);
+      final aside = base.listSync().whereType<File>().where(
+        (f) => f.path.contains('accounts.json.corrupt-'),
+      );
+      expect(aside.single.readAsStringSync(), '{{{ not json');
+    });
+
+    test('a_partly_unreadable_accounts_file_restores_the_rest', () async {
+      await signedIn();
+      final file = accountsFile();
+      final stored =
+          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      (stored['accounts'] as List<Object?>).add({'from': 'a newer version'});
+      file.writeAsStringSync(jsonEncode(stored));
+      final before = snapshot();
+
+      for (var restart = 0; restart < 2; restart++) {
+        final result = await restore();
+
+        expect(result.sessions, hasLength(1));
+        expect(result.unreadableEntries, 1);
+      }
+
+      expectNothingDeleted(before);
+    });
+
+    test('an_unreadable_accounts_file_is_typed_and_deletes_nothing', () async {
+      await signedIn();
+      holdAccountsFileLock();
+      final before = snapshot();
+
+      final result = await restore(storageLock: short);
+
+      expect(result.storage, RestoreStorage.busy);
+      expect(result.sessions, isEmpty);
+      expect(store.deletes, isEmpty);
+      expect(snapshot(), before);
+    });
+
+    group('against a sign-in or a refresh in progress', () {
+      Future<void> waitFor(bool Function() condition) async {
+        for (var i = 0; i < 200 && !condition(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(condition(), isTrue);
+      }
+
+      test('restore_waits_for_a_sign_in_and_sees_it_whole', () async {
+        await signedIn(refresh: 'refresh-PRIOR');
+        final written = Completer<void>();
+        final release = Completer<void>();
+        store.afterWrite = (value) async {
+          if (value == 'refresh-NEW') {
+            written.complete();
+            await release.future;
+          }
+        };
+        final adopting = sessions().adopt(
+          _server(),
+          _signedIn(refresh: 'refresh-NEW', sid: 'session-2'),
+        );
+        await written.future;
+        store.reads.clear();
+        var done = false;
+        final restoring = restore(lock: const Duration(seconds: 5))
+            .whenComplete(() => done = true);
+
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(done, isFalse, reason: 'it waits for the account lock');
+        expect(store.reads, isEmpty, reason: 'no credential read meanwhile');
+        release.complete();
+        await adopting;
+        final result = await restoring;
+
+        final session = result.sessions.single;
+        expect(session.record.sessionId, 'session-2', reason: 'new record');
+        expect(secretOf(_subject), 'refresh-NEW', reason: 'new token');
+        expect(store.deletes, isEmpty);
+      });
+
+      test(
+        'restore_waits_for_a_rolled_back_sign_in_and_sees_the_prior',
+        () async {
+          await signedIn(refresh: 'refresh-PRIOR');
+          final written = Completer<void>();
+          final release = Completer<void>();
+          store.afterWrite = (value) async {
+            if (value == 'refresh-NEW') {
+              written.complete();
+              await release.future;
+            }
+          };
+          final adopting = sessions(storageLock: short).adopt(
+            _server(),
+            _signedIn(refresh: 'refresh-NEW', sid: 'session-2'),
+          );
+          await written.future;
+          final restoring = restore(lock: const Duration(seconds: 5));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          final fileLock = holdAccountsFileLock();
+          release.complete();
+
+          expect(await adopting, _failed(AdoptFailure.accountNotSaved));
+          fileLock.deleteSync();
+          final result = await restoring;
+
+          final session = result.sessions.single;
+          expect(session.record.sessionId, 'session-1');
+          expect(secretOf(_subject), 'refresh-PRIOR', reason: 'never the new');
+          expect(await session.tokens.refresh(), 'access-rotated');
+          expect(refreshed, ['refresh-PRIOR']);
+          expect(store.deletes, isEmpty);
+        },
+      );
+
+      test('restore_waits_for_a_refresh_and_keeps_its_rotation', () async {
+        final first = (await adoptOk(sessions())).session;
+        tokenGate = Completer<void>();
+        final refreshing = first.tokens.refresh();
+        await waitFor(() => refreshed.isNotEmpty);
+        var done = false;
+        final restoring = restore(lock: const Duration(seconds: 5))
+            .whenComplete(() => done = true);
+
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(done, isFalse);
+        tokenGate!.complete();
+        await refreshing;
+        final result = await restoring;
+
+        expect(result.sessions, hasLength(1));
+        expect(secretOf(_subject), 'refresh-rotated-1', reason: 'the winner');
+        expect(store.deletes, isEmpty);
+      });
+    });
+
+    group('a sign-in that did not finish', () {
+      test(
+        'a_crash_between_token_and_record_is_pending_and_untouched',
+        () async {
+          await signedIn(refresh: 'refresh-PRIOR');
+          // The process died after writing the new token, before the record.
+          store.values[refreshTokenKey(keyOf(_subject))] = 'refresh-N';
+          markerOf(_subject).writeAsStringSync('{"account_key":"x"}');
+          final before = snapshot();
+          store.reads.clear();
+
+          for (var restart = 0; restart < 2; restart++) {
+            final result = await restore();
+
+            expect(result.sessions, isEmpty);
+            expect(result.signedOut, isEmpty);
+            expect(
+              result.unavailable.single.reason,
+              UnavailableReason.pendingAdopt,
+            );
+          }
+
+          expect(store.reads, isEmpty, reason: 'the secret was never read');
+          expectNothingDeleted(before);
+
+          await adoptOk(sessions(), refresh: 'refresh-AFTER', sid: 'session-2');
+          expect(markerOf(_subject).existsSync(), isFalse);
+          expect((await restore()).sessions, hasLength(1));
+        },
+      );
+
+      test('a_rollback_failure_is_pending_after_a_restart', () async {
+        await signedIn(refresh: 'refresh-PRIOR');
+        holdAccountsFileLock();
+        store.failWriteOf = (value) => value == 'refresh-PRIOR';
+        final stuck = await sessions(
+          storageLock: short,
+        ).adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
+        expect(stuck, _failed(AdoptFailure.inconsistent));
+        File('${accountsFile().path}.lock').deleteSync();
+        store.failWriteOf = null;
+        final before = snapshot();
+        store.reads.clear();
+
+        final result = await restore();
+
+        expect(
+          result.unavailable.single.reason,
+          UnavailableReason.pendingAdopt,
+        );
+        expect(result.sessions, isEmpty);
+        expect(store.reads, isEmpty);
+        expectNothingDeleted(before);
+      });
+    });
+
+    group('a lock that may be live', () {
+      String lockPath() =>
+          '${base.path}/locks/${_lockName(keyOf(_subject))}.lock';
+
+      Future<Process> holdInAnotherProcess(String path) async {
+        final holder = await Process.start(Platform.resolvedExecutable, [
+          'test/support/lock_holder.dart',
+          path,
+        ]);
+        await holder.stdout
+            .transform(utf8.decoder)
+            .firstWhere((text) => text.contains('held'));
+        return holder;
+      }
+
+      test(
+        'another_process_holding_the_account_lock_is_never_cleared',
+        () async {
+          await signedIn();
+          final holder = await holdInAnotherProcess(lockPath());
+          addTearDown(() => holder.kill(ProcessSignal.sigkill));
+          final lockBefore = File(lockPath()).readAsStringSync();
+          final before = snapshot();
+          store.reads.clear();
+
+          final result = await restore();
+
+          expect(
+            result.unavailable.single.reason,
+            UnavailableReason.accountLocked,
+          );
+          expect(File(lockPath()).readAsStringSync(), lockBefore);
+          expect(store.reads, isEmpty, reason: 'no credential use without it');
+          expect(store.deletes, isEmpty);
+          expect(
+            {
+              for (final e in snapshot().entries)
+                if (!e.key.contains('/locks/')) e.key: e.value,
+            },
+            {
+              for (final e in before.entries)
+                if (!e.key.contains('/locks/')) e.key: e.value,
+            },
+          );
+        },
+      );
+
+      test(
+        'a_killed_process_lock_is_recovered_and_the_account_restores',
+        () async {
+          await signedIn();
+          final holder = await holdInAnotherProcess(lockPath());
+          holder.kill(ProcessSignal.sigkill);
+          await holder.exitCode;
+          expect(File(lockPath()).existsSync(), isTrue);
+
+          final result = await restore();
+
+          expect(result.sessions, hasLength(1));
+          expect(store.deletes, isEmpty);
+        },
+      );
+
+      test('a_lock_held_in_this_process_is_never_cleared', () async {
+        await signedIn();
+        final held = await LockFile.acquire(
+          File(lockPath()),
+          timeout: const Duration(seconds: 1),
+        );
+        final lockBefore = File(lockPath()).readAsStringSync();
+        store.reads.clear();
+
+        final result = await restore();
+
+        expect(
+          result.unavailable.single.reason,
+          UnavailableReason.accountLocked,
+        );
+        expect(File(lockPath()).readAsStringSync(), lockBefore);
+        expect(store.reads, isEmpty);
+        await held.release();
+        expect((await restore()).sessions, hasLength(1));
+      });
+
+      test(
+        'the_accounts_file_lock_of_another_process_is_never_cleared',
+        () async {
+          await signedIn();
+          final path = '${accountsFile().path}.lock';
+          final holder = await holdInAnotherProcess(path);
+          addTearDown(() => holder.kill(ProcessSignal.sigkill));
+          final lockBefore = File(path).readAsStringSync();
+
+          final result = await restore(storageLock: short);
+
+          expect(result.storage, RestoreStorage.busy);
+          expect(File(path).readAsStringSync(), lockBefore);
+          expect(store.deletes, isEmpty);
+        },
+      );
+    });
+
+    test('no_secret_reaches_restore_results_files_or_logs', () async {
+      final logs = <String>[];
+      final texts = <String>[];
+      await runZoned(
+        () async {
+          await signedIn(refresh: 'refresh-SECRET-A');
+          // crash path: a pending marker with an unfinished token
+          await signedIn(
+            subject: _other,
+            refresh: 'refresh-SECRET-B',
+            sid: 'session-b',
+          );
+          store.values[refreshTokenKey(keyOf(_other))] = 'refresh-SECRET-N';
+          markerOf(_other).writeAsStringSync('{"account_key":"x"}');
+          for (final result in [
+            await restore(),
+            await restore(servers: [_server(issuer: 'https://evil.test')]),
+          ]) {
+            for (final session in result.sessions) {
+              texts.add('${session.record} ${session.tokens.accessToken}');
+            }
+            texts.addAll([
+              for (final record in result.signedOut) '$record',
+              for (final account in result.unavailable) '$account',
+              '${result.storage} ${result.unreadableEntries}',
+            ]);
+          }
+          store.failReads = true;
+          texts.add('${(await restore()).unavailable}');
+          for (final line in texts) {
+            Zone.current.print(line);
+          }
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (self, parent, zone, line) => logs.add(line),
+        ),
+      );
+
+      final everything = [...everythingOnDisk(), ...logs, ...texts].join('\n');
+      for (final secret in [
+        'refresh-SECRET-A',
+        'refresh-SECRET-B',
+        'refresh-SECRET-N',
+        _access,
+      ]) {
+        expect(everything, isNot(contains(secret)));
+      }
+    });
   });
 
   group('AccountDirectories', () {
