@@ -169,7 +169,7 @@ Albums SHALL be shared with accounts, groups, the household and share links only
 
 ### Requirement: Albums are owner-only until sharing lands
 
-Until album sharing exists, an album SHALL be private to its owner: its only tuple is `photos/album#owner`, no `in_album` tuple is written, and membership is held in a table. Reads SHALL intersect an album's items with the caller's live `library` permission, so counts, covers and revocation follow it, and no album gives anyone access to an asset.
+Until album sharing exists, an album SHALL be private to its owner: its only tuple is `photos/album#owner`, no `in_album` tuple is written, and membership is held in a table. A read, `get` or list, SHALL need a non-guest household role, album `view` and the owner row. Counts and covers SHALL follow the caller's live `library`, and no album gives anyone access to an asset.
 
 #### Scenario: Only the owner tuple exists
 
@@ -181,7 +181,22 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** a member adds an asset they cannot see, or one they can view but do not hold in their library
 - **THEN** the first is skipped as `not-found` and the second is refused as `forbidden`
 
+#### Scenario: A guest former owner
+
+- **WHEN** an account that owns an album is made a guest, or loses its household role, and reads
+- **THEN** `GET /albums` is 200 with no items and `GET /albums/{id}` is `not-found`
+
+#### Scenario: The owner tuple is gone
+
+- **WHEN** an album's row exists but its owner tuple does not
+- **THEN** the owner sees it in neither the list nor `get`
+
+#### Scenario: List filters
+
+- **WHEN** a member lists albums with `filter=shared`, `all` or `owned`, or none
+- **THEN** `shared` is empty, `all` and `owned` are the member's own albums, and another value is 400 `validation` pointing at `/filter`
+
 #### Scenario: A cover the caller does not hold
 
-- **WHEN** an album's cover asset is trashed or not in the caller's library
-- **THEN** the album's `cover` is `null`
+- **WHEN** an album's explicit cover is trashed, not in the caller's library or not an item of the album
+- **THEN** the album's `cover` is its newest held, live item, or `null` when it has none
