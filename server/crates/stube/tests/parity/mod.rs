@@ -423,6 +423,7 @@ impl Fixture {
                     "photos_get_album".to_owned(),
                     "photos_list_albums".to_owned(),
                     "photos_list_album_assets".to_owned(),
+                    "photos_add_to_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
                     "photos_set_state".to_owned(),

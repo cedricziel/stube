@@ -98,9 +98,8 @@ impl Module for Photos {
             match action {
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
-                "create_album" | "list_albums" | "get_album" | "list_album_assets" => {
-                    albums_mcp::call_tool(module, ctx, action, args).await
-                }
+                "create_album" | "list_albums" | "get_album" | "list_album_assets"
+                | "add_to_album" => albums_mcp::call_tool(module, ctx, action, args).await,
                 _ => assets::call_tool(module, ctx, action, args).await,
             }
         })
