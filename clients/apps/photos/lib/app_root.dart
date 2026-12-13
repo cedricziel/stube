@@ -81,28 +81,43 @@ class _TryAgain extends _Page {
 }
 
 class _Connect extends _Page {
-  const _Connect([this.notice, this.openable = const []]);
+  const _Connect([this.notice, this.openable = const [], this.pending]);
 
   final String? notice;
+
+  /// The server the person chose to follow, when they came here from its sign-in step: it is kept
+  /// until another server is saved.
+  final String? pending;
 
   @override
   final List<_Open> openable;
 
   @override
-  _Page withOpenable(List<_Open> openable) => _Connect(notice, openable);
+  _Page withOpenable(List<_Open> openable) =>
+      _Connect(notice, openable, pending);
 }
 
 class _SignIn extends _Page {
-  const _SignIn(this.server, this.notice, [this.openable = const []]);
+  const _SignIn(
+    this.server,
+    this.notice, [
+    this.openable = const [],
+    this.pending,
+  ]);
 
   final Server server;
   final String notice;
 
+  /// The canonical origin of a server the person chose to follow, when this is its step; the step
+  /// then offers to stop following it.
+  final String? pending;
+
   @override
   final List<_Open> openable;
 
   @override
-  _Page withOpenable(List<_Open> openable) => _SignIn(server, notice, openable);
+  _Page withOpenable(List<_Open> openable) =>
+      _SignIn(server, notice, openable, pending);
 }
 
 class _SignedIn extends _Page {
@@ -168,8 +183,8 @@ class _AppRootState extends State<AppRoot> {
   _Page _page = const _Opening();
   bool _checking = false;
 
-  /// Counts the person's explicit choices (Open). A start that began before a choice never shows
-  /// its result, so the last choice wins over a late restore.
+  /// Counts the person's explicit choices (Open, Don't follow). A start that began before a choice
+  /// never shows its result, so the last choice wins over a late restore.
   int _choice = 0;
 
   @override
@@ -530,6 +545,7 @@ class _AppRootState extends State<AppRoot> {
           for (final session in result.sessions)
             if (canonicalOrigin(session.record.server) == name) session,
         ], (who, origin) => 'Open $who (already signed in on $origin)'),
+        pending,
       );
     }
     if (key != null) {
@@ -759,6 +775,52 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Stops following the server of a pending step: the pending server is forgotten, the selected
+  /// account is left as it is, and the page is worked out again. A failed save keeps the step and
+  /// says so.
+  Future<void> _dontFollow(_SignIn page) async {
+    if (_opening || _checking) {
+      return;
+    }
+    _opening = true;
+    final turn = ++_choice;
+    final store = _services!.selection;
+    try {
+      await store.dropPending();
+    } on Object {
+      store.noteUnusable('selection_write_failed');
+      _show(
+        turn,
+        _SignIn(
+          page.server,
+          "Couldn't save your choice on this phone. Try again.",
+          page.openable,
+          page.pending,
+        ),
+      );
+      return;
+    } finally {
+      _opening = false;
+    }
+    if (mounted && turn == _choice) {
+      unawaited(_start());
+    }
+  }
+
+  /// A server was saved from the address screen reached from a pending step: the pending server
+  /// is forgotten unless it is the one that was saved.
+  Future<void> _added(Server added, String pending) async {
+    if (canonicalOrigin(added.origin).toString() == pending) {
+      return;
+    }
+    final store = _services!.selection;
+    try {
+      await store.dropPending();
+    } on Object {
+      store.noteUnusable('selection_write_failed');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final open = _page.openable;
@@ -817,17 +879,26 @@ class _AppRootState extends State<AppRoot> {
             ? null
             : () => setState(() => _page = const _Connect()),
       ),
-      _Connect(:final notice) => ServerConnectScreen(
+      _Connect(:final notice, :final pending) => ServerConnectScreen(
         registry: services!.registry,
         notice: notice,
+        onAdded: pending == null ? null : (added) => _added(added, pending),
       ),
-      _SignIn(:final server, :final notice) => _Centered(
+      final _SignIn page => _Centered(
         child: SignInStep(
-          server: server,
-          title: 'Sign in to ${canonicalOrigin(server.origin)}',
-          notice: notice,
+          server: page.server,
+          title: 'Sign in to ${canonicalOrigin(page.server.origin)}',
+          notice: page.notice,
           signInHint: 'Sign-in comes in the next update.',
-          onUseAnotherAddress: () => setState(() => _page = const _Connect()),
+          signInSemanticLabel: page.pending == null
+              ? null
+              : 'Sign in to ${canonicalOrigin(page.server.origin)}',
+          declineLabel: page.pending == null
+              ? null
+              : "Don't follow ${canonicalOrigin(page.server.origin)}",
+          onDecline: page.pending == null ? null : () => _dontFollow(page),
+          onUseAnotherAddress: () =>
+              setState(() => _page = _Connect(null, const [], page.pending)),
         ),
       ),
       _SignedIn(:final session) => SignedInScreen(session: session),

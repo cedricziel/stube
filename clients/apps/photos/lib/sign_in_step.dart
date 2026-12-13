@@ -17,6 +17,9 @@ class SignInStep extends StatelessWidget {
     this.notice,
     this.onSignIn,
     this.signInHint,
+    this.signInSemanticLabel,
+    this.declineLabel,
+    this.onDecline,
     super.key,
   });
 
@@ -32,8 +35,18 @@ class SignInStep extends StatelessWidget {
   /// Opens the sign-in; null shows the button disabled, with [signInHint] under it.
   final VoidCallback? onSignIn;
 
+  /// What assistive technology reads for the sign-in button; its own text when null.
+  final String? signInSemanticLabel;
+
   /// What to say under a disabled button.
   final String? signInHint;
+
+  /// The text of a button that turns the step down, for example "Don't follow https://new"; no
+  /// such button when null.
+  final String? declineLabel;
+
+  /// What that button does.
+  final VoidCallback? onDecline;
 
   /// Leaves for the address screen.
   final VoidCallback onUseAnotherAddress;
@@ -69,14 +82,28 @@ class SignInStep extends StatelessWidget {
           ),
         ],
         SizedBox(height: tokens.space6),
-        FilledButton(
-          onPressed: onSignIn,
-          style: touchTarget(),
-          child: const Text('Sign in'),
+        Semantics(
+          label: signInSemanticLabel,
+          excludeSemantics: signInSemanticLabel != null,
+          button: true,
+          enabled: onSignIn != null,
+          child: FilledButton(
+            onPressed: onSignIn,
+            style: touchTarget(),
+            child: const Text('Sign in'),
+          ),
         ),
         if (hint != null) ...<Widget>[
           SizedBox(height: tokens.space2),
           Text(hint, style: text.bodyMedium),
+        ],
+        if (declineLabel case final label?) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          TextButton(
+            onPressed: onDecline,
+            style: touchTarget(),
+            child: Text(label),
+          ),
         ],
         SizedBox(height: tokens.space4),
         TextButton(
