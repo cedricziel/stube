@@ -1066,3 +1066,230 @@ async fn photos_set_state_needs_write_scope() {
     assert!(f.mcp_list(&write).text.contains("photos_set_state"));
     f.stop().await;
 }
+
+/// The album fields that differ between two albums made by the same request: their ids and
+/// timestamps.
+fn without_identity(album: &Value) -> Value {
+    let mut album = album.clone();
+    for field in ["id", "created_at", "updated_at"] {
+        album.as_object_mut().unwrap().remove(field);
+    }
+    album
+}
+
+fn album_tokens(f: &Fixture, account: AccountId) -> (String, String) {
+    (
+        f.token_for(
+            account,
+            "user",
+            "core:read core:write photos:read photos:write",
+            "/api",
+        ),
+        f.token_for(
+            account,
+            "agent",
+            "core:read core:write photos:read photos:write",
+            "/mcp",
+        ),
+    )
+}
+
+fn album_uuid(album: &Value) -> String {
+    album["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_create_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let body = json!({"title": " Summer ", "description": "Sea"});
+
+    let rest = f.rest(&user, "POST", "/api/photos/v1/albums", Some(body.clone()));
+    let mcp = f.mcp_call(&agent, "photos_create_album", &body);
+
+    assert_eq!(rest.status, 201, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(mcp.structured()["title"], "Summer");
+    // Both albums exist, are separate and are the caller's.
+    assert_ne!(mcp.structured()["id"], rest.body["id"]);
+    let made = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(mcp.structured())),
+        None,
+    );
+    assert_eq!(made.status, 200, "{}", made.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_get_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let made = f.rest(
+        &user,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Mine"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    let rest = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&made.body)),
+        None,
+    );
+    let mcp = f.mcp_call(&agent, "photos_get_album", &json!({"id": made.body["id"]}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(rest.body, made.body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_get_album_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let made = f.rest(
+        &user,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Private"})),
+    );
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+
+    let surfaces = Surfaces {
+        rest: f.rest(
+            &other_user,
+            "GET",
+            &format!("/api/photos/v1/albums/{}", album_uuid(&made.body)),
+            None,
+        ),
+        mcp: f.mcp_call(
+            &other_agent,
+            "photos_get_album",
+            &json!({"id": made.body["id"]}),
+        ),
+    };
+
+    assert_both_not_found(&surfaces, "another member");
+    f.stop().await;
+}
+
+/// The albums in the fixture's household.
+async fn album_count(f: &Fixture) -> i64 {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    let count = sqlx::query_scalar("SELECT count(*) FROM albums")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    count
+}
+
+/// The host only reserves `idempotency_key` (mcp-host 10.1 to 10.3 are open): it neither
+/// strips nor replays it, so the tool's schema refuses it and nothing is created. When
+/// 10.1 and 10.2 land, a retry with the same key replays one album and this test changes
+/// with them; `photos_create_album_retry_with_key_replays_one_album` is that case.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_create_album_rejects_unreplayed_idempotency_key() {
+    let f = fixture().await;
+    let (_, agent) = album_tokens(&f, f.account);
+    let body = json!({"title": "Retried", "idempotency_key": "k1"});
+
+    for _ in 0..2 {
+        let mcp = f.mcp_call(&agent, "photos_create_album", &body);
+        assert_eq!(mcp.status, 200, "{}", mcp.text);
+        assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{}",
+            mcp.text
+        );
+        assert!(
+            mcp.text.contains("'idempotency_key' was unexpected"),
+            "{}",
+            mcp.text
+        );
+    }
+    assert_eq!(album_count(&f).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_create_album_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+
+    for body in [json!({"title": "   "}), json!({"title": ""})] {
+        let surfaces = Surfaces {
+            rest: f.rest(&user, "POST", "/api/photos/v1/albums", Some(body.clone())),
+            mcp: f.mcp_call(&agent, "photos_create_album", &body),
+        };
+
+        assert_eq!(surfaces.rest.status, 400, "{body}: {}", surfaces.rest.text);
+        assert_eq!(surfaces.rest.problem(), "urn:stube:problem:validation");
+        assert_eq!(surfaces.mcp.status, 200, "{body}: {}", surfaces.mcp.text);
+        let problem = surfaces.mcp.tool_problem();
+        assert_eq!(problem["type"], "urn:stube:problem:validation", "{body}");
+        assert_eq!(problem["status"], 400, "{body}");
+    }
+    assert_eq!(album_count(&f).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_create_album_denied_matches_rest() {
+    let f = fixture().await;
+    let guest = friend(&f).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'guest' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(f.home)
+    .bind(guest)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (user, agent) = album_tokens(&f, guest);
+    let body = json!({"title": "Not mine to make"});
+
+    let surfaces = Surfaces {
+        rest: f.rest(&user, "POST", "/api/photos/v1/albums", Some(body.clone())),
+        mcp: f.mcp_call(&agent, "photos_create_album", &body),
+    };
+
+    assert_eq!(surfaces.rest.status, 403, "{}", surfaces.rest.text);
+    assert_eq!(surfaces.rest.problem(), "urn:stube:problem:forbidden");
+    assert_eq!(surfaces.mcp.status, 200, "{}", surfaces.mcp.text);
+    assert_eq!(
+        surfaces.mcp.tool_problem()["type"],
+        "urn:stube:problem:forbidden",
+        "{}",
+        surfaces.mcp.text
+    );
+    assert_eq!(surfaces.mcp.tool_problem()["status"], 403);
+    assert_eq!(album_count(&f).await, 0);
+    f.stop().await;
+}

@@ -1,6 +1,5 @@
 //! `POST /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the routes over
-//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` will
-//! share (A1b).
+//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -16,7 +15,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, response::Response as ApiResponse,
 };
-use stube_sdk::problem::{FieldError, Problem};
+use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{IdempotencyCompletion, ModuleCtx};
@@ -135,15 +134,14 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
-/// `POST /albums`; A1b adds `photos_create_album` as its counterpart.
+/// `POST /albums`; the counterpart is `photos_create_album`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     completion: Option<Extension<IdempotencyCompletion>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
-    let new: NewAlbum = serde_json::from_slice(&body)
-        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let new = NewAlbum::parse(&body)?;
     let scope = TxScope::from_principal(&principal)?;
     let completion = completion.map(|Extension(completion)| completion);
     let album = albums::create_album(&ctx, &scope, &principal, new, completion.as_ref()).await?;
@@ -156,7 +154,7 @@ async fn create_route(
         .into_response())
 }
 
-/// `GET /albums/{id}`; A1b adds `photos_get_album` as its counterpart.
+/// `GET /albums/{id}`; the counterpart is `photos_get_album`.
 async fn get_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
