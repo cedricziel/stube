@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/src/upload/http_client.dart';
 import 'package:stube_core/upload.dart';
 import 'package:test/test.dart';
 
@@ -22,7 +23,7 @@ bool _creation(Seen r) => r.method == 'POST' && r.path.endsWith('/uploads');
 Future<http.StreamedResponse> _hang() =>
     Completer<http.StreamedResponse>().future;
 
-const _tiny = UploadTimeouts(
+final _tiny = UploadTimeouts(
   request: Duration(milliseconds: 20),
   chunkBase: Duration(milliseconds: 20),
   abortGrace: Duration(milliseconds: 20),
@@ -33,23 +34,21 @@ void main() {
   late BytesSource source;
   late InMemoryUploadStateStore store;
 
-  ResumableUploader uploader({
-    UploadTimeouts timeouts = _tiny,
-    http.Client? client,
-  }) => ResumableUploader(
-    client: StubeClient(
-      baseUrl: Uri.parse('https://home.example.org'),
-      bearerToken: () => 'tok',
-      httpClient: client ?? AbortAwareClient(server.client),
-    ),
-    store: store,
-    chunkBytes: 4,
-    newIdempotencyKey: () => 'key',
-    timeouts: timeouts,
-  );
+  ResumableUploader uploader({UploadTimeouts? timeouts, http.Client? client}) =>
+      ResumableUploader(
+        client: StubeClient(
+          baseUrl: Uri.parse('https://home.example.org'),
+          bearerToken: () => 'tok',
+          httpClient: client ?? AbortAwareClient(server.client),
+        ),
+        store: store,
+        chunkBytes: 4,
+        newIdempotencyKey: () => 'key',
+        timeouts: timeouts ?? _tiny,
+      );
 
   Future<UploadResult> run({
-    UploadTimeouts timeouts = _tiny,
+    UploadTimeouts? timeouts,
     Future<void>? cancel,
     http.Client? client,
   }) => uploader(timeouts: timeouts, client: client).upload(
@@ -67,13 +66,26 @@ void main() {
   });
 
   test('upload_timeouts_defaults_and_the_chunk_formula', () {
-    const defaults = UploadTimeouts();
+    final defaults = UploadTimeouts();
 
     expect(defaults.request, const Duration(seconds: 60));
     expect(defaults.abortGrace, const Duration(seconds: 15));
     expect(defaults.chunk(0), const Duration(seconds: 60));
     expect(defaults.chunk(8 * 1024 * 1024), const Duration(seconds: 60 + 256));
     expect(defaults.chunk(32 * 1024), const Duration(seconds: 61));
+  });
+
+  test('upload_timeouts_must_be_positive_also_in_a_release_build', () {
+    final invalid = <UploadTimeouts Function()>[
+      () => UploadTimeouts(request: Duration.zero),
+      () => UploadTimeouts(chunkBase: const Duration(seconds: -1)),
+      () => UploadTimeouts(abortGrace: Duration.zero),
+      () => UploadTimeouts(chunkBytesPerSecond: 0),
+      () => UploadTimeouts(chunkBytesPerSecond: -5),
+    ];
+    for (final make in invalid) {
+      expect(make, throwsArgumentError);
+    }
   });
 
   group('a deadline', () {
@@ -96,7 +108,7 @@ void main() {
         final watch = Stopwatch()..start();
 
         final result = await run(
-          timeouts: const UploadTimeouts(
+          timeouts: UploadTimeouts(
             request: Duration(milliseconds: 20),
             abortGrace: Duration(seconds: 30),
           ),
@@ -146,7 +158,7 @@ void main() {
 
         final result = await run(
           cancel: cancel.future,
-          timeouts: const UploadTimeouts(request: Duration(seconds: 30)),
+          timeouts: UploadTimeouts(request: Duration(seconds: 30)),
         );
 
         expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
@@ -215,7 +227,7 @@ void main() {
         client: StubeClient(baseUrl: base, httpClient: uploadHttpClient()),
         store: store,
         chunkBytes: 4,
-        timeouts: const UploadTimeouts(
+        timeouts: UploadTimeouts(
           request: Duration(seconds: 5),
           chunkBase: Duration(milliseconds: 60),
         ),
@@ -232,20 +244,70 @@ void main() {
       );
     });
 
-    test('upload_http_client_has_a_finite_connect_timeout', () async {
-      final result = await ResumableUploader(
-        client: StubeClient(
-          baseUrl: Uri.parse('http://10.255.255.1:81'),
-          httpClient: uploadHttpClient(
-            connectTimeout: const Duration(milliseconds: 50),
-          ),
-        ),
-        store: store,
-        timeouts: const UploadTimeouts(request: Duration(seconds: 30)),
-      ).upload(itemKey: 'item', blake3: _hash, size: 4, source: source);
+    test('upload_http_client_has_a_finite_connect_timeout', () {
+      expect(
+        createUploadIoClient().connectionTimeout,
+        const Duration(seconds: 15),
+      );
+      expect(
+        createUploadIoClient(connectTimeout: const Duration(seconds: 3))
+            .connectionTimeout,
+        const Duration(seconds: 3),
+      );
+    });
 
-      expect((result as UploadFailure).kind, UploadFailureKind.network);
-    }, timeout: const Timeout(Duration(seconds: 10)));
+    test(
+      'a_connection_that_never_opens_fails_at_the_connect_timeout',
+      () async {
+        final io =
+            createUploadIoClient(
+                connectTimeout: const Duration(milliseconds: 50),
+              )
+              ..connectionFactory = (uri, proxyHost, proxyPort) async =>
+                  ConnectionTask.fromSocket(Completer<Socket>().future, () {});
+
+        await expectLater(
+          io.getUrl(Uri.parse('http://127.0.0.1:1/')),
+          throwsA(isA<SocketException>()),
+        );
+      },
+      timeout: const Timeout(Duration(seconds: 5)),
+    );
+
+    test('a_caller_cancel_closes_the_socket_and_cancels_the_source', () async {
+      var cancelled = 0;
+      final cancel = Completer<void>();
+      Timer(const Duration(milliseconds: 100), cancel.complete);
+      await store.save(
+        'item',
+        UploadState(
+          blake3: _hash,
+          size: 4,
+          idempotencyKey: 'k',
+          uploadPath: _route(1),
+        ),
+      );
+
+      final result =
+          await ResumableUploader(
+            client: StubeClient(baseUrl: base, httpClient: uploadHttpClient()),
+            store: store,
+            chunkBytes: 4,
+            timeouts: UploadTimeouts(request: Duration(seconds: 5)),
+          ).upload(
+            itemKey: 'item',
+            blake3: _hash,
+            size: 4,
+            source: _StalledSource(() => cancelled++),
+            cancel: cancel.future,
+          );
+
+      expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cancelled, 1, reason: 'the source was cancelled');
+      expect(patchesSeen, 1);
+      expect(patchesClosed, 1, reason: 'the server saw the socket close');
+    });
   });
 }
 
@@ -262,7 +324,8 @@ class _StalledSource implements UploadSource {
       onListen: () => controller.add([1, 2]),
       onCancel: () {
         _onCancel();
-        return controller.close();
+        // Not returned: the cancel would wait for a `done` that waits for the cancel.
+        unawaited(controller.close());
       },
     );
     return controller.stream;

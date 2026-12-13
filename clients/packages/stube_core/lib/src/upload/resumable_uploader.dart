@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
@@ -62,15 +63,14 @@ class ResumableUploader {
   /// the saved state. The app resets a known revocation when a new sign-in stores a token
   /// (see [uploadSessionFrom]).
   ResumableUploader({
-    required StubeClient client,
+    required this._client,
     required this._store,
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
     this._session,
-    this._timeouts = const UploadTimeouts(),
+    UploadTimeouts? timeouts,
   }) : chunkBytes = _positive(chunkBytes),
-       _client = client,
-       _core = CoreApi(client),
+       _timeouts = timeouts ?? UploadTimeouts(),
        _newKey = newIdempotencyKey ?? _randomKey;
 
   /// The most bytes one append carries, unless the server advertises a lower
@@ -78,7 +78,6 @@ class ResumableUploader {
   final int chunkBytes;
 
   final StubeClient _client;
-  final CoreApi _core;
   final UploadStateStore _store;
   final String Function() _newKey;
   final Future<UploadSession> Function()? _session;
@@ -343,12 +342,54 @@ class ResumableUploader {
       state.size == size &&
       (state.uploadPath == null || isUploadRoute(state.uploadPath!));
 
+  /// Asks whether the server holds [blake3] already, under the same deadline and abort as
+  /// every other request.
+  ///
+  /// The generated `checkBlobs` takes no abort trigger, so the check goes through
+  /// [StubeClient.send] and its answer is decoded with the generated types. `send` never
+  /// replays a request that has a body, so a `401 unauthenticated`, after which the client
+  /// has refreshed the token, is retried once here: the body is a few bytes held in memory.
   Future<DateTime?> _checkPresent(String blake3, _Cancel cancel) async {
-    cancel.check();
-    final answer = await callUpload(
-      () => _core.checkBlobs(body: BlobCheckRequest(hashes: [blake3])),
-      abort: _abortFor(cancel, _timeouts.request),
+    final payload = utf8.encode(
+      jsonEncode(BlobCheckRequest(hashes: [blake3]).toJson()),
     );
+    var retried = false;
+    while (true) {
+      cancel.check();
+      final abort = _abortFor(cancel, _timeouts.request);
+      try {
+        final response = await callUpload(
+          () => _client.send(
+            'POST',
+            '/api/v1/blobs/check',
+            headers: const {
+              'content-type': 'application/json',
+              'accept': 'application/json',
+            },
+            body: Stream.value(payload),
+            contentLength: payload.length,
+            abortTrigger: abort.trigger,
+          ),
+          abort: abort,
+        );
+        return _presentIn(response, blake3);
+      } on UploadStop catch (stop) {
+        if (!stop.unauthenticated || retried) rethrow;
+        retried = true;
+      }
+    }
+  }
+
+  static DateTime? _presentIn(http.Response response, String blake3) {
+    if (response.statusCode != 200) refuseAnswer(response);
+    final BlobCheckResponse answer;
+    try {
+      answer = BlobCheckResponse.fromJson(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+      );
+    } on Object {
+      throw violation;
+    }
     for (final present in answer.present) {
       if (present.blake3 == blake3) return present.expiresAt;
     }

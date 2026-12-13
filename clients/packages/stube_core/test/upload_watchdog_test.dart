@@ -93,7 +93,7 @@ void main() {
   });
 
   group('the no-progress watchdog', () {
-    const watchdog = UploadTimeouts(
+    final watchdog = UploadTimeouts(
       noProgress: Duration(milliseconds: 80),
       abortGrace: Duration(milliseconds: 20),
     );
@@ -137,7 +137,7 @@ void main() {
   });
 
   group('answers that arrive after the call has ended', () {
-    const tiny = UploadTimeouts(
+    final tiny = UploadTimeouts(
       request: Duration(milliseconds: 20),
       chunkBase: Duration(milliseconds: 20),
       abortGrace: Duration(milliseconds: 20),
