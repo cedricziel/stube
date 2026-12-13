@@ -128,7 +128,7 @@ class ResumableUploader {
     if (!isValidUploadInput(blake3, size)) {
       return const UploadFailed(UploadFailureKind.invalidInput);
     }
-    final caller = _Cancel(cancel);
+    final caller = CancelSignal(cancel);
     try {
       return await _run(itemKey, blake3, size, source, caller);
     } on UploadStop catch (stop) {
@@ -155,7 +155,7 @@ class ResumableUploader {
   /// cancellation ([UploadFailureKind.cancelled]).
   Future<UploadFailure> _bySession(
     UploadFailure refused,
-    _Cancel cancel,
+    CancelSignal cancel,
   ) async {
     final probe = _session;
     if (probe == null) return refused;
@@ -184,7 +184,7 @@ class ResumableUploader {
     String blake3,
     int size,
     UploadSource source,
-    _Cancel cancel,
+    CancelSignal cancel,
   ) async {
     // Lets a cancellation that is already complete be seen before the first request.
     await Future<void>.microtask(() {});
@@ -342,7 +342,7 @@ class ResumableUploader {
   /// The saved state, or a stop when the store cannot say: it errs, does not answer within
   /// [UploadTimeouts.store] ([UploadFailureKind.stateUnavailable]) or the caller cancels
   /// first ([UploadFailureKind.cancelled]). Its error is not kept.
-  Future<UploadState?> _load(String itemKey, _Cancel cancel) async {
+  Future<UploadState?> _load(String itemKey, CancelSignal cancel) async {
     try {
       return await _within(
         Future.sync(() => _store.load(itemKey)),
@@ -362,7 +362,11 @@ class ResumableUploader {
   /// A save that is given up on may still land later. It is remembered, and the next call
   /// for the item waits for it before touching the store ([_settleAbandoned]), so that it
   /// cannot overwrite what that call writes.
-  Future<void> _save(String itemKey, UploadState state, _Cancel cancel) async {
+  Future<void> _save(
+    String itemKey,
+    UploadState state,
+    CancelSignal cancel,
+  ) async {
     // Once the caller's cancellation is seen nothing new is written.
     cancel.check();
     final work = Future.sync(() => _store.save(itemKey, state));
@@ -382,7 +386,7 @@ class ResumableUploader {
   /// Clears the saved state; whether the store managed to within [UploadTimeouts.store] and
   /// before the caller cancelled. Its error is not kept. A clear that was given up on is
   /// remembered like a save.
-  Future<bool> _clear(String itemKey, _Cancel cancel) async {
+  Future<bool> _clear(String itemKey, CancelSignal cancel) async {
     // Not started once the caller's cancellation is seen: it counts as unconfirmed.
     if (cancel.fired) return false;
     final work = Future.sync(() => _store.clear(itemKey));
@@ -408,7 +412,7 @@ class ResumableUploader {
   /// `stateCleanupFailed` and the saved state as it was.
   Future<void> _clearBeforeGoingOn(
     String itemKey,
-    _Cancel cancel, {
+    CancelSignal cancel, {
     UploadFailureKind? cause,
   }) async {
     cancel.check();
@@ -448,7 +452,7 @@ class ResumableUploader {
   /// Waits for the writes of an earlier call for [itemKey] that were given up on, so that
   /// none of them can land after this call's own. When one is still pending after
   /// [UploadTimeouts.store], nothing is sent ([UploadFailureKind.stateUnavailable]).
-  Future<void> _settleAbandoned(String itemKey, _Cancel cancel) async {
+  Future<void> _settleAbandoned(String itemKey, CancelSignal cancel) async {
     final pending = _abandoned[itemKey];
     if (pending == null || pending.isEmpty) return;
     try {
@@ -475,7 +479,7 @@ class ResumableUploader {
   /// again: `send` keeps its own rules for a refused token (one refresh, no replay of a
   /// body, a sign-out after a refusal that follows a refresh), and a `401` is the failure
   /// of the call, which the session probe then qualifies.
-  Future<DateTime?> _checkPresent(String blake3, _Cancel cancel) async {
+  Future<DateTime?> _checkPresent(String blake3, CancelSignal cancel) async {
     cancel.check();
     final payload = utf8.encode(
       jsonEncode(BlobCheckRequest(hashes: [blake3]).toJson()),
@@ -520,7 +524,7 @@ class ResumableUploader {
       max(min(chunkBytes, limits.max ?? chunkBytes), limits.min ?? 1);
 
   Future<http.Response> _append(
-    _Cancel cancel,
+    CancelSignal cancel,
     String path,
     UploadSource source,
     int offset,
@@ -544,7 +548,7 @@ class ResumableUploader {
   }
 
   Future<http.Response> _send(
-    _Cancel cancel,
+    CancelSignal cancel,
     String method,
     String path, {
     Map<String, String> headers = const {},
@@ -578,11 +582,11 @@ class ResumableUploader {
   }
 
   RequestAbort _abortFor(
-    _Cancel cancel,
+    CancelSignal cancel,
     Duration deadline, {
     Duration? noProgress,
   }) => RequestAbort(
-    cancel: cancel.trigger,
+    cancel: cancel,
     deadline: deadline,
     grace: _timeouts.abortGrace,
     noProgress: noProgress,
@@ -631,7 +635,7 @@ final class _Call {
   final String blake3;
   final int size;
   final UploadSource source;
-  final _Cancel cancel;
+  final CancelSignal cancel;
 
   /// Whether a creation may be believed to start at offset 0: not when the key was
   /// saved by an earlier call, whose creation may have been appended to.
@@ -698,15 +702,14 @@ final class _WaitCancelled implements Exception {
 ///
 /// Throws [_WaitTimedOut] or [_WaitCancelled] when the wait ends first; what [work] does
 /// after that is ignored, its error included.
-Future<T> _within<T>(Future<T> work, Duration limit, _Cancel cancel) {
+Future<T> _within<T>(Future<T> work, Duration limit, CancelSignal cancel) {
   final done = Completer<T>();
   void end(Object error) {
     if (!done.isCompleted) done.completeError(error);
   }
 
   final timer = Timer(limit, () => end(const _WaitTimedOut()));
-  if (cancel.fired) end(const _WaitCancelled());
-  cancel.trigger?.then((_) => end(const _WaitCancelled()));
+  final unlisten = cancel.listen(() => end(const _WaitCancelled()));
   work.then(
     (value) {
       if (!done.isCompleted) done.complete(value);
@@ -715,23 +718,14 @@ Future<T> _within<T>(Future<T> work, Duration limit, _Cancel cancel) {
       if (!done.isCompleted) done.completeError(error, stack);
     },
   );
-  return done.future.whenComplete(timer.cancel);
+  return done.future.whenComplete(() {
+    timer.cancel();
+    unlisten();
+  });
 }
 
-/// The caller's cancellation for one call.
-final class _Cancel {
-  _Cancel(Future<void>? future) {
-    future?.then((_) => fired = true, onError: (Object _) => fired = true);
-    trigger = future?.then((_) {}, onError: (Object _) {});
-  }
-
-  /// Completes normally when the caller cancels, which is what an abort trigger needs.
-  late final Future<void>? trigger;
-
-  /// Whether the caller cancelled.
-  bool fired = false;
-
-  /// Stops the call before a request when the caller already cancelled.
+/// Stops the call before a request when the caller already cancelled.
+extension on CancelSignal {
   void check() {
     if (fired) {
       throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
