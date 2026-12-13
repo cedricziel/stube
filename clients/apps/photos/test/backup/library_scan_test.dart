@@ -206,7 +206,9 @@ void main() {
     expect(await rowCount(), 0);
   });
 
-  test('scan_reads_no_ledger_rows_per_resource', () async {
+  // The scan makes no ledger reads of its own: recordScan itself reads one row
+  // per resource, and nothing more is read on top of that.
+  test('scan_adds_no_ledger_reads_beyond_record_scan', () async {
     final selects = _CountingInterceptor();
     final counted = await BackupLedger.open(
       NativeDatabase.memory().interceptWith(selects),

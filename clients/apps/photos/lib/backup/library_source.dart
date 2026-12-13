@@ -128,9 +128,11 @@ String? _extensionOf(String name) {
 /// The name an edited asset is uploaded under: `<stem> (edited yyyy-mm-dd).<ext>`,
 /// where the date is the calendar date of [editedAt] at [utcOffset] (the offset
 /// in force at that instant, passed in so no machine zone is read here). The
-/// name is deterministic, so two edits on one day share it; the files module's
-/// conflict handling (same content: the existing file; otherwise a ` (n)`
-/// suffix) resolves that when it is uploaded.
+/// name is deterministic, so two edits on one day collide. The link step
+/// (mobile-apps 13.3) creates with `on_conflict: "fail"`; on a 409 name-conflict
+/// it reads `existing`: the same blake3 means that file already holds the
+/// content (record it, no new file), a different one repeats the create with
+/// `on_conflict: "rename"` under its own idempotency key.
 String editedName(
   String originalName,
   DateTime editedAt, {
