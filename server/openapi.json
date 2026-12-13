@@ -6244,9 +6244,24 @@
                 }
               }
             },
-            "description": "The new album, private to the caller; `Location` names it"
+            "description": "The new album, private to the caller; `Location` names it",
+            "headers": {
+              "Location": {
+                "description": "The album's path, `/api/photos/v1/albums/{id}`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
             "description": "`validation`: a blank or longer than 200 character title, a description over 2000 characters or an unknown field"
           },
           "401": {
@@ -6260,6 +6275,13 @@
             "description": "Missing or invalid credentials"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
             "description": "`forbidden`: guests, share links and principals without a membership cannot create albums"
           },
           "422": {
@@ -6321,6 +6343,13 @@
             "description": "The album, with its cover only while the caller holds it"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
             "description": "`validation`: the album id is not a UUID"
           },
           "401": {
@@ -6344,6 +6373,13 @@
             "description": "Missing scope or permission"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
             "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
           },
           "429": {
