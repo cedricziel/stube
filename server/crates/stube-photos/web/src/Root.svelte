@@ -76,6 +76,11 @@
   /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
   const onAlbums = $derived(albumsAllowed && current.path === ALBUMS_PATH);
+  function selectSection(section: "timeline" | "albums"): void {
+    if (section === "albums") ctx.navigate(ALBUMS_PATH);
+    else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
+  }
+
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
   /** Whether the timeline has been read; a visit that starts on Albums leaves it for later. */
@@ -850,6 +855,29 @@
     refocusScrubber = false;
     void tick().then(() => scrubberInput?.focus());
   });
+  // The navigation is a top bar or a bottom bar by width, which are two elements. A focused item
+  // keeps its focus: the same item of the other bar takes it.
+  let navCompact = false;
+  let refocusSection: string | null = null;
+  $effect.pre(() => {
+    const now = compact;
+    refocusSection = untrack(() => {
+      if (now === navCompact) return null;
+      const focused = document.activeElement;
+      return focused instanceof HTMLElement && focused.closest("nav[aria-label='Photos sections']")
+        ? (focused.dataset["section"] ?? null)
+        : null;
+    });
+  });
+  $effect(() => {
+    navCompact = compact;
+    if (refocusSection === null) return;
+    const section = refocusSection;
+    refocusSection = null;
+    void tick().then(() => {
+      page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+    });
+  });
   $effect(() => {
     const node = page;
     if (!node) return;
@@ -1102,14 +1130,8 @@
 {/snippet}
 
 <main class="photos" aria-label="Photos" data-route={current.path} bind:this={page}>
-  {#if albumsAllowed}
-    <PhotosNav
-      current={onAlbums ? "albums" : "timeline"}
-      onselect={(section) => {
-        if (section === "albums") ctx.navigate(ALBUMS_PATH);
-        else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
-      }}
-    />
+  {#if albumsAllowed && !compact}
+    <PhotosNav variant="top" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
   {#if onAlbums}
     <Albums
@@ -1359,6 +1381,9 @@
     />
   {/if}
   </div>
+  {#if albumsAllowed && compact}
+    <PhotosNav variant="bottom" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
+  {/if}
   <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
        inserted together with its message may not be announced. -->
   <p class="announcement" role="status">{announcement}</p>
