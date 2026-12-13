@@ -244,6 +244,8 @@ export interface AlbumEdit {
   title?: string;
   description?: string;
   sort?: string;
+  /** A photo's global id chooses the cover; `null` clears the choice. Left out, the cover stays. */
+  cover?: string | null;
 }
 
 /** The orders an album's photos can be in, by the names the server knows them under. */
@@ -271,6 +273,45 @@ export function editBody(
   if (draft.description !== album.description) edit.description = draft.description;
   if (draft.sort !== undefined && draft.sort !== album.sort) edit.sort = draft.sort;
   return edit;
+}
+
+/**
+ * What choosing `photo` as the cover sends: the cover alone, always. The cover an album shows is
+ * the chosen photo, else the newest one, and the client cannot tell the two apart, so it never
+ * decides that a choice changes nothing: the server does, and keeps the revision when it did not.
+ * The cover is chosen by the photo's global id; `null` clears the choice and goes out as an
+ * explicit `null`, while a key left out of an edit leaves the cover as it is.
+ */
+export const coverEdit = (photo: string | null): AlbumEdit => ({ cover: photo });
+
+/** What the viewer says once the cover is chosen. */
+export const COVER_SET_MESSAGE = "Album cover set.";
+
+/**
+ * What the viewer says when the album changed elsewhere before the choice arrived. The choice is
+ * not sent again: the member decides once more, with the album as it is now.
+ */
+export const COVER_CONFLICT_MESSAGE = "The album was changed elsewhere. Choose the cover again.";
+
+/** What a failed cover change means for the screen that asked. */
+export type CoverFailure =
+  /** The album moved on since it was read: read it again and decide. */
+  | { readonly kind: "stale" }
+  /** The album is gone or no longer the member's, or the server refused the photo: say so. */
+  | { readonly kind: "failed"; readonly message: string };
+
+export function coverFailure(error: unknown): CoverFailure {
+  const failure = editFailure(error);
+  switch (failure.kind) {
+    case "stale":
+      return { kind: "stale" };
+    case "gone":
+      return { kind: "failed", message: "This album isn't available any more" };
+    case "fields":
+      return { kind: "failed", message: "That photo can't be the album cover" };
+    case "failed":
+      return { kind: "failed", message: "The cover couldn't be set. Try again." };
+  }
 }
 
 /**
