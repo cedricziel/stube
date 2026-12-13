@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -166,6 +167,116 @@ class StubeClient {
         throw FormatException('pagination cursor did not advance: $cursor');
       }
     } while (cursor != null);
+  }
+
+  /// One authenticated request for a transport that reads the answer itself, such as the
+  /// resumable upload: [body] is streamed as is, and the response is returned buffered.
+  ///
+  /// [path] must be a server path with one leading `/`; one that names another origin, such
+  /// as a server-supplied absolute `Location`, throws [ArgumentError] before any request, as
+  /// does a caller header named `authorization`, `cookie` or `host`. The bearer token comes
+  /// from the [AuthHandler] or [bearerToken] and is never sent over plain `http://` to a
+  /// host other than loopback.
+  ///
+  /// Unlike the other methods this one sends exactly one request per attempt: it follows
+  /// no redirects, adds no `Idempotency-Key` (pass one in [headers] to use it), and retries
+  /// neither a `409` nor a dropped connection, which is rethrown. Every status, including
+  /// `3xx`, `4xx` and `5xx`, is returned as the [http.Response] so the caller can read
+  /// `Location`, `Upload-Offset` and a `409` itself; no [StubeProblem] is thrown for them.
+  ///
+  /// The exception is a `401` when [auth] is set. `step-up-required` starts the step-up
+  /// flow and throws the problem. `unauthenticated` refreshes the token: without a [body]
+  /// the request is repeated once with it, with a [body] the stream is spent, so the problem
+  /// is thrown and the caller resumes (for an upload, through `HEAD`). A second `401` after
+  /// a refresh signs out and throws.
+  Future<http.Response> send(
+    String method,
+    String path, {
+    Map<String, String> headers = const {},
+    Stream<List<int>>? body,
+    int? contentLength,
+  }) async {
+    final uri = _sameOriginUri(path);
+    for (final name in headers.keys) {
+      if (_reservedHeaders.contains(name.toLowerCase())) {
+        throw ArgumentError.value(
+          name,
+          'headers',
+          'the client sets this header itself',
+        );
+      }
+    }
+    var token = _token();
+    var refreshed = false;
+    while (true) {
+      _checkTransport(uri, token);
+      final request = _sendRequest(method, uri, body, contentLength)
+        ..followRedirects = false
+        ..maxRedirects = 0
+        ..headers.addAll(headers);
+      if (token != null) {
+        request.headers['authorization'] = 'Bearer $token';
+      }
+      if (request is http.StreamedRequest) {
+        unawaited(body!.pipe(request.sink).catchError((Object _) {}));
+      }
+      final response = await http.Response.fromStream(
+        await _http.send(request),
+      );
+      if (response.statusCode != 401 || auth == null) {
+        return response;
+      }
+      final problem = StubeProblem.fromResponse(response);
+      if (problem.type == 'urn:stube:problem:step-up-required') {
+        await auth!.startStepUp();
+        throw problem;
+      }
+      if (problem.type != 'urn:stube:problem:unauthenticated') {
+        throw problem;
+      }
+      if (refreshed) {
+        await auth!.signOut();
+        throw problem;
+      }
+      final fresh = await auth!.refresh();
+      if (fresh == null || body != null) {
+        throw problem;
+      }
+      token = fresh;
+      refreshed = true;
+    }
+  }
+
+  static const _reservedHeaders = {'authorization', 'cookie', 'host'};
+
+  static http.BaseRequest _sendRequest(
+    String method,
+    Uri uri,
+    Stream<List<int>>? body,
+    int? contentLength,
+  ) {
+    if (body == null) {
+      return http.Request(method, uri);
+    }
+    return http.StreamedRequest(method, uri)..contentLength = contentLength;
+  }
+
+  /// [path] resolved against [baseUrl], which it may not leave.
+  Uri _sameOriginUri(String path) {
+    if (!path.startsWith('/') || path.startsWith('//')) {
+      throw ArgumentError.value(
+        path,
+        'path',
+        'must be a server path with one leading slash',
+      );
+    }
+    final uri = _uri(path, null);
+    if (uri.scheme != baseUrl.scheme ||
+        uri.host != baseUrl.host ||
+        uri.port != baseUrl.port) {
+      throw ArgumentError.value(path, 'path', 'leaves the server origin');
+    }
+    return uri;
   }
 
   /// An externally tagged payload is exactly one capitalized key; an injected `etag`
