@@ -1779,6 +1779,54 @@ class ObjectDto {
   };
 }
 
+/// An album as its owner sees it.
+class PhotosAlbum {
+  const PhotosAlbum({
+    this.cover,
+    required this.createdAt,
+    required this.description,
+    required this.id,
+    required this.revision,
+    required this.role,
+    required this.sort,
+    required this.title,
+    required this.updatedAt,
+  });
+
+  factory PhotosAlbum.fromJson(Map<String, dynamic> json) => PhotosAlbum(
+    cover: json['cover'] == null ? null : json['cover'] as String,
+    createdAt: DateTime.parse(json['created_at'] as String),
+    description: json['description'] as String,
+    id: json['id'] as String,
+    revision: json['revision'] as int,
+    role: json['role'] as String,
+    sort: json['sort'] as String,
+    title: json['title'] as String,
+    updatedAt: DateTime.parse(json['updated_at'] as String),
+  );
+
+  final String? cover;
+  final DateTime createdAt;
+  final String description;
+  final String id;
+  final int revision;
+  final String role;
+  final String sort;
+  final String title;
+  final DateTime updatedAt;
+  Map<String, dynamic> toJson() => {
+    if (cover != null) 'cover': cover!,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'description': description,
+    'id': id,
+    'revision': revision,
+    'role': role,
+    'sort': sort,
+    'title': title,
+    'updated_at': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
 /// One asset as its reader may see it. Fields a caller may not see are absent, not null.
 class PhotosAsset {
   const PhotosAsset({
@@ -2087,6 +2135,25 @@ class PhotosLookupResult {
   final Map<String, String> found;
   Map<String, dynamic> toJson() => {
     'found': found.map((key, item) => MapEntry(key, item)),
+  };
+}
+
+/// A new album as its owner describes it.
+class PhotosNewAlbum {
+  const PhotosNewAlbum({this.description, required this.title});
+
+  factory PhotosNewAlbum.fromJson(Map<String, dynamic> json) => PhotosNewAlbum(
+    description: json['description'] == null
+        ? null
+        : json['description'] as String,
+    title: json['title'] as String,
+  );
+
+  final String? description;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    if (description != null) 'description': description!,
+    'title': title,
   };
 }
 

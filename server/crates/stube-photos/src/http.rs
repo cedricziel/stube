@@ -199,6 +199,9 @@ pub fn routes() -> Vec<RouteSpec> {
         .with_components(assets::components())
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
     ]
+    .into_iter()
+    .chain(crate::albums_rest::routes())
+    .collect()
 }
 
 fn lookup_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -1236,11 +1239,11 @@ fn boolean_query_parameter(name: &str, description: &str) -> Parameter {
     parameter
 }
 
-fn string_schema() -> RefOr<Schema> {
+pub(crate) fn string_schema() -> RefOr<Schema> {
     Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into()
 }
 
-fn json_response(description: &str, name: &str) -> ApiResponse {
+pub(crate) fn json_response(description: &str, name: &str) -> ApiResponse {
     ApiResponse::builder()
         .description(description)
         .content(
@@ -1941,6 +1944,16 @@ pub(crate) mod tests {
         offline: bool,
         idempotency: &Arc<dyn Idempotency>,
     ) -> Router {
+        gateway_app_in(db, principal, idempotency, &|_| context_with(db, offline))
+    }
+
+    /// The gateway over Photos' routes whose handlers get the context `ctx_of` builds.
+    pub(crate) fn gateway_app_in(
+        db: &Db,
+        principal: Principal,
+        idempotency: &Arc<dyn Idempotency>,
+        ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
+    ) -> Router {
         let manifest = crate::Photos::default().manifest();
         let mut registry = Registry::default();
         for capability in manifest.capabilities {
@@ -1983,7 +1996,7 @@ pub(crate) mod tests {
             }),
         );
         stube_gateway::with_error_rendering(table.router(
-            &|_| context_with(db, offline),
+            ctx_of,
             &verifiers,
             &binding,
             &limits,
@@ -3434,7 +3447,9 @@ pub(crate) mod tests {
                 "/assets/{id}/original",
                 "/assets/lookup",
                 "/assets/state",
-                "/assets/{id}"
+                "/assets/{id}",
+                "/albums",
+                "/albums/{id}"
             ]
         );
     }

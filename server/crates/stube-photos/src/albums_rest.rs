@@ -1,0 +1,492 @@
+//! `POST /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the routes over
+//! the album service, which `photos_create_album` and `photos_get_album` share.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use stube_sdk::ModuleCtx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::{
+    Components, Content, Ref, RefOr, Required, response::Response as ApiResponse,
+};
+use stube_sdk::problem::{FieldError, Problem};
+use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
+use stube_sdk::scope::TxScope;
+use uuid::Uuid;
+
+use crate::albums::{self, Album, NewAlbum};
+use crate::http::{json_response, string_schema};
+
+/// The album routes of `/api/photos/v1`.
+#[must_use]
+pub(crate) fn routes() -> Vec<RouteSpec> {
+    vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/albums",
+            post(create_route),
+            create_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/albums/{id}",
+            get(get_route),
+            get_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+    ]
+}
+
+/// The `OpenAPI` components of the album routes.
+pub(crate) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosAlbum", Album::schema()),
+        ("PhotosNewAlbum", NewAlbum::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+fn create_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("PhotosNewAlbum")))).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("createAlbum"))
+        .tag("photos")
+        .request_body(Some(body))
+        .response(
+            "201",
+            json_response(
+                "The new album, private to the caller; `Location` names it",
+                "PhotosAlbum",
+            ),
+        )
+        .response(
+            "400",
+            ApiResponse::new(
+                "`validation`: a blank or longer than 200 character title, a description over \
+                 2000 characters or an unknown field",
+            ),
+        )
+        .response(
+            "403",
+            ApiResponse::new(
+                "`forbidden`: guests, share links and principals without a membership cannot \
+                 create albums",
+            ),
+        )
+        .build()
+}
+
+fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    OperationBuilder::new()
+        .operation_id(Some("getAlbum"))
+        .tag("photos")
+        .parameter(id)
+        .response(
+            "200",
+            json_response(
+                "The album, with its cover only while the caller holds it",
+                "PhotosAlbum",
+            ),
+        )
+        .response(
+            "400",
+            ApiResponse::new("`validation`: the album id is not a UUID"),
+        )
+        .response(
+            "404",
+            ApiResponse::new(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .build()
+}
+
+/// `POST /albums`; the counterpart is `photos_create_album`.
+async fn create_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let new: NewAlbum = serde_json::from_slice(&body)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let scope = TxScope::from_principal(&principal)?;
+    let album = albums::create_album(&ctx, &scope, &principal, new).await?;
+    let id = album.id.rsplit(':').next().unwrap_or_default();
+    let location = format!("/api/photos/v1/albums/{id}");
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(album),
+    )
+        .into_response())
+}
+
+/// `GET /albums/{id}`; the counterpart is `photos_get_album`.
+async fn get_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Album>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    albums::get_album(&ctx, &scope, &principal, id)
+        .await
+        .map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::Router;
+    use stube_sdk::principal::{Jti, PrincipalKind};
+    use stube_sdk::{GlobalId, Principal};
+    use tower::ServiceExt as _;
+    use uuid::Uuid;
+
+    use crate::albums::tests::harness;
+    use crate::http::tests::{asset, gateway_app_in};
+    use crate::test_support::{begin, household, member, migrated};
+
+    type Reply = (http::StatusCode, http::HeaderMap, serde_json::Value);
+
+    async fn database() -> stube_db::testing::TestDb {
+        let db = migrated().await;
+        stube_db::migrate::migrate(db.db(), &[stube_gateway::migrations()])
+            .await
+            .unwrap();
+        db
+    }
+
+    fn app(db: &stube_db::Db, principal: Principal) -> Router {
+        let ctx = harness(db).ctx;
+        let sealer = Arc::new(stube_testkit::fakes::NoSealer);
+        let idempotency: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+        gateway_app_in(db, principal, &idempotency, &|_| ctx.clone())
+    }
+
+    async fn send(
+        app: &Router,
+        method: http::Method,
+        uri: &str,
+        key: Option<&str>,
+        body: &str,
+    ) -> Reply {
+        let mut request = http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(http::header::AUTHORIZATION, "Bearer timeline-test")
+            .header(http::header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            request = request.header("idempotency-key", format!("\"{key}\""));
+        }
+        let body = axum::body::Body::from(body.to_owned());
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or_default(),
+        )
+    }
+
+    async fn post(app: &Router, body: serde_json::Value, key: Option<&str>) -> Reply {
+        send(
+            app,
+            http::Method::POST,
+            "/api/photos/v1/albums",
+            key,
+            &body.to_string(),
+        )
+        .await
+    }
+
+    async fn get(app: &Router, id: &str) -> Reply {
+        send(
+            app,
+            http::Method::GET,
+            &format!("/api/photos/v1/albums/{id}"),
+            None,
+            "",
+        )
+        .await
+    }
+
+    /// The module-local UUID of the album a reply names.
+    fn local(album: &serde_json::Value) -> Uuid {
+        album["id"]
+            .as_str()
+            .unwrap()
+            .parse::<GlobalId>()
+            .unwrap()
+            .uuid()
+    }
+
+    /// A `403 forbidden` answer to creating an album as `principal`.
+    async fn create_is_forbidden(db: &stube_db::Db, principal: Principal) {
+        let (status, _, body) = post(
+            &app(db, principal),
+            serde_json::json!({"title": "No"}),
+            None,
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn create_album_returns_201_with_location() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+
+        let (status, headers, album) = post(
+            &app,
+            serde_json::json!({"title": " Summer ", "description": "Sea"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::CREATED, "{album}");
+        let location = format!("/api/photos/v1/albums/{}", local(&album));
+        assert_eq!(headers[http::header::LOCATION], location.as_str());
+        assert_eq!(album["title"], "Summer");
+        assert_eq!(album["description"], "Sea");
+        assert_eq!(album["role"], "owner");
+        assert_eq!(album["cover"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn retried_create_with_same_key_replays_one_album() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let body = serde_json::json!({"title": "Once"});
+
+        let first = post(&app, body.clone(), Some("k1")).await;
+        let again = post(&app, body, Some("k1")).await;
+
+        assert_eq!(first.0, http::StatusCode::CREATED, "{}", first.2);
+        assert_eq!((again.0, &again.2), (http::StatusCode::CREATED, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        let mut tx = begin(db.db(), home).await;
+        let albums: i64 = sqlx::query_scalar("SELECT count(*) FROM albums")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(albums, 1);
+    }
+
+    #[tokio::test]
+    async fn guest_create_is_403_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        create_is_forbidden(db.db(), member(db.db(), home, "guest").await).await;
+    }
+
+    #[tokio::test]
+    async fn principal_without_membership_role_is_403_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        // A real member, whose token carries no membership role.
+        let account = member(db.db(), home, "member").await.account_id().unwrap();
+        let scopes = ["photos:read", "photos:write"].into_iter().collect();
+        let roleless = Principal::mint(PrincipalKind::User, Jti::new("roleless"), scopes)
+            .with_account_id(account)
+            .with_household_id(home);
+        create_is_forbidden(db.db(), roleless).await;
+    }
+
+    #[tokio::test]
+    async fn link_create_is_403_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let scopes = ["core:read", "photos:read", "photos:write"]
+            .into_iter()
+            .collect();
+        let link = Principal::mint_link(id, home, Jti::new("link"), scopes);
+        create_is_forbidden(db.db(), link).await;
+    }
+
+    #[tokio::test]
+    async fn blank_title_is_422_or_validation_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+
+        for body in [
+            serde_json::json!({"title": "  "}),
+            serde_json::json!({"title": "ok", "colour": "red"}),
+            serde_json::json!({}),
+        ] {
+            let (status, _, problem) = post(&app, body, None).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_gets_album() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, made) = post(&app, serde_json::json!({"title": "Summer"}), None).await;
+
+        let (status, _, got) = get(&app, &local(&made).to_string()).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{got}");
+        assert_eq!((&got["id"], &got["title"]), (&made["id"], &"Summer".into()));
+        assert_eq!(
+            (&got["sort"], &got["revision"]),
+            (&"taken_desc".into(), &1.into())
+        );
+    }
+
+    #[tokio::test]
+    async fn other_member_admin_and_other_household_get_404() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let elsewhere = household(db.db(), "B").await;
+        let owner = member(db.db(), home, "member").await;
+        let id = local(
+            &post(
+                &app(db.db(), owner),
+                serde_json::json!({"title": "P"}),
+                None,
+            )
+            .await
+            .2,
+        );
+
+        for who in [
+            member(db.db(), home, "member").await,
+            member(db.db(), home, "admin").await,
+            member(db.db(), elsewhere, "owner").await,
+        ] {
+            let (status, _, body) = get(&app(db.db(), who), &id.to_string()).await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND, "{body}");
+            assert_eq!(body["type"], "urn:stube:problem:not-found");
+        }
+    }
+
+    /// Runs `statement` with `a` as `$1` and `b` as `$2` in `home`.
+    async fn exec(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        statement: &'static str,
+        a: Uuid,
+        b: Uuid,
+    ) {
+        let mut tx = begin(db, home).await;
+        sqlx::query(statement)
+            .bind(a)
+            .bind(b)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cover_hidden_without_library() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let other = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let mine = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        let trashed = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 12:00:00").await;
+        tx.commit().await.unwrap();
+        exec(
+            db.db(),
+            home,
+            "UPDATE assets SET trashed_at = now() WHERE id = $1 AND $2 = $2",
+            trashed,
+            trashed,
+        )
+        .await;
+        let app = app(db.db(), owner);
+        let id = local(
+            &post(&app, serde_json::json!({"title": "Covers"}), None)
+                .await
+                .2,
+        );
+
+        for (cover, shown) in [(mine, true), (theirs, false), (trashed, false)] {
+            exec(
+                db.db(),
+                home,
+                "UPDATE albums SET cover_asset_id = $1 WHERE id = $2",
+                cover,
+                id,
+            )
+            .await;
+            let (_, _, got) = get(&app, &id.to_string()).await;
+            let expected = shown.then(|| format!("stube:photos:asset:{cover}"));
+            assert_eq!(got["cover"], serde_json::json!(expected), "cover {cover}");
+        }
+    }
+
+    #[tokio::test]
+    async fn role_derived_from_owner() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let other = member(db.db(), home, "member").await;
+        let app = app(db.db(), owner);
+        let id = local(
+            &post(&app, serde_json::json!({"title": "Mine"}), None)
+                .await
+                .2,
+        );
+        assert_eq!(get(&app, &id.to_string()).await.2["role"], "owner");
+
+        let other = other.account_id().unwrap().uuid();
+        exec(
+            db.db(),
+            home,
+            "UPDATE albums SET owner_account = $1 WHERE id = $2",
+            other,
+            id,
+        )
+        .await;
+
+        assert_eq!(
+            get(&app, &id.to_string()).await.0,
+            http::StatusCode::NOT_FOUND
+        );
+    }
+}
