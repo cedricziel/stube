@@ -166,3 +166,17 @@ Albums SHALL be shared with accounts, groups, the household and share links only
 
 - **WHEN** the owner revokes the link
 - **THEN** the next request with the link's token is rejected with 401 `urn:stube:problem:unauthenticated`
+
+### Requirement: Albums are owner-only until sharing lands
+
+Until album sharing exists, an album SHALL be private to its owner: its only tuple is `photos/album#owner`, no `in_album` tuple is written, and membership is held in a table. Reads SHALL intersect an album's items with the caller's live `library` permission, so counts, covers and revocation follow it, and no album gives anyone access to an asset.
+
+#### Scenario: Only the owner tuple exists
+
+- **WHEN** a member creates an album
+- **THEN** the album has exactly one tuple, `owner`, and no asset gains an `in_album` tuple
+
+#### Scenario: Adding an asset the caller cannot hold
+
+- **WHEN** a member adds an asset they cannot see, or one they can view but do not hold in their library
+- **THEN** the first is skipped as `not-found` and the second is refused as `forbidden`
