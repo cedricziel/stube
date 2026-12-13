@@ -415,3 +415,11 @@ The signed-in Photos page SHALL identify the app, show the signed-in account's d
 
 - **WHEN** opening the account could not save the selection
 - **THEN** Photos shows the notice in a live region alongside the account context
+### Requirement: Switching signed-in Photos accounts is explicit and unambiguous
+
+From signed-in Photos, a person SHALL switch among restored accounts. The picker SHALL use saved name and canonical origin, add saved email only when needed, and protect account and household IDs and raw URIs. Only available, distinguishable accounts may be selected. Cancel or selection-read failure preserves the current account and saved choice. Switching reuses existing open and selection paths and notice.
+#### Scenario: Choosing accounts safely
+- **WHEN** canceled, unreadable, unavailable, or indistinguishable (including a current-account collision)
+- **THEN** the current choice is preserved and disabled rows explain why
+- **WHEN** a distinct account is chosen, with email only as needed
+- **THEN** it opens and is selected; write failure keeps it open with the existing notice

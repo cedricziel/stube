@@ -123,6 +123,9 @@ class AccountSelection {
   var _loaded = false;
   Selection _current = Selection.none;
 
+  /// Reports whether a later change can safely preserve the stored choice.
+  Future<bool> ensureReadable() => load().then((_) => _loaded);
+
   /// What was last read or written in this run.
   Selection get current => _current;
 

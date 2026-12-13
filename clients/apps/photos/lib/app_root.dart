@@ -130,9 +130,10 @@ class _SignIn extends _Page {
 }
 
 class _SignedIn extends _Page {
-  const _SignedIn(this.session, [this.notice]);
+  const _SignedIn(this.session, [this.notice, this.accountChoices = const []]);
 
   final AccountSession session;
+  final List<SignedInAccountChoice> accountChoices;
 
   /// Said quietly under the greeting, for example that the choice could not be saved.
   final String? notice;
@@ -209,6 +210,8 @@ class AppRoot extends StatefulWidget {
 class AppRootState extends State<AppRoot> {
   AppStorage? _storage;
   _Services? _services;
+  List<AccountSession> _restoredSessions = const [];
+  List<UnavailableAccount> _unavailableAccounts = const [];
   _Page _shown = const _Opening();
 
   /// What the person sees. An address typed for one person is not kept once an account is open.
@@ -393,6 +396,12 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     }
+    _restoredSessions = result.storage == RestoreStorage.ok
+        ? result.sessions
+        : const [];
+    _unavailableAccounts = result.storage == RestoreStorage.ok
+        ? result.unavailable
+        : const [];
     final selection = result.storage == RestoreStorage.ok
         ? await _usableSelection(services, result)
         : Selection.none;
@@ -642,7 +651,7 @@ class AppRootState extends State<AppRoot> {
     if (key != null) {
       for (final session in result.sessions) {
         if (session.record.accountKey == key) {
-          return _SignedIn(session);
+          return _signedIn(session);
         }
       }
     }
@@ -699,7 +708,7 @@ class AppRootState extends State<AppRoot> {
   /// 6. The address screen.
   _Page _tiers(RestoreResult result, ServerRegistry registry) {
     if (result.sessions.isNotEmpty) {
-      return _SignedIn(result.sessions.first);
+      return _signedIn(result.sessions.first);
     }
     switch (result.storage) {
       case RestoreStorage.busy:
@@ -864,6 +873,58 @@ class AppRootState extends State<AppRoot> {
     return null;
   }
 
+  _SignedIn _signedIn(AccountSession session, {String? notice}) => _SignedIn(
+    session,
+    notice,
+    _switchChoices(session, _restoredSessions, _unavailableAccounts),
+  );
+
+  List<SignedInAccountChoice> _switchChoices(
+    AccountSession current,
+    List<AccountSession> sessions,
+    List<UnavailableAccount> unavailable,
+  ) {
+    final seen = <String>{current.record.accountKey};
+    final entries = <(AccountRecord, AccountSession?)>[
+      (current.record, current),
+      for (final session in sessions)
+        if (seen.add(session.record.accountKey)) (session.record, session),
+      for (final account in unavailable)
+        if (seen.add(account.record.accountKey)) (account.record, null),
+    ];
+    String label(AccountRecord record, {bool email = false}) {
+      final name = record.name?.trim();
+      final savedEmail = record.email?.trim();
+      final who = name == null || name.isEmpty ? 'Account' : name;
+      return '$who${email && savedEmail?.isNotEmpty == true && savedEmail != name ? ' ($savedEmail)' : ''} on ${canonicalOrigin(record.server)}';
+    }
+
+    final bases = [for (final entry in entries) label(entry.$1)];
+    final labels = [
+      for (var i = 0; i < entries.length; i++)
+        label(
+          entries[i].$1,
+          email: bases.where((base) => base == bases[i]).length > 1,
+        ),
+    ];
+    return [
+      for (var i = 1; i < entries.length; i++)
+        (
+          label: labels[i],
+          explanation: entries[i].$2 == null
+              ? "This account isn't available right now."
+              : labels.where((label) => label == labels[i]).length > 1
+              ? 'This account looks like another saved account and cannot be distinguished.'
+              : null,
+          onSelected:
+              entries[i].$2 == null ||
+                  labels.where((label) => label == labels[i]).length > 1
+              ? null
+              : () => unawaited(_switchAccount(entries[i].$2!)),
+        ),
+    ];
+  }
+
   /// Opens an account the person chose from a page, straight away. The choice is saved after
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
@@ -874,7 +935,12 @@ class AppRootState extends State<AppRoot> {
     }
     _saving = true;
     final turn = ++_choice;
-    setState(() => _page = _SignedIn(session));
+    _restoredSessions = [
+      for (final existing in _restoredSessions)
+        if (existing.record.accountKey != session.record.accountKey) existing,
+      session,
+    ];
+    setState(() => _page = _signedIn(session));
     final store = _services!.selection;
     var saved = true;
     try {
@@ -888,13 +954,40 @@ class AppRootState extends State<AppRoot> {
     if (!saved) {
       _show(
         turn,
-        _SignedIn(
+        _signedIn(
           session,
-          "Signed in. This phone couldn't save which account to open next "
-          'time.',
+          notice:
+              "Signed in. This phone couldn't save which account to open next "
+              'time.',
         ),
       );
     }
+  }
+
+  Future<void> _switchAccount(AccountSession session) async {
+    if (_saving || _checking || _page is! _SignedIn) {
+      return;
+    }
+    final current = _page as _SignedIn;
+    final turn = ++_choice;
+    _setSaving(true);
+    final readable = await _services!.selection.ensureReadable();
+    if (!_isCurrent(turn)) {
+      _setSaving(false);
+      return;
+    }
+    if (!readable) {
+      _setSaving(false);
+      setState(
+        () => _page = _signedIn(
+          current.session,
+          notice: "Couldn't read the saved account choice. This account wasn't switched.",
+        ),
+      );
+      return;
+    }
+    _setSaving(false);
+    await _openAccount(session);
   }
 
   /// Leaves [from] for the address screen; the system's back comes back to it.
@@ -1096,10 +1189,13 @@ class AppRootState extends State<AppRoot> {
           ),
         ),
       ),
-      _SignedIn(:final session, :final notice) => SignedInScreen(
-        session: session,
-        notice: notice,
-      ),
+      _SignedIn(:final session, :final notice, :final accountChoices) =>
+        SignedInScreen(
+          session: session,
+          notice: notice,
+          accountChoices: accountChoices,
+          busy: _saving,
+        ),
     };
   }
 }
