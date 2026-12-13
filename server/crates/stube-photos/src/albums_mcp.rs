@@ -1,18 +1,21 @@
-//! `photos_create_album`, `photos_list_albums` and `photos_get_album` (photo-albums, owner-only
-//! phase): the same services and the same authorization as `POST /albums`, `GET /albums` and
-//! `GET /albums/{id}`.
+//! `photos_create_album`, `photos_list_albums`, `photos_get_album` and
+//! `photos_list_album_assets` (photo-albums, owner-only phase): the same services and the same
+//! authorization as `POST /albums`, `GET /albums`, `GET /albums/{id}` and
+//! `GET /albums/{id}/assets`.
 
-use stube_sdk::ModuleCtx;
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
+use stube_sdk::{ModuleCtx, PageRequest};
 use uuid::Uuid;
 
+use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
-use crate::albums_rest::PhotosAlbumPage;
+use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
+use crate::http::PhotosTimelineBucketItem;
 
-/// The three album tools.
-pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
+/// The album tools.
+pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let output = serde_json::to_value(Album::schema()).unwrap_or_default();
     let create = ToolSpec::builder(
         "create_album",
@@ -81,7 +84,31 @@ pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/albums")
     .build()?;
-    Ok([create, list, get])
+    let assets = ToolSpec::builder(
+        "list_album_assets",
+        "List the photos of an album",
+        "Lists the photos of one of the caller's albums in the album's sort, a page at a time. \
+         It lists only photos the caller holds that are not in the trash and that they have not \
+         hidden; a clip that belongs to a listed still is not an entry of its own. An album that \
+         is unknown or not the caller's is `not-found`, whatever the reason. Pass `next_cursor` \
+         as `cursor` for the next page.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
+            "cursor": {"type": "string", "description": "The `next_cursor` of the previous page."},
+            "limit": {"type": "integer", "description": "The page size; 1 to 200, default 50."},
+        },
+        "required": ["id"],
+        "additionalProperties": false,
+    }))
+    .output_schema(asset_page_schema())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/albums/{id}/assets")
+    .build()?;
+    Ok([create, list, get, assets])
 }
 
 /// The schema of a page, with the album entry inlined: a tool schema has no components to
@@ -90,6 +117,15 @@ fn page_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosAlbumPage::schema()).unwrap_or_default();
     if let Some(items) = root.pointer_mut("/properties/items/items") {
         *items = serde_json::to_value(PhotosAlbumSummary::schema()).unwrap_or_default();
+    }
+    root
+}
+
+/// The schema of a page of photos, with the item inlined for the same reason.
+fn asset_page_schema() -> serde_json::Value {
+    let mut root = serde_json::to_value(PhotosAlbumAssetPage::schema()).unwrap_or_default();
+    if let Some(items) = root.pointer_mut("/properties/items/items") {
+        *items = serde_json::to_value(PhotosTimelineBucketItem::schema()).unwrap_or_default();
     }
     root
 }
@@ -112,6 +148,16 @@ pub(crate) async fn call_tool(
                 .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
             let page = albums::list_albums(ctx, tool.scope(), tool.principal(), &query).await?;
             return serde_json::to_value(PhotosAlbumPage::from(page))
+                .map_err(|error| Problem::internal(&error));
+        }
+        "list_album_assets" => {
+            let id = album_id(&args)?;
+            let page: PageRequest = serde_json::from_value(args)
+                .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+            let page =
+                album_listing::list_album_assets(ctx, tool.scope(), tool.principal(), id, &page)
+                    .await?;
+            return serde_json::to_value(PhotosAlbumAssetPage::from(page))
                 .map_err(|error| Problem::internal(&error));
         }
         "get_album" => {
