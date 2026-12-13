@@ -293,24 +293,61 @@ void main() {
       });
     }
 
+    /// Every message the screen gives: its texts, and the label and hint of every node.
+    /// What sits in the address field is the person's own typing and is not a message.
+    List<String> messages(WidgetTester tester) {
+      final said = <String>[
+        for (final widget in tester.widgetList<Text>(find.byType(Text)))
+          widget.data ?? widget.textSpan?.toPlainText() ?? '',
+      ];
+      void walk(SemanticsNode node) {
+        said
+          ..add(node.label)
+          ..add(node.hint);
+        node.visitChildren((child) {
+          walk(child);
+          return true;
+        });
+      }
+
+      walk(
+        tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!,
+      );
+      return said;
+    }
+
     testWidgets('a_server_this_phone_cannot_save_says_so_and_leaks_nothing', (
       tester,
     ) async {
       storage = _FullStorage();
       const message =
-          "Couldn't save home.example.org on this phone. Try again.";
+          "Couldn't save https://home.example.org on this phone. Try again.";
       final semantics = tester.ensureSemantics();
       await pumpScreen(tester, _Network());
 
-      await connect(tester, 'home.example.org');
+      await connect(tester, 'https://home.example.org/invite/abc?token=SECRET');
 
       expect(
         find.descendant(of: field(), matching: find.text(message)),
         findsOneWidget,
       );
       expect(announcements, [message], reason: 'announced exactly once');
-      expect(find.textContaining('SENTINEL'), findsNothing);
-      expect(find.textContaining('/data/user'), findsNothing);
+      for (final said in [...messages(tester), ...announcements]) {
+        expect(said, isNot(contains('SENTINEL')));
+        expect(said, isNot(contains('/data/user')));
+        expect(said, isNot(contains('invite')), reason: 'a path is not echoed');
+        expect(
+          said,
+          isNot(contains('SECRET')),
+          reason: 'a token is not echoed',
+        );
+      }
       expect(
         tester
             .state<EditableTextState>(find.byType(EditableText))
@@ -326,6 +363,36 @@ void main() {
         reason: 'the person can try again',
       );
       expect(disabled(tester, connectButton()), isFalse);
+      semantics.dispose();
+    });
+
+    testWidgets('a_switch_that_cannot_be_saved_names_only_the_new_origin', (
+      tester,
+    ) async {
+      storage = _FullStorage();
+      const message =
+          "Couldn't save https://public.example.org on this phone. Try again.";
+      final semantics = tester.ensureSemantics();
+      await pumpScreen(tester, switching());
+      await connect(
+        tester,
+        'https://entered.example.org/invite/abc?token=SECRET',
+      );
+      expect(find.text('Use https://public.example.org'), findsOneWidget);
+
+      await tester.tap(find.text('Use https://public.example.org'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: field(), matching: find.text(message)),
+        findsOneWidget,
+      );
+      expect(announcements, [message]);
+      for (final said in [...messages(tester), ...announcements]) {
+        expect(said, isNot(contains('invite')));
+        expect(said, isNot(contains('SECRET')));
+        expect(said, isNot(contains('entered.example.org')));
+      }
       semantics.dispose();
     });
 

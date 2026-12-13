@@ -66,10 +66,14 @@ enum AddServerProblem {
 /// The server was refused and nothing was stored.
 final class AddServerRejected extends AddServerResult {
   /// Creates a refusal with the [problem] and its user-facing [message].
-  const AddServerRejected(this.problem, this.message);
+  const AddServerRejected(this.problem, this.message, {this.origin});
 
   /// The reason the server was refused.
   final AddServerProblem problem;
+
+  /// The server that could not be saved: scheme, host and port only, never what was typed.
+  /// Set for [AddServerProblem.storageFailed]; null otherwise.
+  final Uri? origin;
 
   /// A message the app can show to the person.
   final String message;
@@ -222,6 +226,12 @@ class ServerRegistry {
         return _accept(origin, info);
       });
 
+  /// Stores the server at [origin], or leaves the list exactly as it was.
+  ///
+  /// A failed write puts back the list as it was when this call began. That assumes one add or
+  /// switch at a time on this registry: a second one that saved in between would be undone by
+  /// the rollback. The app keeps to one at a time: its address screen sends one request until
+  /// it ends, and nothing else saves a server meanwhile.
   Future<AddServerResult> _accept(Uri origin, ServerInfo info) async {
     final link = info.links['openid-configuration'];
     if (link == null || !_isHttpUrl(link) || link.origin != origin.origin) {
@@ -254,7 +264,11 @@ class ServerRegistry {
       _servers
         ..clear()
         ..addAll(before);
-      throw const _AddServerFailure(AddServerProblem.storageFailed, _notSaved);
+      throw _AddServerFailure(
+        AddServerProblem.storageFailed,
+        _notSaved,
+        origin: origin,
+      );
     }
     return ServerAdded(server);
   }
@@ -265,7 +279,11 @@ class ServerRegistry {
     try {
       return await body();
     } on _AddServerFailure catch (failure) {
-      return AddServerRejected(failure.problem, failure.message);
+      return AddServerRejected(
+        failure.problem,
+        failure.message,
+        origin: failure.origin,
+      );
     } on InvalidSignInConfiguration {
       return const AddServerRejected(
         AddServerProblem.signInConfigurationInvalid,
@@ -437,8 +455,9 @@ class ServerRegistry {
 }
 
 final class _AddServerFailure implements Exception {
-  const _AddServerFailure(this.problem, this.message);
+  const _AddServerFailure(this.problem, this.message, {this.origin});
 
   final AddServerProblem problem;
   final String message;
+  final Uri? origin;
 }
