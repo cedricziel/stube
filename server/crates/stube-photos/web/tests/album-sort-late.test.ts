@@ -148,7 +148,11 @@ describe("Album sort and the late-write rules", () => {
     await save(dialog);
 
     await waitFor(() => {
-      expect(noteOf(dialog)).toContain(`Changed elsewhere to “${ADDED}”`);
+      expect(noteOf(dialog)).toBe(`Sort was changed elsewhere to “${ADDED}”`);
+    // The note follows the select in the reading order, and names the field it is about.
+    const select = sortBox(dialog).closest(".select");
+    expect(select?.nextElementSibling?.getAttribute("role")).toBe("status");
+    expect(select?.nextElementSibling?.textContent).toContain(ADDED);
     });
     expect(sortBox(dialog).textContent).toContain(OLDEST);
     await save(dialog);

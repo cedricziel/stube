@@ -30,6 +30,8 @@ export interface SortServerOptions {
   readonly hold?: (read: PhotoRead) => Promise<void> | undefined;
   /** Delays a PATCH, which is applied when it is let go. */
   readonly holdPatch?: (count: number) => Promise<void> | undefined;
+  /** Answers a read of photos instead of the server; `count` is the number of such reads so far. */
+  readonly failRead?: (read: PhotoRead, count: number) => Response | undefined;
   /** Answers a PATCH instead of the server. */
   readonly failPatch?: (count: number) => Response | undefined;
 }
@@ -54,7 +56,7 @@ export function sortServer(options: SortServerOptions = {}) {
       cursor === null
         ? [sort, "0"]
         : (cursor.split(":").slice(1) as [string, string]);
-    if (made !== sort) return problem("That cursor is for another sort", 400);
+    if (made !== sort) return staleCursorProblem();
     const from = Number(at);
     const items = order.slice(from, from + size).map((n) => photo(n));
     const next =
@@ -86,7 +88,7 @@ export function sortServer(options: SortServerOptions = {}) {
           };
           reads.push(seen);
           const wait = options.hold?.(seen);
-          const answer = page(seen.sort, seen.cursor);
+          const answer = options.failRead?.(seen, reads.length) ?? page(seen.sort, seen.cursor);
           return wait === undefined ? answer : wait.then(() => answer);
         }
         if (init?.method !== "PATCH") return undefined;
@@ -116,6 +118,18 @@ export function sortServer(options: SortServerOptions = {}) {
     },
   };
 }
+
+/** What the server answers for a cursor made in another sort: a 400 validation of `/cursor`. */
+export const staleCursorProblem = (): Response =>
+  new Response(
+    JSON.stringify({
+      type: "urn:stube:problem:validation",
+      title: "Validation failed",
+      status: 400,
+      errors: [{ pointer: "/cursor", detail: "That cursor is for another sort" }],
+    }),
+    { status: 400, headers: { "content-type": "application/problem+json" } },
+  );
 
 /** The held half of a promise the test lets go of. */
 export function gate() {

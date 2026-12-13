@@ -41,7 +41,7 @@ afterEach(async () => {
 });
 
 /** The album's screen at this width, over a server that lists photos in the album's sort. */
-async function openAt(width: number) {
+async function openAt(width: number, pageSize = 10) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -58,10 +58,61 @@ async function openAt(width: number) {
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums")
       return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname.endsWith("/assets"))
+    if (url.pathname === "/api/photos/v1/assets/state" && init?.method === "POST")
+      return Promise.resolve(json({ results: [{ id: "x", status: "updated" }] }));
+    if (
+      url.pathname.startsWith("/api/photos/v1/assets/") &&
+      url.pathname !== "/api/photos/v1/assets/state"
+    ) {
       return Promise.resolve(
-        json({ items: (ORDER[state.sort] ?? []).map(photo), next_cursor: null }),
+        json({
+          id: decodeURIComponent(url.pathname.split("/").pop() ?? ""),
+          kind: "photo",
+          file_name: "p.jpg",
+          taken_local: "2026-07-12 10:00:00.0",
+          tz_offset_min: null,
+          camera: {
+            make: null,
+            model: null,
+            lens: null,
+            f_number: null,
+            exposure_s: null,
+            iso: null,
+            focal_mm: null,
+          },
+          description: null,
+          width: 320,
+          height: 240,
+          duration_ms: null,
+        }),
       );
+    }
+    if (url.pathname.endsWith("/assets")) {
+      // A cursor belongs to the sort it was made in: another sort refuses it, as the server does.
+      const cursor = url.searchParams.get("cursor");
+      const [made, at] = cursor === null ? [state.sort, "0"] : cursor.split(":").slice(1);
+      if (made !== state.sort)
+        return Promise.resolve(
+          json(
+            {
+              type: "urn:stube:problem:validation",
+              title: "Validation failed",
+              status: 400,
+              errors: [{ pointer: "/cursor", detail: "That cursor is for another sort" }],
+            },
+            { status: 400, headers: { "content-type": "application/problem+json" } },
+          ),
+        );
+      const from = Number(at);
+      const order = ORDER[state.sort] ?? [];
+      return Promise.resolve(
+        json({
+          items: order.slice(from, from + pageSize).map(photo),
+          next_cursor:
+            from + pageSize < order.length ? `c:${state.sort}:${String(from + pageSize)}` : null,
+        }),
+      );
+    }
     if (!url.pathname.endsWith(UUID)) return Promise.resolve(json({}));
     const read = () => ({
       id: ID,
@@ -91,9 +142,11 @@ const combobox = () => page.getByRole("combobox", { name: "Sort photos" });
 const comboboxEl = () => combobox().element() as HTMLElement;
 const listboxEl = () => document.querySelector<HTMLElement>("[role=listbox][aria-labelledby]");
 const tiles = (): number[] =>
-  [...document.querySelectorAll<HTMLElement>('[aria-label="Photos in this album"] [role=option]')]
-    .map((tile) => Number(tile.id.slice(-12)));
+  [
+    ...document.querySelectorAll<HTMLElement>('[aria-label="Photos in this album"] [role=option]'),
+  ].map((tile) => Number(tile.id.slice(-12)));
 const focusedText = () => (document.activeElement?.textContent ?? "").trim();
+const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 const closed = () =>
   waitFor(() => {
     expect(dialogEl()).toBeNull();
@@ -194,7 +247,7 @@ describe.each([
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
-  it("a_pointer_choice_sends_the_sort_and_the_same_sort_chosen_again_sends_nothing", async () => {
+  it("a_pointer_choice_moves_focus_to_the_select_and_choosing_the_albums_own_sort_again_sends_nothing", async () => {
     const { patches } = await openAt(width);
     await openDialog();
     await combobox().click();
@@ -207,5 +260,38 @@ describe.each([
     await closed();
     expect(patches).toHaveLength(0);
     expect(tiles()).toEqual([4, 3, 2, 1]);
+  });
+});
+
+describe.each([
+  ["desktop", 1280],
+  ["phone", 414],
+])("The photos after the sort changed elsewhere, on %s", (_name, width) => {
+  it("archiving_in_the_viewer_when_the_sort_changed_closes_the_viewer_and_the_title_has_the_focus", async () => {
+    const { state } = await openAt(width, 2);
+    await waitFor(() => {
+      expect(tiles()).toEqual([4, 3]);
+    });
+    await page.getByRole("button", { name: "Show more photos" }).click();
+    await waitFor(() => {
+      expect(tiles()).toEqual([4, 3, 2, 1]);
+    });
+    // Another device sorts the album by when photos were added.
+    Object.assign(state, { sort: "added_desc", revision: 2 });
+    await page.getByRole("listbox", { name: "Photos in this album" }).click();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+
+    await page.getByRole("button", { name: "Archive" }).click();
+
+    await waitFor(() => {
+      expect(tiles()).toEqual([3, 1]);
+    });
+    await settle();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector("h1"));
+    expect(document.querySelector("h1")?.textContent).toBe("Album 1");
   });
 });

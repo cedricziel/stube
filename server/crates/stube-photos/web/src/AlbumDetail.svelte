@@ -136,12 +136,44 @@
           new Response(null, { status: 500 }),
         );
 
+  /** Focus fell to the page: whatever held it is gone. */
+  const focusLost = (): boolean =>
+    document.activeElement === null || document.activeElement === document.body;
+
   /** The heading takes focus once there is something to read, unless the member went elsewhere. */
   async function settle(mine: number): Promise<void> {
     await tick();
     if (mine !== current || signal.aborted) return;
-    const held = document.activeElement;
-    if (held === null || held === document.body || section?.contains(held)) heading?.focus();
+    if (focusLost() || section?.contains(document.activeElement)) heading?.focus();
+  }
+
+  /**
+   * The photos met a cursor the album's new sort refused. The album is read again, and the answer
+   * is one of three. `"left"`: the member went elsewhere meanwhile (another album, the list, a retry
+   * of this one), so nothing is said and no focus moves. `"changed"`: the sort is another; the
+   * photos are replaced by a listing for it, which removes whatever held focus in the old one (the
+   * viewer among it), so this screen says so once and the heading takes the focus the page was left
+   * with. `"same"`: the sort is the same, or the album could not be read; the photos start over.
+   * Focus that is anywhere else (a dialog still open) stays where it is.
+   */
+  async function stale(): Promise<"changed" | "same" | "left"> {
+    const mine = current;
+    const wanted = album?.id;
+    const own = controller;
+    const before = album?.sort;
+    const left = (): boolean =>
+      signal.aborted ||
+      mine !== current ||
+      own === null ||
+      own.signal.aborted ||
+      album?.id !== wanted;
+    const fresh = await reread();
+    if (left()) return "left";
+    if (fresh === null || before === undefined || fresh.sort === before) return "same";
+    onannounce("This album's order changed. Showing it from the start.");
+    await tick();
+    if (!left() && focusLost()) heading?.focus();
+    return "changed";
   }
 </script>
 
@@ -187,6 +219,7 @@
         ontitle={() => {
           heading?.focus();
         }}
+        onstale={stale}
       />
     {/key}
   {:else if status === "unavailable"}
