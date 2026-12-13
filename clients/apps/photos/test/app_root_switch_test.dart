@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -44,6 +45,7 @@ void main() {
   var moved = _Moved.answers;
   var claim = _moved;
   Completer<void>? gate;
+  late List<String> logged;
   final runner = ExclusionRunner();
 
   setUp(() async {
@@ -53,6 +55,7 @@ void main() {
     moved = _Moved.answers;
     claim = _moved;
     gate = null;
+    logged = [];
   });
   tearDown(() => phone.dispose());
 
@@ -95,7 +98,11 @@ void main() {
   int homeRequests() => asked.where((u) => u.origin == home).length;
 
   /// An account at [home] whose server was saved but never confirmed, on a phone that grants.
-  Future<void> pump(WidgetTester tester, {bool debugServers = true}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    bool debugServers = true,
+    Future<void> Function(File, String)? write,
+  }) async {
     runner.install();
     runner.answer = true;
     await real(tester, () async {
@@ -109,6 +116,8 @@ void main() {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         debugServers: debugServers,
+        selectionLog: logged.add,
+        selectionWrite: write,
       ),
     );
     await settle(tester);
@@ -125,7 +134,8 @@ void main() {
   /// Everything the old account keeps: its record, its folder and its secrets.
   Map<String, String> accountState() => {
     for (final e in phone.files().entries)
-      if (!e.key.endsWith('servers.json')) e.key: e.value,
+      if (!e.key.endsWith('servers.json') && !e.key.endsWith('selection.json'))
+        e.key: e.value,
     for (final e in phone.secrets.values.entries) 'secret:${e.key}': e.value,
   };
 
@@ -230,9 +240,19 @@ void main() {
       );
       await settle(tester);
 
+      expect(text('Sign in to $_moved'), findsOneWidget, reason: 'followed');
+      await tester.tap(find.text("Don't follow $_moved"));
+      await settle(
+        tester,
+        done: () =>
+            text("Couldn't check $home right now. Try again.")
+                .evaluate()
+                .isNotEmpty,
+      );
       expect(
         text("Couldn't check $home right now. Try again."),
         findsOneWidget,
+        reason: 'the old account is still there',
       );
     });
 
@@ -550,6 +570,111 @@ void main() {
           reason: 'no credentials before the person signs in there',
         );
       }
+    });
+
+    group('the server the person chose to follow', () {
+      File selectionFile() => File('${phone.accounts.path}/selection.json');
+      Map<String, Object?> stored() =>
+          jsonDecode(selectionFile().readAsStringSync())
+              as Map<String, Object?>;
+
+      Future<void> useMoved(WidgetTester tester) async {
+        await tester.tap(text('Use $_moved'));
+        await settle(
+          tester,
+          done: () =>
+              text('Sign in to $_moved').evaluate().isNotEmpty ||
+              find.textContaining("Couldn't save").evaluate().isNotEmpty,
+        );
+      }
+
+      testWidgets('using_it_remembers_it_and_keeps_the_selected_account', (
+        tester,
+      ) async {
+        phone.accounts.createSync(recursive: true);
+        selectionFile().writeAsStringSync(
+          jsonEncode({'account': 'kept-key', 'pendingServer': null}),
+        );
+        await pump(tester);
+        await askAgain(tester);
+
+        await useMoved(tester);
+        await elapse(tester);
+
+        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(stored(), {'account': 'kept-key', 'pendingServer': _moved});
+        expect(
+          find.text("Don't follow $_moved"),
+          findsOneWidget,
+          reason: 'a way out exists from the first moment',
+        );
+        expect(text('Use a different address'), findsOneWidget);
+      });
+
+      testWidgets('keeping_the_old_one_writes_no_selection', (tester) async {
+        await pump(tester);
+        await askAgain(tester);
+
+        await tester.tap(text('Keep $home'));
+        await settle(tester);
+        await elapse(tester);
+
+        expect(selectionFile().existsSync(), isFalse);
+      });
+
+      testWidgets('a_failed_save_says_so_and_asking_again_can_finish_it', (
+        tester,
+      ) async {
+        var writes = 0;
+        await pump(
+          tester,
+          write: (file, contents) async {
+            if (writes++ == 0) {
+              throw FileSystemException('SENTINEL');
+            }
+            await writeSelectionFile(file, contents);
+          },
+        );
+        await askAgain(tester);
+
+        await useMoved(tester);
+
+        expect(
+          text("Couldn't save $_moved on this phone. Try again."),
+          findsOneWidget,
+        );
+        expect(retry(), findsOneWidget);
+        expect(selectionFile().existsSync(), isFalse);
+        expect(logged, ['selection_write_failed']);
+
+        await askAgain(tester);
+        await useMoved(tester);
+        await elapse(tester);
+
+        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(stored()['pendingServer'], _moved);
+      });
+
+      testWidgets('the_step_does_not_say_its_heading_twice', (tester) async {
+        await pump(tester);
+        await askAgain(tester);
+        await useMoved(tester);
+        await elapse(tester);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          StubeApp(
+            httpClient: network(),
+            openStorage: phone.open,
+            secrets: phone.secrets,
+            lockTimeout: const Duration(milliseconds: 200),
+          ),
+        );
+        await settle(tester);
+
+        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(text('You chose to follow this server.'), findsOneWidget);
+      });
     });
   });
 }
