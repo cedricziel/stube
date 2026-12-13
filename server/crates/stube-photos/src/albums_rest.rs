@@ -340,8 +340,11 @@ fn update_operation() -> stube_sdk::openapi::openapi::path::Operation {
     let mut if_match = Parameter::new("If-Match");
     if_match.parameter_in = ParameterIn::Header;
     if_match.required = Required::True;
-    if_match.description =
-        Some("The album's `ETag` as the caller last read it, `\"<revision>\"`".to_owned());
+    if_match.description = Some(
+        "The album's `ETag` as the caller last read it, `\"<revision>\"`; `*` matches \
+             any revision and skips the check, a weak tag (`W/\"<revision>\"`) never matches"
+            .to_owned(),
+    );
     if_match.schema = Some(string_schema());
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
@@ -1685,6 +1688,91 @@ mod tests {
         assert_eq!(edited["revision"], 2);
         let (_, read, again) = get(&app, &id).await;
         assert_eq!((etag(&read), &again), ("\"2\"", &edited));
+    }
+
+    /// `parse` refuses a `null`, so the schema must not offer one; the fields stay optional.
+    #[test]
+    fn the_update_schema_offers_no_null_and_requires_nothing() {
+        let components = serde_json::to_value(super::components()).unwrap();
+        let schema = &components["schemas"]["PhotosUpdateAlbum"];
+
+        for field in ["title", "description", "sort"] {
+            assert_eq!(schema["properties"][field]["type"], "string", "{field}");
+        }
+        assert_eq!(schema["required"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn patch_with_star_skips_the_revision_check() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Alps"}),
+            None,
+        )
+        .await;
+
+        let (status, headers, edited) = patch_album(
+            &app,
+            &id,
+            Some("*"),
+            serde_json::json!({"title": "Dolomites"}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{edited}");
+        assert_eq!(etag(&headers), "\"3\"");
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Dolomites".to_owned(), 3)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_weak_etag_never_authorizes_a_write() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        patch_album(
+            &app,
+            &id,
+            Some("\"1\""),
+            serde_json::json!({"title": "Alps"}),
+            None,
+        )
+        .await;
+
+        // Strong comparison: `W/"2"` names the current revision and still does not match, and
+        // neither does a weak tag of a revision that has gone.
+        for tag in ["W/\"2\"", "W/\"1\"", "W/\"2\", W/\"1\""] {
+            let (status, _, problem) = patch_album(
+                &app,
+                &id,
+                Some(tag),
+                serde_json::json!({"title": "Dolomites"}),
+                None,
+            )
+            .await;
+            assert_eq!(
+                status,
+                http::StatusCode::PRECONDITION_FAILED,
+                "{tag}: {problem}"
+            );
+            assert_eq!(problem["type"], "urn:stube:problem:precondition-failed");
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Alps".to_owned(), 2)
+        );
     }
 
     #[tokio::test]

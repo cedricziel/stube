@@ -23,11 +23,14 @@ use crate::state::escape;
 /// What an owner changes about an album; a field left out stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, ToSchema)]
 pub(crate) struct PhotosUpdateAlbum {
-    /// 1 to 200 characters, trimmed.
+    /// 1 to 200 characters, trimmed. Never `null`.
+    #[schema(nullable = false)]
     pub(crate) title: Option<String>,
-    /// At most 2000 characters; empty clears it.
+    /// At most 2000 characters; empty clears it. Never `null`.
+    #[schema(nullable = false)]
     pub(crate) description: Option<String>,
-    /// `taken_desc`, `taken_asc` or `added_desc`.
+    /// `taken_desc`, `taken_asc` or `added_desc`. Never `null`.
+    #[schema(nullable = false)]
     pub(crate) sort: Option<String>,
 }
 

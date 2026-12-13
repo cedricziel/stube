@@ -112,14 +112,18 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
          nothing. Changing `sort` ends the paging cursors of the album's photos. An album that \
          is unknown or not the caller's is `not-found`.",
     )
+    // Only the shape is in the schema. The host checks a schema before the tool runs, so a
+    // value keyword (`enum`, `minLength`, `maxLength`, `minimum`) would refuse a value before
+    // the caller is authorized or the revision is compared; the service judges values, in the
+    // same order as `PATCH` does.
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
             "album": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
-            "revision": {"type": "integer", "minimum": 1, "description": "The album's `revision` as last read."},
+            "revision": {"type": "integer", "description": "The album's `revision` as last read; the edit is refused if it has moved on."},
             "title": {"type": "string", "description": "1 to 200 characters, trimmed."},
-            "description": {"type": "string", "maxLength": 2000},
-            "sort": {"type": "string", "enum": ["taken_desc", "taken_asc", "added_desc"]},
+            "description": {"type": "string", "description": "At most 2000 characters; empty clears it."},
+            "sort": {"type": "string", "description": "One of `taken_desc`, `taken_asc` or `added_desc`."},
         },
         "required": ["album", "revision"],
         "additionalProperties": false,

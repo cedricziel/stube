@@ -1770,6 +1770,180 @@ async fn photos_add_to_album_rejects_unreplayed_idempotency_key() {
     f.stop().await;
 }
 
+/// What a refused edit says on either surface: its status, problem type and field pointers.
+type Refusal = (Value, Value, Vec<Value>);
+
+fn refusal(status: &Value, body: &Value) -> Refusal {
+    let pointers = body["errors"]
+        .as_array()
+        .map(|errors| {
+            errors
+                .iter()
+                .map(|error| error["pointer"].clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    (status.clone(), body["type"].clone(), pointers)
+}
+
+/// `refusal` of a REST reply and of a tool result.
+fn refusals(rest: &parity::Reply, mcp: &parity::Reply) -> (Refusal, Refusal) {
+    (
+        refusal(&json!(rest.status), &rest.body),
+        refusal(&mcp.tool_problem()["status"], mcp.tool_problem()),
+    )
+}
+
+/// The service, not the tool's schema, judges a value, so a value fault comes after the
+/// caller is authorized and after the revision is checked, exactly as over REST.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_judges_values_after_authorization_and_revision() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+    let moved = patch_album(&f, &user, &album, Some(1), &json!({"title": "Alps"}));
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let invalid = [
+        json!({"sort": "newest"}),
+        json!({"title": "t".repeat(201)}),
+        json!({"title": "   "}),
+        json!({"description": "d".repeat(2001)}),
+    ];
+
+    for body in &invalid {
+        // A stale revision with a bad value is the stale revision.
+        let rest = patch_album(&f, &user, &album, Some(1), body);
+        let mcp = f.mcp_call(&agent, "photos_update_album", &update_args(&album, 1, body));
+        assert_eq!(rest.status, 412, "{body}: {}", rest.text);
+        let (rest_fault, mcp_fault) = refusals(&rest, &mcp);
+        assert_eq!(mcp_fault, rest_fault, "stale, {body}: {}", mcp.text);
+
+        // Another member is told the album is not there, whatever the revision and the value.
+        for revision in [1, 2] {
+            let surfaces = Surfaces {
+                rest: patch_album(&f, &other_user, &album, Some(revision), body),
+                mcp: f.mcp_call(
+                    &other_agent,
+                    "photos_update_album",
+                    &update_args(&album, revision, body),
+                ),
+            };
+            assert_both_not_found(&surfaces, "another member with a bad value");
+        }
+
+        // The owner at the current revision gets the service's validation problem, with the
+        // same field pointers on both surfaces.
+        let rest = patch_album(&f, &user, &album, Some(2), body);
+        let mcp = f.mcp_call(&agent, "photos_update_album", &update_args(&album, 2, body));
+        assert_eq!(rest.status, 400, "{body}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        let (rest_fault, mcp_fault) = refusals(&rest, &mcp);
+        assert_eq!(mcp_fault, rest_fault, "current, {body}: {}", mcp.text);
+        assert_eq!(rest_fault.2.len(), 1, "{body}");
+    }
+
+    // Revision 0 is never current: 412 over MCP as `If-Match: "0"` is over REST.
+    let rest = patch_album(&f, &user, &album, Some(0), &json!({"title": "Zero"}));
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&album, 0, &json!({"title": "Zero"})),
+    );
+    assert_eq!(rest.status, 412, "{}", rest.text);
+    let (rest_fault, mcp_fault) = refusals(&rest, &mcp);
+    assert_eq!(mcp_fault, rest_fault, "{}", mcp.text);
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(
+        (read.body["title"].as_str(), read.body["revision"].as_i64()),
+        (Some("Alps"), Some(2))
+    );
+    f.stop().await;
+}
+
+/// The MCP host has no idempotency of its own for tools, so a key is an argument the tool does
+/// not have and is refused rather than ignored.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_refuses_an_idempotency_key() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+
+    for name in ["idempotency_key", "Idempotency-Key", "idempotencyKey"] {
+        let mut args = update_args(&album, 1, &json!({"title": "Alps"}));
+        args.as_object_mut()
+            .unwrap()
+            .insert(name.to_owned(), json!("once"));
+        let mcp = f.mcp_call(&agent, "photos_update_album", &args);
+        assert_eq!(mcp.body["result"]["isError"], true, "{name}: {}", mcp.text);
+        assert_eq!(mcp.tool_problem()["status"], 400, "{name}: {}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{name}"
+        );
+    }
+    let read = f.rest(
+        &user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(&album)),
+        None,
+    );
+    assert_eq!(
+        (read.body["title"].as_str(), read.body["revision"].as_i64()),
+        (Some("Trip"), Some(1))
+    );
+    f.stop().await;
+}
+
+/// Where the tool's input schema answers first, the answer is a validation problem of the
+/// host's, not the service's: it names the argument, not the REST body field. This pins the
+/// shape of that unavoidable difference.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_schema_faults_are_the_hosts_validation_problem() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+    let mut pointers = Vec::new();
+
+    for (name, args) in [
+        ("wrong type", update_args(&album, 1, &json!({"title": 5}))),
+        (
+            "unknown property",
+            update_args(&album, 1, &json!({"title": "Alps", "cover_asset_id": "x"})),
+        ),
+        (
+            "revision as text",
+            json!({"album": album["id"], "revision": "1", "title": "Alps"}),
+        ),
+    ] {
+        let mcp = f.mcp_call(&agent, "photos_update_album", &args);
+        assert_eq!(mcp.body["result"]["isError"], true, "{name}: {}", mcp.text);
+        assert_eq!(mcp.tool_problem()["status"], 400, "{name}: {}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{name}"
+        );
+        pointers.push(mcp.tool_problem()["errors"][0]["pointer"].clone());
+    }
+    // The host names a wrong type as the service does, but an unknown property by the object
+    // (`""`), where the service points at the property.
+    assert_eq!(pointers, [json!("/title"), json!(""), json!("/revision")]);
+    let rest = patch_album(&f, &user, &album, Some(1), &json!({"title": 5}));
+    assert_eq!(rest.status, 400, "{}", rest.text);
+    assert_eq!(rest.body["errors"][0]["pointer"], "/title");
+    let rest = patch_album(&f, &user, &album, Some(1), &json!({"cover_asset_id": "x"}));
+    assert_eq!(rest.body["errors"][0]["pointer"], "/cover_asset_id");
+    f.stop().await;
+}
+
 /// `PATCH /albums/{id}` as `token`, with `If-Match` `revision` when given.
 fn patch_album(
     f: &Fixture,
