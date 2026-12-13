@@ -785,6 +785,62 @@ class AuditPage {
   };
 }
 
+/// `{ "hashes": ["<blake3>", …] }`.
+class BlobCheckRequest {
+  const BlobCheckRequest({required this.hashes});
+
+  factory BlobCheckRequest.fromJson(Map<String, dynamic> json) =>
+      BlobCheckRequest(
+        hashes: (json['hashes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> hashes;
+  Map<String, dynamic> toJson() => {
+    'hashes': hashes.map((item) => item).toList(),
+  };
+}
+
+/// Which hashes the caller's account holds, and which it does not.
+class BlobCheckResponse {
+  const BlobCheckResponse({required this.absent, required this.present});
+
+  factory BlobCheckResponse.fromJson(Map<String, dynamic> json) =>
+      BlobCheckResponse(
+        absent: (json['absent'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        present: (json['present'] as List<dynamic>)
+            .map((item) => BlobPresent.fromJson(item as Map<String, dynamic>))
+            .toList(),
+      );
+
+  final List<String> absent;
+  final List<BlobPresent> present;
+  Map<String, dynamic> toJson() => {
+    'absent': absent.map((item) => item).toList(),
+    'present': present.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// A hash the caller's account holds.
+class BlobPresent {
+  const BlobPresent({required this.blake3, required this.expiresAt});
+
+  factory BlobPresent.fromJson(Map<String, dynamic> json) => BlobPresent(
+    blake3: json['blake3'] as String,
+    expiresAt: DateTime.parse(json['expires_at'] as String),
+  );
+
+  final String blake3;
+  final DateTime expiresAt;
+  Map<String, dynamic> toJson() => {
+    'blake3': blake3,
+    'expires_at': expiresAt.toUtc().toIso8601String(),
+  };
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({
