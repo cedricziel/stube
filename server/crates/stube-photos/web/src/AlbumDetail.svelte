@@ -237,7 +237,6 @@
         }}
         canSetCover={album.role === "owner"}
         albumRevision={album.revision}
-        albumCover={album.cover}
         onrefresh={reread}
         oncovered={covered}
       />

@@ -276,21 +276,16 @@ export function editBody(
 }
 
 /**
- * What choosing `photo` as the cover of an album that shows `album.cover` sends: the cover alone,
- * or nothing when the album shows that choice already. The cover is chosen by the photo's global
- * id; `null` clears the choice and goes out as an explicit `null`, a key left out leaves the cover
- * as it is.
+ * What choosing `photo` as the cover sends: the cover alone, always. The cover an album shows is
+ * the chosen photo, else the newest one, and the client cannot tell the two apart, so it never
+ * decides that a choice changes nothing: the server does, and keeps the revision when it did not.
+ * The cover is chosen by the photo's global id; `null` clears the choice and goes out as an
+ * explicit `null`, while a key left out of an edit leaves the cover as it is.
  */
-export const coverEdit = (
-  album: { readonly cover: string | null },
-  photo: string | null,
-): AlbumEdit => (album.cover === photo ? {} : { cover: photo });
+export const coverEdit = (photo: string | null): AlbumEdit => ({ cover: photo });
 
 /** What the viewer says once the cover is chosen. */
 export const COVER_SET_MESSAGE = "Album cover set.";
-
-/** What the viewer says when the photo is the cover and nothing was sent. */
-export const COVER_ALREADY_MESSAGE = "This photo is already the album cover.";
 
 /**
  * What the viewer says when the album changed elsewhere before the choice arrived. The choice is
