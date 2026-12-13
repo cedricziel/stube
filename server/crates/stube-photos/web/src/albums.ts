@@ -135,12 +135,18 @@ export function createKeyHolder(newKey: () => string = () => crypto.randomUUID()
 
 /**
  * Whether a failed create may be sent again under the same key. The gateway stores and replays
- * every answer but a 5xx, a 4xx included, so only a request that got no answer (a network error, a
- * timeout, an abort) or a 5xx is retried with its key; after any other problem the next try needs a
- * new one, or it would only replay the problem.
+ * every answer except a 5xx, so after a stored answer, a 4xx included, the same key only replays it.
+ * Two 4xx answers are never stored and keep the key: a 429, which the rate limits give before the
+ * idempotency layer is reached (`stube-gateway` `table.rs`), and the 409 `conflict` for a request
+ * under this key that is still running (`idempotency/store.rs`, `begin`): a lost answer retried
+ * early. A new key then would make a second album. No answer at all (a network error, a timeout, an
+ * abort) keeps it too.
  */
 export const retriesWithSameKey = (error: unknown): boolean =>
-  !(error instanceof ProblemError) || error.status >= 500;
+  !(error instanceof ProblemError) ||
+  error.status >= 500 ||
+  error.status === 429 ||
+  (error.status === 409 && error.type === "urn:stube:problem:conflict");
 
 export interface DraftErrors {
   title?: string | undefined;

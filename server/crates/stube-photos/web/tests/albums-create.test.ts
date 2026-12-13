@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { album, json, open, pageOf, problem, type Options } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { pageStatus } from "./status.ts";
+import { pageStatus, recordStatus } from "./status.ts";
 
 beforeAll(polyfillDialog);
 
@@ -295,7 +295,7 @@ describe("New album dialog", () => {
     });
   });
 
-  it("escape_while_pending_keeps_the_result", async () => {
+  it("cancel_is_blocked_while_pending", async () => {
     let release: (response: Response) => void = () => undefined;
     await ready(
       () =>
@@ -307,13 +307,88 @@ describe("New album dialog", () => {
     await fill(dialog, "Summer");
     await submit(dialog);
 
-    await fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "New album" })).toBeNull();
-    release(made(2, "Summer"));
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(true);
+    const escape = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "New album" })).not.toBeNull();
 
+    release(made(2, "Summer"));
     await waitFor(() => {
       expect(screen.getAllByRole("listitem")[0]?.textContent).toContain("Summer");
     });
     expect(pageStatus().textContent).toBe("Album created");
+  });
+
+  it("lost_response_conflict_then_replay_creates_one_album", async () => {
+    // The gateway: a key whose request still runs answers 409 `conflict` and stores nothing; once it
+    // has finished, the same key replays the stored 201.
+    const store: unknown[] = [];
+    const finished = new Set<string>();
+    const app = await ready((sent, count) => {
+      const key = sent.key ?? "";
+      if (count === 1) {
+        store.push(created(2, "Summer"));
+        return Promise.reject(new TypeError("the answer was lost"));
+      }
+      if (!finished.has(key)) {
+        finished.add(key);
+        return problem("Conflict", 409, "urn:stube:problem:conflict");
+      }
+      return made(2, "Summer");
+    });
+    const said = recordStatus(pageStatus());
+    const dialog = await openDialog();
+    await fill(dialog, "Summer");
+
+    await submit(dialog);
+    expect(await failure(dialog)).toContain("Check your connection");
+    await submit(dialog);
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert").textContent).toBe("Still creating this album. Try again in a moment.");
+    });
+    await submit(dialog);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "New album" })).toBeNull();
+    });
+    expect(app.creates).toHaveLength(3);
+    expect(new Set(app.creates.map((sent) => sent.key)).size).toBe(1);
+    expect(app.creates[0]?.key).toMatch(/^".+"$/);
+    expect(store).toHaveLength(1);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(said.stop().filter((text) => text === "Album created")).toHaveLength(1);
+  });
+
+  it("create_completion_after_leaving_albums_is_ignored", async () => {
+    let release: () => void = () => undefined;
+    const store: unknown[] = [];
+    const app = open("/albums", {
+      albums: () => pageOf([album(1), ...store.map(() => album(7, { title: "Summer" }))]),
+      create: () =>
+        new Promise<Response>((resolve) => {
+          release = () => {
+            store.push(created(7, "Summer"));
+            resolve(made(7, "Summer"));
+          };
+        }),
+    });
+    await screen.findByRole("button", { name: "New album" });
+    const dialog = await openDialog();
+    await fill(dialog, "Summer");
+    await submit(dialog);
+
+    app.ctx.navigate("/");
+    await screen.findByRole("listbox", { name: "Photo timeline" });
+    const focused = document.activeElement;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(pageStatus().textContent).toBe("");
+    expect(document.activeElement).toBe(focused);
+
+    app.ctx.navigate("/albums");
+    expect(await screen.findByText("Summer")).not.toBeNull();
+    expect(app.albumRequests()).toHaveLength(2);
   });
 });

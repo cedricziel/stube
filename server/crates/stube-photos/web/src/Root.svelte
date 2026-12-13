@@ -1055,7 +1055,8 @@
         endScrub();
         return;
       }
-      if (next.query.toString() !== route.query.toString()) {
+      const queryChanged = next.query.toString() !== route.query.toString();
+      if (queryChanged) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
         bulkBusy = false;
@@ -1073,8 +1074,8 @@
         leaveSelecting();
       }
       route = next;
-      // Back from Albums the timeline is as it was left.
-      if (cameFromAlbums && timelineStarted) return;
+      // Back from Albums to the view it was left at, the timeline is as it was left.
+      if (cameFromAlbums && timelineStarted && !queryChanged) return;
       timelineStarted = true;
       void initialize();
     });

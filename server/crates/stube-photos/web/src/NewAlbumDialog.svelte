@@ -19,17 +19,14 @@
     signal,
     oncreated,
     onfocus,
-    onfailed,
   }: {
     open?: boolean;
     api: ApiAccess;
     signal: AbortSignal;
-    /** The album was created, whether or not the dialog is still there to show it. */
+    /** The album was created. */
     oncreated: (album: AlbumSummary) => void;
     /** The dialog has closed after a success: the place to put focus. */
     onfocus: (album: AlbumSummary) => void;
-    /** A create failed after the dialog was closed, with nothing left to show it in. */
-    onfailed: () => void;
   } = $props();
 
   const formId = $props.id();
@@ -39,12 +36,8 @@
   let description = $state("");
   let errors: DraftErrors = $state({});
   let message: string | null = $state(null);
-  /** Counts the times the dialog was opened: an answer for an earlier one is not this one's. */
-  let session = 0;
-  /** The session whose create is running. */
-  let pending: number | null = $state(null);
-  let current = $state(0);
-  const submitting = $derived(pending === current);
+  /** A create is running; the dialog stays until it has answered. */
+  let submitting = $state(false);
   let created: AlbumSummary | null = null;
 
   let wasOpen = false;
@@ -52,8 +45,6 @@
     const now = open;
     if (now && !wasOpen) {
       // Every opening is a session of its own: its fields and its idempotency key start over.
-      session += 1;
-      current = session;
       title = "";
       description = "";
       errors = {};
@@ -68,7 +59,23 @@
     created = null;
   }
 
+  // Escape would close the dialog on a create that has not answered yet, and with it the place the
+  // answer is shown in.
+  $effect(() => {
+    const dialog = form?.closest("dialog");
+    if (!dialog) return;
+    const keep = (event: Event) => {
+      if (submitting) event.preventDefault();
+    };
+    dialog.addEventListener("cancel", keep);
+    return () => {
+      dialog.removeEventListener("cancel", keep);
+    };
+  });
+
   function describe(error: unknown): string {
+    if (error instanceof ProblemError && error.status === 409 && error.type === "urn:stube:problem:conflict")
+      return "Still creating this album. Try again in a moment.";
     if (error instanceof ProblemError && error.status === 403) return "You can't create albums";
     if (error instanceof ProblemError && error.status < 500)
       return error.detail ?? error.title;
@@ -89,23 +96,18 @@
       return;
     }
     errors = {};
-    const mine = session;
-    pending = mine;
+    submitting = true;
     try {
       const album = await createAlbum(api, checked.value, keys.keyFor(checked.value), signal);
-      if (mine === session) keys.reset();
+      // The screen was left while the album was made: it shows on the next visit.
+      if (signal.aborted) return;
+      keys.reset();
       oncreated(album);
-      if (open && mine === session) {
-        created = album;
-        open = false;
-      }
+      created = album;
+      open = false;
     } catch (error) {
       if (signal.aborted) return;
-      if (mine === session && !retriesWithSameKey(error)) keys.reset();
-      if (!open || mine !== session) {
-        onfailed();
-        return;
-      }
+      if (!retriesWithSameKey(error)) keys.reset();
       const fields = error instanceof ProblemError && error.status === 400 ? serverFieldErrors(error) : {};
       if (fields.title !== undefined || fields.description !== undefined || fields.other !== undefined) {
         errors = { ...fields };
@@ -116,7 +118,7 @@
         message = describe(error);
       }
     } finally {
-      if (pending === mine) pending = null;
+      submitting = false;
     }
   }
 </script>
@@ -148,6 +150,7 @@
   </form>
   {#snippet actions()}
     <Button
+      disabled={submitting}
       onclick={() => {
         open = false;
       }}>Cancel</Button
