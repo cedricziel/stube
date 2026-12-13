@@ -225,7 +225,7 @@ SELECT core.enable_instance_scope('core.mcp_approvals', ARRAY['DELETE']);      -
 ```
 
 - **Audit writes:** each `tools/call` that reaches dispatch gets its own row, written in a separate `HouseholdTx` after the call, so rolled-back and cancelled calls are still recorded. Throttled and scope-denied calls feed an in-memory aggregator keyed by (household, account, client, tool, outcome). It flushes one row per key per minute with `count` and a NULL `arguments_hmac`, holds at most 10 000 keys, and folds overflow into tool `*`.
-- **Argument hash:** `arguments_hmac` is HMAC-SHA-256 over the RFC 8785 (JCS) form of the arguments without `idempotency_key`. The key is `Sealer::derive("mcp/audit-hmac/v1", &[])` (R59). Its MAC operation is the one open question below.
+- **Argument hash:** `arguments_hmac` is HMAC-SHA-256 over the RFC 8785 (JCS) form of the arguments without `idempotency_key`. The key is `Sealer::derive("mcp/audit-hmac/v1", &[])` (R59), derived once at startup. `DerivedKey::mac` returns a four-byte big-endian key version followed by the 32-byte HMAC; the column holds the HMAC alone, so the version prefix is dropped. The hash is for equality only and is not re-verified across a master key rotation.
 - **Cleanup:** an hourly `InstanceTx` task prunes audit rows older than `audit_retention_days` and expired confirmation nonces. A `dev.stube.core.household.deleted` subscriber purges all three tables in `InstanceTx` (R40).
 
 ### D5. Confirmation of destructive tools
@@ -375,4 +375,4 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 
 ## Open Questions
 
-1. **MAC with a derived key:** the audit argument hash needs a keyed MAC. If `DerivedKey` (R59) offers only `seal`/`open`, core-foundation should add `DerivedKey::mac(&[u8]) -> [u8; 32]` (HMAC-SHA-256). The behavior and specs stay the same either way.
+1. **MAC with a derived key:** resolved. `DerivedKey::mac` exists; the version prefix is dropped to fit the 32-byte column (D4, "Argument hash").

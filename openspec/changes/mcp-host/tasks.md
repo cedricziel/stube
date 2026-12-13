@@ -50,7 +50,7 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 ## 8. Audit log
 
-- [x] 8.1 `core.mcp_audit`, its RLS, instance-scope DELETE and both indexes already shipped in `0001_mcp_approvals` (group 4); prove them with `migrations::audit_rls_hides_other_households`, which also checks that an `InstanceTx` may delete audit rows.
+- [x] 8.1 `core.mcp_audit`, its RLS, the instance-scope DELETE policy and its indexes already shipped in `0001_mcp_approvals` (group 4). Proven by `migrations::audit_rls_hides_other_households` (household isolation) and `migrations::instance_scope_deletes_audit_across_households` (instance-scope DELETE).
 - [ ] 8.2 Write one row per dispatched `tools/call` in its own `HouseholdTx`, with HMAC over the JCS arguments. Add the per-minute aggregator for throttled and scope-denied calls. Failing tests `audit::successful_call_is_recorded`, `audit::denied_call_records_not_found_problem`, `audit::key_order_does_not_change_hash`, `audit::rolled_back_call_is_still_recorded`, `audit::arguments_are_not_stored`, `audit::throttled_calls_aggregate_into_one_row`.
 - [ ] 8.3 Add `GET /api/v1/mcp/audit` (sealed cursor, newest first, own or `view_audit`, `Agent` rejected), hourly retention pruning in `InstanceTx`, and a `household.deleted` purge subscriber for approvals and audit. Failing tests `audit_api::admin_sees_all_members`, `member_sees_own_only`, `agent_principal_is_403`, `entries_older_than_retention_are_pruned`, `household_deleted_purges_mcp_rows`.
 - [ ] 8.4 Regenerate `server/openapi.json` and the Dart client for the audit endpoint; proven by the OpenAPI snapshot test, then `make dart-check`.
