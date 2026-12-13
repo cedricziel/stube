@@ -89,7 +89,18 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           return;
         }
         if (confirmed ?? false) {
-          await _handle(await widget.registry.confirmSwitch(result));
+          final AddServerResult switched;
+          try {
+            switched = await widget.registry.confirmSwitch(result);
+          } on Object catch (error) {
+            if (mounted) {
+              _fail(_unexpectedMessage(error));
+            }
+            return;
+          }
+          if (mounted) {
+            await _handle(switched);
+          }
         } else {
           _addressFocus.requestFocus();
         }
@@ -233,9 +244,11 @@ class _SwitchDialog extends StatelessWidget {
     return AlertDialog(
       title: const Text('Use the server’s public address?'),
       scrollable: true,
+      // The choices live in the scrolling content: at large text sizes a long origin makes the
+      // "Use" label taller than the screen, and fixed actions could not scroll.
       content: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text('You entered:', style: Theme.of(context).textTheme.bodySmall),
           Text('$entered'),
@@ -245,20 +258,20 @@ class _SwitchDialog extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           Text('$public'),
+          SizedBox(height: tokens.space6),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: _target(),
+            child: Text('Use $public'),
+          ),
+          SizedBox(height: tokens.space2),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: _target(),
+            child: const Text('Cancel'),
+          ),
         ],
       ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          style: _target(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          style: _target(),
-          child: Text('Use $public'),
-        ),
-      ],
     );
   }
 }
