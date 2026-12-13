@@ -316,8 +316,9 @@ impl Audit {
         })
     }
 
-    /// Writes `entry`. The write runs detached, so a request dropped mid-call still leaves
-    /// its row; a failure is logged and never reaches the caller.
+    /// Writes `entry`. The write is spawned and awaited: the request waits for it, but it
+    /// still completes if the request future is dropped, so a cancelled request leaves its
+    /// row. A failure is logged and never reaches the caller.
     pub async fn record(&self, entry: Entry) {
         let store = Arc::clone(&self.store);
         match tokio::spawn(async move { store.write(entry).await }).await {
