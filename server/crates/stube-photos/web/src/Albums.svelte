@@ -85,6 +85,9 @@
     returnTo = null;
     await tick();
     if (controller.signal.aborted || route.kind !== "list") return;
+    // A list that was read late must not pull focus from where the member has gone meanwhile.
+    const held = document.activeElement;
+    if (held !== null && held !== document.body && !section?.contains(held)) return;
     (
       (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
       section?.querySelector<HTMLElement>("[data-albums-heading]")
@@ -129,7 +132,9 @@
     try {
       const page = await listAlbums(api, nextCursor, controller.signal);
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
-      items = [...items, ...page.items];
+      // A page can repeat an album that a write moved across the cursor; it is listed once.
+      const shown = new Set(items.map((item) => item.id));
+      items = [...items, ...page.items.filter((item) => !shown.has(item.id))];
       nextCursor = page.nextCursor;
       more = "idle";
       if (holdsFocus && page.nextCursor === null) {
