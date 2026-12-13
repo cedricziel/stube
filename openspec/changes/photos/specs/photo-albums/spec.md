@@ -181,6 +181,11 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** a member adds an asset they cannot see, or one they can view but do not hold in their library
 - **THEN** the first is skipped as `not-found` and the second is refused as `forbidden`
 
+#### Scenario: A skip reason does not reveal what the album holds
+
+- **WHEN** an owner adds a photo that the album already holds but that is now in the trash, or that the owner no longer sees or no longer holds in their library
+- **THEN** it is skipped as `not-found` when it is trashed or invisible, and as `forbidden` when it is only viewable, never as `already-present`; only a photo the owner holds can be `already-present`
+
 #### Scenario: A guest former owner
 
 - **WHEN** an account that owns an album is made a guest, or loses its household role, and reads
