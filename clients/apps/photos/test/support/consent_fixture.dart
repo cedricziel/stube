@@ -27,6 +27,9 @@ class SpySessions extends AccountSessions {
   /// The server and account of each call, in order.
   final adopted = <String>[];
 
+  /// Refuses the sign-in for this reason instead of keeping it, when set.
+  AdoptFailure? refuse;
+
   /// How many calls have returned, kept or refused.
   int returned = 0;
 
@@ -37,6 +40,11 @@ class SpySessions extends AccountSessions {
   Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
     adopted.add('${canonicalOrigin(server.origin)} ${result.account.subject}');
     await gate?.future;
+    final failure = refuse;
+    if (failure != null) {
+      returned++;
+      return AdoptFailed(failure);
+    }
     final kept = await super.adopt(server, result);
     returned++;
     return kept;
