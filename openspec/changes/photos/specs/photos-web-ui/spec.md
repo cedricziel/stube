@@ -640,9 +640,33 @@ The map view SHALL use MapLibre GL's CSP build with its worker served as a same-
 - **WHEN** no tile URL is configured and a member pans the map
 - **THEN** every request goes to the Stube origin
 
+### Requirement: Phone grid
+
+The timeline grid SHALL choose its columns from the width of its container, not from a media query: three columns below 560 px and four up to 959 px, with square tiles of at least the touch-target token, and from 960 px as many columns of the desktop row height as fit. The columns SHALL never decrease as the width grows, and any resize, of the width or of the height alone, SHALL keep the active tile in view, or else the scroll on the same part of the same month.
+
+#### Scenario: Phone grid
+
+- **WHEN** the container is 390 px wide
+- **THEN** the grid has three columns of square tiles of at least 44 px and no horizontal scroll, and at 720 px it has four
+
+#### Scenario: Desktop is unchanged
+
+- **WHEN** the container is 1280 px wide
+- **THEN** the grid has as many columns of 192 px rows as fit, as before
+
+#### Scenario: Keys follow the columns
+
+- **WHEN** a member presses Down, or Shift+Down in select mode, at phone width
+- **THEN** the active tile moves, or the range grows, by three tiles
+
+#### Scenario: Stable width and hidden grid
+
+- **WHEN** the content grows past the container's height so that a classic scrollbar would appear, or the container is hidden (measures no width) and shown again
+- **THEN** the columns and row height do not change because of the scrollbar, and the scroll position and active tile are those from before it was hidden
+
 ### Requirement: Public shared album and phone layout
 
-Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search), 3–4 grid columns, and a draggable scrubber thumb.
+Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search) and a draggable scrubber thumb, with the grid of the Phone grid requirement.
 
 #### Scenario: Outsider opens a link
 

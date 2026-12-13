@@ -32,6 +32,7 @@
     estimateRows,
     fetchBucketContents,
     fetchBuckets,
+    gridGeometry,
     monthLabel,
     PREVIEW_UNAVAILABLE,
     PREVIEW_UNAVAILABLE_SUFFIX,
@@ -370,7 +371,11 @@
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
   let viewportWidth = $state(0);
+  /** The padding either side of the tiles, which the square tiles of a phone do not use. */
+  let viewportInset = $state(0);
+  /** The desktop row height and the smallest tile, both tokens (see `gridGeometry`). */
   let targetRowHeight = $state(192);
+  let touchTarget = $state(44);
   let viewport: HTMLDivElement | undefined = $state();
 
   const view = $derived(route.query.get("view") ?? "timeline");
@@ -425,15 +430,57 @@
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
-  const columns = $derived(Math.max(1, Math.floor(viewportWidth / targetRowHeight)));
+  const geometry = $derived(gridGeometry(viewportWidth, targetRowHeight, touchTarget, viewportInset));
+  const columns = $derived(geometry.columns);
+  const rowHeight = $derived(geometry.rowHeight);
   const headerHeight = $derived(targetRowHeight / 3);
   const monthLayouts = $derived.by(() => {
     let top = 0;
     return buckets.map((bucket) => {
       const rowCount = estimateRows(bucket.count, columns);
-      const layout = { bucket, rowCount, top, height: headerHeight + rowCount * targetRowHeight };
+      const layout = { bucket, rowCount, top, height: headerHeight + rowCount * rowHeight };
       top += layout.height;
       return layout;
+    });
+  });
+
+  // A resize keeps the member where they were: the active tile stays in view when it was (judged by
+  // the viewport as it was before the resize), else the scroll stays on the same part of the same
+  // month. A change of the height alone moves no month, so it only reveals a tile that fell out.
+  let laidOut:
+    | { columns: number; rowHeight: number; height: number; layouts: typeof monthLayouts }
+    | undefined;
+  $effect(() => {
+    const now = { columns, rowHeight, height: viewportHeight, layouts: monthLayouts };
+    const before = laidOut;
+    laidOut = now;
+    if (
+      !before ||
+      (before.columns === columns && before.rowHeight === rowHeight && before.height === viewportHeight)
+    )
+      return;
+    untrack(() => {
+      const node = viewport;
+      if (!node || before.layouts.length !== now.layouts.length) return;
+      const from = before.layouts.findIndex(
+        (layout) => scrollTop >= layout.top && scrollTop < layout.top + layout.height,
+      );
+      const was = gridActive && before.layouts[gridActive.monthIndex];
+      const wasShown =
+        gridActive !== undefined &&
+        was !== undefined &&
+        was.top + headerHeight + Math.floor(gridActive.offset / before.columns) * before.rowHeight <
+          scrollTop + before.height &&
+        was.top + headerHeight + (Math.floor(gridActive.offset / before.columns) + 1) * before.rowHeight >
+          scrollTop;
+      const layout = now.layouts[from];
+      const earlier = before.layouts[from];
+      if (!wasShown && layout && earlier && before.layouts !== now.layouts) {
+        const next = layout.top + ((scrollTop - earlier.top) / earlier.height) * layout.height;
+        node.scrollTop = next;
+        scrollTop = next;
+      }
+      if (wasShown) void tick().then(revealActive);
     });
   });
 
@@ -507,8 +554,13 @@
     const node = viewport;
     if (!node) return;
     const measure = () => {
+      // A hidden scroller (display: none, a minimised window) measures nothing; keep the last layout.
+      if (node.clientWidth === 0) return;
       viewportHeight = node.clientHeight;
       viewportWidth = node.clientWidth;
+      const style = getComputedStyle(node);
+      viewportInset =
+        (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
     };
     measure();
     // A viewport that mounts later (after a view switch) is where it is, not where the last one was.
@@ -738,11 +790,11 @@
   function itemWindow(layout: { top: number; rowCount: number }) {
     const firstRow = Math.max(
       0,
-      Math.floor((scrollTop - layout.top - headerHeight) / targetRowHeight) - 2,
+      Math.floor((scrollTop - layout.top - headerHeight) / rowHeight) - 2,
     );
     const lastRow = Math.min(
       layout.rowCount,
-      Math.ceil((scrollTop + viewportHeight - layout.top) / targetRowHeight) + 2,
+      Math.ceil((scrollTop + viewportHeight - layout.top) / rowHeight) + 2,
     );
     return { firstItem: firstRow * columns, lastItem: lastRow * columns };
   }
@@ -750,8 +802,8 @@
   function revealActive(): void {
     const layout = gridActive && monthLayouts[gridActive.monthIndex];
     if (!gridActive || !layout || !viewport) return;
-    const top = layout.top + headerHeight + Math.floor(gridActive.offset / columns) * targetRowHeight;
-    const bottom = top + targetRowHeight;
+    const top = layout.top + headerHeight + Math.floor(gridActive.offset / columns) * rowHeight;
+    const bottom = top + rowHeight;
     let next = scrollTop;
     if (top - headerHeight < scrollTop) next = top - headerHeight;
     else if (bottom > scrollTop + viewportHeight) next = bottom - viewportHeight;
@@ -873,6 +925,10 @@
       getComputedStyle(document.documentElement).getPropertyValue("--space-16"),
     );
     if (Number.isFinite(rowToken) && rowToken > 0) targetRowHeight = rowToken * 3;
+    const touchToken = Number.parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue("--touch-target"),
+    );
+    if (Number.isFinite(touchToken) && touchToken > 0) touchTarget = touchToken;
     void initialize();
     return () => {
       window.removeEventListener("focus", focus);
@@ -1048,7 +1104,7 @@
           {:else if showsTiles(state) && state?.items.length === 0}
             <p class="month-state">No photos in this month.</p>
           {:else if state?.items.length}
-            <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * targetRowHeight}px">
+            <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * rowHeight}px">
               {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                 {@const index = firstItem + offset}
                 {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
@@ -1064,10 +1120,10 @@
                   aria-selected={picked}
                   tabindex="-1"
                   aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
-                  style:top="{Math.floor(index / columns) * targetRowHeight}px"
+                  style:top="{Math.floor(index / columns) * rowHeight}px"
                   style:left="{((index % columns) * 100) / columns}%"
                   style:width="{100 / columns}%"
-                  style:height="{targetRowHeight}px"
+                  style:height="{rowHeight}px"
                 >
                   {#if unavailable}
                     <div class="unavailable">
@@ -1197,6 +1253,8 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    /* Rows are as wide as the scroller, so a scrollbar that comes and goes would resize them. */
+    scrollbar-gutter: stable;
     padding: var(--space-4) var(--space-6);
     outline: none;
   }

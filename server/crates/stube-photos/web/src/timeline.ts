@@ -151,6 +151,32 @@ export const assetLabel = (asset: TimelineAsset): string =>
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
 export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
 
+/**
+ * The grid's columns and row height for a container `width`, of which `inset` is padding the tiles
+ * do not use.
+ *
+ * - Under 560 px: 3 columns.
+ * - 560 px up to 960 px: `max(4, floor(width / baseRow))` columns, which is always 4 (a `baseRow` of
+ *   192 gives 4 up to 959 px).
+ * - From 960 px: `floor(width / baseRow)` columns (never fewer than 4, so at least 5 at 960 px) of
+ *   exactly `baseRow`: the desktop grid.
+ *
+ * Below 960 px tiles are square and fill the width, never smaller than `touchTarget`, so a row is
+ * about 140 to 240 px tall (880 px wide: 4 columns of about 208 px) and grows with the width. A
+ * scroller that gains or loses a scrollbar therefore changes its row height; the timeline reserves
+ * the scrollbar's space (`scrollbar-gutter: stable`) so that the width stays put.
+ */
+export function gridGeometry(
+  width: number,
+  baseRow: number,
+  touchTarget = 44,
+  inset = 0,
+): { readonly columns: number; readonly rowHeight: number } {
+  if (width >= 960) return { columns: Math.max(4, Math.floor(width / baseRow)), rowHeight: baseRow };
+  const columns = width < 560 ? 3 : Math.max(4, Math.floor(width / baseRow));
+  return { columns, rowHeight: Math.max(touchTarget, (width - inset) / columns) };
+}
+
 export function estimateRows(count: number, columns: number): number {
   return Math.max(1, Math.ceil(count / Math.max(columns, 1)));
 }

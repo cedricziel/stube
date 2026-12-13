@@ -5364,6 +5364,266 @@ describe("Photos preview viewer", () => {
     }
   });
 
+  describe("Phone grid", () => {
+    const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
+    const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
+    const active = () => grid().getAttribute("aria-activedescendant");
+    /** The container is this wide from now on; a resize event tells the grid. */
+    const widen = async (width: number) => {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get: () => width,
+      });
+      window.dispatchEvent(new Event("resize"));
+      await tick();
+    };
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, n) =>
+        asset(n + 1, { taken_local: `2026-07-12T10:00:${String(n % 60).padStart(2, "0")}` }),
+      );
+    async function onPhone(count = 12, width = 390) {
+      const app = open(many(count));
+      await widen(width);
+      await tiles();
+      await waitFor(() => {
+        expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+      });
+      return app;
+    }
+
+    it("arrow_down_moves_by_phone_columns", async () => {
+      await onPhone();
+      grid().focus();
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowDown" });
+
+      expect(active()).toBe(`asset-${assetId(4)}`);
+      await fireEvent.keyDown(grid(), { key: "ArrowUp" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+    });
+
+    it("shift_arrow_range_uses_phone_columns", async () => {
+      await onPhone();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(1)));
+      grid().focus();
+
+      await fireEvent.keyDown(grid(), { key: "ArrowDown", shiftKey: true });
+
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("4 selected");
+      });
+      expect([1, 2, 3, 4, 5].map((n) => tile(n)?.getAttribute("aria-selected"))).toEqual([
+        "true",
+        "true",
+        "true",
+        "true",
+        "false",
+      ]);
+    });
+
+    /** A scroller whose position the test sets and reads, kept inside the content as a browser does. */
+    function scrollable(timeline: HTMLElement) {
+      const state = { top: 0 };
+      const furthest = () => {
+        const content = [...timeline.querySelectorAll<HTMLElement>(".month")].reduce(
+          (sum, month) => sum + Number.parseFloat(month.style.height),
+          0,
+        );
+        return Math.max(0, content - 600);
+      };
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => {
+          state.top = Math.min(state.top, furthest());
+          return state.top;
+        },
+        set: (value: number) => {
+          state.top = Math.min(Math.max(0, value), furthest());
+        },
+      });
+      return state;
+    }
+
+    it("resize_keeps_month_fraction_when_active_offscreen", async () => {
+      await onPhone(240, 960);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      // The active tile is the first one, then the member scrolls away from it.
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+      // 240 photos in five columns of 192 px under a 64 px header.
+      const before = 64 + 48 * 192;
+      scroll.top = before * 0.4;
+      await fireEvent.scroll(timeline);
+
+      await widen(390);
+
+      // Three columns of 130 px: the same part of the month is in view, and the first tile is not.
+      const after = 64 + 80 * 130;
+      await waitFor(() => {
+        expect(scroll.top / after).toBeCloseTo(0.4, 1);
+      });
+      expect(scroll.top).toBeGreaterThan(1000);
+      expect(document.getElementById(`asset-${assetId(1)}`)).toBeNull();
+    });
+
+    it("hidden_timeline_keeps_position_when_shown_again", async () => {
+      await onPhone(240, 390);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 70; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      const where = scroll.top;
+      const activeBefore = active();
+      expect(where).toBeGreaterThan(5000);
+      const month = () => {
+        const section = document.querySelector<HTMLElement>('[data-month-key="2026-07"]');
+        if (!section) throw new Error("the month is not rendered");
+        return section;
+      };
+      const monthHeight = month().style.height;
+
+      // Hidden (a minimised window, display: none) the scroller measures nothing at all.
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 0 });
+      await widen(0);
+      await tick();
+      // Nothing was measured, so nothing moves: the grid keeps its geometry and its place.
+      expect(month().style.height).toBe(monthHeight);
+      expect(scroll.top).toBe(where);
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+      await widen(390);
+
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      expect(scroll.top).toBe(where);
+      expect(active()).toBe(activeBefore);
+      expect(document.getElementById(active() ?? "")?.style.height).toBe("130px");
+      expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^33\.3/);
+    });
+
+    it("phone_width_virtualises_rows", async () => {
+      await onPhone(240);
+
+      const rendered = document.querySelectorAll('[role="option"]').length;
+
+      // Three columns of the rows in view plus the buffer, not the 240 tiles of the month.
+      expect(rendered).toBeGreaterThan(0);
+      expect(rendered % 3).toBe(0);
+      expect(rendered).toBeLessThanOrEqual(30);
+      const first = tile(1);
+      expect(first?.style.width).toMatch(/^33\.3/);
+      expect(first?.style.height).toBe("130px");
+    });
+
+    it("resize_keeps_active_tile_visible", async () => {
+      await onPhone(240, 960);
+      const timeline = grid();
+      let top = 0;
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 20; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      const before = active();
+
+      await widen(390);
+
+      // The active tile is still rendered and inside the viewport after the columns changed.
+      await waitFor(() => {
+        const node = document.getElementById(active() ?? "");
+        expect(node).not.toBeNull();
+        const tileTop = Number.parseFloat(node?.style.top ?? "NaN");
+        const canvasTop = 64;
+        expect(tileTop + canvasTop).toBeGreaterThanOrEqual(top - 1);
+        expect(tileTop + canvasTop).toBeLessThan(top + 600);
+      });
+      expect(active()).toBe(before);
+    });
+
+    /** The container is this wide and this tall from now on; one resize event tells the grid. */
+    const resize = async (width: number, height: number) => {
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => height });
+      await widen(width);
+    };
+    /** Opens at 390 px with the first tile active and its row at the bottom edge of a 600 px viewport. */
+    async function activeAtBottom() {
+      await onPhone(240, 390);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 12; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      return { timeline, scroll };
+    }
+    /** Whether the active tile's row lies inside a viewport of this height at this scroll position. */
+    const rowInView = (top: number, height: number) => {
+      const node = document.getElementById(active() ?? "");
+      if (!node) return false;
+      const row = 64 + Number.parseFloat(node.style.top);
+      return row >= top - 1 && row + Number.parseFloat(node.style.height) <= top + height + 1;
+    };
+
+    it("height_shrink_keeps_visible_active_tile_in_view", async () => {
+      const { scroll } = await activeAtBottom();
+      expect(rowInView(scroll.top, 600)).toBe(true);
+
+      await resize(390, 300);
+
+      // Only the height changed: the columns and the row height did not, yet the tile has to stay in view.
+      await waitFor(() => {
+        expect(rowInView(scroll.top, 300)).toBe(true);
+      });
+    });
+
+    it("height_shrink_with_offscreen_active_keeps_scroll", async () => {
+      const { timeline, scroll } = await activeAtBottom();
+      scroll.top = 20_000;
+      await fireEvent.scroll(timeline);
+      const where = scroll.top;
+      expect(rowInView(where, 600)).toBe(false);
+
+      await resize(390, 300);
+      await tick();
+      await tick();
+
+      // A height change alone does not move the grid, and the active tile stays where it was.
+      expect(scroll.top).toBe(where);
+      expect(rowInView(where, 300)).toBe(false);
+    });
+
+    it("width_and_height_change_uses_previous_height_for_visibility", async () => {
+      const { scroll } = await activeAtBottom();
+      expect(rowInView(scroll.top, 600)).toBe(true);
+
+      await resize(720, 300);
+
+      // The tile was in view at 600 px, so it is kept in view at 300 px, whatever the new columns are.
+      await waitFor(() => {
+        expect(rowInView(scroll.top, 300)).toBe(true);
+      });
+    });
+  });
+
   describe("Media type filter", () => {
     const radio = (name: string) => screen.getByRole("radio", { name });
     const checked = (name: string) => (radio(name) as HTMLInputElement).checked;
