@@ -501,6 +501,25 @@ export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
   return { kind: "failed", message: "The photo couldn't be removed from the album" };
 }
 
+/**
+ * What removing a selection did, in a sentence, from the server's own answer: the photos it
+ * removed, and the ones it did not find in the album (the only reason it skips). Photos the answer
+ * does not account for are not counted either way.
+ */
+export function removeSummary(result: RemoveResult): string {
+  const removed = result.removed.length;
+  const missing = result.skipped.length;
+  const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
+  if (removed === 0 && missing === 0) return "No photos were removed from this album";
+  const done =
+    removed === 0
+      ? "No photos were removed from this album"
+      : `Removed ${photos(removed)} from this album. ${removed === 1 ? "It's" : "They're"} still in your library`;
+  return missing === 0
+    ? done
+    : `${done}; ${photos(missing)} ${missing === 1 ? "was" : "were"} not in this album any more`;
+}
+
 /** What a failed removal says; a missing or forbidden album is gone for the member alike. */
 export function removeFailure(error: unknown): Extract<RemoveAnswer, { kind: "failed" }> {
   if (error instanceof ProblemError && (error.status === 404 || error.status === 403))

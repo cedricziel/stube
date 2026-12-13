@@ -7,6 +7,7 @@ import {
   removeAnswer,
   removeFailure,
   removeFromAlbum,
+  removeSummary,
 } from "../src/albums.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
@@ -33,7 +34,9 @@ describe("removeFromAlbum", () => {
     expect(url).toBe("/api/photos/v1/albums/00000000-0000-7000-8000-000000000001/assets/remove");
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("idempotency-key")).toBe('"k1"');
-    expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({ assets: [P(1), P(2)] });
+    expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({
+      assets: [P(1), P(2)],
+    });
     expect(result.removed).toEqual([P(1)]);
   });
 
@@ -92,5 +95,28 @@ describe("createRemoveKeyHolder", () => {
     expect(keys.keyFor(ID, [P(1)])).toBe("k2");
     keys.release("k2");
     expect(keys.keyFor(ID, [P(1)])).toBe("k3");
+  });
+});
+
+describe("removeSummary", () => {
+  const skipped = (n: number) => ({ id: P(n), reason: "not-found" });
+
+  it("tells_what_the_server_removed_and_what_it_did_not_find", () => {
+    const library = "still in your library";
+    expect(removeSummary({ removed: [P(1)], skipped: [] })).toBe(
+      `Removed 1 photo from this album. It's ${library}`,
+    );
+    expect(removeSummary({ removed: [P(1), P(2)], skipped: [] })).toBe(
+      `Removed 2 photos from this album. They're ${library}`,
+    );
+    expect(removeSummary({ removed: [P(1)], skipped: [skipped(2)] })).toBe(
+      `Removed 1 photo from this album. It's ${library}; 1 photo was not in this album any more`,
+    );
+    expect(removeSummary({ removed: [], skipped: [skipped(1), skipped(2)] })).toBe(
+      "No photos were removed from this album; 2 photos were not in this album any more",
+    );
+    expect(removeSummary({ removed: [], skipped: [] })).toBe(
+      "No photos were removed from this album",
+    );
   });
 });

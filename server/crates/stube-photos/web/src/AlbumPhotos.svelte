@@ -3,19 +3,29 @@
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
   import {
     createRemoveKeyHolder,
     listAlbumAssets,
     removeAnswer,
     removeFailure,
     removeFromAlbum,
+    removeSummary,
     retriesWithSameKey,
     staleCursor,
     type RemoveAnswer,
   } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
   import Viewer from "./Viewer.svelte";
+  import {
+    empty as emptySelection,
+    extend,
+    prune,
+    SELECTION_CAP,
+    toggle as toggleInSelection,
+    type Change,
+    type Selection,
+  } from "./selection.ts";
   import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
 
   /**
@@ -75,6 +85,12 @@
   let baseRow = $state(192);
   let touchTarget = $state(44);
   const failed = new SvelteSet<string>();
+  /** Select mode: a tile toggles into the selection instead of opening the viewer. */
+  let selecting = $state(false);
+  let selection: Selection = $state.raw(emptySelection);
+  let announcedCount = 0;
+  /** A removal of the selection is in flight; one request at a time. */
+  let bulkBusy = $state(false);
 
   const controller = new AbortController();
   const stop = () => {
@@ -107,6 +123,20 @@
     return () => {
       observer?.disconnect();
     };
+  });
+
+  // What the grid no longer holds leaves the selection.
+  $effect(() => {
+    if (selection.ids.size === 0) return;
+    selection = prune(selection, new Set(items.map((item) => item.id)));
+  });
+  // The count is said whenever it changes while selecting; leaving the mode says it once itself.
+  $effect(() => {
+    if (!selecting) return;
+    const size = selection.ids.size;
+    if (size === announcedCount) return;
+    announcedCount = size;
+    onannounce(`${String(size)} selected`);
   });
 
   const geometry = $derived(gridGeometry(width || 960, baseRow, touchTarget));
@@ -233,6 +263,13 @@
     await reveal();
   }
 
+  /** The photo the member points at: select mode toggles it, a Shift press extends the range. */
+  function pick(asset: TimelineAsset, shift: boolean): void {
+    if (shift) {
+      choose(extend(selection, items.map((item) => item.id), asset.id));
+    } else choose(toggleInSelection(selection, asset.id));
+  }
+
   function view(asset: TimelineAsset): void {
     activeId = asset.id;
     viewerId = asset.id;
@@ -283,6 +320,87 @@
     if (held !== null && held !== document.body) return;
     if (items.length > 0 && box?.isConnected) box.focus();
     else ontitle();
+  }
+
+  function choose(change: Change): void {
+    if (change.refused) onannounce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    else selection = change.selection;
+  }
+
+  /** Every way out of select mode says "0 selected" once, from an empty selection too. */
+  function leaveSelecting(announceExit = true): void {
+    const was = selecting;
+    selecting = false;
+    selection = emptySelection;
+    announcedCount = 0;
+    // A control that went with the mode may have held the focus; the grid takes it.
+    void tick().then(() => {
+      const held = document.activeElement;
+      if ((!held || held === document.body) && !viewerOpen) box?.focus();
+    });
+    if (was && announceExit) onannounce("0 selected");
+  }
+
+  /** One key per selection removed, kept while an answer may still be lost. */
+  const bulkKeys = createRemoveKeyHolder();
+  let bulkRun = 0;
+  let bar: HTMLElement | undefined = $state();
+
+  /**
+   * Takes the selected photos out of the album in one request. Only what was sent leaves the
+   * selection, so a choice made meanwhile stays; a failure changes nothing but what is said, and the
+   * same selection tried again sends the same key and bytes. The answer is the news: the photos it
+   * names (removed, or not found in the album) leave the grid, and the summary is made from it.
+   */
+  async function removeSelected(): Promise<void> {
+    if (bulkBusy || selection.ids.size === 0) return;
+    const sent = [...selection.ids];
+    const run = ++bulkRun;
+    const key = bulkKeys.keyFor(id, sent);
+    const current = (): boolean => !controller.signal.aborted && run === bulkRun;
+    bulkBusy = true;
+    try {
+      const result = await removeFromAlbum(api, id, sent, key, controller.signal);
+      bulkKeys.release(key);
+      if (!current()) return;
+      bulkBusy = false;
+      const accounted = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
+      await dropped(accounted);
+      onannounce(removeSummary(result));
+    } catch (error) {
+      if (!retriesWithSameKey(error)) bulkKeys.release(key);
+      if (!current()) return;
+      bulkBusy = false;
+      onannounce(removeFailure(error).message);
+    }
+  }
+
+  /**
+   * The photos leave the grid and the selection; focus goes to the nearest photo that stays (or the
+   * title when none does) unless the member has put it somewhere else on purpose.
+   */
+  async function dropped(gone: ReadonlySet<string>): Promise<void> {
+    const at = Math.max(0, items.findIndex((candidate) => candidate.id === activeId));
+    const survivors = items.filter((candidate) => !gone.has(candidate.id));
+    // The nearest photo that stays: the one after the active one, else the one before it.
+    const before = items.slice(0, at).reverse().find((candidate) => !gone.has(candidate.id));
+    const after = items.slice(at).find((candidate) => !gone.has(candidate.id));
+    const held = document.activeElement;
+    const mine =
+      !held || held === document.body || bar?.contains(held) === true || box?.contains(held) === true;
+    items = survivors;
+    activeId = (after ?? before)?.id ?? null;
+    selection = prune(selection, new Set(survivors.map((item) => item.id)));
+    if (selecting && selection.ids.size === 0) leaveSelecting(false);
+    else announcedCount = selection.ids.size;
+    onremoved?.();
+    void revalidate();
+    await tick();
+    if (controller.signal.aborted || viewerOpen || !mine) return;
+    if (survivors.length > 0 && box?.isConnected) {
+      box.focus();
+      void reveal();
+    } else ontitle();
   }
 
   /** Counts the re-reads started; only the latest one may replace what is shown. */
@@ -353,10 +471,29 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if ((event.key === "Enter" || event.key === " ") && activeAsset) {
+    if (event.key === " " && selecting && activeAsset) {
+      event.preventDefault();
+      pick(activeAsset, false);
+    } else if ((event.key === "Enter" || event.key === " ") && activeAsset) {
       event.preventDefault();
       view(activeAsset);
-    } else onMoveKey(event);
+    } else {
+      const before = activeAsset?.id ?? null;
+      onMoveKey(event);
+      // With Shift the selection grows from the anchor to the photo the arrow reached; the photo
+      // the member was on begins it when there is no anchor yet.
+      if (selecting && event.shiftKey && event.defaultPrevented && activeAsset)
+        choose(extend(selection, items.map((item) => item.id), activeAsset.id, selection.anchor ?? before));
+    }
+  }
+
+  // Esc leaves select mode and drops the selection, unless the viewer is the one that is open: its
+  // Esc is its own.
+  function onPageKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !selecting || viewerOpen) return;
+    if ((event.target as Element).closest("dialog")) return;
+    event.preventDefault();
+    leaveSelecting();
   }
 
   function onClick(event: MouseEvent): void {
@@ -365,11 +502,35 @@
     if (!asset) return;
     // The listbox holds the focus, whichever tile was pressed, so focus and the active photo agree.
     box?.focus();
-    view(asset);
+    if (selecting) {
+      activeId = asset.id;
+      pick(asset, event.shiftKey);
+    } else view(asset);
   }
 </script>
 
-<div class="photos" aria-busy={status === "loading" || undefined}>
+<!-- Esc leaves select mode wherever on this screen the focus is; the viewer's own Esc is its own. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="photos" aria-busy={status === "loading" || undefined} onkeydown={onPageKeydown}>
+  {#if status === "ready" && canRemove && items.length > 0}
+    <div class="select">
+      <Button
+        aria-pressed={selecting}
+        onclick={() => {
+          if (selecting) leaveSelecting();
+          else selecting = true;
+        }}>Select</Button
+      >
+    </div>
+  {/if}
+  {#if selecting && selection.ids.size > 0}
+    <div class="selection-bar" bind:this={bar}>
+      <Toolbar label="Selection">
+        <span class="selection-count">{selection.ids.size} selected</span>
+        <Button loading={bulkBusy} onclick={() => void removeSelected()}>Remove from album</Button>
+      </Toolbar>
+    </div>
+  {/if}
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading photos" /></div>
   {:else if status === "error" && problem}
@@ -384,6 +545,7 @@
       class="grid"
       role="listbox"
       aria-label="Photos in this album"
+      aria-multiselectable={selecting ? "true" : undefined}
       aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
       tabindex="0"
       style:height="{Math.ceil(items.length / columns) * rowHeight}px"
@@ -400,6 +562,8 @@
           width={100 / columns}
           height={rowHeight}
           active={index === active}
+          picked={selecting && selection.ids.has(asset.id)}
+          {selecting}
         />
       {/each}
     </div>
@@ -446,6 +610,11 @@
   .grid {
     position: relative;
     outline: none;
+  }
+  .selection-count {
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
   }
   .more {
     display: flex;
