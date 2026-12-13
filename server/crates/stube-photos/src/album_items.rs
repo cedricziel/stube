@@ -112,7 +112,7 @@ pub(crate) async fn add(
     request: PhotosAddAssets,
     max_items: usize,
 ) -> Result<PhotosAddedAssets, Problem> {
-    let account = lock_own_album(ctx, tx, principal, album).await?;
+    let (account, _) = own_album(ctx, tx, principal, album, true).await?;
     let ids = request.ids()?;
     let (mut outcome, candidates) = classify(ctx, tx, principal, album, account, ids).await?;
     if candidates.is_empty() {
@@ -151,13 +151,14 @@ pub(crate) async fn add(
 }
 
 /// The gate: a household role that may use albums, album `view` and the owner row, which it
-/// locks until commit. Returns the caller's account.
-async fn lock_own_album(
+/// locks until commit when `lock` is set. Returns the caller's account and the album's sort.
+pub(crate) async fn own_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
-) -> Result<Uuid, Problem> {
+    lock: bool,
+) -> Result<(Uuid, String), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     crate::state::ensure_member(principal)?;
     if !holds_role(principal) {
@@ -168,16 +169,20 @@ async fn lock_own_album(
     if !ctx.authz()?.check(tx, principal, "view", &object).await? {
         return Err(not_found());
     }
-    let owner: Option<Uuid> =
-        sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1 FOR UPDATE")
-            .bind(album)
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    if owner != Some(account) {
-        return Err(not_found());
+    let statement = if lock {
+        "SELECT owner_account, sort FROM albums WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT owner_account, sort FROM albums WHERE id = $1"
+    };
+    let row: Option<(Uuid, String)> = sqlx::query_as(statement)
+        .bind(album)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    match row {
+        Some((owner, sort)) if owner == account => Ok((account, sort)),
+        _ => Err(not_found()),
     }
-    Ok(account)
 }
 
 /// Sorts `ids` into the ones to add and the ones to skip, each skipped with the reason the

@@ -194,7 +194,7 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 #### Scenario: Hidden photos stay out of albums
 
 - **WHEN** a member has hidden a photo, as their own state, that their album holds or that they try to add
-- **THEN** the album's count and cover leave it out (a hidden explicit cover gives way to the next visible held photo), the add skips it as `not-found` even if the album already holds it, and an add that only skipped photos changes nothing; another account's hidden flag has no effect on the member
+- **THEN** the album's count, cover and item listing leave it out (a hidden explicit cover gives way to the next visible held photo), the add skips it as `not-found` even if the album already holds it, and an add that only skipped photos changes nothing; another account's hidden flag has no effect on the member
 
 #### Scenario: A guest former owner
 

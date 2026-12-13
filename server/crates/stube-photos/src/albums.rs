@@ -1342,7 +1342,12 @@ pub(crate) mod tests {
     }
 
     /// A photo `who` holds, placed in `album`.
-    async fn held(tx: &mut HouseholdTx, album: Uuid, who: &Principal, taken: &str) -> Uuid {
+    pub(crate) async fn held(
+        tx: &mut HouseholdTx,
+        album: Uuid,
+        who: &Principal,
+        taken: &str,
+    ) -> Uuid {
         let id = asset(tx, who, Uuid::now_v7(), taken).await;
         item(tx, album, id, who).await;
         id

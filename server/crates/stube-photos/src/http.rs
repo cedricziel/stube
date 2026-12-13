@@ -82,34 +82,34 @@ struct PhotosTimelineBucketContents {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-struct PhotosTimelineBucketItem {
-    id: String,
-    taken_local: String,
-    w: Option<i32>,
-    h: Option<i32>,
-    kind: String,
-    duration_ms: Option<i32>,
-    favourite: bool,
+pub(crate) struct PhotosTimelineBucketItem {
+    pub(crate) id: String,
+    pub(crate) taken_local: String,
+    pub(crate) w: Option<i32>,
+    pub(crate) h: Option<i32>,
+    pub(crate) kind: String,
+    pub(crate) duration_ms: Option<i32>,
+    pub(crate) favourite: bool,
     /// Whether the caller archived the asset; the caller's own state, as `favourite` is.
-    archived: bool,
-    thumbhash: Option<String>,
-    thumb_v: String,
+    pub(crate) archived: bool,
+    pub(crate) thumbhash: Option<String>,
+    pub(crate) thumb_v: String,
     /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
-    has_motion: bool,
+    pub(crate) has_motion: bool,
 }
 
 #[derive(sqlx::FromRow)]
-struct PhotosTimelineBucketItemRow {
-    id: Uuid,
-    taken_local: time::PrimitiveDateTime,
-    width: Option<i32>,
-    height: Option<i32>,
-    kind: String,
-    duration_ms: Option<i32>,
-    favourite: bool,
-    archived: bool,
-    thumbhash: Option<Vec<u8>>,
-    thumb_v: String,
+pub(crate) struct PhotosTimelineBucketItemRow {
+    pub(crate) id: Uuid,
+    pub(crate) taken_local: time::PrimitiveDateTime,
+    pub(crate) width: Option<i32>,
+    pub(crate) height: Option<i32>,
+    pub(crate) kind: String,
+    pub(crate) duration_ms: Option<i32>,
+    pub(crate) favourite: bool,
+    pub(crate) archived: bool,
+    pub(crate) thumbhash: Option<Vec<u8>>,
+    pub(crate) thumb_v: String,
 }
 
 /// The REST routes of `/api/photos/v1`.
@@ -1508,31 +1508,38 @@ async fn bucket_items(
     .map_err(|error| Problem::internal(&error))?;
     let playable = playable_stills(tx, principal, ids, &rows).await?;
     rows.into_iter()
-        .map(|row| {
-            let global_id = stube_sdk::ids::GlobalId::from_parts("photos", "asset", row.id)
-                .map_err(|error| Problem::internal(&error))?;
-            Ok(PhotosTimelineBucketItem {
-                id: global_id.to_string(),
-                taken_local: row.taken_local.to_string(),
-                w: row.width,
-                h: row.height,
-                kind: row.kind,
-                duration_ms: row.duration_ms,
-                favourite: row.favourite,
-                archived: row.archived,
-                thumbhash: row
-                    .thumbhash
-                    .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
-                thumb_v: row.thumb_v,
-                has_motion: playable.contains(&row.id),
-            })
-        })
+        .map(|row| item_of(row, &playable))
         .collect()
+}
+
+/// One item of a timeline bucket or an album, as the caller sees it; `playable` holds the
+/// stills whose clip the caller may play.
+pub(crate) fn item_of(
+    row: PhotosTimelineBucketItemRow,
+    playable: &HashSet<Uuid>,
+) -> Result<PhotosTimelineBucketItem, Problem> {
+    let global_id = stube_sdk::ids::GlobalId::from_parts("photos", "asset", row.id)
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(PhotosTimelineBucketItem {
+        id: global_id.to_string(),
+        taken_local: row.taken_local.to_string(),
+        w: row.width,
+        h: row.height,
+        kind: row.kind,
+        duration_ms: row.duration_ms,
+        favourite: row.favourite,
+        archived: row.archived,
+        thumbhash: row
+            .thumbhash
+            .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
+        thumb_v: row.thumb_v,
+        has_motion: playable.contains(&row.id),
+    })
 }
 
 /// The listed stills whose clip the caller may play: it is among the `visible` ids, and
 /// `/motion` would serve it. Links never play motion.
-async fn playable_stills(
+pub(crate) async fn playable_stills(
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
     visible: &[Uuid],
