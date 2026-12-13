@@ -51,6 +51,41 @@ a device. Everything below is manual and untested until someone does it:
 
 Do not change `android:allowBackup` until these have been done.
 
+## Photos library access (mobile-apps group 12, 12.1b)
+
+The Photos app reads the device photo library through `photo_manager` and
+declares read-only access (design D7, D8). The automated tests pin the plugin's
+channel traffic (the filter, the call order, that nothing prompts) and the
+declarations in `AndroidManifest.xml` and `Info.plist`. What the operating
+system then does needs a device. **Every item here is PENDING: nothing below is
+claimed to work until a person has run it.** Use a library with a few hundred
+items, including a Live Photo, a video and an edited photo.
+
+- **Permission states, without prompts.** With access never asked, denied,
+  restricted (iOS, with a Screen Time restriction), limited and full, the app
+  reports each state and a scan raises no system prompt. On Android, check
+  Android 12 and older, 13 and 14 or newer (partial access).
+- **Limited access.** Share only some items: the scan lists exactly those, and
+  the count matches. On iOS, no automatic limited-access alert appears on launch
+  or during a scan (`PHPhotoLibraryPreventAutomaticLimitedAccessAlert`).
+- **Denied or not asked.** The scan lists nothing and does not ask.
+- **Android Activity.** Read the permission with the app in the foreground and
+  from a background run: note whether the read fails without an `Activity`. A
+  failure must surface as a platform failure; the permission check is never
+  bypassed (the background strategy is decided with the scheduler, 15.x).
+- **Live Photo pairing.** A Live Photo lists a still and a paired video. The
+  video's name is derived as `<still stem>.MOV`; compare it with the video
+  resource's real name in Photos, for an unedited and an edited Live Photo.
+- **Order.** Items come newest first. On Android the order is by when each item
+  entered MediaStore, so it is approximate; check a photo taken long ago and
+  saved today.
+- **Undated and unusual items.** Items without a creation date, very small or
+  very large images, and very short and very long videos all appear.
+- **Hidden items (iOS).** Hidden photos are not listed, a known gap awaiting a
+  product decision. Confirm that and note any change.
+- **No writes.** The library's contents, favourites and albums are unchanged
+  after a scan.
+
 ## Screen readers on the start screens (mobile-apps group 17)
 
 Widget tests check the semantics the Photos start screens declare (headings,
