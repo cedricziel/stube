@@ -527,6 +527,24 @@ mod tests {
             exec(
                 db.db(),
                 home,
+                "DELETE FROM album_items WHERE album_id = $2 AND asset_id <> $1",
+                cover,
+                id,
+            )
+            .await;
+            exec(
+                db.db(),
+                home,
+                "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+                 SELECT household_id, id, $1, owner_account FROM albums WHERE id = $2 \
+                 ON CONFLICT DO NOTHING",
+                cover,
+                id,
+            )
+            .await;
+            exec(
+                db.db(),
+                home,
                 "UPDATE albums SET cover_asset_id = $1 WHERE id = $2",
                 cover,
                 id,
