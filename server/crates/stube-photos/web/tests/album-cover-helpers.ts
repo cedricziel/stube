@@ -31,7 +31,7 @@ export function server(
     cover?: string | null;
     script?: Scripted;
     /** Answers `GET /albums/{id}` instead of the server, `count` being the reads so far. */
-    read?: (count: number) => Response | undefined;
+    read?: (count: number) => Response | Promise<Response> | undefined;
   } = {},
 ) {
   // Like the real album: `chosen` is what the owner picked (or nothing), and the cover everyone

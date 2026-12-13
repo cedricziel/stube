@@ -6,6 +6,11 @@
   import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
   import {
     bulkRemoveFailure,
+    COVER_CONFLICT_MESSAGE,
+    COVER_SET_MESSAGE,
+    coverEdit,
+    coverFailure,
+    createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
     removeAnswer,
@@ -13,7 +18,10 @@
     removeFromAlbum,
     removeSummary,
     retriesWithSameKey,
+    stamp,
     staleCursor,
+    updateAlbum,
+    type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
@@ -44,6 +52,10 @@
     onstale,
     canRemove = false,
     onremoved,
+    canSetCover = false,
+    albumRevision = 0,
+    onrefresh,
+    oncovered,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -64,6 +76,14 @@
     canRemove?: boolean;
     /** A photo left the album: the album is read again for its revision and cover. */
     onremoved?: () => void;
+    /** Whether the viewer offers "Set as album cover": the album is the member's own. */
+    canSetCover?: boolean;
+    /** The revision of the album as the screen last read it. */
+    albumRevision?: number;
+    /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
+    onrefresh?: () => Promise<AlbumDetail | null>;
+    /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
+    oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -319,6 +339,54 @@
     if (left()) return;
     if (answer.kind === "failed") say(answer.message);
     else await removed(assetId, answer.message);
+  }
+
+  /** A cover change is pending: one per album, kept while the viewer closes and opens again. */
+  let coverPending = $state(false);
+  /** One key per revision and edit, kept while an answer may still be lost. */
+  const coverKeys = createEditKeyHolder();
+
+  /**
+   * Makes one photo the album's cover, once while a change is pending (of any photo: the album has
+   * one cover). A retry after a failure with no answer sends the same key and bytes; an answer the
+   * server stored ends the key. A refusal as stale reads the album again, says the album changed
+   * elsewhere and sends nothing more: the member decides again with the album as it is now, and a
+   * newer cover is never overwritten by a choice made against an older album. The one message that
+   * comes of it is said where the member can hear it (see `say`); an album that was left says
+   * nothing, and focus is never moved.
+   */
+  async function setCover(photo: string): Promise<void> {
+    if (!canSetCover || coverPending || left()) return;
+    coverPending = true;
+    try {
+      await sendCover(photo);
+    } finally {
+      coverPending = false;
+    }
+  }
+
+  async function sendCover(photo: string): Promise<void> {
+    const edit = coverEdit(photo);
+    const key = coverKeys.keyFor(id, albumRevision, edit);
+    const sentAt = stamp();
+    try {
+      const saved = await updateAlbum(api, id, albumRevision, edit, key, controller.signal);
+      coverKeys.release(key);
+      if (left()) return;
+      oncovered?.(saved, sentAt);
+      say(COVER_SET_MESSAGE);
+    } catch (error) {
+      if (left()) return;
+      if (!retriesWithSameKey(error)) coverKeys.release(key);
+      const failure = coverFailure(error);
+      if (failure.kind !== "stale") {
+        say(failure.message);
+        return;
+      }
+      await onrefresh?.();
+      if (left()) return;
+      say(COVER_CONFLICT_MESSAGE);
+    }
   }
 
   /**
@@ -639,6 +707,9 @@
     {canRemove}
     onremove={(asset: string) => void remove(asset)}
     removing={(asset: string) => pending.has(asset)}
+    {canSetCover}
+    onsetcover={(asset: string) => void setCover(asset)}
+    {coverPending}
     {notice}
     onstate={revalidate}
     {onannounce}
