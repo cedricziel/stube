@@ -10,6 +10,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
+  import AddToAlbum from "./AddToAlbum.svelte";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
@@ -37,6 +38,7 @@
     openFile,
     canDownload,
     canChangeState,
+    canAddToAlbum = false,
     onstate,
     onannounce,
     signal,
@@ -58,6 +60,8 @@
     canDownload: boolean;
     /** Whether this session may change the asset's own state; share links have no account for it. */
     canChangeState: boolean;
+    /** Whether this session may use albums; a link or a guest is not offered Add to album. */
+    canAddToAlbum?: boolean;
     /** Reads the timeline again after a state write; resolves once it has. */
     onstate?: () => Promise<void>;
     /** Says what a change did once the viewer closed because of it, as the viewer is gone. */
@@ -255,7 +259,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open) return;
+      if (!open || adding) return;
       const active = document.activeElement;
       const stranded =
         !active ||
@@ -458,6 +462,23 @@
   const archivedNow = $derived(valueOf("archived"));
   /** What the last archive or unarchive did, for the viewer to show until the member moves on. */
   let note = $state<string | null>(null);
+  /** The album picker is open for the asset it was opened on, which is `addIds`. */
+  let adding = $state(false);
+  let addIds: readonly string[] = $state.raw([]);
+  function openAdd(): void {
+    if (!canAddToAlbum || !asset) return;
+    addIds = [asset.id];
+    adding = true;
+  }
+  // The picker answers for the photo it was opened on, in the viewer it was opened in: once either
+  // has gone, so has the picker, and an answer that comes later finds it closed and is dropped.
+  $effect(() => {
+    if (adding && (!open || asset?.id !== addIds[0])) adding = false;
+  });
+  /** The photo is in the album and the picker has closed; the viewer says so until the member moves on. */
+  function added(message: string): void {
+    if (open && asset?.id === addIds[0]) note = message;
+  }
   /** What the viewer says about the asset on screen: one message at a time, the newest news first. */
   const statusText = $derived.by(() => {
     if (writeFailed && writeError) return writeFailed.message;
@@ -629,7 +650,7 @@
   ]);
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!open || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open || adding || event.altKey || event.ctrlKey || event.metaKey) return;
     // The player's own controls take the arrow keys, to seek.
     if (event.target instanceof Element && event.target.closest("video")) return;
     // The zoomed photo's scroller pans with the arrow keys and the page keys, natively.
@@ -829,6 +850,9 @@
         onclick={() => void change("archived", !archivedNow)}
       />
     {/if}
+    {#if canAddToAlbum && asset}
+      <IconButton label="Add to album" icon="photos" onclick={openAdd} />
+    {/if}
     {#if canDownload && asset}
       <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
       <IconButton
@@ -843,6 +867,10 @@
     <IconButton label="Close" icon="close" onclick={() => (open = false)} />
   {/snippet}
 </Dialog>
+
+{#if canAddToAlbum}
+  <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
+{/if}
 
 <style>
   .frame {
