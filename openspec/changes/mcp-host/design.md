@@ -175,6 +175,8 @@ _Alternative rejected:_ passing handler closures to `add_tool`. Closures cannot 
 | `core.mcp_audit`         | Tool call audit, aggregated for throttled and scope-denied calls             |
 | `core.mcp_confirmations` | Consumed confirmation nonces (single use)                                    |
 
+All three ship in `0001_mcp_approvals` (group 4).
+
 ```sql
 CREATE TABLE core.mcp_approvals (
   id                uuid        PRIMARY KEY,               -- UUIDv7; API id stube:core:mcp-approval:<id>
@@ -360,12 +362,7 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 
 ## Migration Plan
 
-1. Forward-only, schema-only migrations embedded in `stube-mcp`:
-   - `0001_mcp_approvals` (group 4)
-   - `0002_mcp_audit` (group 8)
-   - `0003_mcp_confirmations` (group 9)
-
-   Each enables RLS only through core-foundation's helpers.
+1. One forward-only, schema-only migration embedded in `stube-mcp`: `0001_mcp_approvals` (group 4). It holds all three tables (`mcp_approvals`, `mcp_audit`, `mcp_confirmations`) and enables RLS only through core-foundation's helpers. Groups 8 and 9 add behavior over those tables, not migrations.
 
 2. `mcp.enabled` defaults to `false` until group 15, so partial merges never expose an unaudited endpoint.
 3. Rollback: set `mcp.enabled = false`, or restore the pre-upgrade backup and run the previous binary (R23).
