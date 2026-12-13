@@ -1,0 +1,126 @@
+import 'backup_ledger.dart';
+import 'library_source.dart';
+
+/// The result of [scanLibrary].
+sealed class ScanOutcome {
+  const ScanOutcome();
+}
+
+/// The library is not readable, so nothing was enumerated or written.
+final class ScanNoAccess extends ScanOutcome {
+  /// Access was [access], which is not full or limited.
+  const ScanNoAccess(this.access);
+
+  /// Denied, restricted or not determined.
+  final LibraryAccess access;
+}
+
+/// A scan that read the library.
+final class ScanCompleted extends ScanOutcome {
+  /// A scan under [access] that saw [assets] assets.
+  const ScanCompleted({
+    required this.access,
+    required this.assets,
+    required this.summary,
+  });
+
+  /// Full or limited.
+  final LibraryAccess access;
+
+  /// How many assets the source returned.
+  final int assets;
+
+  /// What the ledger did with their resources.
+  final ScanSummary summary;
+
+  /// Under limited access, how many items the person selected ("Backing up N
+  /// selected items"); null under full access.
+  int? get selectedItems => access == LibraryAccess.limited ? assets : null;
+}
+
+/// The library source failed. Carries no id, name or path, only the cause's
+/// runtime type.
+final class LibraryScanFailed implements Exception {
+  /// A source failure whose cause had runtime type [causeType].
+  const LibraryScanFailed(this.causeType);
+
+  /// The cause's runtime type, never its message.
+  final String causeType;
+
+  @override
+  String toString() => 'LibraryScanFailed';
+}
+
+const int _batchSize = 200;
+
+/// Records what [source] shows into [ledger] for [deviceId], reading no
+/// content. New and modified resources become pending (see
+/// [BackupLedger.recordScan]); rows for items the source no longer shows are
+/// left alone, so narrowing access never forgets a backup.
+///
+/// Without full or limited access nothing is enumerated or written. Whether a
+/// changed resource is an edit is not decided here: the ledger keeps the Files
+/// link and its content identity across the reset, and [uploadPlanFor] decides
+/// once the content is hashed again. Batches commit as they go, so a failure
+/// mid-stream leaves the earlier batches recorded and a retry is safe.
+///
+/// Source failures become [LibraryScanFailed]; ledger refusals pass through.
+Future<ScanOutcome> scanLibrary(
+  LibrarySource source,
+  BackupLedger ledger,
+  String deviceId,
+) async {
+  try {
+    final access = await source.access();
+    if (access != LibraryAccess.full && access != LibraryAccess.limited) {
+      return ScanNoAccess(access);
+    }
+    var added = 0, changed = 0, unchanged = 0, assets = 0;
+    final batch = <LibraryAsset>[];
+
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final scanned = <ScannedResource>[];
+      for (final asset in batch) {
+        for (final r in resourcesOf(asset)) {
+          scanned.add(
+            ScannedResource(
+              localId: asset.localId,
+              resource: r.resource,
+              modifiedAt: asset.modifiedAt,
+              takenAt: asset.takenAt,
+            ),
+          );
+        }
+      }
+      final summary = await ledger.recordScan(deviceId, scanned);
+      added += summary.added;
+      changed += summary.changed;
+      unchanged += summary.unchanged;
+      batch.clear();
+    }
+
+    await for (final asset in source.assets()) {
+      assets++;
+      batch.add(asset);
+      if (batch.length >= _batchSize) await flush();
+    }
+    await flush();
+    return ScanCompleted(
+      access: access,
+      assets: assets,
+      summary: ScanSummary(
+        added: added,
+        changed: changed,
+        unchanged: unchanged,
+      ),
+    );
+  } on LedgerException {
+    rethrow;
+  } on Object catch (cause, stack) {
+    Error.throwWithStackTrace(
+      LibraryScanFailed(cause.runtimeType.toString()),
+      stack,
+    );
+  }
+}
