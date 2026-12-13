@@ -1979,6 +1979,78 @@
         ],
         "type": "object"
       },
+      "PhotosAlbumPage": {
+        "description": "One page of the caller's albums.",
+        "properties": {
+          "items": {
+            "description": "The albums, newest change first.",
+            "items": {
+              "$ref": "#/components/schemas/PhotosAlbumSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PhotosAlbumSummary": {
+        "description": "One album in a list.",
+        "properties": {
+          "count": {
+            "description": "The photos in the album that the caller holds and that are not in the trash.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "cover": {
+            "description": "The global id of the cover asset; see [`held_items`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "description": "The global album id, `stube:photos:album:<uuid>`.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The caller's role; `owner` while albums are owner-only.",
+            "type": "string"
+          },
+          "shared": {
+            "description": "Whether the album is shared; always `false` while albums are owner-only.",
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "count",
+          "role",
+          "shared",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "PhotosAsset": {
         "description": "One asset as its reader may see it. Fields a caller may not see are absent, not null.",
         "properties": {
@@ -6212,6 +6284,111 @@
       }
     },
     "/api/photos/v1/albums": {
+      "get": {
+        "description": "Lists the caller's own albums, newest change first. `filter` is `owned` (the default), `shared` or `all`: while albums are owner-only `shared` is empty and `all` is the same as `owned`. `count` is the photos in the album that the caller holds and that are not in the trash; `cover` is the chosen cover while it is one of them, otherwise the newest of them. A guest gets an empty page.",
+        "operationId": "listAlbums",
+        "parameters": [
+          {
+            "description": "`owned` (default), `shared` or `all`",
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page size, 1 to 200 (default 50)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosAlbumPage"
+                }
+              }
+            },
+            "description": "A page of the caller's albums"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: an unknown `filter`, or a `cursor` not issued for this query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: share links and principals without an account"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller's library exceeds the configured limit"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      },
       "post": {
         "operationId": "createAlbum",
         "parameters": [
