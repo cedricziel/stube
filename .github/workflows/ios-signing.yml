@@ -10,6 +10,16 @@ on:
         required: true
         type: choice
         options: [photos, general, both]
+      testflight:
+        description: Upload the Photos build to internal TestFlight testers (main only, app photos, needs a version)
+        required: false
+        type: boolean
+        default: false
+      version:
+        description: Release version as MAJOR.MINOR.PATCH, only with the TestFlight option
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -18,7 +28,7 @@ jobs:
   archives:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.testflight && 120 || 90 }}
     env:
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
       APP: ${{ inputs.app || 'both' }}
@@ -41,6 +51,35 @@ jobs:
           ruby-version-file: clients/.ruby-version
           bundler-cache: true
           working-directory: clients
+
+      - name: Check the TestFlight request
+        env:
+          TESTFLIGHT: ${{ inputs.testflight && 'true' || 'false' }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$TESTFLIGHT" != "true" ]]; then
+            if [[ -n "$RELEASE_VERSION" ]]; then
+              echo "A release version is only used with the TestFlight option" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          if [[ "$EVENT" != "workflow_dispatch" || "$REF" != "refs/heads/main" ]]; then
+            echo "The TestFlight upload runs only from a manual dispatch on main" >&2
+            exit 1
+          fi
+          if [[ "$APP" != "photos" ]]; then
+            echo "The TestFlight upload is only for the Photos app" >&2
+            exit 1
+          fi
+          version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $version_pattern ]]; then
+            echo "The release version must use MAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
 
       - name: Prepare signing credentials
         env:
@@ -67,6 +106,7 @@ jobs:
           printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
 
       - name: Build signed archives
+        if: ${{ !inputs.testflight }}
         working-directory: clients
         run: |
           set -euo pipefail
@@ -79,3 +119,10 @@ jobs:
               ;;
             *) echo "Unsupported app selection" >&2; exit 2 ;;
           esac
+
+      - name: Build and upload the internal Photos TestFlight build
+        if: ${{ inputs.testflight && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        working-directory: clients
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: bundle exec fastlane ios testflight version:"$RELEASE_VERSION" app:photos
