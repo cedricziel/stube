@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -137,16 +139,6 @@ void main() {
   Finder text(String value) => find.text(value);
   Finder button(String label) => find.widgetWithText(TextButton, label);
   final dontFollow = "Don't follow $_second";
-
-  /// Lets real I/O and what waits on it run for a while, as a person would wait.
-  Future<void> elapse(WidgetTester tester) async {
-    for (var i = 0; i < 12; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
 
   Future<void> until(WidgetTester tester, String shown) => settle(
     tester,
@@ -283,6 +275,133 @@ void main() {
       expect(stored()['pendingServer'], _second);
     });
 
+    for (final fail in [false, true]) {
+      testWidgets('another_address_waits_while_dont_follow_saves_fail_$fail', (
+        tester,
+      ) async {
+        final alex = await adopt(tester, 'Alex');
+        writeSelection(pending: _second);
+        final gate = Completer<void>();
+
+        await pump(
+          tester,
+          RestoreResult(sessions: [alex]),
+          write: (file, contents) async {
+            await gate.future;
+            if (fail) {
+              throw FileSystemException('SENTINEL');
+            }
+            await writeSelectionFile(file, contents);
+          },
+        );
+        await tester.tap(button(dontFollow));
+        await tester.tap(button('Use a different address'));
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<TextButton>(button('Use a different address'))
+              .onPressed,
+          isNull,
+          reason: 'disabled while it saves',
+        );
+        expect(tester.widget<TextButton>(button(dontFollow)).onPressed, isNull);
+        expect(text('Find your Stube'), findsNothing);
+
+        gate.complete();
+        await elapse(tester);
+
+        expect(text('Find your Stube'), findsNothing);
+        if (fail) {
+          expect(text('Sign in to $_second'), findsOneWidget);
+          expect(
+            tester
+                .widget<TextButton>(button('Use a different address'))
+                .onPressed,
+            isNotNull,
+            reason: 'back again',
+          );
+        } else {
+          expect(text('Signed in as Alex'), findsOneWidget);
+        }
+      });
+    }
+
+    testWidgets('a_failed_clear_says_so_and_a_relaunch_offers_the_exits', (
+      tester,
+    ) async {
+      final alex = await adopt(tester, 'Alex');
+      writeSelection(pending: _second);
+      final before = selectionFile().readAsStringSync();
+      final result = RestoreResult(sessions: [alex]);
+      final network = _servers([_second, _third]);
+
+      await pump(
+        tester,
+        result,
+        network: network,
+        write: (file, contents) async => throw FileSystemException('SENTINEL'),
+      );
+      await tester.tap(button('Use a different address'));
+      await settle(
+        tester,
+        done: () => find.text('Find your Stube').evaluate().isNotEmpty,
+      );
+      await tester.enterText(find.byType(TextField), _third);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+      await until(tester, 'Connected to');
+
+      expect(
+        text(
+          "Added $_third. This phone couldn't forget that you were moving to $_second.",
+        ),
+        findsOneWidget,
+      );
+      expect(selectionFile().readAsStringSync(), before);
+
+      await pump(tester, result, network: network);
+      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(button(dontFollow), findsOneWidget);
+    });
+
+    testWidgets('two_saves_in_a_row_the_last_one_wins_and_logs_once', (
+      tester,
+    ) async {
+      final alex = await adopt(tester, 'Alex');
+      writeSelection(pending: _second);
+      var writes = 0;
+      const fourth = 'https://fourth.example.org';
+
+      await pump(
+        tester,
+        RestoreResult(sessions: [alex]),
+        network: _servers([_second, _third, fourth]),
+        write: (file, contents) async {
+          if (writes++ == 0) {
+            throw FileSystemException('SENTINEL');
+          }
+          await writeSelectionFile(file, contents);
+        },
+      );
+      for (final address in [_third, fourth]) {
+        await tester.tap(button('Use a different address'));
+        await settle(
+          tester,
+          done: () => find.text('Find your Stube').evaluate().isNotEmpty,
+        );
+        await tester.enterText(find.byType(TextField), address);
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+        await until(tester, 'Connected to $address');
+        await elapse(tester);
+      }
+
+      expect(stored(), {'account': null, 'pendingServer': null});
+      expect(logged, ['selection_write_failed'], reason: 'once, no values');
+      expect(find.textContaining("couldn't forget"), findsNothing);
+    });
+
     testWidgets('the_step_reads_and_fits_at_320dp_and_2x_text', (tester) async {
       final semantics = tester.ensureSemantics();
       tester.view.physicalSize = const Size(320, 640);
@@ -299,10 +418,6 @@ void main() {
       for (final label in [dontFollow, 'Use a different address']) {
         expect(tester.getSize(button(label)).height, greaterThanOrEqualTo(48));
       }
-      expect(
-        tester.getSemantics(find.widgetWithText(FilledButton, 'Sign in')).label,
-        'Sign in to $_second',
-      );
       expect(
         tester.getSemantics(button(dontFollow)).label,
         dontFollow,

@@ -17,9 +17,9 @@ class SignInStep extends StatelessWidget {
     this.notice,
     this.onSignIn,
     this.signInHint,
-    this.signInSemanticLabel,
     this.declineLabel,
     this.onDecline,
+    this.busy = false,
     super.key,
   });
 
@@ -35,9 +35,6 @@ class SignInStep extends StatelessWidget {
   /// Opens the sign-in; null shows the button disabled, with [signInHint] under it.
   final VoidCallback? onSignIn;
 
-  /// What assistive technology reads for the sign-in button; its own text when null.
-  final String? signInSemanticLabel;
-
   /// What to say under a disabled button.
   final String? signInHint;
 
@@ -47,6 +44,9 @@ class SignInStep extends StatelessWidget {
 
   /// What that button does.
   final VoidCallback? onDecline;
+
+  /// Whether a choice is being saved: the buttons that start another action wait until it is done.
+  final bool busy;
 
   /// Leaves for the address screen.
   final VoidCallback onUseAnotherAddress;
@@ -82,16 +82,10 @@ class SignInStep extends StatelessWidget {
           ),
         ],
         SizedBox(height: tokens.space6),
-        Semantics(
-          label: signInSemanticLabel,
-          excludeSemantics: signInSemanticLabel != null,
-          button: true,
-          enabled: onSignIn != null,
-          child: FilledButton(
-            onPressed: onSignIn,
-            style: touchTarget(),
-            child: const Text('Sign in'),
-          ),
+        FilledButton(
+          onPressed: onSignIn,
+          style: touchTarget(),
+          child: const Text('Sign in'),
         ),
         if (hint != null) ...<Widget>[
           SizedBox(height: tokens.space2),
@@ -100,14 +94,14 @@ class SignInStep extends StatelessWidget {
         if (declineLabel case final label?) ...<Widget>[
           SizedBox(height: tokens.space4),
           TextButton(
-            onPressed: onDecline,
+            onPressed: busy ? null : onDecline,
             style: touchTarget(),
             child: Text(label),
           ),
         ],
         SizedBox(height: tokens.space4),
         TextButton(
-          onPressed: onUseAnotherAddress,
+          onPressed: busy ? null : onUseAnotherAddress,
           style: touchTarget(),
           child: const Text('Use a different address'),
         ),

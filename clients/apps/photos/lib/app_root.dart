@@ -833,13 +833,14 @@ class _AppRootState extends State<AppRoot> {
     if (_saving || _checking) {
       return;
     }
-    _saving = true;
+    setState(() => _saving = true);
     final turn = ++_choice;
     final store = _services!.selection;
     try {
       await store.dropPending();
     } on Object {
       store.noteUnusable('selection_write_failed');
+      _saving = false;
       _show(
         turn,
         _SignIn(
@@ -860,16 +861,23 @@ class _AppRootState extends State<AppRoot> {
 
   /// A server was saved from the address screen reached from a pending step: the pending server
   /// is forgotten unless it is the one that was saved.
-  Future<void> _added(Server added, String pending) async {
-    if (canonicalOrigin(added.origin).toString() == pending) {
-      return;
+  ///
+  /// When that cannot be saved, the server is still added and its sign-in step says so quietly;
+  /// nothing else changes, so the next start shows the pending step again with its exits.
+  Future<String?> _added(Server added, String pending) async {
+    final origin = canonicalOrigin(added.origin);
+    if (origin.toString() == pending) {
+      return null;
     }
     final store = _services!.selection;
     try {
       await store.dropPending();
     } on Object {
       store.noteUnusable('selection_write_failed');
+      return "Added $origin. This phone couldn't forget that you were moving "
+          'to $pending.';
     }
+    return null;
   }
 
   @override
@@ -901,7 +909,9 @@ class _AppRootState extends State<AppRoot> {
                   children: <Widget>[
                     for (final item in open)
                       TextButton(
-                        onPressed: () => _openAccount(item.session),
+                        onPressed: _saving
+                            ? null
+                            : () => _openAccount(item.session),
                         style: touchTarget(),
                         child: Text(item.label, textAlign: TextAlign.center),
                       ),
@@ -950,13 +960,11 @@ class _AppRootState extends State<AppRoot> {
           title: 'Sign in to ${canonicalOrigin(page.server.origin)}',
           notice: page.notice,
           signInHint: 'Sign-in comes in the next update.',
-          signInSemanticLabel: page.pending == null
-              ? null
-              : 'Sign in to ${canonicalOrigin(page.server.origin)}',
           declineLabel: page.pending == null
               ? null
               : "Don't follow ${canonicalOrigin(page.server.origin)}",
           onDecline: page.pending == null ? null : () => _dontFollow(page),
+          busy: _saving,
           onUseAnotherAddress: () => _useAnotherAddress(page),
         ),
       ),
