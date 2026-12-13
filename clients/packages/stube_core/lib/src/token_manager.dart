@@ -5,7 +5,10 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
+import 'account_record.dart';
+import 'canonical_origin.dart';
 import 'jwt_claims.dart';
+import 'oauth_client.dart';
 import 'secret_store.dart';
 
 /// Refreshes one account's access token under an OS file lock.
@@ -41,6 +44,45 @@ class TokenManager {
     lockTimeout,
   );
 
+  /// Creates a manager bound to [accountId] on [server].
+  ///
+  /// The account key comes from `accountKeyFor(canonicalOrigin(server),
+  /// accountId)`, so the secret and the lock this manager uses belong to that
+  /// one account on that one server, however the origin was spelled. Only a
+  /// bound manager can [adopt] tokens.
+  factory TokenManager.forAccount({
+    required Uri server,
+    required String accountId,
+    required SecretStore secrets,
+    required Uri tokenEndpoint,
+    required String clientId,
+    required Directory lockDirectory,
+    http.Client? httpClient,
+    DateTime Function()? clock,
+    void Function()? onSignedOut,
+    Duration leeway = const Duration(seconds: 60),
+    Duration lockTimeout = const Duration(seconds: 40),
+  }) {
+    final origin = canonicalOrigin(server);
+    if (origin.host.isEmpty) {
+      throw ArgumentError.value(server, 'server', 'has no host');
+    }
+    return TokenManager._(
+      secrets,
+      accountKeyFor(origin, accountId),
+      tokenEndpoint,
+      clientId,
+      lockDirectory,
+      httpClient ?? http.Client(),
+      clock ?? DateTime.now,
+      onSignedOut,
+      leeway,
+      lockTimeout,
+      boundServer: origin,
+      boundAccountId: accountId,
+    );
+  }
+
   TokenManager._(
     this._secrets,
     this._accountKey,
@@ -51,8 +93,10 @@ class TokenManager {
     this._clock,
     this._onSignedOut,
     this._leeway,
-    this._lockTimeout,
-  );
+    this._lockTimeout, {
+    this._boundServer,
+    this._boundAccountId,
+  });
 
   /// How long a refresh request may take before it is treated as lost.
   static const _timeout = Duration(seconds: 30);
@@ -72,6 +116,8 @@ class TokenManager {
   final void Function()? _onSignedOut;
   final Duration _leeway;
   final Duration _lockTimeout;
+  final Uri? _boundServer;
+  final String? _boundAccountId;
 
   String? _accessToken;
   DateTime? _expiresAt;
@@ -97,6 +143,59 @@ class TokenManager {
       return token;
     }
     return refresh();
+  }
+
+  /// Takes over the tokens of a sign-in that just finished against [server].
+  ///
+  /// The manager must be bound with [TokenManager.forAccount], and [server]
+  /// and [account]'s verified subject must be the server and account it is
+  /// bound to; otherwise nothing is taken over, so one account's session can
+  /// never be stored under another's key. Under the account lock [refresh]
+  /// uses, it stores only the refresh token in the [SecretStore] under this
+  /// account's key and keeps the access token and its expiry in memory. The
+  /// household comes from [account], or from the access token's `hh` claim. It
+  /// does not refresh: the adopted access token is used as is until it nears
+  /// its expiry.
+  ///
+  /// Throws [AdoptRefused], having created no lock and changed nothing, when
+  /// the manager is not bound, [server] or [account] is not the bound one, or
+  /// [tokens] carries no refresh token. It also throws, having written
+  /// nothing, when another holder keeps the lock past `lockTimeout`.
+  Future<void> adopt(
+    TokenSet tokens,
+    SignedInAccount account, {
+    required Uri server,
+  }) async {
+    final boundServer = _boundServer;
+    final boundAccountId = _boundAccountId;
+    if (boundServer == null || boundAccountId == null) {
+      throw const AdoptRefused(AdoptProblem.notBound);
+    }
+    if (canonicalOrigin(server) != boundServer) {
+      throw const AdoptRefused(AdoptProblem.serverMismatch);
+    }
+    if (account.subject != boundAccountId) {
+      throw const AdoptRefused(AdoptProblem.accountMismatch);
+    }
+    final refreshToken = tokens.refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      throw const AdoptRefused(AdoptProblem.noRefreshToken);
+    }
+    final File lock;
+    try {
+      lock = await _lock();
+    } on _LockBusy {
+      throw const AdoptRefused(AdoptProblem.accountLocked);
+    }
+    try {
+      await _secrets.write(_refreshKey, refreshToken);
+      _accessToken = tokens.accessToken;
+      _expiresAt = tokens.expiresAt;
+      _household =
+          account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+    } finally {
+      await _release(lock);
+    }
   }
 
   /// Rotates the stored refresh token and returns the new access token.
@@ -393,6 +492,39 @@ enum HouseholdSwitch {
 
   /// The switch could not be completed; the current household stays active.
   failed,
+}
+
+/// Why [TokenManager.adopt] took nothing over.
+enum AdoptProblem {
+  /// The manager is not bound to an account and server, so it cannot tell
+  /// whose tokens these are; create it with [TokenManager.forAccount].
+  notBound,
+
+  /// The sign-in ran against another server than the one the manager is bound
+  /// to.
+  serverMismatch,
+
+  /// The signed-in account is not the one the manager is bound to.
+  accountMismatch,
+
+  /// The token set has no refresh token, so the account could not stay signed
+  /// in; the server did not grant `offline_access`.
+  noRefreshToken,
+
+  /// Another holder kept the account lock past the lock timeout.
+  accountLocked,
+}
+
+/// [TokenManager.adopt] refused the token set and stored nothing.
+final class AdoptRefused implements Exception {
+  /// Creates the refusal for [problem].
+  const AdoptRefused(this.problem);
+
+  /// Why nothing was adopted.
+  final AdoptProblem problem;
+
+  @override
+  String toString() => 'AdoptRefused(${problem.name})';
 }
 
 /// Another holder did not release the account lock in time.
