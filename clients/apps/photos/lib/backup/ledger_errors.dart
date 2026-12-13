@@ -1,8 +1,9 @@
-import 'account_scope.dart';
-
 /// A ledger refused an operation; callers branch on the subtype.
+///
+/// `toString` is a fixed code. No exception names a server, account, device,
+/// asset or path, so one can be logged or shown without leaking them.
 sealed class LedgerException implements Exception {
-  /// Subtypes carry the detail.
+  /// Subtypes carry only what a caller needs to branch on.
   const LedgerException();
 }
 
@@ -22,23 +23,65 @@ final class LedgerSchemaTooNew extends LedgerException {
   final int supported;
 
   @override
-  String toString() =>
-      'LedgerSchemaTooNew(found: $found, supported: $supported)';
+  String toString() => 'LedgerSchemaTooNew';
 }
 
-/// A device row (or the file's existing rows) belongs to another server or
+/// A device row (or one already in the file) belongs to another server or
 /// account than the ledger's own scope.
 final class LedgerScopeMismatch extends LedgerException {
-  /// A ledger scoped to [expected] met a row of [actual].
-  const LedgerScopeMismatch({required this.expected, required this.actual});
-
-  /// The ledger's own scope.
-  final AccountScope expected;
-
-  /// The scope the refused row carries.
-  final AccountScope actual;
+  /// The refusal carries no scope: a code is all a caller needs.
+  const LedgerScopeMismatch();
 
   @override
-  String toString() =>
-      'LedgerScopeMismatch(expected: $expected, actual: $actual)';
+  String toString() => 'LedgerScopeMismatch';
+}
+
+/// A status change the pipeline does not allow, or one that lacks the fresh
+/// hash it depends on. An operation that needs a status without changing it
+/// (recording a hash needs `hashing`) reports that status as [to].
+final class LedgerInvalidTransition extends LedgerException {
+  /// The row was at [from] when [to] was asked for.
+  const LedgerInvalidTransition({required this.from, required this.to});
+
+  /// The status the row was in.
+  final String from;
+
+  /// The status that was asked for.
+  final String to;
+
+  @override
+  String toString() => 'LedgerInvalidTransition';
+}
+
+/// The asset or resource is not in the ledger.
+final class LedgerUnknownAsset extends LedgerException {
+  /// No row exists for the asked-for key.
+  const LedgerUnknownAsset();
+
+  @override
+  String toString() => 'LedgerUnknownAsset';
+}
+
+/// The device is not registered in this ledger.
+///
+/// A ledger holds only devices of its own account, so this also covers a
+/// device of another account.
+final class LedgerUnknownDevice extends LedgerException {
+  /// No such device exists in this ledger.
+  const LedgerUnknownDevice();
+
+  @override
+  String toString() => 'LedgerUnknownDevice';
+}
+
+/// The database refused a write (a duplicate or a constraint).
+///
+/// The driver's own exception can carry the statement and its values, which are
+/// server, account and device identifiers; this one carries nothing.
+final class LedgerWriteFailed extends LedgerException {
+  /// A write failed; the cause is deliberately dropped.
+  const LedgerWriteFailed();
+
+  @override
+  String toString() => 'LedgerWriteFailed';
 }

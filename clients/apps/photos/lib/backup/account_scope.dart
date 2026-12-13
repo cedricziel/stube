@@ -22,5 +22,5 @@ final class AccountScope {
   int get hashCode => Object.hash(server, account);
 
   @override
-  String toString() => 'AccountScope($server, $account)';
+  String toString() => 'AccountScope(…)';
 }
