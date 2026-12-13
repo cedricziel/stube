@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
 import 'account_record.dart';
 import 'canonical_origin.dart';
 import 'jwt_claims.dart';
+import 'lock_file.dart';
 import 'oauth_client.dart';
 import 'secret_store.dart';
 
@@ -150,24 +150,52 @@ class TokenManager {
 
   /// Takes over the tokens of a sign-in that just finished against [server].
   ///
-  /// The manager must be bound with [TokenManager.forAccount], and [server]
-  /// and [account]'s verified subject must be the server and account it is
-  /// bound to; otherwise nothing is taken over, so one account's session can
-  /// never be stored under another's key. Under the account lock [refresh]
-  /// uses, it stores only the refresh token in the [SecretStore] under this
-  /// account's key and keeps the access token and its expiry in memory. The
-  /// household comes from [account], or from the access token's `hh` claim. It
-  /// does not refresh: the adopted access token is used as is until it nears
-  /// its expiry.
-  ///
-  /// Throws [AdoptRefused], having created no lock and changed nothing, when
-  /// the manager is not bound, [server] or [account] is not the bound one, or
-  /// [tokens] carries no refresh token. It also throws, having written
-  /// nothing, when another holder keeps the lock past `lockTimeout`.
+  /// Shorthand for [adoptWith] with nothing else to commit.
   Future<void> adopt(
     TokenSet tokens,
     SignedInAccount account, {
     required Uri server,
+    Duration? lockTimeout,
+  }) async {
+    await adoptWith(
+      tokens,
+      account,
+      server: server,
+      steps: const AdoptSteps(),
+      lockTimeout: lockTimeout,
+    );
+  }
+
+  /// Takes over the tokens of a sign-in that just finished against [server],
+  /// together with whatever [steps] stores beside them, as one critical
+  /// section under the account lock [refresh] uses.
+  ///
+  /// The manager must be bound with [TokenManager.forAccount], and [server]
+  /// and [account]'s verified subject must be the server and account it is
+  /// bound to; otherwise nothing is taken over, so one account's session can
+  /// never be stored under another's key. Inside the lock it reads the account's
+  /// prior refresh token, runs [AdoptSteps.begin], stores only the new refresh
+  /// token in the [SecretStore], and runs [AdoptSteps.commit]; the lock is not
+  /// released in between, so no refresh, restore or second sign-in sees the new
+  /// token without its commit. If anything after the new token was written
+  /// fails, the prior token is written back (or, when there was none, the new
+  /// one is deleted, but only if it is still the stored one) and the failure is
+  /// rethrown; the prior record, folder and session are never touched. The
+  /// access token, expiry and household are kept in memory only after the
+  /// commit, so a manager that fails to adopt keeps what it held. It does not
+  /// refresh: the adopted access token is used until it nears its expiry.
+  ///
+  /// Returns the prior refresh token, if any, so the caller can retire it after
+  /// the new one is durable. Throws [AdoptRefused], having changed nothing,
+  /// when the manager is not bound, [server] or [account] is not the bound
+  /// one, [tokens] carries no refresh token, the lock is held past
+  /// `lockTimeout`, or the keystore cannot be read; [AdoptProblem.rollbackFailed]
+  /// when the rollback itself failed, which leaves the state as it is.
+  Future<String?> adoptWith(
+    TokenSet tokens,
+    SignedInAccount account, {
+    required Uri server,
+    required AdoptSteps steps,
     Duration? lockTimeout,
   }) async {
     final boundServer = _boundServer;
@@ -188,20 +216,68 @@ class TokenManager {
     if (refreshToken == null || refreshToken.isEmpty) {
       throw const AdoptRefused(AdoptProblem.noRefreshToken);
     }
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock(lockTimeout);
     } on _LockBusy {
       throw const AdoptRefused(AdoptProblem.accountLocked);
+    } on LockFileIOError {
+      throw const AdoptRefused(AdoptProblem.lockUnavailable);
     }
     try {
-      await _secrets.write(_refreshKey, refreshToken);
+      final String? prior;
+      try {
+        prior = await _secrets.read(_refreshKey);
+      } on Object {
+        throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
+      }
+      await steps.begin?.call();
+      try {
+        try {
+          await _secrets.write(_refreshKey, refreshToken);
+        } on Object {
+          throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
+        }
+        await steps.commit?.call();
+      } on Object {
+        if (!await _rollBack(prior, refreshToken)) {
+          // The journal stays: the state is not known to be consistent.
+          throw const AdoptRefused(AdoptProblem.rollbackFailed);
+        }
+        await _end(steps, committed: false);
+        rethrow;
+      }
+      await _end(steps, committed: true);
       _accessToken = tokens.accessToken;
       _expiresAt = tokens.expiresAt;
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+      return prior;
     } finally {
-      await _release(lock);
+      await lock.release();
+    }
+  }
+
+  /// Puts the stored refresh token back as it was before an adopt wrote
+  /// [written]; false when that could not be done.
+  Future<bool> _rollBack(String? prior, String written) async {
+    try {
+      if (prior != null) {
+        await _secrets.write(_refreshKey, prior);
+      } else if (await _secrets.read(_refreshKey) == written) {
+        await _secrets.delete(_refreshKey);
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _end(AdoptSteps steps, {required bool committed}) async {
+    try {
+      await steps.end?.call(committed);
+    } on Object {
+      // The journal stays, which restore reports as a pending adopt.
     }
   }
 
@@ -210,10 +286,12 @@ class TokenManager {
   /// Returns null when the account is signed out or the request failed; a
   /// failed request keeps the stored token, so the next attempt uses it again.
   Future<String?> refresh() async {
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      return null;
+    } on LockFileIOError {
       return null;
     }
     try {
@@ -273,7 +351,7 @@ class TokenManager {
       _household = unverifiedClaim(access, 'hh') ?? _household;
       return access;
     } finally {
-      await _release(lock);
+      await lock.release();
     }
   }
 
@@ -283,10 +361,12 @@ class TokenManager {
   /// not (or no longer) a member of leaves everything as it was: the server
   /// spends no token, so the current household and tokens stay.
   Future<HouseholdSwitch> switchHousehold(String household) async {
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      return HouseholdSwitch.failed;
+    } on LockFileIOError {
       return HouseholdSwitch.failed;
     }
     try {
@@ -353,7 +433,7 @@ class TokenManager {
       _household = unverifiedClaim(access, 'hh') ?? _household;
       return HouseholdSwitch.switched;
     } finally {
-      await _release(lock);
+      await lock.release();
     }
   }
 
@@ -371,10 +451,12 @@ class TokenManager {
   Future<bool> signOut({
     Future<bool> Function(String refreshToken)? revoke,
   }) async {
-    File? lock;
+    LockFile? lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      lock = null;
+    } on LockFileIOError {
       lock = null;
     }
     try {
@@ -392,7 +474,7 @@ class TokenManager {
       return revoked;
     } finally {
       if (lock != null) {
-        await _release(lock);
+        await lock.release();
       }
     }
   }
@@ -407,73 +489,35 @@ class TokenManager {
 
   /// The exclusive account lock, held until the refresh is done.
   ///
-  /// The lock is a file created with `exclusive: true`: the OS makes that
-  /// atomic, and unlike `RandomAccessFile.lock` it also serialises isolates of
-  /// one process, which is where the UI and background engines run.
-  ///
-  /// A lock is never taken from its holder on a timer: a holder that was
-  /// suspended past a threshold may still resume and spend the token, so
-  /// stealing the lock would rotate twice and revoke the family. Waiting is
-  /// bounded instead, and a lock left by a dead process is cleared with
-  /// [clearLock] once at app start.
-  Future<File> _lock([Duration? timeout]) async {
-    await _lockDirectory.create(recursive: true);
-    final file = File('${_lockDirectory.path}/$_lockName.lock');
-    final owner = _randomOwner();
-    final deadline = DateTime.now().add(timeout ?? _lockTimeout);
-    while (true) {
-      try {
-        await file.create(exclusive: true);
-        await file.writeAsString(owner);
-        _owner = owner;
-        return file;
-      } on FileSystemException {
-        if (DateTime.now().isAfter(deadline)) {
-          // Someone else holds it; the caller gets no token this time.
-          throw const _LockBusy();
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
+  /// A [LockFile]: an exclusive-create file, which also serialises isolates of
+  /// one process (where the UI and background engines run). A lock is never
+  /// taken from its holder on a timer: a holder that was suspended past a
+  /// threshold may still resume and spend the token, so stealing the lock would
+  /// rotate twice and revoke the family. Waiting is bounded instead, and a lock
+  /// left by a dead process is removed by [recoverLock], only once its owner is
+  /// proven gone.
+  Future<LockFile> _lock([Duration? timeout]) async {
+    try {
+      return await LockFile.acquire(
+        File('${_lockDirectory.path}/$_lockName.lock'),
+        timeout: timeout ?? _lockTimeout,
+      );
+    } on LockFileTimeout {
+      // Someone else holds it; the caller gets no token this time.
+      throw const _LockBusy();
     }
   }
 
-  /// Deletes this account's lock file.
+  /// Removes this account's lock file when its owner process is proven dead.
   ///
-  /// Call once at app start, before any refresh: a lock file that survived a
-  /// previous process is dead, and this process has not taken one yet. Never
-  /// call it while a refresh may be in flight.
-  Future<void> clearLock() async {
-    try {
-      await File('${_lockDirectory.path}/$_lockName.lock').delete();
-    } on FileSystemException {
-      // No lock to clear.
-    }
-  }
+  /// Call it at app start, before any refresh. A lock that may still be held,
+  /// by another process or by an isolate of this one, is left alone: see
+  /// [LockFile.recover].
+  Future<LockRecovery> recoverLock() =>
+      LockFile.recover(File('${_lockDirectory.path}/$_lockName.lock'));
 
   String get _lockName =>
       base64Url.encode(utf8.encode(_accountKey)).replaceAll('=', '');
-
-  String? _owner;
-
-  static String _randomOwner() {
-    final random = Random.secure();
-    return [
-      for (var i = 0; i < 16; i++)
-        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ].join();
-  }
-
-  /// Deletes [file] only if this manager still owns it.
-  Future<void> _release(File file) async {
-    try {
-      if (await file.readAsString() != _owner) {
-        return;
-      }
-      await file.delete();
-    } on FileSystemException {
-      // Already gone.
-    }
-  }
 
   static Map<String, dynamic>? _json(http.Response response) {
     try {
@@ -486,6 +530,24 @@ class TokenManager {
 
   static bool _isInvalidGrant(http.Response response) =>
       _json(response)?['error'] == 'invalid_grant';
+}
+
+/// What an adopt stores beside the refresh token, inside the account lock.
+class AdoptSteps {
+  /// Creates steps; each is optional.
+  const AdoptSteps({this.begin, this.commit, this.end});
+
+  /// Runs before the new token is written, for example to write a journal. A
+  /// failure aborts the adopt with nothing written to the keystore.
+  final Future<void> Function()? begin;
+
+  /// Runs after the new token is written, for example to save the record. A
+  /// failure rolls the token back.
+  final Future<void> Function()? commit;
+
+  /// Runs last, with whether the commit succeeded, to remove the journal.
+  /// Never runs after a failed rollback.
+  final Future<void> Function(bool committed)? end;
 }
 
 /// What a household switch did.
@@ -503,6 +565,16 @@ enum HouseholdSwitch {
 
 /// Why [TokenManager.adopt] took nothing over.
 enum AdoptProblem {
+  /// The keystore could not be read or written; nothing was changed.
+  secretStoreUnavailable,
+
+  /// The adopt failed after the new token was written and the prior state
+  /// could not be put back; nothing was cleaned up.
+  rollbackFailed,
+
+  /// The account lock could not be taken because of an I/O failure.
+  lockUnavailable,
+
   /// The account id (the verified `sub`) is empty or only whitespace, so no
   /// account can be told from another by it.
   invalidAccount,

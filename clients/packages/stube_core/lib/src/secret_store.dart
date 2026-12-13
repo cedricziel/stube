@@ -1,12 +1,8 @@
 /// Where the app keeps secrets that must survive a restart.
 library;
 
-/// The prefix of every key an account's refresh token lives under.
-const refreshTokenKeyPrefix = 'stube.refresh.';
-
 /// The secret key an account's refresh token lives under.
-String refreshTokenKey(String accountKey) =>
-    '$refreshTokenKeyPrefix$accountKey';
+String refreshTokenKey(String accountKey) => 'stube.refresh.$accountKey';
 
 /// The platform keystore: the only place a refresh token may live.
 ///
@@ -24,11 +20,4 @@ abstract interface class SecretStore {
 
   /// Removes [key]; removing a missing key is not an error.
   Future<void> delete(String key);
-}
-
-/// A [SecretStore] that can list its keys, so a refresh token whose account
-/// record is gone can be found and deleted.
-abstract interface class ListableSecretStore implements SecretStore {
-  /// Every key in the store, whoever wrote it.
-  Future<List<String>> keys();
 }
