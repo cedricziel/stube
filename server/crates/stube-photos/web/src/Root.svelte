@@ -5,6 +5,7 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
   import Albums from "./Albums.svelte";
+  import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, canUseAlbums } from "./albums.ts";
@@ -31,16 +32,11 @@
     type Selection,
   } from "./selection.ts";
   import {
-    assetLabel,
     estimateRows,
     fetchBucketContents,
     fetchBuckets,
     gridGeometry,
     monthLabel,
-    PREVIEW_UNAVAILABLE,
-    PREVIEW_UNAVAILABLE_SUFFIX,
-    thumbnailUrl,
-    thumbHashDataUrl,
     tileId,
     type TimelineAsset,
     type TimelineBucket,
@@ -1296,48 +1292,19 @@
             <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * rowHeight}px">
               {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                 {@const index = firstItem + offset}
-                {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
-                {@const thumbnail = thumbnailUrl(ctx.api, asset)}
-                {@const unavailable = failedThumbnails.has(thumbnail)}
                 {@const picked = selecting && isSelected(selection, asset.id)}
-                <div
-                  id={tileId(asset)}
-                  class="tile"
-                  class:active={asset.id === activeAssetId}
-                  class:selected={picked}
-                  role="option"
-                  aria-selected={picked}
-                  tabindex="-1"
-                  aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
-                  style:top="{Math.floor(index / columns) * rowHeight}px"
-                  style:left="{((index % columns) * 100) / columns}%"
-                  style:width="{100 / columns}%"
-                  style:height="{rowHeight}px"
-                >
-                  {#if unavailable}
-                    <div class="unavailable">
-                      <span class="unavailable-content" aria-hidden="true">
-                        <Icon name="photos" />
-                        <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
-                      </span>
-                    </div>
-                  {:else}
-                    {#if placeholder}
-                      <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
-                    {/if}
-                    <img
-                      class="thumbnail"
-                      src={thumbnail}
-                      alt={assetLabel(asset)}
-                      loading="lazy"
-                      onload={() => failedThumbnails.delete(thumbnail)}
-                      onerror={() => failedThumbnails.add(thumbnail)}
-                    />
-                  {/if}
-                  {#if selecting}
-                    <span class="mark" aria-hidden="true">{#if picked}<Icon name="check" size="sm" />{/if}</span>
-                  {/if}
-                </div>
+                <PhotoTile
+                  {asset}
+                  api={ctx.api}
+                  failed={failedThumbnails}
+                  top={Math.floor(index / columns) * rowHeight}
+                  left={((index % columns) * 100) / columns}
+                  width={100 / columns}
+                  height={rowHeight}
+                  active={asset.id === activeAssetId}
+                  {picked}
+                  {selecting}
+                />
               {/each}
             </div>
           {:else}
@@ -1595,81 +1562,6 @@
   }
   .tile-canvas {
     position: relative;
-  }
-  .tile {
-    position: absolute;
-    box-sizing: border-box;
-    padding: var(--space-1);
-  }
-  .tile.selected {
-    box-shadow: inset 0 0 0 var(--space-1) var(--accent);
-  }
-  .tile .mark {
-    position: absolute;
-    inset-block-start: var(--space-2);
-    inset-inline-start: var(--space-2);
-    display: grid;
-    place-items: center;
-    inline-size: var(--space-6);
-    block-size: var(--space-6);
-    border: 2px solid var(--surface-raised);
-    border-radius: 50%;
-    background: var(--surface-sunken);
-    color: var(--surface-raised);
-  }
-  .tile.selected .mark {
-    background: var(--accent);
-  }
-  .tile.active::after {
-    content: "";
-    position: absolute;
-    inset: var(--space-1);
-    border-radius: var(--radius-md);
-    pointer-events: none;
-  }
-  .timeline:focus-visible .tile.active::after {
-    box-shadow: var(--focus-ring);
-  }
-  .tile img,
-  .tile .unavailable {
-    position: absolute;
-    inset: var(--space-1);
-    width: calc(100% - var(--space-2));
-    height: calc(100% - var(--space-2));
-    border-radius: var(--radius-md);
-    object-fit: cover;
-    background: var(--surface-sunken);
-  }
-  .tile .unavailable {
-    box-sizing: border-box;
-    display: grid;
-    place-items: center;
-    padding: var(--space-2);
-    color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-  }
-  .unavailable-content {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: 100%;
-  }
-  .unavailable-label {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tile .placeholder {
-    filter: blur(var(--space-1));
-  }
-  .tile .thumbnail {
-    transition: opacity var(--duration-fast) var(--easing-standard);
-  }
-  .tile .thumbnail:not([src]) {
-    opacity: 0;
   }
   .month-state {
     display: grid;
