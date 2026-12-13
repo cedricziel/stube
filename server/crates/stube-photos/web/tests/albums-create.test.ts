@@ -206,7 +206,7 @@ describe("New album dialog", () => {
     expect(tiles[0]?.textContent).toContain("0 items");
     expect(tiles[1]?.textContent).toContain("Album 1");
     expect(pageStatus().textContent).toBe("Album created");
-    expect(document.activeElement).toBe(tiles[0]);
+    expect(document.activeElement).toBe(tiles[0]?.querySelector("button"));
     expect(app.albumRequests()).toHaveLength(1);
   });
 

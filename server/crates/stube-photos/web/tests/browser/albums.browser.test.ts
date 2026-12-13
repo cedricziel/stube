@@ -122,6 +122,14 @@ const navButton = (label: string) =>
     (candidate) => candidate.textContent === label,
   );
 
+/** Tabs on through the album tiles (each is a button now) to "Show more albums". */
+async function tabToShowMore(): Promise<void> {
+  for (let stop = 0; stop < 12; stop += 1) {
+    if (document.activeElement?.textContent.trim() === "Show more albums") return;
+    await userEvent.tab();
+  }
+}
+
 describe("Albums at desktop width", () => {
   it("keyboard_reaches_nav_and_show_more", async () => {
     await openAt(1280, "/albums");
@@ -135,6 +143,11 @@ describe("Albums at desktop width", () => {
     expect(document.activeElement).toBe(navButton("Albums"));
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
+    const tiles = document.querySelectorAll("[data-album-id]");
+    for (const tile of tiles) {
+      await userEvent.tab();
+      expect(document.activeElement).toBe(tile);
+    }
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
@@ -149,10 +162,7 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.tab();
+    await tabToShowMore();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
 
     await userEvent.keyboard("{Enter}");
@@ -181,13 +191,10 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.tab();
+    await tabToShowMore();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    navButton("Albums")?.focus();
     expect(document.activeElement).toBe(navButton("Albums"));
 
     release();
@@ -284,11 +291,11 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement?.tagName).toBe("LI");
+      expect(document.activeElement?.matches("li > button[data-album-id]")).toBe(true);
     });
     const tile = document.activeElement;
     expect(tile?.textContent).toContain("Summer");
-    expect(document.querySelector("li")).toBe(tile);
+    expect(document.querySelector("li button")).toBe(tile);
     const status = [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
     await waitFor(() => {
       expect(status?.textContent).toBe("Album created");
@@ -341,7 +348,7 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement?.tagName).toBe("LI");
+      expect(document.activeElement?.matches("li > button[data-album-id]")).toBe(true);
     });
     expect(document.activeElement?.textContent).toContain("Summer");
   });
@@ -424,7 +431,7 @@ describe("Albums at desktop width", () => {
       expect(dialogOpen()).toBeNull();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(document.activeElement).toBe(focused);
-      expect(document.activeElement?.tagName).not.toBe("LI");
+      expect(document.activeElement?.matches("[data-album-id]")).toBe(false);
 
       // The next dialog closed by Cancel gives focus back to its opener, not to that old tile.
       await userEvent.click(page.getByRole("button", { name: "New album" }));

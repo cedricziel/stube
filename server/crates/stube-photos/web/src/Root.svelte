@@ -8,7 +8,7 @@
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, canUseAlbums } from "./albums.ts";
+  import { ALBUMS_PATH, canUseAlbums, parseAlbumRoute } from "./albums.ts";
   import {
     bulkBody,
     bulkFailure,
@@ -65,13 +65,15 @@
    * working from it while the Albums screen is on top, so it is neither reset nor reloaded.
    */
   let route: Route = $state(
-    untrack(() => (ctx.route.path === ALBUMS_PATH ? { path: "/", query: new URLSearchParams() } : ctx.route)),
+    untrack(() => (parseAlbumRoute(ctx.route.path) ? { path: "/", query: new URLSearchParams() } : ctx.route)),
   );
   /** The route on screen. */
   let current: Route = $state(untrack(() => ctx.route));
   /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
-  const onAlbums = $derived(albumsAllowed && current.path === ALBUMS_PATH);
+  /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
+  const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
+  const onAlbums = $derived(albumRoute !== null);
   function selectSection(section: "timeline" | "albums"): void {
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
@@ -1018,7 +1020,7 @@
 
   /** A link or a guest that opens the Albums screen directly is sent to the timeline, once. */
   function leaveAlbumsWithoutAccess(at: Route): boolean {
-    if (albumsAllowed || at.path !== ALBUMS_PATH) return false;
+    if (albumsAllowed || parseAlbumRoute(at.path) === null) return false;
     redirected = { path: "/", query: new URLSearchParams() };
     current = redirected;
     ctx.navigate("/", { replace: true });
@@ -1044,7 +1046,7 @@
       const cameFromAlbums = onAlbums;
       current = next;
       if (leaveAlbumsWithoutAccess(next)) return;
-      if (albumsAllowed && next.path === ALBUMS_PATH) {
+      if (albumsAllowed && parseAlbumRoute(next.path) !== null) {
         // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
         // open viewer is a modal dialog, which would leave the visible page inert.
         viewerOpen = false;
@@ -1129,10 +1131,14 @@
   {#if albumsAllowed && !compact}
     <PhotosNav variant="top" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
-  {#if onAlbums}
+  {#if albumRoute}
     <Albums
       api={ctx.api}
       signal={ctx.signal}
+      route={albumRoute}
+      onnavigate={(path: string) => {
+        ctx.navigate(path);
+      }}
       onannounce={(message: string) => {
         void announce(message);
       }}
