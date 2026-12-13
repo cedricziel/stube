@@ -1223,7 +1223,7 @@ fn contents_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
-fn query_parameter(name: &str, description: &str) -> Parameter {
+pub(crate) fn query_parameter(name: &str, description: &str) -> Parameter {
     let mut parameter = Parameter::new(name);
     parameter.parameter_in = ParameterIn::Query;
     parameter.required = Required::False;
@@ -3458,6 +3458,7 @@ pub(crate) mod tests {
                 "/assets/lookup",
                 "/assets/state",
                 "/assets/{id}",
+                "/albums",
                 "/albums",
                 "/albums/{id}"
             ]
