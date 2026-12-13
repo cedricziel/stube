@@ -25,13 +25,16 @@ class ServerConnectScreen extends StatefulWidget {
 class _ServerConnectScreenState extends State<ServerConnectScreen> {
   final _address = TextEditingController();
   final _addressFocus = FocusNode();
+  final _resultFocus = FocusNode();
   bool _busy = false;
   String? _error;
+  Server? _connected;
 
   @override
   void dispose() {
     _address.dispose();
     _addressFocus.dispose();
+    _resultFocus.dispose();
     super.dispose();
   }
 
@@ -60,7 +63,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         return;
       }
       if (mounted) {
-        _handle(result);
+        await _handle(result);
       }
     } finally {
       if (mounted && _busy) {
@@ -69,12 +72,38 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     }
   }
 
-  void _handle(AddServerResult result) {
+  Future<void> _handle(AddServerResult result) async {
     switch (result) {
+      case ServerAdded(:final server):
+        setState(() => _connected = server);
+        _resultFocus.requestFocus();
       case AddServerRejected(:final problem):
         _fail(_messageFor(problem));
-      case ServerAdded() || ServerSwitchRequired():
-        break;
+      case ServerSwitchRequired():
+        final confirmed = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => _SwitchDialog(proposal: result),
+        );
+        if (!mounted) {
+          return;
+        }
+        if (confirmed ?? false) {
+          final AddServerResult switched;
+          try {
+            switched = await widget.registry.confirmSwitch(result);
+          } on Object catch (error) {
+            if (mounted) {
+              _fail(_unexpectedMessage(error));
+            }
+            return;
+          }
+          if (mounted) {
+            await _handle(switched);
+          }
+        } else {
+          _addressFocus.requestFocus();
+        }
     }
   }
 
@@ -91,9 +120,15 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     );
   }
 
+  void _useAnotherAddress() {
+    setState(() => _connected = null);
+    _addressFocus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final connected = _connected;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -101,7 +136,9 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             padding: EdgeInsets.all(tokens.space6),
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-              child: _form(context, tokens),
+              child: connected == null
+                  ? _form(context, tokens)
+                  : _result(context, tokens, connected),
             ),
           ),
         ),
@@ -149,6 +186,92 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           child: Text(_busy ? 'Connecting…' : 'Connect'),
         ),
       ],
+    );
+  }
+
+  Widget _result(BuildContext context, StubeTokens tokens, Server server) {
+    final text = Theme.of(context).textTheme;
+    final name = server.info.name.trim();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Focus(
+          focusNode: _resultFocus,
+          child: Semantics(
+            header: true,
+            liveRegion: true,
+            child: Text(
+              'Connected to ${canonicalOrigin(server.origin)}',
+              style: text.titleLarge,
+            ),
+          ),
+        ),
+        if (name.isNotEmpty) ...<Widget>[
+          SizedBox(height: tokens.space2),
+          Text(name, style: text.bodyLarge),
+        ],
+        SizedBox(height: tokens.space6),
+        FilledButton(
+          onPressed: null,
+          style: _target(),
+          child: const Text('Sign in'),
+        ),
+        SizedBox(height: tokens.space2),
+        Text('Sign-in comes in the next update.', style: text.bodyMedium),
+        SizedBox(height: tokens.space4),
+        TextButton(
+          onPressed: _useAnotherAddress,
+          style: _target(),
+          child: const Text('Use a different address'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The server asked to be reached at another public address; the person decides.
+class _SwitchDialog extends StatelessWidget {
+  const _SwitchDialog({required this.proposal});
+
+  final ServerSwitchRequired proposal;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final entered = canonicalOrigin(proposal.enteredOrigin);
+    final public = canonicalOrigin(proposal.publicUrl);
+    return AlertDialog(
+      title: const Text('Use the server’s public address?'),
+      scrollable: true,
+      // The choices live in the scrolling content: at large text sizes a long origin makes the
+      // "Use" label taller than the screen, and fixed actions could not scroll.
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text('You entered:', style: Theme.of(context).textTheme.bodySmall),
+          Text('$entered'),
+          SizedBox(height: tokens.space3),
+          Text(
+            'The server says its public address is:',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          Text('$public'),
+          SizedBox(height: tokens.space6),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: _target(),
+            child: Text('Use $public'),
+          ),
+          SizedBox(height: tokens.space2),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: _target(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
     );
   }
 }

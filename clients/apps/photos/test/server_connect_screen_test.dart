@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,12 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 const _home = 'https://home.example.org';
+const _longEntered =
+    'https://entered-server-with-a-very-long-host-name.household-photos.example.org';
+const _longPublic =
+    'https://public-server-with-a-very-long-host-name.household-photos.example.net';
+const _entered = 'https://entered.example.org';
+const _public = 'https://public.example.org';
 
 http.Response _json(Object body) => http.Response(
   jsonEncode(body),
@@ -53,7 +60,7 @@ class _Network {
   }) : discovery = discovery ?? {_home: _discovery(_home)};
 
   final Map<String, Map<String, Object?>> discovery;
-  final Completer<void>? gate;
+  Completer<void>? gate;
   final int status;
   final bool fail;
   final requests = <Uri>[];
@@ -61,11 +68,18 @@ class _Network {
   /// Thrown by the next request, whatever it is, until a test clears it.
   Object? error;
 
+  /// Thrown by requests to the origins this returns an error for.
+  Object? Function(Uri url)? failOn;
+
   http.Client get client => MockClient((request) async {
     requests.add(request.url);
     await gate?.future;
     if (error != null) {
       throw error!;
+    }
+    final scoped = failOn?.call(request.url);
+    if (scoped != null) {
+      throw scoped;
     }
     if (fail) {
       throw http.ClientException('offline');
@@ -156,6 +170,20 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
+
+  /// Shows the address, then the switch prompt it leads to.
+  Future<void> openPrompt(WidgetTester tester, _Network network) async {
+    await pumpScreen(tester, network);
+    await connect(tester, 'entered.example.org');
+  }
+
+  _Network switching({String entered = _entered, String public = _public}) =>
+      _Network(
+        discovery: {
+          entered: _discovery(entered, publicUrl: public),
+          public: _discovery(public, name: 'Public home'),
+        },
+      );
 
   group('the address field', () {
     testWidgets('empty_field_disables_connect', (tester) async {
@@ -267,6 +295,242 @@ void main() {
     });
   });
 
+  group('the public address prompt', () {
+    testWidgets('shows_both_origins_and_the_two_choices', (tester) async {
+      await openPrompt(tester, switching());
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(_entered), findsOneWidget);
+      expect(find.text(_public), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Use $_public'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+      expect(
+        await storage.load(),
+        isEmpty,
+        reason: 'nothing before the choice',
+      );
+    });
+
+    testWidgets('use_connects_to_the_public_origin', (tester) async {
+      final network = switching();
+      await openPrompt(tester, network);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connected to $_public'), findsOneWidget);
+      expect(find.text('Public home'), findsOneWidget);
+      expect((await storage.load()).single.origin, Uri.parse(_public));
+      expect(
+        network.requests.map((url) => url.origin),
+        contains(_public),
+        reason: 'fetched again from the public address',
+      );
+    });
+
+    testWidgets('cancel_keeps_the_field_and_saves_nothing', (tester) async {
+      final network = switching();
+      await openPrompt(tester, network);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        tester.widget<TextField>(field()).controller!.text,
+        'entered.example.org',
+      );
+      expect(find.textContaining('Connected'), findsNothing);
+      expect(disabled(tester, connectButton()), isFalse, reason: 'not busy');
+      expect(await storage.load(), isEmpty);
+      expect(
+        network.requests.map((url) => url.origin),
+        isNot(contains(_public)),
+        reason: 'the public address was never contacted',
+      );
+    });
+  });
+
+  group('a failure on the public address', () {
+    final failures = <String, (Object, String)>{
+      'handshake': (
+        const HandshakeException('boom-handshake host.internal'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'certificate': (
+        const CertificateException('boom-certificate CN=secret'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'parse': (
+        const FormatException('boom-parse <html>'),
+        'Couldn\'t connect to this server. Try again.',
+      ),
+    };
+
+    for (final entry in failures.entries) {
+      testWidgets('${entry.key}_on_use_releases_busy_and_saves_nothing', (
+        tester,
+      ) async {
+        final network = switching()
+          ..failOn = (url) => url.origin == _public ? entry.value.$1 : null;
+        await openPrompt(tester, network);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+        await tester.pumpAndSettle();
+
+        final message = entry.value.$2;
+        expect(find.byType(AlertDialog), findsNothing, reason: 'dialog closed');
+        expect(find.text(message), findsOneWidget);
+        expect(announcements, [message], reason: 'announced exactly once');
+        expect(
+          find.textContaining('boom'),
+          findsNothing,
+          reason: 'no raw text',
+        );
+        expect(find.text('Connecting…'), findsNothing);
+        expect(await storage.load(), isEmpty, reason: 'registry unchanged');
+        final input = tester.widget<TextField>(field());
+        expect(input.controller!.text, 'entered.example.org', reason: 'kept');
+        expect(input.readOnly, isFalse);
+        expect(input.focusNode!.hasFocus, isTrue);
+
+        network.failOn = null;
+        await tester.tap(connectButton());
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Connected to $_public'), findsOneWidget);
+        expect((await storage.load()).single.origin, Uri.parse(_public));
+      });
+    }
+
+    testWidgets('a_late_failure_after_dispose_is_ignored', (tester) async {
+      final network = switching();
+      await openPrompt(tester, network);
+      network.gate = Completer<void>();
+      await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox());
+      network.error = const HandshakeException('boom-late');
+      network.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(announcements, isEmpty);
+    });
+  });
+
+  group('long origins', () {
+    Future<void> expectWrapped(WidgetTester tester, String origin) async {
+      final finder = find.descendant(
+        of: find.byType(AlertDialog).evaluate().isEmpty
+            ? find.byType(Scaffold)
+            : find.byType(AlertDialog),
+        matching: find.text(origin),
+      );
+      expect(finder, findsOneWidget, reason: 'the whole origin is shown');
+      final paragraph = tester.renderObject<RenderParagraph>(finder);
+      expect(paragraph.didExceedMaxLines, isFalse, reason: 'not ellipsized');
+      expect(paragraph.text.toPlainText(), origin);
+      expect(tester.getSize(finder).width, lessThanOrEqualTo(320));
+      expect(
+        tester.getSize(finder).height,
+        greaterThan(paragraph.getMinIntrinsicHeight(double.infinity) * 1.5),
+        reason: 'wrapped over several lines',
+      );
+    }
+
+    testWidgets('the_prompt_wraps_both_origins_at_320dp_and_2x_text', (
+      tester,
+    ) async {
+      narrowAndLarge(tester);
+      await pumpScreen(
+        tester,
+        switching(entered: _longEntered, public: _longPublic),
+      );
+      await connect(tester, _longEntered);
+
+      expect(tester.takeException(), isNull);
+      await expectWrapped(tester, _longEntered);
+      await expectWrapped(tester, _longPublic);
+    });
+
+    testWidgets('the_connected_state_wraps_a_long_origin', (tester) async {
+      narrowAndLarge(tester);
+      await pumpScreen(
+        tester,
+        _Network(discovery: {_longPublic: _discovery(_longPublic)}),
+      );
+
+      await connect(tester, _longPublic);
+
+      expect(tester.takeException(), isNull);
+      await expectWrapped(tester, 'Connected to $_longPublic');
+    });
+  });
+
+  group('a connected server', () {
+    testWidgets('shows_the_origin_and_name_and_offers_no_sign_in', (
+      tester,
+    ) async {
+      await pumpScreen(tester, _Network());
+
+      await connect(tester, 'HOME.example.org:443');
+
+      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Sign-in comes in the next update.'), findsOneWidget);
+      final signIn = find.widgetWithText(FilledButton, 'Sign in');
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNull);
+      expect(field(), findsNothing);
+      expect((await storage.load()).single.origin, Uri.parse(_home));
+    });
+
+    testWidgets('a_server_without_a_name_shows_only_its_origin', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        _Network(discovery: {_home: _discovery(_home, name: ' ')}),
+      );
+
+      await connect(tester, 'home.example.org');
+
+      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text(' '), findsNothing);
+    });
+
+    testWidgets('focus_moves_to_the_result_and_back_to_the_field', (
+      tester,
+    ) async {
+      await pumpScreen(tester, _Network());
+      await connect(tester, 'home.example.org');
+      final focused = tester.binding.focusManager.primaryFocus!;
+      expect(
+        find.descendant(
+          of: find.byWidget(focused.context!.widget),
+          matching: find.textContaining('Connected to'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Use a different address'));
+      await tester.pumpAndSettle();
+
+      expect(field(), findsOneWidget);
+      expect(
+        tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .widget
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+    });
+  });
+
   group('an unexpected failure', () {
     final failures = <String, (Object, String)>{
       'handshake': (
@@ -353,17 +617,21 @@ void main() {
       network.gate!.complete();
       await tester.pumpAndSettle();
       expect(network.discoveryRequests, 1);
-      expect(disabled(tester, connectButton()), isFalse, reason: 'idle again');
+      expect(find.text('Connected to $_home'), findsOneWidget);
     });
   });
 
   group('layout and accessibility', () {
-    for (final state in ['empty', 'error']) {
+    for (final state in ['empty', 'error', 'connected']) {
       testWidgets('${state}_in_the_dark_theme_meets_contrast', (tester) async {
         final semantics = tester.ensureSemantics();
         final network = _Network(status: 404);
         await pumpScreen(tester, network, dark: true);
         if (state == 'error') {
+          await connect(tester, 'home.example.org');
+        }
+        if (state == 'connected') {
+          await pumpScreen(tester, _Network(), dark: true);
           await connect(tester, 'home.example.org');
         }
 
@@ -376,6 +644,11 @@ void main() {
       'empty': (tester) => pumpScreen(tester, _Network()),
       'error': (tester) async {
         await pumpScreen(tester, _Network(status: 404));
+        await connect(tester, 'home.example.org');
+      },
+      'prompt': (tester) => openPrompt(tester, switching()),
+      'connected': (tester) async {
+        await pumpScreen(tester, _Network());
         await connect(tester, 'home.example.org');
       },
     };
