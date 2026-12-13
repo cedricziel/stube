@@ -999,7 +999,8 @@ mod tests {
     }
 
     /// The first add runs but has not committed; the second starts meanwhile and must wait
-    /// for the album row, which the first holds until its commit. Returns what each answered.
+    /// for the album row (`FOR UPDATE`), which the first holds until its commit, rather than
+    /// reach the items. Returns what each answered.
     async fn overlapping(
         w: &World,
         album: Uuid,
@@ -1015,6 +1016,18 @@ mod tests {
         tokio::pin!(after);
         let waited = tokio::time::timeout(std::time::Duration::from_millis(400), &mut after).await;
         assert!(waited.is_err(), "the second add ran past the first's lock");
+        let mut probe = begin(w.db(), w.home).await;
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_all(probe.conn())
+        .await
+        .unwrap();
+        assert!(
+            waiting.iter().any(|query| query.contains("FOR UPDATE")),
+            "the second add waits on the album row, not later on an item: {waiting:?}"
+        );
         open.commit().await.unwrap();
         (before, after.await)
     }
@@ -1059,6 +1072,35 @@ mod tests {
             [
                 skipped(a, PhotosSkipReason::AlreadyPresent),
                 skipped(b, PhotosSkipReason::AlreadyPresent)
+            ]
+        );
+        assert_eq!(w.rows(album).await, 2);
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!(w.updates().len(), 1);
+        let adds = w
+            .activities()
+            .iter()
+            .filter(|(kind, _, _)| *kind == ActivityType::Add)
+            .count();
+        assert_eq!(adds, 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_adds_in_opposite_order_add_once() {
+        let w = world().await;
+        let album = w.album().await;
+        let (first, second) = (w.photo().await, w.photo().await);
+
+        let (won, lost) = overlapping(&w, album, &[first, second], &[second, first], LIMIT).await;
+
+        let lost = lost.unwrap();
+        assert_eq!(won.added.len(), 2);
+        assert_eq!(lost.added, Vec::<String>::new());
+        assert_eq!(
+            lost.skipped,
+            [
+                skipped(second, PhotosSkipReason::AlreadyPresent),
+                skipped(first, PhotosSkipReason::AlreadyPresent)
             ]
         );
         assert_eq!(w.rows(album).await, 2);
