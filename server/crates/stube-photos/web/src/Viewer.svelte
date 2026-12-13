@@ -23,6 +23,7 @@
     throwProblem,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { swipeStep, type Point } from "./swipe.ts";
   import { filenameFrom, saveBlob } from "./save.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
 
@@ -270,7 +271,48 @@
     if (next) {
       assetId = next.id;
       note = null;
+      touching.clear();
     }
+  }
+
+  // A swipe of one finger across the stage goes to the next or previous asset, as the arrow keys do.
+  // It is left to the browser at actual size, where the photo pans, and to a player with controls,
+  // wherever on it the swipe starts; a second finger cancels it. The stage holds no other control.
+  let swipe: { id: number; at: Point; time: number } | null = null;
+  const touching = new SvelteSet<number>();
+  // A finger that never lifted inside the stage must not cancel the swipes that follow.
+  $effect(() => {
+    if (open) return;
+    touching.clear();
+    swipe = null;
+  });
+  function swipeStart(event: PointerEvent & { currentTarget: HTMLElement }): void {
+    if (event.pointerType === "mouse") return;
+    // A primary pointer means no other pointer of its type is down, whatever was left behind.
+    if (event.isPrimary) touching.clear();
+    touching.add(event.pointerId);
+    if (touching.size > 1) {
+      swipe = null;
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (originalStatus === "ready" || target?.closest("video[controls]")) return;
+    swipe = { id: event.pointerId, at: { x: event.clientX, y: event.clientY }, time: event.timeStamp };
+    // The release then comes to the stage even when it happens outside it or the pressed element is gone.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A pointer that is already gone has nothing to capture.
+    }
+  }
+  function swipeEnd(event: PointerEvent): void {
+    touching.delete(event.pointerId);
+    const started = swipe;
+    if (started?.id === event.pointerId) swipe = null;
+    // A lost capture, like a cancel, ends the gesture without going anywhere.
+    if (event.type !== "pointerup" || started?.id !== event.pointerId) return;
+    const step = swipeStep(started.at, { x: event.clientX, y: event.clientY }, event.timeStamp - started.time);
+    if (step !== 0) move(step);
   }
 
   // An asset that left the list closes the viewer, unless the member's own change took it out of
@@ -617,7 +659,14 @@
     {@const src = previewUrl(api, asset)}
     {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
     <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
-      <div class="stage">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="stage"
+        onpointerdown={swipeStart}
+        onpointerup={swipeEnd}
+        onpointercancel={swipeEnd}
+        onlostpointercapture={swipeEnd}
+      >
         {#if playing}
           {#key asset.id}
             <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
@@ -859,6 +908,8 @@
     background: var(--surface-sunken);
     border-radius: var(--radius-md);
     overflow: hidden;
+    /* A sideways swipe is the viewer's; up and down and the pinch zoom stay the browser's. */
+    touch-action: pan-y pinch-zoom;
   }
   .stage img,
   .stage video {
@@ -877,6 +928,8 @@
     inset: 0;
     display: flex;
     overflow: auto;
+    /* The photo pans every way here. */
+    touch-action: auto;
   }
   .canvas.actual img {
     position: static;
