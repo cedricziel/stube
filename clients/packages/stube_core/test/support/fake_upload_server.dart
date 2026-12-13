@@ -42,12 +42,29 @@ class _Upload {
 
 /// A server that speaks just enough of the upload protocol, over `MockClient`.
 ///
+/// It follows `stube-blobs` (`upload.rs` create and `existing`, `append.rs`):
+/// - a fresh creation answers 201 with `Upload-Complete: ?0`, `Upload-Offset` and an
+///   `Upload-Limit`; the replay of an unfinished one answers the same with the current offset;
+/// - the replay of a finished creation answers 201 with `Upload-Complete: ?1`, `Location`
+///   and the stored completion, and no `Upload-Limit`;
+/// - a finished upload replays its completion for any `PATCH` with `Upload-Complete: ?1`
+///   at its own offset, whatever the body, and answers any other `PATCH` with the 409
+///   `upload-completed` problem;
+/// - an append at another offset is a 409 `mismatching-upload-offset` problem; an unknown
+///   or expired upload is a 404 or 410 (see [forget]);
+/// - `HEAD` answers `Upload-Offset`, `Upload-Complete`, `Upload-Length`, `Cache-Control:
+///   no-store` and an `Upload-Limit` of `max-size` and `max-age` (plus [limitExtra]).
+///
 /// [events] gets `METHOD path` for every request, to be ordered against the test's own.
 class FakeUploadServer {
   FakeUploadServer({this.events});
 
   final List<String>? events;
   final seen = <Seen>[];
+
+  /// Makes the server process a request and then drop the connection, as when a response
+  /// is lost on the way back.
+  bool Function(Seen request)? loseResponse;
 
   /// Appended to the `Upload-Limit` of a creation, such as `, max-append-size=3`.
   String limitExtra = '';
@@ -57,6 +74,7 @@ class FakeUploadServer {
   final present = <String>{};
   final _uploads = <String, _Upload>{};
   final _byKey = <String, String>{};
+  final _gone = <String, int>{};
 
   late final http.Client client = MockClient.streaming(_handle);
 
@@ -91,11 +109,22 @@ class FakeUploadServer {
     headers: {if (json != null) 'content-type': type, ...headers},
   );
 
-  http.StreamedResponse _conflict() => _respond(
-    409,
+  http.StreamedResponse _problem(int status, String type) => _respond(
+    status,
     type: 'application/problem+json',
-    json: {'type': 'urn:stube:problem:conflict', 'title': 't', 'status': 409},
+    json: {'type': type, 'title': 't', 'status': status},
   );
+
+  http.StreamedResponse _conflict() => _problem(
+    409,
+    'https://iana.org/assignments/http-problem-types#mismatching-upload-offset',
+  );
+
+  /// Forgets an upload, as when it expired: later requests for it answer [status].
+  void forget(String id, {int status = 404}) {
+    _uploads.remove(id);
+    _gone[id] = status;
+  }
 
   http.StreamedResponse _held(_Upload u, int status) => _respond(
     status,
@@ -139,6 +168,12 @@ class FakeUploadServer {
     events?.add('${s.method} ${s.path}');
     final custom = await intercept?.call(s);
     if (custom != null) return custom;
+    final response = _route(s);
+    if (loseResponse?.call(s) ?? false) throw http.ClientException('lost');
+    return response;
+  }
+
+  http.StreamedResponse _route(Seen s) {
     if (s.path == '/api/v1/blobs/check') {
       final sent = jsonDecode(utf8.decode(s.body)) as Map<String, dynamic>;
       final hashes = (sent['hashes'] as List<dynamic>).cast<String>();
@@ -156,7 +191,7 @@ class FakeUploadServer {
     if (s.method == 'POST') {
       final length = int.parse(s.headers['upload-length']!);
       final id = _byKey[s.headers['idempotency-key']!] ??= uploadId(
-        _uploads.length + 1,
+        _uploads.length + _gone.length + 1,
       );
       final u = _uploads.putIfAbsent(
         id,
@@ -167,19 +202,21 @@ class FakeUploadServer {
         201,
         headers: {
           'location': '/api/v1/uploads/$id',
+          'upload-complete': '?0',
           'upload-offset': '${u.data.length}',
           'upload-limit': 'max-size=$length, max-age=3600$limitExtra',
         },
       );
     }
-    final u = _uploads[s.path.split('/').last];
-    if (u == null) return _respond(404);
+    final id = s.path.split('/').last;
+    final u = _uploads[id];
+    if (u == null) return _respond(_gone[id] ?? 404);
     if (s.method == 'HEAD') return _held(u, 204);
     final offset = int.parse(s.headers['upload-offset']!);
     if (u.complete) {
-      return offset == u.length && s.body.isEmpty
+      return s.headers['upload-complete'] == '?1' && offset == u.data.length
           ? _completion(u)
-          : _conflict();
+          : _problem(409, 'urn:stube:problem:blobs:upload-completed');
     }
     if (offset != u.data.length) return _conflict();
     u.data.addAll(s.body);
