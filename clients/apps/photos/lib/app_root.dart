@@ -146,6 +146,18 @@ class _SignedIn extends _Page {
 /// granted: on a refusal, even over records an earlier run left, nothing account-related is built,
 /// read or written, and the person can try again. Restoring only reads; whatever it cannot use is
 /// explained in plain words and nothing is deleted.
+///
+/// A sign-in never changes what was saved about other accounts. It adds or updates the account
+/// that signed in and signs nothing out, forgets nothing and revokes nothing. The selection file is
+/// written only by a successful, current choice: an Open, or a sign-in that was kept while the
+/// page was still open. A sign-in whose page was closed before it was kept may leave the new
+/// account stored, but never selected. So on the next start:
+///
+/// * a selected account that is live opens, whatever else is stored;
+/// * a selected account that is signed out or unavailable shows its own page, with an "Open"
+///   choice for each other live account (including one that signed in after the page closed);
+/// * with nothing selected, the oldest live account opens, which is the only live one when a
+///   single sign-in just finished.
 class AppRoot extends StatefulWidget {
   /// Creates the root.
   const AppRoot({
@@ -225,9 +237,11 @@ class AppRootState extends State<AppRoot> {
   /// An Open is saving its choice; no other action starts until it is done.
   bool _saving = false;
 
-  /// The one browser sign-in at a time, shared by every panel of the page.
+  /// The one browser sign-in at a time. Reaching its commit point holds every competing action
+  /// ([_saving]) until the sign-in is kept.
   late final SignInFlow _flow = SignInFlow(
     generation: () => _choice,
+    hold: _setSaving,
     log: (code) => _services?.selection.noteUnusable(code),
   );
 
@@ -241,6 +255,16 @@ class AppRootState extends State<AppRoot> {
   void dispose() {
     _flow.dispose();
     super.dispose();
+  }
+
+  /// Holds or releases every competing action. Through the state when the page is open, so what
+  /// is disabled follows; once it is closed only the flag changes.
+  void _setSaving(bool saving) {
+    if (mounted) {
+      setState(() => _saving = saving);
+    } else {
+      _saving = saving;
+    }
   }
 
   AccountSessions _newSessions(Directory base) {
@@ -855,7 +879,7 @@ class AppRootState extends State<AppRoot> {
       store.noteUnusable('selection_write_failed');
       saved = false;
     } finally {
-      _saving = false;
+      _setSaving(false);
     }
     if (!saved) {
       _show(
@@ -918,11 +942,7 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      } else {
-        _saving = false;
-      }
+      _setSaving(false);
     }
     if (mounted && turn == _choice) {
       unawaited(_start());
@@ -1045,6 +1065,7 @@ class AppRootState extends State<AppRoot> {
           notice: notice,
           onAdded: pending == null ? null : (added) => _added(added, pending),
           onBack: back == null ? null : () => _backFromConnect(back),
+          holdBack: _saving,
           initialAddress: _draft,
           onAddressChanged: (value) => _draft = value,
         ),

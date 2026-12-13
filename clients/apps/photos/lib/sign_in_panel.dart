@@ -19,6 +19,9 @@ class SignInAttempt {
   final int _turn;
   bool _left = false;
 
+  /// Set at the commit point: from then on only closing the page interrupts the attempt.
+  bool _kept = false;
+
   /// Whether the person has not chosen anything else since the attempt started and the panel it
   /// started from is still on screen. An abandoned attempt keeps nothing, writes nothing and shows
   /// nothing.
@@ -28,16 +31,22 @@ class SignInAttempt {
 /// The one browser sign-in a page allows at a time. The page owns it; a panel only asks to
 /// start one and shows whether one is running.
 ///
-/// Until a sign-in reaches its commit point (the call to [AccountSessions.adopt]) the person may do
-/// anything else on the page; doing so abandons it, and the next Sign in may start a new attempt
-/// while the old browser is still open.
+/// A sign-in has two phases. Until it reaches its commit point (the call to
+/// [AccountSessions.adopt]) the person may do anything else on the page; doing so abandons it, and
+/// the next Sign in may start a new attempt while the old browser is still open. From the commit
+/// point until the account is kept, the page holds every competing action ([hold] tells it) and
+/// only closing the page can interrupt.
 class SignInFlow extends ChangeNotifier {
   /// Creates the sign-in state of one page.
-  SignInFlow({required this.generation, required this.log});
+  SignInFlow({required this.generation, required this.hold, required this.log});
 
   /// Counts the person's explicit actions; an attempt that started at one value is abandoned when
   /// this reads another.
   final int Function() generation;
+
+  /// Called with true right before the sign-in is kept and with false right after, however it
+  /// ended; the page holds its competing actions in between.
+  final void Function(bool keeping) hold;
 
   /// Takes the code of something worth logging; never anything the person or server said.
   final void Function(String code) log;
@@ -63,11 +72,22 @@ class SignInFlow extends ChangeNotifier {
   /// panel is gone while the tree is being rebuilt, and whatever shows next reads [running] when
   /// it builds.
   void leave(SignInAttempt attempt) {
-    attempt._left = true;
+    if (!attempt._kept) {
+      attempt._left = true;
+    }
   }
 
-  /// [attempt] is over, whatever its end.
+  /// Marks [attempt] as the one being kept and holds the page.
+  void keep(SignInAttempt attempt) {
+    attempt._kept = true;
+    hold(true);
+  }
+
+  /// [attempt] is over, whatever its end. The page is released if it was holding.
   void end(SignInAttempt attempt) {
+    if (attempt._kept) {
+      hold(false);
+    }
     if (identical(_attempt, attempt)) {
       _attempt = null;
       _changed();
@@ -209,6 +229,7 @@ class _SignInPanelState extends State<SignInPanel> {
       }
       switch (result) {
         case final SignInSucceeded done:
+          flow.keep(attempt);
           switch (await sessions.adopt(server, done)) {
             case SessionAdopted(:final session):
               signedIn = session;
