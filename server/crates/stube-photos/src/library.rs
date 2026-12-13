@@ -8,6 +8,9 @@ use uuid::Uuid;
 
 const AUTHZ_PAGE_SIZE: u16 = 500;
 
+/// The type of the problem that says the library is over the limit.
+pub(crate) const LIBRARY_TOO_LARGE: &str = "urn:stube:problem:photos:library-too-large";
+
 /// The ids of every photo the caller holds (`library`), at most `max`.
 ///
 /// # Errors
