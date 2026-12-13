@@ -2,6 +2,7 @@
 //! collection. Membership lives in `album_items` alone; the album's only authorization
 //! tuple is its `owner`, so an album gives nobody access to a photo (design D11).
 
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use stube_sdk::activity::{ActivityType, NewActivity};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
@@ -12,6 +13,7 @@ use stube_sdk::{
     ChangeKind, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
     Principal, Problem, time::OffsetDateTime,
 };
+use stube_sdk::{IdempotencyCompletion, StoredResponse};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -52,15 +54,38 @@ pub(crate) struct Album {
     pub(crate) updated_at: OffsetDateTime,
 }
 
-/// [`create`] in its own household transaction, as the routes and tools call it.
+impl Album {
+    /// The REST path that names the album, which `201 Location` carries.
+    pub(crate) fn location(&self) -> String {
+        let id = self.id.rsplit(':').next().unwrap_or_default();
+        format!("/api/photos/v1/albums/{id}")
+    }
+}
+
+/// [`create`] in its own household transaction, as the routes and tools call it. A route
+/// that holds an idempotency `completion` has the replay stored in that transaction, so the
+/// album and its replay commit together or not at all.
 pub(crate) async fn create_album(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     new: NewAlbum,
+    completion: Option<&IdempotencyCompletion>,
 ) -> Result<Album, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let album = create(ctx, &mut tx, principal, new).await?;
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&album).map_err(|error| Problem::internal(&error))?;
+        let stored = StoredResponse {
+            status: StatusCode::CREATED.as_u16(),
+            headers: vec![
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("location".to_owned(), album.location()),
+            ],
+            body: body.into(),
+        };
+        completion.complete(tx.conn(), &stored).await?;
+    }
     tx.commit().await?;
     Ok(album)
 }

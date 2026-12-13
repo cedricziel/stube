@@ -1,15 +1,16 @@
 //! `POST /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the routes over
-//! the album service, which `photos_create_album` and `photos_get_album` share.
+//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` will
+//! share (A1b).
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use stube_sdk::ModuleCtx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
@@ -18,10 +19,11 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::problem::{FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
+use stube_sdk::{IdempotencyCompletion, ModuleCtx};
 use uuid::Uuid;
 
 use crate::albums::{self, Album, NewAlbum};
-use crate::http::{json_response, string_schema};
+use crate::http::{json_response, problem_response, string_schema};
 
 /// The album routes of `/api/photos/v1`.
 #[must_use]
@@ -71,28 +73,36 @@ fn create_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("createAlbum"))
         .tag("photos")
         .request_body(Some(body))
-        .response(
-            "201",
-            json_response(
-                "The new album, private to the caller; `Location` names it",
-                "PhotosAlbum",
-            ),
-        )
+        .response("201", created_response())
         .response(
             "400",
-            ApiResponse::new(
+            problem_response(
                 "`validation`: a blank or longer than 200 character title, a description over \
                  2000 characters or an unknown field",
             ),
         )
         .response(
             "403",
-            ApiResponse::new(
+            problem_response(
                 "`forbidden`: guests, share links and principals without a membership cannot \
                  create albums",
             ),
         )
         .build()
+}
+
+/// The `201` of a new album: its body and the `Location` of its path.
+fn created_response() -> ApiResponse {
+    let mut location = Header::new(string_schema());
+    location.description = Some("The album's path, `/api/photos/v1/albums/{id}`".to_owned());
+    let mut response = json_response(
+        "The new album, private to the caller; `Location` names it",
+        "PhotosAlbum",
+    );
+    response
+        .headers
+        .insert("Location".to_owned(), location.into());
+    response
 }
 
 fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -114,29 +124,30 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         )
         .response(
             "400",
-            ApiResponse::new("`validation`: the album id is not a UUID"),
+            problem_response("`validation`: the album id is not a UUID"),
         )
         .response(
             "404",
-            ApiResponse::new(
+            problem_response(
                 "`not-found`: the album is unknown or not the caller's, whatever the reason",
             ),
         )
         .build()
 }
 
-/// `POST /albums`; the counterpart is `photos_create_album`.
+/// `POST /albums`; A1b adds `photos_create_album` as its counterpart.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
     let new: NewAlbum = serde_json::from_slice(&body)
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
     let scope = TxScope::from_principal(&principal)?;
-    let album = albums::create_album(&ctx, &scope, &principal, new).await?;
-    let id = album.id.rsplit(':').next().unwrap_or_default();
-    let location = format!("/api/photos/v1/albums/{id}");
+    let completion = completion.map(|Extension(completion)| completion);
+    let album = albums::create_album(&ctx, &scope, &principal, new, completion.as_ref()).await?;
+    let location = album.location();
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
@@ -145,7 +156,7 @@ async fn create_route(
         .into_response())
 }
 
-/// `GET /albums/{id}`; the counterpart is `photos_get_album`.
+/// `GET /albums/{id}`; A1b adds `photos_get_album` as its counterpart.
 async fn get_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
@@ -182,11 +193,45 @@ mod tests {
     }
 
     fn app(db: &stube_db::Db, principal: Principal) -> Router {
-        let ctx = harness(db).ctx;
+        app_with(db, principal, &pg_idempotency(db))
+    }
+
+    fn pg_idempotency(db: &stube_db::Db) -> Arc<dyn stube_sdk::Idempotency> {
         let sealer = Arc::new(stube_testkit::fakes::NoSealer);
-        let idempotency: Arc<dyn stube_sdk::Idempotency> =
-            Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
-        gateway_app_in(db, principal, &idempotency, &|_| ctx.clone())
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap())
+    }
+
+    fn app_with(
+        db: &stube_db::Db,
+        principal: Principal,
+        idempotency: &Arc<dyn stube_sdk::Idempotency>,
+    ) -> Router {
+        let ctx = harness(db).ctx;
+        gateway_app_in(db, principal, idempotency, &|_| ctx.clone())
+    }
+
+    /// The real store, except that it cannot store a response, in or after the transaction.
+    struct CannotStore(Arc<dyn stube_sdk::Idempotency>);
+
+    impl stube_sdk::Idempotency for CannotStore {
+        fn begin<'a>(
+            &'a self,
+            key: stube_sdk::IdemKey<'a>,
+        ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::IdemBegin, stube_sdk::Problem>> {
+            self.0.begin(key)
+        }
+
+        fn complete<'a>(
+            &'a self,
+            _: stube_sdk::IdemTicket,
+            _: &'a stube_sdk::StoredResponse,
+        ) -> stube_sdk::BoxFuture<'a, Result<(), stube_sdk::Problem>> {
+            Box::pin(async { Err(stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal)) })
+        }
+
+        fn abandon(&self, ticket: stube_sdk::IdemTicket) -> stube_sdk::BoxFuture<'_, ()> {
+            self.0.abandon(ticket)
+        }
     }
 
     async fn send(
@@ -309,6 +354,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let owner = member(db.db(), home, "member").await;
+        let count = || async {
+            let mut tx = begin(db.db(), home).await;
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM albums")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        };
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+        let failing = app_with(db.db(), owner.clone(), &broken);
+        let body = serde_json::json!({"title": "Once"});
+
+        let failed = post(&failing, body.clone(), Some("k1")).await;
+
+        assert_eq!(
+            failed.0,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            failed.2
+        );
+        assert_eq!(
+            count().await,
+            0,
+            "the album must not outlive its lost replay"
+        );
+        let retried = post(&app(db.db(), owner), body, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::CREATED, "{}", retried.2);
+        assert_eq!(count().await, 1);
+    }
+
+    #[tokio::test]
     async fn guest_create_is_403_problem() {
         let db = database().await;
         let home = household(db.db(), "A").await;
@@ -341,7 +421,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blank_title_is_422_or_validation_problem() {
+    async fn blank_title_is_400_validation_problem() {
         let db = database().await;
         let home = household(db.db(), "A").await;
         let app = app(db.db(), member(db.db(), home, "member").await);
