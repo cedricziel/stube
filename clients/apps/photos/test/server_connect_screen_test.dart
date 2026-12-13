@@ -1,0 +1,410 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/server_connect_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+const _home = 'https://home.example.org';
+
+http.Response _json(Object body) => http.Response(
+  jsonEncode(body),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+/// A Stube server at [origin]; its discovery document names [publicUrl] when given.
+Map<String, Object?> _discovery(
+  String origin, {
+  String name = 'Home',
+  String? publicUrl,
+  bool signIn = true,
+}) => {
+  'name': name,
+  'version': '0.1.0',
+  'public_url': ?publicUrl,
+  'modules': const <Object?>[],
+  if (signIn)
+    'links': {
+      'openid-configuration': '$origin/.well-known/openid-configuration',
+    },
+};
+
+Map<String, Object?> _openId(String origin) => {
+  'issuer': origin,
+  'authorization_endpoint': '$origin/oauth/authorize',
+  'token_endpoint': '$origin/oauth/token',
+  'jwks_uri': '$origin/.well-known/jwks.json',
+};
+
+/// Serves the documents of the servers in [origins]; anything else is unreachable.
+class _Network {
+  _Network({
+    Map<String, Map<String, Object?>>? discovery,
+    this.gate,
+    this.status = 200,
+    this.fail = false,
+  }) : discovery = discovery ?? {_home: _discovery(_home)};
+
+  final Map<String, Map<String, Object?>> discovery;
+  final Completer<void>? gate;
+  final int status;
+  final bool fail;
+  final requests = <Uri>[];
+
+  /// Thrown by the next request, whatever it is, until a test clears it.
+  Object? error;
+
+  http.Client get client => MockClient((request) async {
+    requests.add(request.url);
+    await gate?.future;
+    if (error != null) {
+      throw error!;
+    }
+    if (fail) {
+      throw http.ClientException('offline');
+    }
+    if (status != 200) {
+      return http.Response('', status);
+    }
+    final origin = request.url.origin;
+    return switch (request.url.path) {
+      '/.well-known/stube' when discovery.containsKey(origin) => _json(
+        discovery[origin]!,
+      ),
+      '/.well-known/openid-configuration' => _json(_openId(origin)),
+      _ => http.Response('', 404),
+    };
+  });
+
+  int get discoveryRequests =>
+      requests.where((url) => url.path == '/.well-known/stube').length;
+}
+
+void main() {
+  late InMemoryServerStorage storage;
+  late List<String> announcements;
+
+  setUp(() {
+    storage = InMemoryServerStorage();
+    announcements = [];
+  });
+
+  Future<void> pumpScreen(
+    WidgetTester tester,
+    _Network network, {
+    bool dark = false,
+  }) async {
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      (message) async {
+        final map = message as Map<Object?, Object?>;
+        if (map['type'] == 'announce') {
+          announcements.add((map['data']! as Map)['message']! as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+        SystemChannels.accessibility,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: dark ? StubeTheme.dark() : StubeTheme.light(),
+        home: ServerConnectScreen(
+          registry: ServerRegistry.release(
+            httpClient: network.client,
+            storage: storage,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Finder field() => find.byType(TextField);
+  Finder connectButton() => find.widgetWithText(FilledButton, 'Connect');
+  bool disabled(WidgetTester tester, Finder button) =>
+      tester.widget<FilledButton>(button).onPressed == null;
+
+  Future<void> enter(WidgetTester tester, String address) async {
+    await tester.enterText(field(), address);
+    await tester.pump();
+  }
+
+  Future<void> connect(WidgetTester tester, String address) async {
+    await enter(tester, address);
+    await tester.ensureVisible(connectButton());
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+  }
+
+  /// A 320 dp wide phone with the largest text size.
+  void narrowAndLarge(WidgetTester tester) {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  group('the address field', () {
+    testWidgets('empty_field_disables_connect', (tester) async {
+      await pumpScreen(tester, _Network());
+
+      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(disabled(tester, connectButton()), isTrue);
+
+      await enter(tester, '   ');
+      expect(disabled(tester, connectButton()), isTrue, reason: 'only spaces');
+
+      await enter(tester, 'home.example.org');
+      expect(disabled(tester, connectButton()), isFalse);
+    });
+
+    testWidgets('field_is_labelled_for_url_entry_and_autofill', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpScreen(tester, _Network());
+
+      final input = tester.widget<TextField>(field());
+      expect(input.keyboardType, TextInputType.url);
+      expect(input.autofillHints, [AutofillHints.url]);
+      expect(find.text('Server address'), findsOneWidget);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Server address')).label,
+        'Server address',
+      );
+      semantics.dispose();
+    });
+  });
+
+  group('a refused address', () {
+    const unreachable =
+        'The app could not reach this server. Check the address and your connection, then try again.';
+    final cases = <String, (String, _Network Function(), String)>{
+      'not_https': (
+        'http://home.example.org',
+        _Network.new,
+        'This address is not secure. Use one that starts with https://.',
+      ),
+      'not_a_stube_server': (
+        'home.example.org',
+        () => _Network(status: 404),
+        'No Stube server answered at this address. Check the spelling and try again.',
+      ),
+      'unreachable': (
+        'home.example.org',
+        () => _Network(fail: true),
+        unreachable,
+      ),
+      'server_error': (
+        'home.example.org',
+        () => _Network(status: 503),
+        unreachable,
+      ),
+      'invalid_sign_in_configuration': (
+        'home.example.org',
+        () => _Network(discovery: {_home: _discovery(_home, signIn: false)}),
+        'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
+      ),
+    };
+
+    for (final entry in cases.entries) {
+      testWidgets('${entry.key}_shows_its_message_and_announces_it_once', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        final (address, network, message) = entry.value;
+        await pumpScreen(tester, network());
+
+        await connect(tester, address);
+
+        expect(
+          find.descendant(of: field(), matching: find.text(message)),
+          findsOneWidget,
+          reason: 'inline, under the field',
+        );
+        expect(announcements, [message], reason: 'announced exactly once');
+        final node = tester.getSemantics(
+          find.bySemanticsLabel('Server address'),
+        );
+        expect(
+          node.hint,
+          message,
+          reason: 'the field itself carries the error',
+        );
+        expect(
+          tester
+              .state<EditableTextState>(find.byType(EditableText))
+              .widget
+              .focusNode
+              .hasFocus,
+          isTrue,
+          reason: 'focus is back on the field',
+        );
+        expect(await storage.load(), isEmpty, reason: 'nothing was saved');
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('editing_the_address_clears_the_message', (tester) async {
+      await pumpScreen(tester, _Network(status: 404));
+      await connect(tester, 'home.example.org');
+      expect(find.textContaining('No Stube server'), findsOneWidget);
+
+      await enter(tester, 'home.example.or');
+
+      expect(find.textContaining('No Stube server'), findsNothing);
+    });
+  });
+
+  group('an unexpected failure', () {
+    final failures = <String, (Object, String)>{
+      'handshake': (
+        const HandshakeException('boom-handshake host.internal'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'certificate': (
+        const CertificateException('boom-certificate CN=secret'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'parse': (
+        const FormatException('boom-parse <html>'),
+        'Couldn\'t connect to this server. Try again.',
+      ),
+    };
+
+    for (final entry in failures.entries) {
+      testWidgets('${entry.key}_releases_busy_explains_and_allows_a_retry', (
+        tester,
+      ) async {
+        final network = _Network()..error = entry.value.$1;
+        await pumpScreen(tester, network);
+
+        await connect(tester, 'home.example.org');
+
+        final message = entry.value.$2;
+        expect(find.text(message), findsOneWidget);
+        expect(announcements, [message], reason: 'announced exactly once');
+        expect(
+          find.textContaining('boom'),
+          findsNothing,
+          reason: 'no raw text',
+        );
+        expect(find.textContaining('Exception'), findsNothing);
+        expect(find.text('Connecting…'), findsNothing);
+        expect(disabled(tester, connectButton()), isFalse);
+        final input = tester.widget<TextField>(field());
+        expect(input.readOnly, isFalse, reason: 'editable again');
+        expect(input.focusNode!.hasFocus, isTrue);
+
+        network.error = null;
+        await tester.tap(connectButton());
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsNothing);
+        expect((await storage.load()).single.origin, Uri.parse(_home));
+      });
+    }
+
+    testWidgets('a_late_completion_after_dispose_is_ignored', (tester) async {
+      final network = _Network(gate: Completer<void>());
+      await pumpScreen(tester, network);
+      await enter(tester, 'home.example.org');
+      await tester.tap(connectButton());
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox());
+      network.error = const HandshakeException('boom-late');
+      network.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(announcements, isEmpty);
+    });
+  });
+
+  group('while a request runs', () {
+    testWidgets('a_double_tap_sends_one_request', (tester) async {
+      final network = _Network(gate: Completer<void>());
+      await pumpScreen(tester, network);
+      await enter(tester, 'home.example.org');
+
+      await tester.tap(connectButton());
+      await tester.tap(connectButton(), warnIfMissed: false);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await tester.pump();
+
+      expect(network.discoveryRequests, 1);
+      final busy = find.widgetWithText(FilledButton, 'Connecting…');
+      expect(busy, findsOneWidget);
+      expect(tester.widget<FilledButton>(busy).onPressed, isNull);
+
+      network.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(network.discoveryRequests, 1);
+      expect(disabled(tester, connectButton()), isFalse, reason: 'idle again');
+    });
+  });
+
+  group('layout and accessibility', () {
+    for (final state in ['empty', 'error']) {
+      testWidgets('${state}_in_the_dark_theme_meets_contrast', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final network = _Network(status: 404);
+        await pumpScreen(tester, network, dark: true);
+        if (state == 'error') {
+          await connect(tester, 'home.example.org');
+        }
+
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        semantics.dispose();
+      });
+    }
+
+    final states = <String, Future<void> Function(WidgetTester)>{
+      'empty': (tester) => pumpScreen(tester, _Network()),
+      'error': (tester) async {
+        await pumpScreen(tester, _Network(status: 404));
+        await connect(tester, 'home.example.org');
+      },
+    };
+
+    for (final entry in states.entries) {
+      testWidgets('${entry.key}_does_not_overflow_at_320dp_and_2x_text', (
+        tester,
+      ) async {
+        narrowAndLarge(tester);
+
+        await entry.value(tester);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('${entry.key}_meets_the_tap_target_and_contrast_guidelines', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+
+        await entry.value(tester);
+        await tester.pumpAndSettle();
+
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        semantics.dispose();
+      });
+    }
+  });
+}
