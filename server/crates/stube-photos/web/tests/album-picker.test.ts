@@ -46,9 +46,10 @@ describe("AlbumPicker", () => {
     await fireEvent.click(add());
 
     expect(add().getAttribute("aria-busy")).toBe("true");
-    expect(within(dialog()).getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(
-      true,
-    );
+    const cancel = within(dialog()).getByRole("button", { name: "Cancel" });
+    expect(cancel.getAttribute("aria-disabled")).toBe("true");
+    await fireEvent.click(cancel);
+    expect(screen.queryByRole("dialog", { name: "Add to album" })).not.toBeNull();
     const escape = new Event("cancel", { cancelable: true });
     dialog().dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
