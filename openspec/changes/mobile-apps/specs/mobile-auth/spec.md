@@ -396,3 +396,22 @@ The address screen SHALL show a visible Back when there is a page to go back to,
 
 - **WHEN** the address screen is the first page
 - **THEN** it shows no Back
+
+### Requirement: The signed-in Photos page gives honest account context
+
+The signed-in Photos page SHALL identify the app, show the signed-in account's display name when available, and show the server's discovery name and canonical origin. It SHALL not display opaque account or household identifiers as names. Until backup setup exists, it SHALL say that photo backup is not available yet. Existing notices SHALL remain visible and be announced once.
+
+#### Scenario: Signed-in account with a display name
+
+- **WHEN** a signed-in account has a display name and its server has a discovery name
+- **THEN** Photos shows the name, server name and canonical origin, and says photo backup is not available yet
+
+#### Scenario: Missing display name and household label
+
+- **WHEN** the account has no display name and only an opaque household ID
+- **THEN** Photos uses a generic signed-in label and does not show the account ID or household ID
+
+#### Scenario: A selection notice is present
+
+- **WHEN** opening the account could not save the selection
+- **THEN** Photos shows the notice in a live region alongside the account context
