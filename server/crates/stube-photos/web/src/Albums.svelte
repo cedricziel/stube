@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
@@ -23,6 +23,8 @@
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
+  let heading: HTMLElement | undefined = $state();
+  let moreArea: HTMLElement | undefined = $state();
 
   const controller = new AbortController();
   const stop = () => {
@@ -73,9 +75,15 @@
     moreProblem = null;
     try {
       const page = await listAlbums(api, nextCursor, controller.signal);
+      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       items = [...items, ...page.items];
       nextCursor = page.nextCursor;
       more = "idle";
+      if (holdsFocus && page.nextCursor === null) {
+        await tick();
+        heading?.focus();
+        onannounce("All albums shown");
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       moreProblem = asProblem(error);
@@ -86,7 +94,7 @@
 </script>
 
 <section class="albums" aria-label="Albums" aria-busy={status === "loading" || undefined}>
-  <h1 class="heading" tabindex="-1" data-albums-heading>Albums</h1>
+  <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
@@ -119,7 +127,7 @@
       <p class="more-problem">{moreProblem.title}</p>
     {/if}
     {#if nextCursor !== null}
-      <div class="more">
+      <div class="more" bind:this={moreArea}>
         <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
       </div>
     {/if}
