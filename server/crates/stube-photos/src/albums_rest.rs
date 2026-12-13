@@ -1,8 +1,9 @@
 //! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `PATCH /albums/{id}`,
-//! `POST /albums/{id}/assets` and `GET /albums/{id}/assets` (photo-albums, owner-only phase):
+//! `POST /albums/{id}/assets`, `POST /albums/{id}/assets/remove` and `GET /albums/{id}/assets`
+//! (photo-albums, owner-only phase):
 //! the routes over the album services, which the MCP tools `photos_create_album`,
 //! `photos_list_albums`, `photos_get_album`, `photos_update_album`,
-//! `photos_list_album_assets` and `photos_add_to_album` share.
+//! `photos_list_album_assets`, `photos_add_to_album` and `photos_remove_from_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -28,7 +29,8 @@ use uuid::Uuid;
 
 use crate::album_edit::{self, PhotosUpdateAlbum};
 use crate::album_items::{
-    self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
+    self, PhotosAddAssets, PhotosAddedAssets, PhotosRemoveAssets, PhotosRemoveSkipReason,
+    PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
 use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
@@ -88,6 +90,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/albums/{id}/assets/remove",
+            post(remove_route),
+            remove_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
     ]
 }
 
@@ -109,6 +120,10 @@ pub(crate) fn components() -> Components {
         ("PhotosAddedAssets", PhotosAddedAssets::schema()),
         ("PhotosSkippedAsset", PhotosSkippedAsset::schema()),
         ("PhotosSkipReason", PhotosSkipReason::schema()),
+        ("PhotosRemoveAssets", PhotosRemoveAssets::schema()),
+        ("PhotosRemovedAssets", PhotosRemovedAssets::schema()),
+        ("PhotosRemoveSkipped", PhotosRemoveSkipped::schema()),
+        ("PhotosRemoveSkipReason", PhotosRemoveSkipReason::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
@@ -466,6 +481,73 @@ fn add_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
+fn remove_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+            "PhotosRemoveAssets",
+        ))))
+        .into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("removeAlbumAssets"))
+        .tag("photos")
+        .description(Some(
+            "Takes up to 500 photos out of the caller's own album and answers which were \
+             removed and which skipped. Only what the caller's own listing of the album shows \
+             can be removed; every other id, whatever the reason (in the trash, no longer in \
+             the library, hidden by the caller, a clip held back by its still, or not in the \
+             album), is skipped as `not-found` and left as it is. Removing a still also removes \
+             its paired clip from the album. Only the album's membership changes: no photo, \
+             file or permission does. A removal that removes nothing changes nothing. Retried \
+             with the same `Idempotency-Key` it replays.",
+        ))
+        .parameter(id)
+        .request_body(Some(body))
+        .response(
+            "200",
+            json_response(
+                "What was removed and what was skipped",
+                "PhotosRemovedAssets",
+            ),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: the album id is not a UUID, `assets` is empty, over 500 ids or \
+                 holds an id that is not `stube:photos:asset:<uuid>`, or the body has an \
+                 unknown field",
+            ),
+        )
+        .response(
+            "403",
+            problem_response(
+                "`forbidden`: a share link or a principal without an account; an album that is not \
+                 the caller's is `404`, never `403`",
+            ),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "409",
+            problem_response(
+                "`conflict`: a request with the same `Idempotency-Key` is still running",
+            ),
+        )
+        .build()
+}
+
 /// `POST /albums`; the counterpart is `photos_create_album`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
@@ -571,6 +653,22 @@ async fn add_route(
     let scope = TxScope::from_principal(&principal)?;
     let completion = completion.map(|Extension(completion)| completion);
     album_items::add_assets(&ctx, &scope, &principal, id, request, completion.as_ref())
+        .await
+        .map(Json)
+}
+
+/// `POST /albums/{id}/assets/remove`; the counterpart is `photos_remove_from_album`.
+async fn remove_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<Json<PhotosRemovedAssets>, Problem> {
+    let request = PhotosRemoveAssets::parse(&body)?;
+    let scope = TxScope::from_principal(&principal)?;
+    let completion = completion.map(|Extension(completion)| completion);
+    album_items::remove_assets(&ctx, &scope, &principal, id, request, completion.as_ref())
         .await
         .map(Json)
 }
@@ -1140,6 +1238,44 @@ mod tests {
         format!("stube:photos:asset:{id}")
     }
 
+    async fn remove(
+        app: &Router,
+        album: &str,
+        body: serde_json::Value,
+        key: Option<&str>,
+    ) -> Reply {
+        send(
+            app,
+            http::Method::POST,
+            &format!("/api/photos/v1/albums/{album}/assets/remove"),
+            key,
+            &body.to_string(),
+        )
+        .await
+    }
+
+    fn removals(h: &crate::albums::tests::Harness) -> usize {
+        h.activity
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.kind == stube_sdk::activity::ActivityType::Remove)
+            .count()
+    }
+
+    /// `owner_with_photos` with every photo in the album already.
+    async fn album_holding(
+        db: &stube_db::Db,
+        n: usize,
+    ) -> (stube_sdk::HouseholdId, Principal, Uuid, Vec<Uuid>) {
+        let (home, owner, album, photos) = owner_with_photos(db, n).await;
+        let body = serde_json::json!({"assets": photos.iter().map(|id| global_asset(*id)).collect::<Vec<_>>()});
+        let (status, _, got) = add(&app(db, owner.clone()), &album.to_string(), body, None).await;
+        assert_eq!(status, http::StatusCode::OK, "{got}");
+        (home, owner, album, photos)
+    }
+
     /// An owner with one album and `n` photos they hold.
     async fn owner_with_photos(
         db: &stube_db::Db,
@@ -1212,6 +1348,115 @@ mod tests {
             again["skipped"],
             serde_json::json!([{"id": global_asset(photos[0]), "reason": "already-present"}])
         );
+    }
+
+    #[tokio::test]
+    async fn remove_returns_removed_and_skipped() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 3).await;
+        let other = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        tx.commit().await.unwrap();
+        let app = app(db.db(), owner);
+        let body = serde_json::json!({"assets": [
+            global_asset(photos[0]), global_asset(theirs), global_asset(photos[2]),
+            global_asset(photos[0])
+        ]});
+
+        let (status, _, got) = remove(&app, &album.to_string(), body, None).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{got}");
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "removed": [global_asset(photos[0]), global_asset(photos[2])],
+                "skipped": [{"id": global_asset(theirs), "reason": "not-found"}],
+            })
+        );
+        assert_eq!(rows(db.db(), home, album).await, 1);
+        let (_, _, again) = remove(
+            &app,
+            &album.to_string(),
+            serde_json::json!({"assets": [global_asset(photos[0])]}),
+            None,
+        )
+        .await;
+        assert_eq!(
+            again,
+            serde_json::json!({
+                "removed": [],
+                "skipped": [{"id": global_asset(photos[0]), "reason": "not-found"}],
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn retried_remove_with_same_key_records_one_activity() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 2).await;
+        let h = harness(db.db());
+        let app = app_over(db.db(), owner, &h);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        let first = remove(&app, &album.to_string(), body.clone(), Some("k1")).await;
+        let again = remove(&app, &album.to_string(), body, Some("k1")).await;
+
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        assert_eq!((again.0, &again.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(removals(&h), 1);
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn remove_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 1).await;
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+        let failing = app_with(db.db(), owner.clone(), &broken);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        let failed = remove(&failing, &album.to_string(), body.clone(), Some("k1")).await;
+
+        assert_eq!(
+            failed.0,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            failed.2
+        );
+        assert_eq!(
+            rows(db.db(), home, album).await,
+            1,
+            "the removal must not outlive its lost replay"
+        );
+        let retried = remove(&app(db.db(), owner), &album.to_string(), body, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::OK, "{}", retried.2);
+        assert_eq!(rows(db.db(), home, album).await, 0);
+    }
+
+    #[tokio::test]
+    async fn remove_validation_is_400_problem() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 1).await;
+        let app = app(db.db(), owner);
+
+        for (body, pointer) in [
+            (serde_json::json!({"assets": []}), "/assets"),
+            (serde_json::json!({}), "/assets"),
+            (serde_json::json!({"assets": ["junk"]}), "/assets/0"),
+            (
+                serde_json::json!({"assets": [global_asset(photos[0])], "extra": 1}),
+                "",
+            ),
+        ] {
+            let (status, _, problem) = remove(&app, &album.to_string(), body, None).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+            assert_eq!(problem["errors"][0]["pointer"], pointer, "{problem}");
+        }
+        assert_eq!(rows(db.db(), home, album).await, 1);
     }
 
     #[tokio::test]

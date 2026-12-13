@@ -2300,6 +2300,86 @@ class PhotosNewAlbum {
   };
 }
 
+/// Photos to remove from an album, by global id.
+class PhotosRemoveAssets {
+  const PhotosRemoveAssets({this.assets});
+
+  factory PhotosRemoveAssets.fromJson(Map<String, dynamic> json) =>
+      PhotosRemoveAssets(
+        assets: json['assets'] == null
+            ? null
+            : (json['assets'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final List<String>? assets;
+  Map<String, dynamic> toJson() => {
+    if (assets != null) 'assets': assets!.map((item) => item).toList(),
+  };
+}
+
+/// Why an id was not removed. One reason covers every case, so an answer never tells a photo
+/// the caller cannot see from one the album does not hold.
+enum PhotosRemoveSkipReason {
+  notFound('not-found');
+
+  const PhotosRemoveSkipReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosRemoveSkipReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () =>
+        throw FormatException('Unknown PhotosRemoveSkipReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// An id a removal left alone.
+class PhotosRemoveSkipped {
+  const PhotosRemoveSkipped({required this.id, required this.reason});
+
+  factory PhotosRemoveSkipped.fromJson(Map<String, dynamic> json) =>
+      PhotosRemoveSkipped(
+        id: json['id'] as String,
+        reason: PhotosRemoveSkipReason.fromJson(json['reason'] as String),
+      );
+
+  final String id;
+  final PhotosRemoveSkipReason reason;
+  Map<String, dynamic> toJson() => {'id': id, 'reason': reason.toJson()};
+}
+
+/// What a removal did, in the order the request named the ids.
+class PhotosRemovedAssets {
+  const PhotosRemovedAssets({required this.removed, required this.skipped});
+
+  factory PhotosRemovedAssets.fromJson(Map<String, dynamic> json) =>
+      PhotosRemovedAssets(
+        removed: (json['removed'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        skipped: (json['skipped'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosRemoveSkipped.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<String> removed;
+  final List<PhotosRemoveSkipped> skipped;
+  Map<String, dynamic> toJson() => {
+    'removed': removed.map((item) => item).toList(),
+    'skipped': skipped.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// The flags to set on a list of assets, for the caller's account.
 class PhotosSetStateRequest {
   const PhotosSetStateRequest({
