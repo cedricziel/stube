@@ -116,8 +116,10 @@ pub(crate) async fn get_album(
     Ok(album)
 }
 
-const MAX_TITLE: usize = 200;
-const MAX_DESCRIPTION: usize = 2000;
+pub(crate) const MAX_TITLE: usize = 200;
+pub(crate) const MAX_DESCRIPTION: usize = 2000;
+/// The orders an album lists its photos in; the first is the default.
+pub(crate) const SORTS: [&str; 3] = ["taken_desc", "taken_asc", "added_desc"];
 pub(crate) const COLLECTION: &str = "photos/albums";
 
 /// Creates an album owned by `principal`: the row, its owner tuple, the `Create` activity,

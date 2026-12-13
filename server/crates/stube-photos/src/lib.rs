@@ -2,6 +2,7 @@
 //! bytes Files holds. It stores metadata, never originals, and reads every original
 //! through the core's content service (design D2).
 
+mod album_edit;
 mod album_items;
 mod album_listing;
 mod albums;

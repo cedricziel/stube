@@ -230,3 +230,64 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 
 - **WHEN** an album's explicit cover is trashed, not in the caller's library or not an item of the album
 - **THEN** the album's `cover` is its newest held, live item, or `null` when it has none
+
+### Requirement: An owner edits an album's title, description and sort while albums are owner-only
+
+While an album is owner-only, `PATCH /albums/{id}` and `photos_update_album` SHALL let its owner change `title` (trimmed, 1 to 200 characters), `description` (at most 2000 characters, empty clears it) and `sort` (`taken_desc`, `taken_asc` or `added_desc`); a field left out is kept. A body that names no field, a value that does not fit, or any other field, the cover and share-link settings among them, SHALL be `400` `validation` with a pointer to that field. Delete, cover and sharing stay open.
+
+#### Scenario: Rename
+
+- **WHEN** an owner sends `PATCH {"title": "  Alps  "}` with `If-Match` equal to the album's `ETag`
+- **THEN** the response is 200 with title `Alps`, revision one higher and the new `ETag`, and one `Update` activity, one `dev.stube.photos.album.updated` and one change were recorded
+
+#### Scenario: A held field
+
+- **WHEN** the body names `cover_asset_id` or `link_allow_download`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and the pointer of that field
+
+#### Scenario: Invalid value
+
+- **WHEN** an owner sends `PATCH {"title": "   "}` or a `sort` that is none of the three orders
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and the pointer of that field, and the album is unchanged
+
+### Requirement: An edit of an album states the revision it read
+
+`GET /albums/{id}`, the `201` of a create and the `200` of a `PATCH` SHALL carry the strong `ETag` `"<revision>"`. A `PATCH` SHALL carry `If-Match` and the tool SHALL carry `revision`: without it the REST answer is `428` `urn:stube:problem:photos:precondition-required`, and a revision that is no longer current is `412` `urn:stube:problem:precondition-failed`, each after the caller has been authorized.
+
+#### Scenario: No precondition
+
+- **WHEN** an owner sends `PATCH` without `If-Match`
+- **THEN** the response is 428 with problem type `urn:stube:problem:photos:precondition-required` and the album is unchanged
+
+#### Scenario: Stale revision
+
+- **WHEN** an owner sends `PATCH` with the `ETag` of an older revision
+- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed` and the album is unchanged
+
+### Requirement: Only the owner edits an album
+
+An edit SHALL pass the gate an add has, with the album row locked until commit: a caller without a non-guest household role, another member, an administrator, a member of another household and an unknown album get `404`, a link principal `403`.
+
+#### Scenario: Another member edits
+
+- **WHEN** another member, an administrator, a guest or a member of another household sends `PATCH` to the album, with any `If-Match`, or a link principal does
+- **THEN** the response is 404 `not-found` for the first four and 403 `forbidden` for the link, and the album is unchanged
+
+### Requirement: An edit records what it changed and nothing else
+
+A request that changes no stored value SHALL change nothing, with no revision, activity, event or change, and answer `200` with the album and its `ETag`. Otherwise the revision, `updated_at`, one `Update` activity, `dev.stube.photos.album.updated` with `{"revision": n, "change": "details-updated"}`, never the title or the description, and the change-log entry SHALL be recorded in one transaction. Changing `sort` SHALL end the paging cursors of the album's photos.
+
+#### Scenario: Nothing to change
+
+- **WHEN** an owner sends `PATCH` whose values all equal the stored ones, with the current `If-Match`
+- **THEN** the response is 200 with the album and its unchanged `ETag`, and no revision, activity, event or change was recorded
+
+#### Scenario: A new sort ends the cursors
+
+- **WHEN** an owner changes `sort` after reading a first page of the album's photos
+- **THEN** the cursor of that page is refused with 400 `validation`, and a listing from the first page lists the photos in the new order
+
+#### Scenario: The event keeps the title private
+
+- **WHEN** an owner renames an album
+- **THEN** the event data holds the revision and `details-updated`, and neither the old nor the new title nor the description
