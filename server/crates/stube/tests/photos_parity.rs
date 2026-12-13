@@ -1398,3 +1398,173 @@ async fn photos_list_albums_validation_matches_rest() {
     assert_eq!(mcp.tool_problem()["errors"][0]["pointer"], "/filter");
     f.stop().await;
 }
+
+/// An album of the fixture's account holding `n` photos they hold; returns the album body and
+/// the assets.
+async fn album_with_photos(f: &Fixture, user: &str, n: usize) -> (Value, Vec<Uuid>) {
+    let made = f.rest(
+        user,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Trip"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let mut assets = Vec::new();
+    for _ in 0..n {
+        let asset = seed_asset(f, f.home, f.account).await;
+        add_album_item(f, &made.body, asset).await;
+        assets.push(asset);
+    }
+    (made.body, assets)
+}
+
+fn album_assets_path(album: &Value, query: &str) -> String {
+    format!("/api/photos/v1/albums/{}/assets{query}", album_uuid(album))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_album_assets_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, assets) = album_with_photos(&f, &user, 3).await;
+
+    let rest = f.rest(&user, "GET", &album_assets_path(&album, ""), None);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": album["id"]}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(rest.body["items"].as_array().unwrap().len(), assets.len());
+    // A page and its cursor read the same over both surfaces.
+    let rest = f.rest(&user, "GET", &album_assets_path(&album, "?limit=1"), None);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": album["id"], "limit": 1}),
+    );
+    assert_eq!(mcp.structured()["items"], rest.body["items"]);
+    let (rest_cursor, mcp_cursor) = (
+        rest.body["next_cursor"].as_str().unwrap(),
+        mcp.structured()["next_cursor"].as_str().unwrap(),
+    );
+    let rest = f.rest(
+        &user,
+        "GET",
+        &album_assets_path(&album, &format!("?limit=1&cursor={rest_cursor}")),
+        None,
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": album["id"], "limit": 1, "cursor": mcp_cursor}),
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.structured()["items"], rest.body["items"]);
+    assert_eq!(rest.body["items"].as_array().unwrap().len(), 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_album_assets_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let (album, _) = album_with_photos(&f, &user, 1).await;
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+
+    let surfaces = Surfaces {
+        rest: f.rest(&other_user, "GET", &album_assets_path(&album, ""), None),
+        mcp: f.mcp_call(
+            &other_agent,
+            "photos_list_album_assets",
+            &json!({"id": album["id"]}),
+        ),
+    };
+
+    assert_both_not_found(&surfaces, "another member");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_album_assets_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, _) = album_with_photos(&f, &user, 1).await;
+
+    let rest = f.rest(
+        &user,
+        "GET",
+        &album_assets_path(&album, "?cursor=not-a-cursor"),
+        None,
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": album["id"], "cursor": "not-a-cursor"}),
+    );
+
+    assert_eq!(rest.status, 400, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:validation");
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+    assert_eq!(mcp.tool_problem()["status"], 400);
+    assert_eq!(
+        mcp.tool_problem()["errors"][0]["pointer"],
+        rest.body["errors"][0]["pointer"]
+    );
+    // An id that is not an album's is refused before any lookup.
+    let wrong = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": format!("stube:photos:asset:{}", Uuid::now_v7())}),
+    );
+    assert_eq!(wrong.tool_problem()["status"], 400, "{}", wrong.text);
+    assert_eq!(wrong.tool_problem()["errors"][0]["pointer"], "/id");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_list_album_assets_hides_hidden_like_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, assets) = album_with_photos(&f, &user, 2).await;
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE m_photos.asset_account_state SET hidden = true \
+         WHERE asset_id = $1 AND account_id = $2",
+    )
+    .bind(assets[0])
+    .bind(f.account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let rest = f.rest(&user, "GET", &album_assets_path(&album, ""), None);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_list_album_assets",
+        &json!({"id": album["id"]}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    let ids: Vec<&str> = rest.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [format!("stube:photos:asset:{}", assets[1])]);
+    f.stop().await;
+}
