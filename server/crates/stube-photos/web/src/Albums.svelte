@@ -218,16 +218,32 @@
   const unavailable = new SvelteSet<string>();
   /** The pages of the list the member has loaded; a read for counts goes one page further. */
   let pagesLoaded = 0;
+  /** The removals sent and not yet settled, by album: a count is not known while one is out. */
+  const pending = new SvelteMap<string, number>();
   let refreshing = false;
+  let again = false;
+
+  /** A removal from `albumId` was sent: its count is not known until it settles and is read. */
+  function removalStart(albumId: string): void {
+    if (controller.signal.aborted) return;
+    pending.set(albumId, (pending.get(albumId) ?? 0) + 1);
+  }
 
   /**
-   * A removal from `albumId` settled. When it may have taken photos out, the album's count is
-   * dirty until it is read again.
+   * A removal from `albumId` settled, by an answer or a failure. When it may have taken photos out
+   * (it said so, or nothing says it did not), the album's count is dirty until a read sent after
+   * this moment has brought it, and a list that is on screen reads it at once and silently.
    */
   function removalSettled(albumId: string, changed: boolean): void {
+    // The section was left: the next time it is shown, the list is read afresh.
+    if (controller.signal.aborted) return;
+    const outstanding = (pending.get(albumId) ?? 1) - 1;
+    if (outstanding > 0) pending.set(albumId, outstanding);
+    else pending.delete(albumId);
     if (!changed || !items.some((item) => item.id === albumId)) return;
     dirty.set(albumId, stamp());
     unavailable.delete(albumId);
+    if (route.kind === "list") void refreshCounts();
   }
 
   /**
@@ -238,7 +254,10 @@
    * on the next return. The words of an entry change only under the newer-only rule.
    */
   async function refreshCounts(): Promise<void> {
-    if (refreshing) return;
+    if (refreshing) {
+      again = true;
+      return;
+    }
     const held = new SvelteSet(items.map((item) => item.id));
     for (const id of [...dirty.keys()]) if (!held.has(id)) dirty.delete(id);
     if (dirty.size === 0) return;
@@ -256,7 +275,8 @@
           const settledAt = targets.get(fresh.id);
           if (settledAt === undefined || !missing.delete(fresh.id)) continue;
           // A read sent before the removal settled says nothing about it.
-          if (sentAt <= settledAt || dirty.get(fresh.id) !== settledAt) continue;
+          if (sentAt <= settledAt || dirty.get(fresh.id) !== settledAt || pending.has(fresh.id))
+            continue;
           countRead(fresh, sentAt);
           dirty.delete(fresh.id);
         }
@@ -269,6 +289,11 @@
       refreshing = false;
     }
     for (const id of missing) if (dirty.has(id)) unavailable.add(id);
+    // A removal that settled while this read was out, or that this read was sent before, is read
+    // again once: the one refresh in flight and at most one behind it.
+    const behind = again || [...dirty.values()].some((settledAt) => settledAt > sentAt);
+    again = false;
+    if (behind && route.kind === "list" && !controller.signal.aborted) void refreshCounts();
   }
 
   /** The fresh entry's count goes in place; its words too, when the read is newer than the entry. */
@@ -335,7 +360,7 @@
 {#if route.kind !== "list"}
   <AlbumDetailScreen
     {api}
-    {signal}
+    signal={controller.signal}
     id={route.kind === "detail" ? route.id : null}
     onback={() => {
       onnavigate(ALBUMS_PATH);
@@ -343,6 +368,7 @@
     {openFile}
     {onannounce}
     onedited={edited}
+    onremovalstart={removalStart}
     onremovalsettled={removalSettled}
   />
 {:else}
@@ -390,7 +416,7 @@
             </span>
             <span class="title">{album.title}</span>
             <span class="count"
-              >{#if unavailable.has(album.id)}Count unavailable{:else if dirty.has(album.id)}Updating
+              >{#if unavailable.has(album.id) && !pending.has(album.id)}Count unavailable{:else if dirty.has(album.id) || pending.has(album.id)}Updating
                 count…{:else}{countLabel(album.count)}{/if}</span
             >
           </button>
