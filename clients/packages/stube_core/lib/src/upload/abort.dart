@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:http/http.dart' as http;
 
+import 'timeouts.dart' show UploadTimerFactory;
+
 /// The caller's cancellation for one call, listened to once however many requests and waits
 /// the call makes.
 ///
@@ -55,8 +57,9 @@ final class RequestAbort {
     required Duration deadline,
     required this.grace,
     this._noProgress,
+    this._timers = Timer.new,
   }) {
-    _deadline = Timer(deadline, () => _fire(byCaller: false));
+    _deadline = _timers(deadline, () => _fire(byCaller: false));
     _unlisten = cancel?.listen(() => _fire(byCaller: true));
   }
 
@@ -64,6 +67,7 @@ final class RequestAbort {
   final Duration grace;
 
   final Duration? _noProgress;
+  final UploadTimerFactory _timers;
   final _trigger = Completer<void>();
   final _gaveUp = Completer<Never>();
   Timer? _deadline;
@@ -95,7 +99,7 @@ final class RequestAbort {
       return;
     }
     _watchdog?.cancel();
-    _watchdog = Timer(wait, () => _fire(byCaller: false));
+    _watchdog = _timers(wait, () => _fire(byCaller: false));
   }
 
   /// Ends the no-progress wait for good: the last byte of the body is with the transport,
@@ -109,7 +113,7 @@ final class RequestAbort {
     if (_done || _trigger.isCompleted) return;
     _byCaller = byCaller;
     _trigger.complete();
-    _backstop = Timer(grace, () {
+    _backstop = _timers(grace, () {
       if (!_done && !_gaveUp.isCompleted) {
         _gaveUp.completeError(http.RequestAbortedException());
       }
