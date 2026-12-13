@@ -177,7 +177,7 @@
       onsaved={saved}
       onrefresh={reread}
     />
-    {#key album.id}
+    {#key `${album.id}:${album.sort}`}
       <AlbumPhotos
         {api}
         {signal}

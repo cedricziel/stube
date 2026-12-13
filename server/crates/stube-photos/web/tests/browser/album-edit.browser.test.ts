@@ -171,11 +171,12 @@ describe.each([
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     await titleField().click();
     const walked: string[] = [];
-    for (let step = 0; step < 3; step += 1) {
+    for (let step = 0; step < 4; step += 1) {
       await userEvent.tab();
       walked.push(focusedName());
     }
-    expect(walked).toEqual(["Description", "Cancel", "Save"]);
+    // The select is read by what it shows: the sort the album has.
+    expect(walked).toEqual(["Description", "Newest taken first", "Cancel", "Save"]);
   });
 
   it("enter_saves_with_the_revision_and_a_key_and_focus_returns_to_the_edit_control", async () => {

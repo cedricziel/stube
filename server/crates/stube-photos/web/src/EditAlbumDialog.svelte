@@ -1,17 +1,24 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, Dialog, Icon, TextField } from "@stube/ui";
+  import { Button, Dialog, Icon, Select, TextField } from "@stube/ui";
   import {
     createEditKeyHolder,
     editBody,
     editFailure,
+    sortLabel,
+    SORTS,
     stamp,
     updateAlbum,
     validateDraft,
     type AlbumDetail,
     type DraftErrors,
   } from "./albums.ts";
+
+  /** What the album now says in a field the member also changed; the sort by its readable name. */
+  interface Elsewhere extends DraftErrors {
+    sort?: string | undefined;
+  }
 
   let {
     open = $bindable(false),
@@ -41,11 +48,12 @@
   let form: HTMLFormElement | undefined = $state();
   let title = $state("");
   let description = $state("");
+  let sort = $state("");
   let errors: DraftErrors = $state({});
   /** The words the draft started from, or from the album as last read: what "untouched" means. */
-  let base = { title: "", description: "" };
+  let base = { title: "", description: "", sort: "" };
   /** What the album now says in a field the member also changed, shown beside that field. */
-  let elsewhere: DraftErrors = $state({});
+  let elsewhere: Elsewhere = $state({});
   let message: string | null = $state(null);
   /** Something the save did that is not a fault, shown where a fault would be. */
   let notice: string | null = $state(null);
@@ -70,7 +78,8 @@
           // Every opening is a session of its own: the fields start from the album as it is.
           title = album.title;
           description = album.description;
-          base = { title: album.title, description: album.description };
+          sort = album.sort;
+          base = { title: album.title, description: album.description, sort: album.sort };
           elsewhere = {};
           errors = {};
           message = null;
@@ -102,6 +111,13 @@
     };
   });
 
+  /** The sorts to choose from; one this client does not know still shows, as the server names it. */
+  const sortOptions = $derived(
+    SORTS.some((known) => known.value === album.sort)
+      ? SORTS
+      : [...SORTS, { value: album.sort, label: sortLabel(album.sort) }],
+  );
+
   const shown = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
 
   /**
@@ -110,14 +126,16 @@
    * keeps their words, and says what is there now when that is something else.
    */
   function rebase(fresh: AlbumDetail): void {
-    const next: DraftErrors = {};
+    const next: Elsewhere = {};
+    if (sort === base.sort) sort = fresh.sort;
+    else if (fresh.sort !== base.sort && fresh.sort !== sort) next.sort = sortLabel(fresh.sort);
     if (title.trim() === base.title) title = fresh.title;
     else if (fresh.title !== base.title && fresh.title !== title.trim()) next.title = fresh.title;
     if (description === base.description) description = fresh.description;
     else if (fresh.description !== base.description && fresh.description !== description)
       next.description = fresh.description;
     elsewhere = next;
-    base = { title: fresh.title, description: fresh.description };
+    base = { title: fresh.title, description: fresh.description, sort: fresh.sort };
   }
 
   const focusFault = async (): Promise<void> => {
@@ -137,7 +155,7 @@
       return;
     }
     errors = {};
-    const edit = editBody(album, checked.value);
+    const edit = editBody(album, { ...checked.value, sort });
     if (Object.keys(edit).length === 0) {
       open = false;
       return;
@@ -145,6 +163,7 @@
     const mine = session;
     const left = (): boolean => destroyed || mine !== session;
     const target = album.id;
+    const submittedSort = sort;
     const key = keys.keyFor(target, album.revision, edit);
     pending = mine;
     const sentAt = stamp();
@@ -155,13 +174,17 @@
       const late = left();
       onsaved(saved, late, sentAt);
       if (late) return;
-      if (title.trim() === checked.value.title && description === checked.value.description) {
+      if (
+        title.trim() === checked.value.title &&
+        description === checked.value.description &&
+        sort === submittedSort
+      ) {
         open = false;
         return;
       }
       // The fields stayed open while the save ran: what was typed since is not saved, and is not
       // thrown away. What is saved is the base now, so the next save carries only what differs.
-      base = { title: saved.title, description: saved.description };
+      base = { title: saved.title, description: saved.description, sort: saved.sort };
       elsewhere = {};
       notice = "Saved. Your newer changes aren't saved yet.";
     } catch (error) {
@@ -221,13 +244,25 @@
         elsewhere = { ...elsewhere, description: undefined };
       }}
     />
+    <Select
+      label="Sort photos"
+      options={sortOptions}
+      bind:value={sort}
+      onchange={() => {
+        elsewhere = { ...elsewhere, sort: undefined };
+      }}
+    />
     <div role="alert">
       {#if message}<p class="message">
           <Icon name="error" size="sm" />{message}
         </p>{/if}
     </div>
     <div role="status">
-      {#if notice}<p class="notice">{notice}</p>{/if}
+      {#if notice}<p class="notice">{notice}</p>{/if}{#if elsewhere.sort !== undefined}<p
+          class="notice"
+        >
+          Changed elsewhere to “{elsewhere.sort}”
+        </p>{/if}
     </div>
   </form>
   {#snippet actions()}

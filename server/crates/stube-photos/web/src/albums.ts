@@ -234,20 +234,33 @@ export async function getAlbum(
 export interface AlbumEdit {
   title?: string;
   description?: string;
+  sort?: string;
 }
+
+/** The orders an album's photos can be in, by the names the server knows them under. */
+export const SORTS = [
+  { value: "taken_desc", label: "Newest taken first" },
+  { value: "taken_asc", label: "Oldest taken first" },
+  { value: "added_desc", label: "Recently added first" },
+] as const;
+
+/** What a sort is called to a member; a sort this client does not know is shown as the server names it. */
+export const sortLabel = (sort: string): string =>
+  SORTS.find((known) => known.value === sort)?.label ?? sort;
 
 /**
  * What saving `draft` over `album` sends. The same draft over the same album is the same bytes, so a
  * retry under the same `Idempotency-Key` is the same request; an empty edit sends nothing.
  */
 export function editBody(
-  album: Pick<AlbumDetail, "title" | "description">,
-  draft: AlbumDraft,
+  album: Pick<AlbumDetail, "title" | "description"> & { readonly sort?: string },
+  draft: AlbumDraft & { readonly sort?: string },
 ): AlbumEdit {
   const edit: AlbumEdit = {};
   const title = draft.title.trim();
   if (title !== album.title) edit.title = title;
   if (draft.description !== album.description) edit.description = draft.description;
+  if (draft.sort !== undefined && draft.sort !== album.sort) edit.sort = draft.sort;
   return edit;
 }
 
