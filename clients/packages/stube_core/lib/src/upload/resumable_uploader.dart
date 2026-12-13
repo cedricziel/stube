@@ -52,7 +52,8 @@ class ResumableUploader {
   /// [UploadFailureKind.signInRequired], and [UploadSession.indeterminate], or a probe that
   /// throws or rejects, [UploadFailureKind.sessionUnavailable]. Without it every such
   /// refusal is [UploadFailureKind.authRetry]. No other failure asks it, and none clears
-  /// the saved state.
+  /// the saved state. The app resets a known revocation when a new sign-in stores a token
+  /// (see [uploadSessionFrom]).
   ResumableUploader({
     required StubeClient client,
     required this._store,

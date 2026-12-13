@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
+import '../token_manager.dart' show SignOutBlocked, SignOutSecretFailure;
 import 'failure.dart';
 import 'upload_source.dart';
 import 'wire.dart';
@@ -28,6 +29,7 @@ UploadStop _stop(UploadFailureKind kind) => UploadStop(UploadFailed(kind));
 final violation = _stop(UploadFailureKind.contractViolation);
 
 const _digestMismatchType = 'urn:stube:problem:blobs:digest-mismatch';
+const _unauthenticatedType = 'urn:stube:problem:unauthenticated';
 
 /// Turns a response that is not the expected success into a failure.
 Never refuseAnswer(http.Response response) {
@@ -48,7 +50,11 @@ Never refuseAnswer(http.Response response) {
       ? UploadStop(
           UploadServerFailure(status: status, problemType: problem.type),
         )
-      : UploadStop(UploadFailed(kind), unauthenticated: status == 401);
+      : UploadStop(
+          UploadFailed(kind),
+          unauthenticated:
+              status == 401 && problem.type == _unauthenticatedType,
+        );
 }
 
 /// The `Location` of a created upload, which must be the server's upload route; the
@@ -179,7 +185,7 @@ Future<T> callUpload<T>(
     }
     throw switch (error) {
       StubeProblem(:final status, :final type) =>
-        type == 'urn:stube:problem:unauthenticated'
+        type == _unauthenticatedType
             ? const UploadStop(
                 UploadFailed(UploadFailureKind.authRetry),
                 unauthenticated: true,
@@ -195,6 +201,16 @@ Future<T> callUpload<T>(
         (cancelled?.call() ?? false)
             ? _stop(UploadFailureKind.cancelled)
             : _stop(UploadFailureKind.timedOut),
+      // A sign-out the client started after a second `401` and the account could not
+      // finish: a revocation the server confirmed is a signed-out account, anything else
+      // leaves the session probe to say.
+      SignOutSecretFailure(revoked: true) => _stop(
+        UploadFailureKind.signInRequired,
+      ),
+      SignOutSecretFailure() || SignOutBlocked() => const UploadStop(
+        UploadFailed(UploadFailureKind.authRetry),
+        unauthenticated: true,
+      ),
       // `IOClient` wraps socket and HTTP errors in a `ClientException`, but a failed
       // handshake or certificate check passes through as it is.
       TlsException() => _stop(UploadFailureKind.transportSecurity),
