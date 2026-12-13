@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -47,6 +48,9 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 ///
 /// The store is trusted with nothing: an error from it never escapes, and no request is
 /// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
+///
+/// Neither the store nor the session probe can hold a call: each is waited for at most its
+/// deadline in [UploadTimeouts] and not past the caller's cancellation.
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
@@ -111,8 +115,9 @@ class ResumableUploader {
     if (!isValidUploadInput(blake3, size)) {
       return const UploadFailed(UploadFailureKind.invalidInput);
     }
+    final caller = _Cancel(cancel);
     try {
-      return await _run(itemKey, blake3, size, source, _Cancel(cancel));
+      return await _run(itemKey, blake3, size, source, caller);
     } on UploadStop catch (stop) {
       // What a retry could not use is forgotten: the upload is gone, the server stored
       // other content, or the server would never take this size.
@@ -121,22 +126,32 @@ class ResumableUploader {
         UploadFailureKind.digestMismatch,
         UploadFailureKind.payloadTooLarge,
       }.contains(stop.failure.kind)) {
-        if (!await _clear(itemKey)) {
+        if (!await _clear(itemKey, caller)) {
           return stop.failure.withStateCleanupFailed();
         }
       }
-      if (stop.unauthenticated) return await _bySession(stop.failure);
+      if (stop.unauthenticated) return await _bySession(stop.failure, caller);
       return stop.failure;
     }
   }
 
   /// The failure for a refused token, once the session probe has said what is left.
-  Future<UploadFailure> _bySession(UploadFailure refused) async {
+  ///
+  /// The probe is waited for at most [UploadTimeouts.probe] (then the account's state is
+  /// unknown: [UploadFailureKind.sessionUnavailable]), and not past the caller's
+  /// cancellation ([UploadFailureKind.cancelled]).
+  Future<UploadFailure> _bySession(
+    UploadFailure refused,
+    _Cancel cancel,
+  ) async {
     final probe = _session;
     if (probe == null) return refused;
+    if (cancel.fired) return const UploadFailed(UploadFailureKind.cancelled);
     final UploadSession session;
     try {
-      session = await probe();
+      session = await _within(Future.sync(probe), _timeouts.probe, cancel);
+    } on _WaitCancelled {
+      return const UploadFailed(UploadFailureKind.cancelled);
     } on Object {
       return const UploadFailed(UploadFailureKind.sessionUnavailable);
     }
@@ -162,17 +177,17 @@ class ResumableUploader {
     await Future<void>.microtask(() {});
     cancel.check();
     // Nothing is sent before the store is known to work.
-    var state = await _load(itemKey);
+    var state = await _load(itemKey, cancel);
     final claimExpiresAt = await _checkPresent(blake3, cancel);
     if (claimExpiresAt != null) {
       return UploadAlreadyPresent(
         claimExpiresAt,
-        stateCleanupFailed: !await _clear(itemKey),
+        stateCleanupFailed: !await _clear(itemKey, cancel),
       );
     }
     if (state != null && !_reusable(state, blake3, size)) {
       // A failure to clear is harmless here: the new state replaces it, or is not made.
-      await _clear(itemKey);
+      await _clear(itemKey, cancel);
       state = null;
     }
     final call = _Call(
@@ -195,7 +210,8 @@ class ResumableUploader {
             !call.restarted) {
           // The upload is gone: forget it, then start over once under a new key. When it
           // cannot be forgotten the old key and path would come back, so stop instead.
-          if (!await _clear(itemKey)) {
+          if (!await _clear(itemKey, cancel)) {
+            cancel.check();
             throw const UploadStop(
               UploadFailed(
                 UploadFailureKind.stateUnavailable,
@@ -225,7 +241,7 @@ class ResumableUploader {
             failure.status != 409 &&
             call.state.uploadPath == null) {
           // The server answered the creation with a failure it stored for this key.
-          if (!await _clear(itemKey)) {
+          if (!await _clear(itemKey, cancel)) {
             throw UploadStop(failure.withStateCleanupFailed());
           }
         }
@@ -241,7 +257,7 @@ class ResumableUploader {
       size: call.size,
       idempotencyKey: _newKey(),
     );
-    await _save(call.itemKey, state);
+    await _save(call.itemKey, state, call.cancel);
     return state;
   }
 
@@ -269,7 +285,7 @@ class ResumableUploader {
         final completion = verifyReplayedCompletion(answer, call.blake3, size);
         return UploadCompleted(
           completion,
-          stateCleanupFailed: !await _clear(call.itemKey),
+          stateCleanupFailed: !await _clear(call.itemKey, call.cancel),
         );
       }
       final path = verifyCreated(
@@ -279,7 +295,7 @@ class ResumableUploader {
       );
       call.limits = verifyAppendSizes(answer);
       call.state = call.state.withUploadPath(path);
-      await _save(call.itemKey, call.state);
+      await _save(call.itemKey, call.state, call.cancel);
       known = call.trustCreate;
     }
     final path = call.state.uploadPath!;
@@ -305,7 +321,7 @@ class ResumableUploader {
         final completion = verifyCompleted(response, call.blake3, size);
         return UploadCompleted(
           completion,
-          stateCleanupFailed: !await _clear(call.itemKey),
+          stateCleanupFailed: !await _clear(call.itemKey, call.cancel),
         );
       }
       offset = verifyAppended(response, offset + length);
@@ -313,28 +329,48 @@ class ResumableUploader {
     }
   }
 
-  /// The saved state, or a stop when the store cannot say; its error is not kept.
-  Future<UploadState?> _load(String itemKey) async {
+  /// The saved state, or a stop when the store cannot say: it errs, does not answer within
+  /// [UploadTimeouts.store] ([UploadFailureKind.stateUnavailable]) or the caller cancels
+  /// first ([UploadFailureKind.cancelled]). Its error is not kept.
+  Future<UploadState?> _load(String itemKey, _Cancel cancel) async {
     try {
-      return await _store.load(itemKey);
+      return await _within(
+        Future.sync(() => _store.load(itemKey)),
+        _timeouts.store,
+        cancel,
+      );
+    } on _WaitCancelled {
+      throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
     } on Object {
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     }
   }
 
-  /// Saves [state], or stops before the request it guards when the store cannot.
-  Future<void> _save(String itemKey, UploadState state) async {
+  /// Saves [state], or stops before the request it guards when the store cannot, as
+  /// [_load] does.
+  Future<void> _save(String itemKey, UploadState state, _Cancel cancel) async {
     try {
-      await _store.save(itemKey, state);
+      await _within(
+        Future.sync(() => _store.save(itemKey, state)),
+        _timeouts.store,
+        cancel,
+      );
+    } on _WaitCancelled {
+      throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
     } on Object {
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     }
   }
 
-  /// Clears the saved state; whether the store managed to. Its error is not kept.
-  Future<bool> _clear(String itemKey) async {
+  /// Clears the saved state; whether the store managed to within [UploadTimeouts.store] and
+  /// before the caller cancelled. Its error is not kept.
+  Future<bool> _clear(String itemKey, _Cancel cancel) async {
     try {
-      await _store.clear(itemKey);
+      await _within(
+        Future.sync(() => _store.clear(itemKey)),
+        _timeouts.store,
+        cancel,
+      );
       return true;
     } on Object {
       return false;
@@ -563,6 +599,40 @@ final class _Progress {
     _sentTo = null;
     _rounds = 0;
   }
+}
+
+/// A wait that ran past its deadline.
+final class _WaitTimedOut implements Exception {
+  const _WaitTimedOut();
+}
+
+/// A wait that the caller's cancellation ended.
+final class _WaitCancelled implements Exception {
+  const _WaitCancelled();
+}
+
+/// The result of [work], waited for at most [limit] and not past [cancel].
+///
+/// Throws [_WaitTimedOut] or [_WaitCancelled] when the wait ends first; what [work] does
+/// after that is ignored, its error included.
+Future<T> _within<T>(Future<T> work, Duration limit, _Cancel cancel) {
+  final done = Completer<T>();
+  void end(Object error) {
+    if (!done.isCompleted) done.completeError(error);
+  }
+
+  final timer = Timer(limit, () => end(const _WaitTimedOut()));
+  if (cancel.fired) end(const _WaitCancelled());
+  cancel.trigger?.then((_) => end(const _WaitCancelled()));
+  work.then(
+    (value) {
+      if (!done.isCompleted) done.complete(value);
+    },
+    onError: (Object error, StackTrace stack) {
+      if (!done.isCompleted) done.completeError(error, stack);
+    },
+  );
+  return done.future.whenComplete(timer.cancel);
 }
 
 /// The caller's cancellation for one call.
