@@ -19,19 +19,26 @@ pub(crate) const ALBUM_CREATED: &str = "dev.stube.photos.album.created";
 /// A new album as its owner describes it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NewAlbum {
+    /// 1 to 200 characters, trimmed.
     pub(crate) title: String,
+    /// At most 2000 characters; empty when left out.
     pub(crate) description: Option<String>,
 }
 
 /// An album as its owner sees it.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Album {
+    /// The global album id, `stube:photos:album:<uuid>`.
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) description: String,
+    /// The global id of the cover asset, only while the caller holds it in their library.
     pub(crate) cover: Option<String>,
+    /// `taken_desc`, `taken_asc` or `added_desc`.
     pub(crate) sort: String,
+    /// Counts every change to the album.
     pub(crate) revision: i64,
+    /// The caller's role; `owner` while albums are owner-only.
     pub(crate) role: &'static str,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     pub(crate) created_at: OffsetDateTime,
@@ -53,7 +60,11 @@ pub(crate) async fn create(
 ) -> Result<Album, Problem> {
     let forbidden = || Problem::core(CoreProblem::Forbidden);
     crate::state::ensure_member(principal)?;
-    if principal.membership_role() == Some(Role::Guest) {
+    // An allowlist: a token that names no household role, or a guest's, cannot create.
+    if !matches!(
+        principal.membership_role(),
+        Some(Role::Owner | Role::Admin | Role::Member)
+    ) {
         return Err(forbidden());
     }
     let account = principal.account_id().ok_or_else(forbidden)?.uuid();
@@ -147,25 +158,45 @@ pub(crate) async fn get(
         return Err(not_found());
     }
     let row: Option<AlbumRow> = sqlx::query_as(
-        "SELECT title, description, cover_asset_id, sort, revision, created_at, updated_at \
-         FROM albums WHERE id = $1",
+        "SELECT a.owner_account, a.title, a.description, c.id AS cover_asset_id, a.sort, \
+                a.revision, a.created_at, a.updated_at \
+         FROM albums a LEFT JOIN assets c ON c.household_id = a.household_id \
+           AND c.id = a.cover_asset_id AND c.trashed_at IS NULL \
+         WHERE a.id = $1",
     )
     .bind(id)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let row = row.ok_or_else(not_found)?;
+    // Only the owner holds `view` in this phase; a row that names someone else is a fault.
+    if principal.account_id().map(|account| account.uuid()) != Some(row.owner_account) {
+        return Err(not_found());
+    }
+    let cover = match row.cover_asset_id {
+        Some(asset) => {
+            let object = ObjectRef::new("photos/asset", asset);
+            if ctx
+                .authz()?
+                .check(tx, principal, "library", &object)
+                .await?
+            {
+                Some(
+                    GlobalId::from_parts("photos", "asset", asset)
+                        .map_err(|error| Problem::internal(&error))?
+                        .to_string(),
+                )
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
     Ok(Album {
         id: global_id(id)?.to_string(),
         title: row.title,
         description: row.description,
-        cover: row
-            .cover_asset_id
-            .map(|asset| {
-                GlobalId::from_parts("photos", "asset", asset).map(|global| global.to_string())
-            })
-            .transpose()
-            .map_err(|error| Problem::internal(&error))?,
+        cover,
         sort: row.sort,
         revision: row.revision,
         role: "owner",
@@ -176,6 +207,7 @@ pub(crate) async fn get(
 
 #[derive(sqlx::FromRow)]
 struct AlbumRow {
+    owner_account: Uuid,
     title: String,
     description: String,
     cover_asset_id: Option<Uuid>,
