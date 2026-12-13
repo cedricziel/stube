@@ -5534,6 +5534,59 @@ describe("Photos preview viewer", () => {
       expect(shown()).toEqual(ids(2, 4));
     });
 
+    it("kind_change_during_bulk_write_drops_its_settlement", async () => {
+      const app = open([asset(1), asset(2), asset(3), asset(4, { kind: "video" }), asset(5, { kind: "video" })]);
+      await tiles();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(document.getElementById(`asset-${assetId(2)}`)));
+      await fireEvent.click(present(document.getElementById(`asset-${assetId(3)}`)));
+      const answers: ((response: Response) => void)[] = [];
+      app.answerState(
+        () =>
+          new Promise<Response>((resolve) => {
+            answers.push(resolve);
+          }),
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      await waitFor(() => {
+        expect(app.writes).toHaveLength(1);
+      });
+      radio("Videos").focus();
+      await fireEvent.click(radio("Videos"));
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(4, 5));
+      });
+
+      present(answers[0])(
+        json({ results: [asset(2).id, asset(3).id].map((id) => ({ id, status: "updated" })) }, '"s"'),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // The write belongs to the filter left behind: nothing of it is said or moved.
+      expect(shown()).toEqual(ids(4, 5));
+      expect(document.activeElement).toBe(radio("Videos"));
+      expect(pageStatus().textContent).not.toBe("Archived 2 photos");
+    });
+
+    it("kind_change_during_held_refresh_drops_old_tiles", async () => {
+      const app = open(library());
+      await tiles();
+      const release = app.hold();
+      app.emit();
+      await waitFor(() => {
+        expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("aria-busy")).toBe("true");
+      });
+
+      await fireEvent.click(radio("Videos"));
+      await waitFor(() => {
+        expect(shown()).toEqual(ids(2, 4));
+      });
+      release(json({ items: library() }, '"late"'));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(shown()).toEqual(ids(2, 4));
+    });
+
     it("kind_empty_states", async () => {
       const cases: [string, string, string][] = [
         ["/?kind=video", "No videos yet", "Videos will appear here when they are ready."],
