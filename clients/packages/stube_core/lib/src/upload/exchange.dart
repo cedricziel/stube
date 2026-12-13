@@ -279,8 +279,8 @@ final class SourceGuard {
   /// [UploadFailureKind.sourceChanged] when the source closes before [length] or yields a
   /// chunk that crosses it.
   ///
-  /// The body ends, and the source is let go of, as soon as exactly [length] bytes have
-  /// come: whatever the source would yield next is never read, so a source that never closes
+  /// A body of [length] zero ends at once and the source is not opened. Otherwise it ends,
+  /// and the source is let go of, as soon as exactly [length] bytes have come: whatever the source would yield next is never read, so a source that never closes
   /// after its last byte cannot hold the request open, and one that yields more is not
   /// noticed.
   ///
@@ -327,6 +327,15 @@ final class SourceGuard {
     out = StreamController<List<int>>(
       onListen: () {
         onProgress?.call();
+        if (length == 0) {
+          // Nothing to read: the body is complete before the source is opened, as a source
+          // that closes without a data event, or never, could not end it.
+          if (end()) {
+            onHandedOver?.call();
+            unawaited(out.close());
+          }
+          return;
+        }
         try {
           subscription = source
               .open(offset, length)
@@ -349,7 +358,12 @@ final class SourceGuard {
                 },
                 onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
                 onDone: () {
-                  if (seen < length) stop(UploadFailureKind.sourceChanged);
+                  if (seen < length) {
+                    stop(UploadFailureKind.sourceChanged);
+                  } else if (end()) {
+                    onHandedOver?.call();
+                    unawaited(out.close());
+                  }
                 },
               );
           // A source that delivered inside `listen` ended the body before it was held.
