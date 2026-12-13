@@ -217,4 +217,107 @@ describe("Edit album guards", () => {
     expect(heading1.textContent).toBe("Albums");
     expect(open1.albumRequests()).toHaveLength(1);
   });
+
+  it("a_terminal_refusal_ends_the_key_so_the_same_draft_goes_out_under_a_new_one", async () => {
+    const server = album1((count) => (count === 1 ? problem("Rejected", 400) : undefined));
+    open(albumPath(A), server.options);
+    await heading("Album 1");
+    const dialog = await openEdit();
+    await type(dialog, "Title", "Alps");
+    await save(dialog);
+    expect(await alert(dialog)).toBe("Rejected");
+
+    // The identical draft, against the same revision.
+    await save(dialog);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit album" })).toBeNull();
+    });
+
+    expect(server.patches).toHaveLength(2);
+    expect(server.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"1"']);
+    expect(server.patches[0]?.raw).toBe('{"title":"Alps"}');
+    expect(server.patches[1]?.raw).toBe(server.patches[0]?.raw);
+    expect(server.patches[1]?.key).not.toBe(server.patches[0]?.key);
+  });
+
+  it("a_late_refusal_as_stale_after_leaving_reads_nothing_and_says_nothing", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = album1();
+    const patch = server.options.other;
+    const app = open("/albums", {
+      ...server.options,
+      other: (url, init) => {
+        const answer = patch(url, init);
+        return answer && init?.method === "PATCH" ? held.then(() => answer) : answer;
+      },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await heading("Album 1");
+    const dialog = await openEdit();
+    await type(dialog, "Title", "Alps");
+    // The album moved on, so the answer to the held save is a 412.
+    server.state.revision = 2;
+    await save(dialog);
+    await waitFor(() => {
+      expect(server.patches).toHaveLength(1);
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await screen.findByRole("heading", { level: 1, name: "Albums" });
+    const reads = app.detailRequests().length;
+    const status = pageStatus().textContent;
+    const focused = document.activeElement;
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(app.detailRequests()).toHaveLength(reads);
+    expect(screen.queryByText(/This album changed/)).toBeNull();
+    expect(pageStatus().textContent).toBe(status);
+    expect(document.activeElement).toBe(focused);
+    expect(server.patches).toHaveLength(1);
+  });
+
+  it("while_a_save_is_pending_a_second_submit_goes_nowhere_and_cancel_is_refused", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = album1();
+    const patch = server.options.other;
+    open(albumPath(A), {
+      ...server.options,
+      other: (url, init) => {
+        const answer = patch(url, init);
+        return answer && init?.method === "PATCH" ? held.then(() => answer) : answer;
+      },
+    });
+    await heading("Album 1");
+    const dialog = await openEdit();
+    await type(dialog, "Title", "Alps");
+    await save(dialog);
+    await waitFor(() => {
+      expect(server.patches).toHaveLength(1);
+    });
+
+    // A second click, and Enter again (the form's own submit).
+    await save(dialog);
+    const form = dialog.querySelector("form");
+    if (!form) throw new Error("expected the form");
+    await fireEvent.submit(form);
+    // A disabled button takes no click in a browser; the real-Chromium test presses it.
+    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+
+    expect(server.patches).toHaveLength(1);
+    expect(cancel.disabled).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Edit album" })).toBe(dialog);
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit album" })).toBeNull();
+    });
+    expect(server.patches).toHaveLength(1);
+    expect(server.state.title).toBe("Alps");
+  });
 });
