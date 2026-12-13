@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'app_storage.dart';
 import 'server_connect_screen.dart';
+import 'server_switch_dialog.dart';
 import 'sign_in_step.dart';
 import 'signed_in_screen.dart';
 import 'touch_target.dart';
@@ -245,28 +246,26 @@ class _AppRootState extends State<AppRoot> {
     switch (result) {
       case ServerAdded():
         return null;
-      case ServerSwitchRequired(:final publicUrl):
-        return _TryAgain(
-          '$name has moved to ${canonicalOrigin(publicUrl)}. '
-          'Use a different address to sign in there.',
-          refresh: server,
-          canRetry: false,
-        );
+      case final ServerSwitchRequired proposal:
+        return _switchTo(registry, server, proposal);
       case AddServerRejected(:final problem):
         switch (problem) {
           case AddServerProblem.unreachable:
             return _unreachable(server);
           case AddServerProblem.notAStubeServer:
+            // A proxy's 404 or a captive portal's page looks the same as a server that is gone,
+            // so this is not said as if it were permanent.
             return _TryAgain(
-              "$name isn't a Stube server anymore.",
+              "$name didn't answer like a Stube server. If you're on a public "
+              'Wi-Fi or behind a proxy, sign in to the network and try again, '
+              'or use a different address.',
               refresh: server,
-              canRetry: false,
             );
           case AddServerProblem.signInConfigurationInvalid:
             return _TryAgain(
-              "$name's sign-in setup can't be used.",
+              "$name's sign-in setup didn't look right just now. Try again, "
+              'or use a different address.',
               refresh: server,
-              canRetry: false,
             );
           case AddServerProblem.httpsRequired:
             return _TryAgain(
@@ -277,6 +276,61 @@ class _AppRootState extends State<AppRoot> {
         }
     }
   }
+
+  /// The saved server says it lives at another address. Nothing is sent there until the person
+  /// chooses "Use the new address"; then the new server is saved and the person signs in to it. The account
+  /// on the old address is not moved: its record, folder and secret stay exactly as they are and
+  /// the new address gets a sign-in of its own. "Keep the old one" changes and contacts nothing and
+  /// leaves a page with a way out; nothing is asked again on its own.
+  Future<_Page> _switchTo(
+    ServerRegistry registry,
+    Server server,
+    ServerSwitchRequired proposal,
+  ) async {
+    final old = canonicalOrigin(server.origin);
+    final moved = canonicalOrigin(proposal.publicUrl);
+    if (!mounted) {
+      return _unchecked(server);
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => ServerSwitchDialog(
+        proposal: proposal,
+        enteredLabel: 'Saved on this phone:',
+        advertisedLabel: 'The server claims it is now at:',
+        keepLabel: 'Keep $old',
+        claim:
+            "$old says it's now at $moved. Only continue if you expect this.",
+        note:
+            'Your account on $old stays as it is. You would sign in again on '
+            '$moved.',
+      ),
+    );
+    if (confirmed != true) {
+      return _unchecked(server);
+    }
+    try {
+      final switched = await registry.confirmSwitch(proposal);
+      if (switched is ServerAdded) {
+        return _SignIn(
+          switched.server,
+          '$old has moved to $moved. Sign in there to continue.',
+        );
+      }
+    } on Object {
+      // Falls through to the page below.
+    }
+    return _TryAgain(
+      "Couldn't switch $old to $moved right now. Try again.",
+      refresh: server,
+    );
+  }
+
+  static _TryAgain _unchecked(Server server) => _TryAgain(
+    "Couldn't check ${canonicalOrigin(server.origin)} right now. Try again.",
+    refresh: server,
+  );
 
   static _TryAgain _unreachable(Server server) => _TryAgain(
     "Couldn't reach ${canonicalOrigin(server.origin)}. "
@@ -382,11 +436,7 @@ class _AppRootState extends State<AppRoot> {
       case UnavailableReason.serverNotConfigured:
         return server == null
             ? const _Connect(_serverUnknown)
-            : _TryAgain(
-                "Couldn't check ${canonicalOrigin(server.origin)} right now. "
-                'Try again.',
-                refresh: server,
-              );
+            : _unchecked(server);
       case UnavailableReason.recordInvalid:
         return const _Connect(
           "A saved account on this phone can't be used. "

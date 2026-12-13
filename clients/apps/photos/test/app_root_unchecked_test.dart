@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,8 +10,11 @@ import 'package:stube_core/stube_core.dart';
 
 import 'support/app_fixture.dart';
 
-const _moved = 'https://moved.example.org';
 const _plain = 'http://home.example.org';
+
+/// Text no message may ever show: it stands for an exception message, a response body, a path.
+const _secret =
+    'SENTINEL /data/user/0/stube/secret.json 500 Internal Server Error';
 
 /// Answers what the saved server's address answers, and records every request.
 class _Net {
@@ -19,8 +23,12 @@ class _Net {
   final Future<http.Response> Function(Uri url) answer;
   final asked = <Uri>[];
 
+  /// Holds every answer back until it completes, to keep a request in flight.
+  Completer<void>? gate;
+
   http.Client get client => MockClient((request) async {
     asked.add(request.url);
+    await gate?.future;
     return answer(request.url);
   });
 }
@@ -31,10 +39,9 @@ http.Response _json(Object body) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
-Map<String, Object?> _discovery({String? publicUrl}) => {
+Map<String, Object?> _discovery() => {
   'name': 'Home',
   'version': '0.1.0',
-  'public_url': ?publicUrl,
   'modules': const <Object?>[],
   'links': {'openid-configuration': '$home/.well-known/openid-configuration'},
 };
@@ -124,19 +131,22 @@ void main() {
         <(String, Future<http.Response> Function(Uri), String, String, bool)>[
           (
             'not_a_stube_server',
-            (_) async => http.Response('', 404),
+            (_) async => http.Response(_secret, 404),
             home,
-            "$home isn't a Stube server anymore.",
-            false,
+            "$home didn't answer like a Stube server. If you're on a public "
+                'Wi-Fi or behind a proxy, sign in to the network and try again, '
+                'or use a different address.',
+            true,
           ),
           (
             'sign_in_setup_invalid',
             (url) async => url.path == '/.well-known/stube'
                 ? _json(_discovery())
-                : http.Response('', 404),
+                : http.Response(_secret, 404),
             home,
-            "$home's sign-in setup can't be used.",
-            false,
+            "$home's sign-in setup didn't look right just now. Try again, or "
+                'use a different address.',
+            true,
           ),
           (
             'not_secure',
@@ -146,29 +156,22 @@ void main() {
             false,
           ),
           (
-            'moved',
-            (_) async => _json(_discovery(publicUrl: _moved)),
-            home,
-            '$home has moved to $_moved. Use a different address to sign in there.',
-            false,
-          ),
-          (
             'unavailable_5xx',
-            (_) async => http.Response('', 503),
+            (_) async => http.Response(_secret, 503),
             home,
             "Couldn't reach $home. Check your connection and try again.",
             true,
           ),
           (
             'connection_failed',
-            (_) async => throw http.ClientException('offline'),
+            (_) async => throw http.ClientException(_secret),
             home,
             "Couldn't reach $home. Check your connection and try again.",
             true,
           ),
           (
             'something_unexpected',
-            (_) async => throw StateError('tls'),
+            (_) async => throw StateError(_secret),
             home,
             "Couldn't reach $home. Check your connection and try again.",
             true,
@@ -184,17 +187,15 @@ void main() {
         await tester.pump(const Duration(seconds: 10));
 
         expect(text(copy), findsOneWidget);
+        expect(find.textContaining('SENTINEL'), findsNothing);
+        expect(find.textContaining('Exception'), findsNothing);
+        expect(find.textContaining('/data/'), findsNothing);
         expect(exit(), findsOneWidget);
         expect(find.text('Try again'), again ? findsOneWidget : findsNothing);
         expect(
           net.asked.where((u) => u.host == Uri.parse(origin).host),
           hasLength(origin == _plain ? 0 : _requestsFor(name)),
           reason: 'one tap, one check, no check on its own',
-        );
-        expect(
-          net.asked.where((u) => u.host == Uri.parse(_moved).host),
-          isEmpty,
-          reason: 'nothing goes to another address',
         );
         if (!again) {
           expect(
@@ -232,6 +233,28 @@ void main() {
       expect(net.asked, hasLength(2));
       await tester.pump(const Duration(seconds: 10));
       expect(net.asked, hasLength(2));
+    });
+
+    testWidgets('a_second_tap_while_a_retry_is_in_flight_asks_nothing', (
+      tester,
+    ) async {
+      final net = _Net((_) async => http.Response('', 503));
+      await pump(tester, net);
+      net.gate = Completer<void>();
+
+      await tester.tap(retry());
+      await tester.tap(retry(), warnIfMissed: false);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      expect(net.asked, hasLength(1));
+      expect(retry(), findsNothing, reason: 'nothing to tap while it runs');
+      net.gate!.complete();
+      await settle(tester);
+      expect(net.asked, hasLength(1));
+      expect(retry(), findsOneWidget);
     });
 
     testWidgets('a_good_answer_refreshes_the_server_and_routes_on', (

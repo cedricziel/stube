@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'server_switch_dialog.dart';
 import 'sign_in_step.dart';
 import 'touch_target.dart';
 
@@ -86,7 +87,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         final confirmed = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
-          builder: (context) => _SwitchDialog(proposal: result),
+          builder: (context) => ServerSwitchDialog(proposal: result),
         );
         if (!mounted) {
           return;
@@ -202,52 +203,6 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           child: Text(_busy ? 'Connecting…' : 'Connect'),
         ),
       ],
-    );
-  }
-}
-
-/// The server asked to be reached at another public address; the person decides.
-class _SwitchDialog extends StatelessWidget {
-  const _SwitchDialog({required this.proposal});
-
-  final ServerSwitchRequired proposal;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final entered = canonicalOrigin(proposal.enteredOrigin);
-    final public = canonicalOrigin(proposal.publicUrl);
-    return AlertDialog(
-      title: const Text('Use the server’s public address?'),
-      scrollable: true,
-      // The choices live in the scrolling content: at large text sizes a long origin makes the
-      // "Use" label taller than the screen, and fixed actions could not scroll.
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text('You entered:', style: Theme.of(context).textTheme.bodySmall),
-          Text('$entered'),
-          SizedBox(height: tokens.space3),
-          Text(
-            'The server says its public address is:',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          Text('$public'),
-          SizedBox(height: tokens.space6),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: touchTarget(),
-            child: Text('Use $public'),
-          ),
-          SizedBox(height: tokens.space2),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            style: touchTarget(),
-            child: const Text('Cancel'),
-          ),
-        ],
-      ),
     );
   }
 }
