@@ -688,7 +688,7 @@ pub(crate) mod tests {
     /// shows it only to a viewer who holds `view` on that object, which is the owner's
     /// alone. This does not read the feed;
     /// `album_create_activity_hidden_from_other_member_and_admin_in_feed` in
-    /// `server/crates/stube/tests/photos_albums.rs` will read the real feed (A1c).
+    /// `server/crates/stube/tests/photos_albums.rs` reads the real feed.
     #[tokio::test]
     async fn activity_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
@@ -717,8 +717,9 @@ pub(crate) mod tests {
 
     /// The permission gate behind `/changes`: the change names the album, and the core
     /// folds it into a delta only for a viewer who holds `view` on that object. This does
-    /// not read `/changes`; `album_change_hidden_from_other_member_and_admin_in_changes` in
-    /// `server/crates/stube/tests/photos_albums.rs` will read the real delta (A1c).
+    /// not read a delta; `album_change_hidden_from_other_member_and_admin_in_changes` in
+    /// `server/crates/stube/tests/photos_albums.rs` reads the real change log through the
+    /// production filter.
     #[tokio::test]
     async fn change_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;

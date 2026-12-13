@@ -1,0 +1,286 @@
+//! Albums stay private to their owner (photos task 13.1c): the real activity feed, the real
+//! change log with its production filter and the real `GET /albums/{id}` show another
+//! member, an admin, a guest and another household nothing, while the owner sees the album.
+#![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "common/photos_tools.rs"]
+mod photos_tools;
+
+use std::sync::Arc;
+
+use parity::Fixture;
+use serde_json::{Value, json};
+use stube_authz::ModuleAuthz;
+use stube_authz::engine::Engine;
+use stube_db::ModuleTxSource;
+use stube_db::sealer::{KeyRing, PgSealer};
+use stube_gateway::{PgChanges, ZeroEpoch};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{AccountId, AuthzChangeFilter, CORE_ID, ChangeSet, Changes, GlobalId, Principal};
+use uuid::Uuid;
+
+const SCOPES: &str = "core:read core:write photos:read photos:write";
+
+async fn fixture() -> Fixture {
+    let mut env: Vec<(String, String)> = vec![
+        ("STUBE_MODULES__FILES__ENABLED".into(), "true".into()),
+        ("STUBE_MODULES__PHOTOS__ENABLED".into(), "true".into()),
+    ];
+    env.extend(photos_tools::startup_env());
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let modules: Vec<Box<dyn stube_sdk::Module>> = vec![
+        Box::new(stube_files::Files::default()),
+        Box::new(stube_photos::Photos::default()),
+    ];
+    Fixture::with_modules_and_env(modules, &env).await
+}
+
+fn engine() -> Arc<Engine> {
+    let core = stube_authz::builtins::builtins();
+    let files = stube_files::authz::types();
+    let photos = stube_photos::authz::types();
+    let schema = stube_authz::schema::compile(
+        core.iter()
+            .map(|def| (CORE_ID, def))
+            .chain(files.iter().map(|def| ("files", def)))
+            .chain(photos.iter().map(|def| ("photos", def))),
+    )
+    .unwrap();
+    Arc::new(Engine::new(Arc::new(schema)))
+}
+
+/// A household member with `role`.
+async fn member(f: &Fixture, role: &str) -> AccountId {
+    let account = f.new_member().await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = $1 WHERE household_id = $2 AND account_id = $3",
+    )
+    .bind(role)
+    .bind(f.home)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    account
+}
+
+fn token(f: &Fixture, account: AccountId) -> String {
+    f.token_for(account, "user", SCOPES, "/api")
+}
+
+fn principal(account: AccountId, f: &Fixture, role: Role) -> Principal {
+    let scopes: Scopes = ["core:read", "photos:read"].into_iter().collect();
+    Principal::mint(PrincipalKind::User, Jti::new("albums"), scopes)
+        .with_account_id(account)
+        .with_household_id(f.home)
+        .with_membership_role(role)
+}
+
+/// Creates an album as the fixture's account; returns its body.
+fn create_album(f: &Fixture) -> Value {
+    let made = f.rest(
+        &token(f, f.account),
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Private"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    made.body
+}
+
+fn album_path(album: &Value) -> String {
+    let uuid = album["id"].as_str().unwrap().rsplit(':').next().unwrap();
+    format!("/api/photos/v1/albums/{uuid}")
+}
+
+/// The ids of the objects the household feed shows `account` a `Create` of.
+fn created_in_feed(f: &Fixture, account: AccountId) -> Vec<String> {
+    let feed = f.rest(
+        &token(f, account),
+        "GET",
+        "/api/v1/activity?limit=100",
+        None,
+    );
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    feed.body["orderedItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["type"] == "Create")
+        .filter_map(|entry| entry["object"]["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_create_activity_hidden_from_other_member_and_admin_in_feed() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let id = album["id"].as_str().unwrap().to_owned();
+
+    let owner = created_in_feed(&f, f.account);
+    let other = created_in_feed(&f, member(&f, "member").await);
+    let admin = created_in_feed(&f, member(&f, "admin").await);
+
+    assert!(owner.contains(&id), "the owner sees the Create: {owner:?}");
+    assert!(!other.contains(&id), "{other:?}");
+    assert!(!admin.contains(&id), "{admin:?}");
+    f.stop().await;
+}
+
+/// The album ids `account` is told were created since `state`, by the change log the
+/// server wrote and the production filter, as `/changes` would answer.
+async fn created_since(
+    f: &Fixture,
+    changes: &PgChanges,
+    who: &Principal,
+    state: &stube_sdk::SyncState,
+) -> ChangeSet {
+    let authz = ModuleAuthz::new(engine(), "photos");
+    let mut tx = tx(f).await;
+    let delta = changes
+        .since(
+            &mut tx,
+            who,
+            "photos/albums",
+            state,
+            100,
+            &AuthzChangeFilter::new(&authz),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    delta
+}
+
+async fn tx(f: &Fixture) -> stube_sdk::HouseholdTx {
+    ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.albums-test"))
+        .await
+        .unwrap()
+}
+
+/// Photos has no `/changes` route yet, so this reads the change log the server wrote through
+/// the core's `Changes::since` and the production `AuthzChangeFilter`: the delta a route
+/// would return.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_change_hidden_from_other_member_and_admin_in_changes() {
+    let f = fixture().await;
+    let (ring, _) = KeyRing::generate(1).unwrap();
+    let changes = PgChanges::new(Arc::new(PgSealer::new(ring)), Arc::new(ZeroEpoch));
+    let people = [
+        principal(f.account, &f, Role::Owner),
+        principal(member(&f, "member").await, &f, Role::Member),
+        principal(member(&f, "admin").await, &f, Role::Admin),
+    ];
+    let mut states = Vec::new();
+    for who in &people {
+        let mut tx = tx(&f).await;
+        states.push(changes.state(&mut tx, who, "photos/albums").await.unwrap());
+        tx.commit().await.unwrap();
+    }
+    let album: GlobalId = create_album(&f)["id"].as_str().unwrap().parse().unwrap();
+
+    let [owner, other, admin] = [0, 1, 2].map(|i| (&people[i], &states[i]));
+    let owner = created_since(&f, &changes, owner.0, owner.1).await;
+    let other = created_since(&f, &changes, other.0, other.1).await;
+    let admin = created_since(&f, &changes, admin.0, admin.1).await;
+
+    assert_eq!(owner.created, [album], "the owner sees the change");
+    assert!(
+        other.created.is_empty() && other.updated.is_empty(),
+        "{other:?}"
+    );
+    assert!(
+        admin.created.is_empty() && admin.updated.is_empty(),
+        "{admin:?}"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_get_denied_variants() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let owner = f.rest(&token(&f, f.account), "GET", &path, None);
+    assert_eq!(owner.status, 200, "{}", owner.text);
+
+    // The owner's own account, acting in another household, cannot see the album either.
+    f.join_other().await;
+    let elsewhere = f.token("user", SCOPES, "/api", f.other);
+    let guest = token(&f, member(&f, "guest").await);
+    for (who, token) in [("another household", elsewhere), ("a guest", guest)] {
+        let denied = f.rest(&token, "GET", &path, None);
+        assert_eq!(denied.status, 404, "{who}: {}", denied.text);
+        assert_eq!(denied.problem(), "urn:stube:problem:not-found", "{who}");
+    }
+    f.stop().await;
+}
+
+/// An album's cover is the owner's only while they hold the photo: revoking their access to
+/// its file hides the cover on the next `GET`, over the real route.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_cover_hidden_after_library_revoked_over_http() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let (asset, file) = (Uuid::now_v7(), Uuid::now_v7());
+    let me = SubjectRef::new("core/account", f.account.uuid());
+    let owner = principal(f.account, &f, Role::Owner);
+    let mut tx = tx(&f).await;
+    sqlx::query(
+        "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+         kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
+         taken_source) VALUES (core.current_household(), $1, $2, 1, 'managed', 'photo', \
+         'image/jpeg', 4, 'a.jpg', 'Photos', 'ready', '2026-07-12 10:00:00', \
+         '2026-07-12 10:00:00', 'exif')",
+    )
+    .bind(asset)
+    .bind(file)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $1")
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
+    let source = TupleKey::new(
+        ObjectRef::new("photos/asset", asset),
+        "source",
+        SubjectRef::new("files/file", file),
+    );
+    let add = [
+        TupleWrite::permanent(source),
+        TupleWrite::permanent(viewer.clone()),
+    ];
+    engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    let path = album_path(&album);
+    let shown = f.rest(&token(&f, f.account), "GET", &path, None);
+    assert_eq!(shown.body["cover"], format!("stube:photos:asset:{asset}"));
+
+    let mut tx = self::tx(&f).await;
+    engine()
+        .write(&mut tx, &owner, &[], &[viewer])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let hidden = f.rest(&token(&f, f.account), "GET", &path, None);
+    assert_eq!(hidden.status, 200, "{}", hidden.text);
+    assert_eq!(hidden.body["cover"], Value::Null);
+    f.stop().await;
+}
