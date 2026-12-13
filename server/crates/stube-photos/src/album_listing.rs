@@ -659,7 +659,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cursor_from_other_caller_is_rejected() {
+    async fn cursor_from_other_callers_album_is_rejected() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
@@ -684,6 +684,67 @@ mod tests {
 
         assert_eq!(status(&borrowed), 400);
         assert_eq!(borrowed.type_uri(), "urn:stube:problem:validation");
+    }
+
+    #[tokio::test]
+    async fn cursor_is_bound_to_the_caller() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        let cursor = first_cursor(&h, &mut tx, &owner, album).await;
+        let fingerprint =
+            query_fingerprint(&serde_json::json!({ "album": album, "sort": "taken_desc" }))
+                .unwrap();
+
+        // The gate keeps a non-owner from the cursor, so the binding is proved on the cursor itself.
+        let own = h.ctx.cursors().open(&owner, OP, fingerprint, &cursor);
+        let borrowed = h.ctx.cursors().open(&other, OP, fingerprint, &cursor);
+
+        assert!(own.is_ok());
+        assert!(borrowed.is_err());
+    }
+
+    #[tokio::test]
+    async fn added_desc_tie_across_page_boundary() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Tied").await;
+        sort_by(&mut tx, album, "added_desc").await;
+        let mut photos = Vec::new();
+        for (n, added) in [
+            "2026-07-12 12:00:00+00",
+            "2026-07-12 11:00:00+00",
+            "2026-07-12 11:00:00+00",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = held(&mut tx, album, &owner, &format!("2026-07-12 10:0{n}:00")).await;
+            sqlx::query("UPDATE album_items SET added_at = $2::timestamptz WHERE asset_id = $1")
+                .bind(id)
+                .bind(added)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            photos.push(id);
+        }
+        let (newest, a, b) = (photos[0], photos[1], photos[2]);
+        let expected = [newest, a.max(b), a.min(b)].map(global).to_vec();
+
+        // Pages of two end between the two photos added at the same instant.
+        let (paged, sizes) = walk(&h, &mut tx, &owner, album, 2).await;
+
+        assert_eq!(sizes, [2, 1]);
+        assert_eq!(paged, expected);
     }
 
     #[tokio::test]
@@ -758,24 +819,16 @@ mod tests {
         let db = test_db.db();
         let home = household(db, "A").await;
         let owner = member(db, home, "member").await;
-        let other = member(db, home, "member").await;
         let h = harness(db);
         let mut tx = begin(db, home).await;
-        let album = album_of(&h, &mut tx, &owner, "Shared once").await;
+        let album = album_of(&h, &mut tx, &owner, "Shrinking").await;
+        let newest = held(&mut tx, album, &owner, "2026-07-12 10:03:00").await;
+        // The owner holds the middle photo through a viewer tuple on its file.
         let file = Uuid::now_v7();
-        let mut ids_in_order = Vec::new();
-        for (minute, revocable) in [(3, false), (2, true), (1, false)] {
-            let at = format!("2026-07-12 10:0{minute}:00");
-            let photo = if revocable {
-                asset(&mut tx, &other, file, &at).await
-            } else {
-                held(&mut tx, album, &owner, &at).await
-            };
-            if revocable {
-                item(&mut tx, album, photo, &owner).await;
-            }
-            ids_in_order.push(photo);
-        }
+        let middle = asset(&mut tx, &owner, file, "2026-07-12 10:02:00").await;
+        item(&mut tx, album, middle, &owner).await;
+        let oldest = held(&mut tx, album, &owner, "2026-07-12 10:01:00").await;
+        let before = ids(&h, &mut tx, &owner, album).await;
         let first = list_assets(
             &h.ctx,
             &mut tx,
@@ -807,13 +860,21 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(first.items[0].id, global(ids_in_order[0]));
+        assert_eq!(before, [newest, middle, oldest].map(global).to_vec());
+        assert_eq!(
+            first
+                .items
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [global(newest)]
+        );
         assert_eq!(
             rest.items
                 .into_iter()
                 .map(|item| item.id)
                 .collect::<Vec<_>>(),
-            [global(ids_in_order[2])]
+            [global(oldest)]
         );
     }
 
