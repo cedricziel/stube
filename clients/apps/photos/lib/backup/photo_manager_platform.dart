@@ -121,8 +121,12 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
   }
 }
 
+/// What the plugin sends when a date is unknown: no value or exactly 0 (PhotoKit
+/// messages a nil date and gets 0; MediaStore stores 0). A pre-1970 date is a
+/// negative number of seconds and is real. A true instant of 1970-01-01T00:00Z
+/// cannot be told from "unknown" in the plugin's data and counts as unknown.
 final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-DateTime? _utc(int? seconds) => seconds == null || seconds <= 0
+DateTime? _utc(int? seconds) => seconds == null || seconds == 0
     ? null
     : DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
