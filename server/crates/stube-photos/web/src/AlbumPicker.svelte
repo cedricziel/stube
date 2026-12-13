@@ -21,22 +21,31 @@
 
   const group = $props.id();
   let form: HTMLFormElement | undefined = $state();
+  let list: HTMLElement | undefined = $state();
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
   let status: "loading" | "ready" | "error" = $state("loading");
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
-  let chosen: string | null = $state(null);
+  /** The album the add goes to; it can be one the list does not show (made while it was read). */
+  let chosen: AlbumSummary | null = $state(null);
   let message: string | null = $state(null);
   let retrying = $state(false);
   let creating = $state(false);
+  /** The album a create made in this opening, kept in the list a later read brings. */
+  let made: AlbumSummary | null = null;
+  /**
+   * Counts the New album dialogs opened or dismissed. Each dialog's callbacks carry the count they
+   * were made for, so a create that answers after its dialog was replaced is dropped.
+   */
+  let createSeq = $state(0);
+  let createSession = 0;
 
   /** Counts the openings, closings and re-reads; an answer for an earlier one is dropped. */
   let session = $state(0);
   /** The session whose add is running. */
   let pending: number | null = $state(null);
   const submitting = $derived(pending === session);
-  const selected = $derived(items.find((item) => item.id === chosen) ?? null);
 
   let wasOpen = false;
   $effect(() => {
@@ -44,11 +53,15 @@
     if (now !== wasOpen) {
       untrack(() => {
         session += 1;
-        if (now) {
+        if (!now) {
+          creating = false;
+          createSeq += 1;
+        } else {
           chosen = null;
+          made = null;
           message = null;
           retrying = false;
-          void load();
+          void load(false);
         }
       });
     }
@@ -68,6 +81,12 @@
     };
   });
 
+  /** Marks a control busy without taking it out of the focus order, as `disabled` would. */
+  const busy = (el: HTMLElement): void => {
+    if (submitting) el.setAttribute("aria-disabled", "true");
+    else el.removeAttribute("aria-disabled");
+  };
+
   const asProblem = (error: unknown): ProblemError =>
     error instanceof ProblemError && error.type !== "about:blank"
       ? error
@@ -80,7 +99,14 @@
           new Response(null, { status: 500 }),
         );
 
-  async function load(): Promise<void> {
+  /** Puts focus on the first album, or on the list itself when there is none. */
+  async function focusList(mine: number): Promise<void> {
+    await tick();
+    if (mine !== session) return;
+    (form?.querySelector<HTMLElement>("input[data-album-id]") ?? list)?.focus();
+  }
+
+  async function load(refocus: boolean): Promise<void> {
     const mine = session;
     status = "loading";
     problem = null;
@@ -88,7 +114,8 @@
     try {
       const page = await listAlbums(api, null, signal);
       if (mine !== session) return;
-      items = page.items;
+      const extra = made !== null && !page.items.some((item) => item.id === made?.id);
+      items = made !== null && extra ? [made, ...page.items] : page.items;
       nextCursor = page.nextCursor;
       status = "ready";
     } catch (error) {
@@ -96,26 +123,30 @@
       problem = asProblem(error);
       status = "error";
     }
+    // The list the member was on is gone; focus must not fall back to the page behind.
+    if (refocus) await focusList(mine);
   }
 
   async function showMore(): Promise<void> {
     if (more === "loading" || nextCursor === null) return;
     const mine = session;
-    const holdsFocus =
-      form?.querySelector("[data-more]")?.contains(document.activeElement) ?? false;
     more = "loading";
     try {
       const page = await listAlbums(api, nextCursor, signal);
       if (mine !== session) return;
+      // Only a button that still holds focus when the page arrives hands it on.
+      const holdsFocus =
+        form?.querySelector("[data-more]")?.contains(document.activeElement) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       const fresh = page.items.filter((item) => !shown.has(item.id));
       items = [...items, ...fresh];
       nextCursor = page.nextCursor;
       more = "idle";
+      // The button goes with the last page, and took its focus along.
       if (holdsFocus && page.nextCursor === null) {
         await tick();
-        if (mine === session) focusAlbum(fresh[0]?.id ?? chosen ?? items[0]?.id ?? "");
+        if (mine === session) focusAlbum(fresh[0]?.id ?? chosen?.id ?? items[0]?.id ?? "");
       }
     } catch {
       if (signal.aborted || mine !== session) return;
@@ -124,16 +155,23 @@
   }
 
   function focusAlbum(id: string): void {
-    form?.querySelector<HTMLElement>(`input[data-album-id="${id}"]`)?.focus();
+    const radio = form?.querySelector<HTMLElement>(`input[data-album-id="${id}"]`);
+    (radio ?? list)?.focus();
   }
 
   function choose(album: AlbumSummary): void {
-    chosen = album.id;
+    chosen = album;
     message = null;
     retrying = false;
   }
 
-  async function submit(album: AlbumSummary | null = selected): Promise<void> {
+  /** Puts focus on the Add button, where a failed add leaves the member to try again. */
+  async function focusAdd(mine: number): Promise<void> {
+    await tick();
+    if (mine === session) form?.closest("dialog")?.querySelector<HTMLElement>("[data-add]")?.focus();
+  }
+
+  async function submit(album: AlbumSummary | null = chosen): Promise<void> {
     if (submitting || !album) return;
     const mine = session;
     pending = mine;
@@ -150,22 +188,36 @@
       if (outcome.refresh) {
         chosen = null;
         session += 1;
-        void load();
-      }
+        void load(true);
+      } else void focusAdd(mine);
     } catch {
       if (mine !== session) return;
       message = "The photos couldn't be added";
       retrying = true;
+      void focusAdd(mine);
     } finally {
       if (pending === mine) pending = null;
     }
   }
 
+  /** Whether a callback of the New album dialog made for `token` still belongs to this picker. */
+  const current = (token: number): boolean =>
+    token === createSeq && open && createSession === session && !signal.aborted;
+
   /** The album a create made is listed first and chosen, and the add to it follows. */
-  function created(album: AlbumSummary): void {
+  function created(album: AlbumSummary, token: number): void {
+    if (!current(token)) return;
+    made = album;
     items = [album, ...items.filter((item) => item.id !== album.id)];
     choose(album);
     void submit(album);
+  }
+
+  function newAlbum(): void {
+    if (submitting) return;
+    createSeq += 1;
+    createSession = session;
+    creating = true;
   }
 </script>
 
@@ -173,67 +225,78 @@
   <form
     bind:this={form}
     class="form"
+    aria-busy={submitting || undefined}
     onsubmit={(event) => {
       event.preventDefault();
       void submit();
     }}
   >
-    {#if status === "loading"}
-      <div class="state"><Spinner label="Loading albums" /></div>
-    {:else if status === "error" && problem}
-      <ProblemView {problem} onretry={load} />
-    {:else if items.length === 0}
-      <p class="empty">You have no albums yet. Create one to add these photos to it.</p>
-    {:else}
-      <fieldset class="albums" disabled={submitting}>
-        <legend class="legend">Choose an album</legend>
-        {#each items as album (album.id)}
-          <label class="row">
-            <input
-              type="radio"
-              name={group}
-              data-album-id={album.id}
-              checked={chosen === album.id}
-              onchange={() => {
-                choose(album);
-              }}
-            />
-            <span class="title">{album.title}</span>
-            <span class="count">{countLabel(album.count)}</span>
-          </label>
-        {/each}
-      </fieldset>
-      {#if more === "error"}<p class="count">More albums could not be loaded.</p>{/if}
-      {#if nextCursor !== null}
-        <div data-more>
-          <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
+    <div bind:this={list} role="group" aria-label="Albums" tabindex="-1" class="list">
+      {#if status === "loading"}
+        <div class="state"><Spinner label="Loading albums" /></div>
+      {:else if status === "error" && problem}
+        <ProblemView
+          {problem}
+          onretry={() => {
+            void load(true);
+          }}
+        />
+      {:else if items.length === 0}
+        <p class="empty">You have no albums yet. Create one to add these photos to it.</p>
+      {:else}
+        <fieldset class="albums">
+          <legend class="legend">Choose an album</legend>
+          {#each items as album (album.id)}
+            <label class="row">
+              <input
+                type="radio"
+                name={group}
+                data-album-id={album.id}
+                checked={chosen?.id === album.id}
+                {@attach busy}
+                onclick={(event) => {
+                  if (submitting) event.preventDefault();
+                }}
+                onkeydown={(event) => {
+                  if (submitting && event.key.startsWith("Arrow")) event.preventDefault();
+                }}
+                onchange={() => {
+                  choose(album);
+                }}
+              />
+              <span class="title">{album.title}</span>
+              <span class="count">{countLabel(album.count)}</span>
+            </label>
+          {/each}
+        </fieldset>
+        <div role="status">
+          {#if more === "error"}<p class="count">More albums could not be loaded.</p>{/if}
         </div>
+        {#if nextCursor !== null}
+          <div data-more>
+            <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
+          </div>
+        {/if}
       {/if}
-    {/if}
+    </div>
     <div role="alert">
       {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
     </div>
   </form>
   {#snippet actions()}
+    <Button {@attach busy} onclick={newAlbum}>New album</Button>
     <Button
-      disabled={submitting}
+      {@attach busy}
       onclick={() => {
-        creating = true;
-      }}
-    >
-      New album
-    </Button>
-    <Button
-      disabled={submitting}
-      onclick={() => {
-        open = false;
+        if (!submitting) open = false;
       }}
     >
       Cancel
     </Button>
     <Button
       variant="primary"
-      disabled={selected === null}
+      data-add
+      disabled={chosen === null}
       loading={submitting}
       onclick={() => void submit()}
     >
@@ -242,23 +305,37 @@
   {/snippet}
 </Dialog>
 
-<NewAlbumDialog
-  bind:open={creating}
-  {api}
-  {signal}
-  oncreated={created}
-  onfocus={(album: AlbumSummary) => {
-    focusAlbum(album.id);
-  }}
-  onfailed={(text: string) => {
-    message = text;
-  }}
-/>
+{#each [createSeq] as token (token)}
+  <NewAlbumDialog
+    bind:open={
+      () => creating && token === createSeq,
+      (value) => {
+        if (token === createSeq) creating = value;
+      }
+    }
+    {api}
+    {signal}
+    oncreated={(album: AlbumSummary) => {
+      created(album, token);
+    }}
+    onfocus={(album: AlbumSummary) => {
+      if (current(token)) focusAlbum(album.id);
+    }}
+    onfailed={(text: string) => {
+      if (current(token)) message = text;
+    }}
+  />
+{/each}
 
 <style>
   .form {
     display: grid;
     gap: var(--space-4);
+  }
+  .list {
+    display: grid;
+    gap: var(--space-4);
+    outline: none;
   }
   .state {
     display: grid;
