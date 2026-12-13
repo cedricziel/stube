@@ -181,16 +181,29 @@ BlobUploadCompletion verifyReplayedCompletion(
 /// When [guard] saw the source fail, that is the reason, whatever the transport threw. An
 /// aborted request is `cancelled` when [cancelled] says the caller asked for it and
 /// `timedOut` otherwise; every other error that escapes is mapped, none is passed on.
+///
+/// An answer that arrives after the caller cancelled, inside the abort grace, is used only
+/// when [confirmsSuccess] says it is a success the server confirmed and nothing is left to
+/// do for it (the blob is present, the upload is complete): a cancel never turns that into
+/// a failure. Any other answer, failures included, ends the call `cancelled`.
 Future<T> callUpload<T>(
   Future<T> Function() request, {
   SourceGuard? guard,
   RequestAbort? abort,
+  bool Function(T answer)? confirmsSuccess,
 }) async {
   try {
     final pending = request();
-    return await (abort == null
+    final answer = await (abort == null
         ? pending
         : Future.any([pending, abort.gaveUp]));
+    if (abort == null ||
+        !abort.fired ||
+        !abort.byCaller ||
+        (confirmsSuccess?.call(answer) ?? false)) {
+      return answer;
+    }
+    // An answer the cancel makes useless: the call ends below, once the abort is disposed.
   } on Object catch (error) {
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
@@ -241,6 +254,7 @@ Future<T> callUpload<T>(
   } finally {
     abort?.dispose();
   }
+  throw _stop(UploadFailureKind.cancelled);
 }
 
 /// Ends a request body whose source failed; it carries no text.
