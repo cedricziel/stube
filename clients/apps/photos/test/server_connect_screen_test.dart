@@ -114,6 +114,7 @@ void main() {
     WidgetTester tester,
     _Network network, {
     bool dark = false,
+    Future<String?> Function(Server server)? onAdded,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
       SystemChannels.accessibility,
@@ -139,6 +140,7 @@ void main() {
             httpClient: network.client,
             storage: storage,
           ),
+          onAdded: onAdded,
         ),
       ),
     );
@@ -309,6 +311,36 @@ void main() {
         isEmpty,
         reason: 'nothing before the choice',
       );
+    });
+
+    testWidgets('a_caller_that_throws_cannot_undo_a_saved_server', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        _Network(),
+        onAdded: (server) async => throw StateError('SENTINEL'),
+      );
+
+      await connect(tester, _home);
+
+      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect((await storage.load()).single.origin, Uri.parse(_home));
+    });
+
+    testWidgets('what_the_caller_says_shows_quietly_on_the_step', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        _Network(),
+        onAdded: (server) async => 'Added, but SENTINEL note.',
+      );
+
+      await connect(tester, _home);
+
+      expect(find.text('Added, but SENTINEL note.'), findsOneWidget);
     });
 
     testWidgets('use_connects_to_the_public_origin', (tester) async {

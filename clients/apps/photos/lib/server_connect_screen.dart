@@ -90,7 +90,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Future<void> _handle(AddServerResult result) async {
     switch (result) {
       case ServerAdded(:final server):
-        final said = await widget.onAdded?.call(server);
+        String? said;
+        try {
+          said = await widget.onAdded?.call(server);
+        } on Object {
+          // What the caller does with a saved server must not undo the save.
+          said = null;
+        }
         if (mounted) {
           setState(() {
             _connected = server;
