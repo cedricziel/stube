@@ -64,13 +64,6 @@ pub(crate) struct PhotosAddedAssets {
 }
 
 /// Photos to remove from an album, by global id.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PhotosRemoveAssets {
@@ -81,13 +74,6 @@ pub(crate) struct PhotosRemoveAssets {
 
 /// Why an id was not removed. One reason covers every case, so an answer never tells a photo
 /// the caller cannot see from one the album does not hold.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum PhotosRemoveSkipReason {
@@ -96,13 +82,6 @@ pub(crate) enum PhotosRemoveSkipReason {
 }
 
 /// An id a removal left alone.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct PhotosRemoveSkipped {
     pub(crate) id: String,
@@ -110,13 +89,6 @@ pub(crate) struct PhotosRemoveSkipped {
 }
 
 /// What a removal did, in the order the request named the ids.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct PhotosRemovedAssets {
     pub(crate) removed: Vec<String>,
@@ -147,6 +119,31 @@ pub(crate) async fn add_assets(
     }
     tx.commit().await?;
     Ok(added)
+}
+
+/// [`remove`] in its own household transaction, with the replay stored in it as for
+/// [`add_assets`].
+pub(crate) async fn remove_assets(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    album: Uuid,
+    request: PhotosRemoveAssets,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<PhotosRemovedAssets, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let removed = remove(ctx, &mut tx, principal, album, request).await?;
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&removed).map_err(|error| Problem::internal(&error))?;
+        let stored = StoredResponse {
+            status: StatusCode::OK.as_u16(),
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: body.into(),
+        };
+        completion.complete(tx.conn(), &stored).await?;
+    }
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// Adds the photos `request` names to the caller's own album `album`, up to `max_items`.
@@ -225,13 +222,6 @@ pub(crate) async fn add(
 /// removed photo or clip is cleared, so the cover is the newest held photo again. Only a removal
 /// that took something out changes anything: the revision, one `Remove` activity,
 /// `dev.stube.photos.album.updated` and the change are recorded together.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 pub(crate) async fn remove(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -280,13 +270,6 @@ pub(crate) async fn remove(
 
 /// The ids among `ids` that the caller's own listing of `album` shows, which is what a removal
 /// may take out.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the REST route and the MCP tool call it in the next layer"
-    )
-)]
 async fn shown_items(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -572,6 +555,14 @@ impl PhotosAddAssets {
     /// The distinct photo ids, in the order the request first names them.
     fn ids(&self) -> Result<Vec<Uuid>, Problem> {
         distinct_ids(&self.assets)
+    }
+}
+
+impl PhotosRemoveAssets {
+    /// Reads a request body, as the route and the tool both do.
+    pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
+        serde_json::from_slice(body)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
     }
 }
 

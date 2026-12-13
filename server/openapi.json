@@ -2489,6 +2489,65 @@
         ],
         "type": "object"
       },
+      "PhotosRemoveAssets": {
+        "additionalProperties": false,
+        "description": "Photos to remove from an album, by global id.",
+        "properties": {
+          "assets": {
+            "description": "1 to 500 global asset ids, `stube:photos:asset:<uuid>`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PhotosRemoveSkipReason": {
+        "description": "Why an id was not removed. One reason covers every case, so an answer never tells a photo\nthe caller cannot see from one the album does not hold.",
+        "enum": [
+          "not-found"
+        ],
+        "type": "string"
+      },
+      "PhotosRemoveSkipped": {
+        "description": "An id a removal left alone.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/PhotosRemoveSkipReason"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "PhotosRemovedAssets": {
+        "description": "What a removal did, in the order the request named the ids.",
+        "properties": {
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/PhotosRemoveSkipped"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "removed",
+          "skipped"
+        ],
+        "type": "object"
+      },
       "PhotosSetStateRequest": {
         "description": "The flags to set on a list of assets, for the caller's account.",
         "properties": {
@@ -7070,6 +7129,134 @@
               }
             },
             "description": "`photos:album-limit`: the album would pass 50 000 items, and nothing was added; or `conflict`: a request with the same `Idempotency-Key` is still running"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/albums/{id}/assets/remove": {
+      "post": {
+        "description": "Takes up to 500 photos out of the caller's own album and answers which were removed and which skipped. Only what the caller's own listing of the album shows can be removed; every other id, whatever the reason (in the trash, no longer in the library, hidden by the caller, a clip held back by its still, or not in the album), is skipped as `not-found` and left as it is. Removing a still also removes its paired clip from the album. Only the album's membership changes: no photo, file or permission does. A removal that removes nothing changes nothing. Retried with the same `Idempotency-Key` it replays.",
+        "operationId": "removeAlbumAssets",
+        "parameters": [
+          {
+            "description": "The local Photos album UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosRemoveAssets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosRemovedAssets"
+                }
+              }
+            },
+            "description": "What was removed and what was skipped"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the album id is not a UUID, `assets` is empty, over 500 ids or holds an id that is not `stube:photos:asset:<uuid>`, or the body has an unknown field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: a share link or a principal without an account; an album that is not the caller's is `404`, never `403`"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: a request with the same `Idempotency-Key` is still running"
           },
           "422": {
             "content": {

@@ -3470,7 +3470,8 @@ pub(crate) mod tests {
                 "/albums/{id}",
                 "/albums/{id}",
                 "/albums/{id}/assets",
-                "/albums/{id}/assets"
+                "/albums/{id}/assets",
+                "/albums/{id}/assets/remove"
             ]
         );
     }
