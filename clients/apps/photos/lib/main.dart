@@ -25,6 +25,7 @@ class StubeApp extends StatefulWidget {
     this.createSessions,
     this.debugServers,
     this.selectionLog,
+    this.selectionWrite,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -49,6 +50,9 @@ class StubeApp extends StatefulWidget {
 
   /// Takes the code of a stored selection that could not be used; the log when null.
   final void Function(String code)? selectionLog;
+
+  /// Writes the selection file; a test passes one that fails. The atomic writer when null.
+  final Future<void> Function(File file, String contents)? selectionWrite;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -76,6 +80,7 @@ class _StubeAppState extends State<StubeApp> {
         createSessions: widget.createSessions,
         debugServers: widget.debugServers,
         selectionLog: widget.selectionLog,
+        selectionWrite: widget.selectionWrite,
       ),
     );
   }
