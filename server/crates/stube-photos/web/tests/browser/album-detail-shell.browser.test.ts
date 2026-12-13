@@ -63,6 +63,7 @@ async function openAt(width: number, route: string, listed: readonly number[], g
       lists.push(url.search);
       return Promise.resolve(json({ items: listed.map(summary), next_cursor: null }));
     }
+    if (url.pathname.endsWith("/assets")) return Promise.resolve(json({ items: [], next_cursor: null }));
     const read = /^\/api\/photos\/v1\/albums\/0{8}-0{4}-7000-8000-0*(\d+)$/.exec(url.pathname);
     if (read) {
       const n = Number(read[1]);
