@@ -221,28 +221,79 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
               ),
             ),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(tokens.space6),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-              child: connected == null
-                  ? _form(context, tokens)
-                  : widget.signIn(
+        child: connected == null
+            ? _formPage(context, tokens)
+            : Center(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(tokens.space6),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: tokens.breakpointCompact,
+                    ),
+                    child: widget.signIn(
                       connected,
                       'Connected to ${canonicalOrigin(connected.origin)}',
                       _addedNotice,
                       _useAnotherAddress,
                     ),
-            ),
-          ),
-        ),
+                  ),
+                ),
+              ),
       ),
     );
   }
 
-  Widget _form(BuildContext context, StubeTokens tokens) {
+  /// The address form: what the person reads and types scrolls, and Connect stays in an action
+  /// region at the bottom of the screen. The scaffold lifts the region above the keyboard, so the
+  /// action is never hidden by it.
+  Widget _formPage(BuildContext context, StubeTokens tokens) {
     final text = Theme.of(context).textTheme;
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(tokens.space6),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
+                child: _form(context, tokens, text),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.space6,
+            tokens.space2,
+            tokens.space6,
+            tokens.space4,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _canSubmit ? _connect : null,
+                  style: touchTarget().merge(
+                    ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(
+                        Size.fromHeight(tokens.controlLg),
+                      ),
+                    ),
+                  ),
+                  child: Text(_busy ? 'Connecting…' : 'Connect'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _form(BuildContext context, StubeTokens tokens, TextTheme text) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -283,12 +334,6 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             errorText: _error,
             errorMaxLines: 4,
           ),
-        ),
-        SizedBox(height: tokens.space4),
-        FilledButton(
-          onPressed: _canSubmit ? _connect : null,
-          style: touchTarget(),
-          child: Text(_busy ? 'Connecting…' : 'Connect'),
         ),
       ],
     );
