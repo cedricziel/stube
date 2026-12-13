@@ -11,7 +11,8 @@ import '../theme/tokens.dart';
 ///
 /// Each action is as wide as the column and at least [StubeTokens.controlLg] high, with a tap
 /// target of at least 48 dp, so a `FilledButton` or a `TextButton` placed here needs no sizing
-/// of its own. The first action is the one the page is for; the rest are quieter exits.
+/// of its own. The page's size wins over the app theme's button size and the theme still
+/// supplies everything else; a button's own `style:` overrides both. The first action is the one the page is for; the rest are quieter exits.
 class StubeActionPage extends StatelessWidget {
   /// Creates the page.
   const StubeActionPage({required this.body, required this.actions, super.key});
@@ -65,14 +66,10 @@ class StubeActionPage extends StatelessWidget {
                       child: Theme(
                         data: theme.copyWith(
                           filledButtonTheme: FilledButtonThemeData(
-                            style:
-                                theme.filledButtonTheme.style?.merge(size) ??
-                                size,
+                            style: size.merge(theme.filledButtonTheme.style),
                           ),
                           textButtonTheme: TextButtonThemeData(
-                            style:
-                                theme.textButtonTheme.style?.merge(size) ??
-                                size,
+                            style: size.merge(theme.textButtonTheme.style),
                           ),
                         ),
                         child: Column(

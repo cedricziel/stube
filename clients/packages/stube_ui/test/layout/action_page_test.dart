@@ -141,7 +141,7 @@ void main() {
   });
 
   testWidgets(
-    'many_actions_at_2x_scroll_in_their_region_and_leave_room_for_the_body',
+    'many_actions_at_2x_scroll_in_a_region_of_at_most_half_the_page',
     (tester) async {
       phone(tester, textScale: 2);
       await tester.pumpWidget(
@@ -164,7 +164,30 @@ void main() {
       );
 
       expect(tester.takeException(), isNull, reason: 'no overflow');
-      expect(tester.getRect(find.text('Body')).bottom, lessThan(640 / 2));
+      final page = tester.getSize(find.byType(StubeActionPage)).height;
+      final scrolls = find.descendant(
+        of: find.byType(StubeActionPage),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final body = scrolls.first;
+      final region = scrolls.last;
+      expect(
+        tester.getSize(region).height,
+        lessThanOrEqualTo(page / 2),
+        reason: 'the action region never takes more than half the page',
+      );
+      expect(
+        tester.getSize(body).height,
+        greaterThanOrEqualTo(page / 2 - 1),
+        reason: 'and the body keeps the other half',
+      );
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(of: region, matching: find.byType(Scrollable)),
+          )
+          .position;
+      expect(position.maxScrollExtent, greaterThan(0), reason: 'it scrolls');
+
       final last = find.textContaining('example.org 4');
       await tester.ensureVisible(last);
       await tester.pump();
@@ -172,4 +195,62 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a_theme_with_its_own_button_size_cannot_shrink_the_actions', (
+    tester,
+  ) async {
+    phone(tester);
+    final base = StubeTheme.light();
+    final shrunk = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(0, 20)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      foregroundColor: WidgetStatePropertyAll(base.colorScheme.tertiary),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: base.copyWith(
+          filledButtonTheme: FilledButtonThemeData(style: shrunk),
+          textButtonTheme: TextButtonThemeData(style: shrunk),
+        ),
+        home: Scaffold(
+          body: StubeActionPage(
+            body: const Text('Body'),
+            actions: <Widget>[
+              FilledButton(onPressed: () {}, child: const Text('Main')),
+              TextButton(onPressed: () {}, child: const Text('Quiet')),
+            ],
+          ),
+        ),
+      ),
+    );
+    final t = tokens(tester);
+
+    for (final (button, label) in [
+      (find.widgetWithText(FilledButton, 'Main'), 'Main'),
+      (find.widgetWithText(TextButton, 'Quiet'), 'Quiet'),
+    ]) {
+      expect(
+        tester
+            .getSize(
+              find
+                  .descendant(of: button, matching: find.byType(Material))
+                  .first,
+            )
+            .height,
+        greaterThanOrEqualTo(t.controlLg),
+        reason: 'the page sets the size, not the theme',
+      );
+      expect(
+        tester.getSize(button).height,
+        greaterThanOrEqualTo(kMinInteractiveDimension),
+        reason: 'with its tap area',
+      );
+      expect(tester.getSize(button).width, 320 - 2 * t.space6);
+      expect(
+        DefaultTextStyle.of(tester.element(find.text(label))).style.color,
+        base.colorScheme.tertiary,
+        reason: 'the theme still supplies everything but the size',
+      );
+    }
+  });
 }
