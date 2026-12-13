@@ -82,9 +82,16 @@
     const keep = (event: Event) => {
       if (submitting) event.preventDefault();
     };
+    // A second Escape after a refused one closes a dialog in Chromium whatever `cancel` said; only
+    // refusing the key itself holds it.
+    const keepKey = (event: KeyboardEvent) => {
+      if (submitting && event.key === "Escape") event.preventDefault();
+    };
     dialog.addEventListener("cancel", keep);
+    dialog.addEventListener("keydown", keepKey);
     return () => {
       dialog.removeEventListener("cancel", keep);
+      dialog.removeEventListener("keydown", keepKey);
     };
   });
 

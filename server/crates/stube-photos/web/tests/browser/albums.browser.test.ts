@@ -390,7 +390,18 @@ describe("Albums at desktop width", () => {
         expect(app.posts).toHaveLength(1);
       });
       await userEvent.keyboard("{Escape}{Escape}");
-      if (dialogOpen()) (dialogOpen() as HTMLDialogElement).close();
+      // Escape no longer closes a dialog that is creating, so the test closes it itself, and waits
+      // for the dialog's own `close` event, as a second Escape used to let it.
+      const open = dialogOpen();
+      if (open instanceof HTMLDialogElement) {
+        const closed = new Promise<void>((resolve) => {
+          open.addEventListener("close", () => {
+            resolve();
+          });
+        });
+        open.close();
+        await closed;
+      }
       await waitFor(() => {
         expect(dialogOpen()).toBeNull();
       });

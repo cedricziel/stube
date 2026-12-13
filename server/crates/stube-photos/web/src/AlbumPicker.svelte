@@ -40,6 +40,10 @@
    */
   let createSeq = $state(0);
   let createSession = 0;
+  /** The dialog whose create has reported its album; closing it afterwards is the normal end. */
+  let deliveredSeq = 0;
+  /** The dialog that was closed before its create reported: whatever it reports is not wanted. */
+  let abandonedSeq = 0;
 
   /** Counts the openings, closings and re-reads; an answer for an earlier one is dropped. */
   let session = $state(0);
@@ -209,11 +213,16 @@
 
   /** Whether a callback of the New album dialog made for `token` still belongs to this picker. */
   const current = (token: number): boolean =>
-    token === createSeq && open && createSession === session && !signal.aborted;
+    token === createSeq &&
+    token !== abandonedSeq &&
+    open &&
+    createSession === session &&
+    !signal.aborted;
 
   /** The album a create made is listed first and chosen, and the add to it follows. */
   function created(album: AlbumSummary, token: number): void {
     if (!current(token)) return;
+    deliveredSeq = token;
     made = album;
     items = [album, ...items.filter((item) => item.id !== album.id)];
     choose(album);
@@ -317,7 +326,9 @@
     bind:open={
       () => creating && token === createSeq,
       (value) => {
-        if (token === createSeq) creating = value;
+        if (token !== createSeq) return;
+        if (!value && deliveredSeq !== token) abandonedSeq = token;
+        creating = value;
       }
     }
     {api}
