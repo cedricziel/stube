@@ -6144,6 +6144,75 @@ describe("Photos preview viewer", () => {
         });
       });
 
+      /** A pointer of another kind or id, as the page sees it: events on the body bubble up to the window. */
+      const elsewhere = (type: "pointerdown" | "pointerup" | "pointercancel" | "lostpointercapture", id: number, kind = "touch") =>
+        fireEvent(
+          type === "lostpointercapture" ? slider() : document.body,
+          new PointerEvent(type, { bubbles: true, pointerId: id, pointerType: kind, isPrimary: false }),
+        );
+      /**
+       * A drag with pointer `id` of `kind` that another pointer touches in the middle. Nothing is read until
+       * the release, then the three months around the last one are read once each.
+       */
+      async function dragWithBystander(width: number, kind: string, id: number, bystander: () => Promise<unknown>) {
+        const app = await onPhoneMonths(width);
+        const before = monthRequests(app).length;
+        await press("pointerdown", { pointerId: id, pointerType: kind });
+        for (const value of [4, 7]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        await bystander();
+        for (const value of [10, 13]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await press("pointerup", { pointerId: id, pointerType: kind });
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(12), keyOf(13), keyOf(14)].sort());
+        });
+      }
+
+      it("second_touch_release_keeps_drag_and_loads_once", async () => {
+        await dragWithBystander(390, "touch", 1, async () => {
+          await elsewhere("pointerdown", 2);
+          await elsewhere("pointerup", 2);
+        });
+      });
+
+      it("second_touch_cancel_keeps_drag", async () => {
+        await dragWithBystander(390, "touch", 1, async () => {
+          await elsewhere("pointerdown", 2);
+          await elsewhere("pointercancel", 2);
+        });
+      });
+
+      it("unrelated_lost_capture_keeps_drag", async () => {
+        await dragWithBystander(390, "touch", 1, () => elsewhere("lostpointercapture", 3));
+      });
+
+      it("desktop_drag_ignores_unrelated_pointer_release", async () => {
+        await dragWithBystander(1280, "mouse", 1, async () => {
+          await elsewhere("pointerup", 7, "pen");
+          await elsewhere("pointerup", 8, "touch");
+        });
+      });
+
+      it("desktop_drag_interrupted_by_window_blur_settles_once", async () => {
+        const app = await onPhoneMonths(1280);
+        const before = monthRequests(app).length;
+        await press("pointerdown", { pointerType: "mouse" });
+        for (const value of [4, 10]) await fireEvent.input(slider(), { target: { value: String(value) } });
+        expect(monthRequests(app).length).toBe(before);
+
+        await fireEvent.blur(window);
+        await waitFor(() => {
+          expect(monthRequests(app).slice(before).sort()).toEqual([keyOf(9), keyOf(10), keyOf(11)].sort());
+        });
+        const settled = monthRequests(app).length;
+        // The release that comes later finds nothing to settle.
+        await press("pointerup", { pointerType: "mouse" });
+        await tick();
+        expect(monthRequests(app).length).toBe(settled);
+      });
+
       it("scrubber_keeps_focus_across_the_breakpoint", async () => {
         await onPhoneMonths(390);
         slider().focus();
