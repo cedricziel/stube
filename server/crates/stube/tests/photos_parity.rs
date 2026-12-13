@@ -1568,3 +1568,204 @@ async fn photos_list_album_assets_hides_hidden_like_rest() {
     assert_eq!(ids, [format!("stube:photos:asset:{}", assets[1])]);
     f.stop().await;
 }
+
+/// The photos in the album the global id `album` names.
+async fn album_rows(f: &Fixture, album: &Value) -> i64 {
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    let count = sqlx::query_scalar("SELECT count(*) FROM album_items WHERE album_id = $1")
+        .bind(Uuid::parse_str(&album_uuid(album)).unwrap())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    count
+}
+
+fn new_album(f: &Fixture, user: &str, title: &str) -> Value {
+    let made = f.rest(
+        user,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": title})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    made.body
+}
+
+fn global_photo(id: Uuid) -> String {
+    format!("stube:photos:asset:{id}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_add_to_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (via_rest, via_mcp) = (new_album(&f, &user, "REST"), new_album(&f, &user, "MCP"));
+    let (first, second) = (
+        seed_asset(&f, f.home, f.account).await,
+        seed_asset(&f, f.home, f.account).await,
+    );
+    let theirs = seed_asset(&f, f.home, friend(&f).await).await;
+    let assets = json!([
+        global_photo(first),
+        global_photo(theirs),
+        global_photo(second),
+        global_photo(first)
+    ]);
+
+    let rest = f.rest(
+        &user,
+        "POST",
+        &format!("/api/photos/v1/albums/{}/assets", album_uuid(&via_rest)),
+        Some(json!({"assets": assets})),
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_add_to_album",
+        &json!({"id": via_mcp["id"], "assets": assets}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(
+        rest.body,
+        json!({
+            "added": [global_photo(first), global_photo(second)],
+            "skipped": [{"id": global_photo(theirs), "reason": "not-found"}],
+        })
+    );
+    assert_eq!(album_rows(&f, &via_rest).await, 2);
+    assert_eq!(album_rows(&f, &via_mcp).await, 2);
+    // The same call again adds nothing, on both surfaces.
+    let again = json!({"assets": [global_photo(first)]});
+    let rest = f.rest(
+        &user,
+        "POST",
+        &format!("/api/photos/v1/albums/{}/assets", album_uuid(&via_rest)),
+        Some(again),
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_add_to_album",
+        &json!({"id": via_mcp["id"], "assets": [global_photo(first)]}),
+    );
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(rest.body["added"], json!([]));
+    assert_eq!(rest.body["skipped"][0]["reason"], "already-present");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_add_to_album_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Private");
+    let asset = seed_asset(&f, f.home, f.account).await;
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let assets = json!([global_photo(asset)]);
+
+    let surfaces = Surfaces {
+        rest: f.rest(
+            &other_user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        ),
+        mcp: f.mcp_call(
+            &other_agent,
+            "photos_add_to_album",
+            &json!({"id": album["id"], "assets": assets}),
+        ),
+    };
+
+    assert_both_not_found(&surfaces, "another member");
+    assert_eq!(album_rows(&f, &album).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_add_to_album_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Trip");
+
+    for assets in [
+        json!([]),
+        json!(["not-an-id"]),
+        json!(["stube:files:file:x"]),
+    ] {
+        let rest = f.rest(
+            &user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        );
+        let mcp = f.mcp_call(
+            &agent,
+            "photos_add_to_album",
+            &json!({"id": album["id"], "assets": assets}),
+        );
+
+        assert_eq!(rest.status, 400, "{assets}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        assert_eq!(mcp.status, 200, "{assets}: {}", mcp.text);
+        assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+        assert_eq!(mcp.tool_problem()["status"], 400);
+        assert_eq!(
+            mcp.tool_problem()["errors"][0]["pointer"],
+            rest.body["errors"][0]["pointer"],
+            "{assets}"
+        );
+    }
+    // An id that is not an album's is refused before any lookup.
+    let wrong = f.mcp_call(
+        &agent,
+        "photos_add_to_album",
+        &json!({"id": global_photo(Uuid::now_v7()), "assets": [global_photo(Uuid::now_v7())]}),
+    );
+    assert_eq!(wrong.tool_problem()["status"], 400, "{}", wrong.text);
+    assert_eq!(wrong.tool_problem()["errors"][0]["pointer"], "/id");
+    assert_eq!(album_rows(&f, &album).await, 0);
+    f.stop().await;
+}
+
+/// The host only reserves `idempotency_key` (mcp-host 10.1 to 10.3 are open): it neither
+/// strips nor replays it, so the tool's schema refuses it and nothing is added. When 10.1 and
+/// 10.2 land, a retry with the same key replays the first answer and this test changes with
+/// them, as `photos_create_album_rejects_unreplayed_idempotency_key` does. Adding is
+/// idempotent without a key (a repeat is `already-present`), but the replay of the first
+/// answer waits on the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_add_to_album_rejects_unreplayed_idempotency_key() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let album = new_album(&f, &user, "Retried");
+    let asset = seed_asset(&f, f.home, f.account).await;
+    let body = json!({"id": album["id"], "assets": [global_photo(asset)], "idempotency_key": "k1"});
+
+    for _ in 0..2 {
+        let mcp = f.mcp_call(&agent, "photos_add_to_album", &body);
+        assert_eq!(mcp.status, 200, "{}", mcp.text);
+        assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{}",
+            mcp.text
+        );
+        assert!(
+            mcp.text.contains("'idempotency_key' was unexpected"),
+            "{}",
+            mcp.text
+        );
+    }
+    assert_eq!(album_rows(&f, &album).await, 0);
+    f.stop().await;
+}

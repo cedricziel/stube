@@ -1,7 +1,7 @@
-//! `photos_create_album`, `photos_list_albums`, `photos_get_album` and
-//! `photos_list_album_assets` (photo-albums, owner-only phase): the same services and the same
-//! authorization as `POST /albums`, `GET /albums`, `GET /albums/{id}` and
-//! `GET /albums/{id}/assets`.
+//! `photos_create_album`, `photos_list_albums`, `photos_get_album`, `photos_list_album_assets`
+//! and `photos_add_to_album` (photo-albums, owner-only phase): the same services and the same
+//! authorization as `POST /albums`, `GET /albums`, `GET /albums/{id}`,
+//! `GET /albums/{id}/assets` and `POST /albums/{id}/assets`.
 
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
@@ -9,13 +9,16 @@ use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::{ModuleCtx, PageRequest};
 use uuid::Uuid;
 
+use crate::album_items::{
+    self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
+};
 use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
 use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
-pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
+pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
     let output = serde_json::to_value(Album::schema()).unwrap_or_default();
     let create = ToolSpec::builder(
         "create_album",
@@ -84,7 +87,12 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/albums")
     .build()?;
-    let assets = ToolSpec::builder(
+    Ok([create, list, get, list_assets_tool()?, add_tool()?])
+}
+
+/// `photos_list_album_assets`.
+fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
         "list_album_assets",
         "List the photos of an album",
         "Lists the photos of one of the caller's albums in the album's sort, a page at a time. \
@@ -107,8 +115,42 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     .annotations(ToolAnnotations::new(true, false, true, false))
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/albums/{id}/assets")
-    .build()?;
-    Ok([create, list, get, assets])
+    .build()
+}
+
+/// `photos_add_to_album`.
+fn add_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "add_to_album",
+        "Add photos to an album",
+        "Adds photos to one of the caller's albums and says which it added and which it skipped \
+         and why: `not-found` (missing, in the trash, hidden by the caller or not visible to \
+         them, or a clip that belongs to a photo they hold), `forbidden` (visible but not in \
+         their library) or `already-present`. 1 to 500 global asset ids; repeats count once. An \
+         album that is unknown or not the caller's is `not-found`. Adding changes nothing about \
+         who can see a photo, and adding a photo twice is the same as adding it once.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
+            "assets": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Global asset ids, `stube:photos:asset:<uuid>`, 1 to 500.",
+            },
+        },
+        "required": ["id", "assets"],
+        "additionalProperties": false,
+    }))
+    .output_schema(added_schema())
+    // Idempotent in effect, not in its answer: a repeat is `already-present`. The host only
+    // reserves `idempotency_key` so far; replaying the first answer waits on mcp-host 10.1
+    // and 10.2.
+    .annotations(ToolAnnotations::new(false, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("POST", "/albums/{id}/assets")
+    .build()
 }
 
 /// The schema of a page, with the album entry inlined: a tool schema has no components to
@@ -126,6 +168,20 @@ fn asset_page_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosAlbumAssetPage::schema()).unwrap_or_default();
     if let Some(items) = root.pointer_mut("/properties/items/items") {
         *items = serde_json::to_value(PhotosTimelineBucketItem::schema()).unwrap_or_default();
+    }
+    root
+}
+
+/// The schema of an add's answer, with the skipped entry and its reason inlined for the same
+/// reason.
+fn added_schema() -> serde_json::Value {
+    let mut skipped = serde_json::to_value(PhotosSkippedAsset::schema()).unwrap_or_default();
+    if let Some(reason) = skipped.pointer_mut("/properties/reason") {
+        *reason = serde_json::to_value(PhotosSkipReason::schema()).unwrap_or_default();
+    }
+    let mut root = serde_json::to_value(PhotosAddedAssets::schema()).unwrap_or_default();
+    if let Some(items) = root.pointer_mut("/properties/skipped/items") {
+        *items = skipped;
     }
     root
 }
@@ -159,6 +215,19 @@ pub(crate) async fn call_tool(
                     .await?;
             return serde_json::to_value(PhotosAlbumAssetPage::from(page))
                 .map_err(|error| Problem::internal(&error));
+        }
+        "add_to_album" => {
+            let id = album_id(&args)?;
+            let mut body = args;
+            if let Some(map) = body.as_object_mut() {
+                map.remove("id");
+            }
+            let body = serde_json::to_vec(&body).map_err(|error| Problem::internal(&error))?;
+            let request = PhotosAddAssets::parse(&body)?;
+            let added =
+                album_items::add_assets(ctx, tool.scope(), tool.principal(), id, request, None)
+                    .await?;
+            return serde_json::to_value(added).map_err(|error| Problem::internal(&error));
         }
         "get_album" => {
             let id = album_id(&args)?;

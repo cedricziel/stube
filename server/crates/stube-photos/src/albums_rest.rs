@@ -1,8 +1,7 @@
 //! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `POST /albums/{id}/assets` and
 //! `GET /albums/{id}/assets` (photo-albums, owner-only phase): the routes over the album
 //! services, which the MCP tools `photos_create_album`, `photos_list_albums`,
-//! `photos_get_album` and `photos_list_album_assets` share; the tool `photos_add_to_album` will
-//! share the add service in a later layer (A3d).
+//! `photos_get_album`, `photos_list_album_assets` and `photos_add_to_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -429,8 +428,7 @@ async fn list_assets_route(
         .map(|page| Json(page.into()))
 }
 
-/// `POST /albums/{id}/assets`; its MCP counterpart, `photos_add_to_album`, comes in a later
-/// layer (A3d).
+/// `POST /albums/{id}/assets`; the counterpart is `photos_add_to_album`.
 async fn add_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
