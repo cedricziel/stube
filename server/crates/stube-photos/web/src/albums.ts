@@ -173,6 +173,13 @@ export function validateDraft(draft: AlbumDraft): Validated {
   return { ok: true, value: { title, description: draft.description } };
 }
 
+let ticks = 0;
+/**
+ * The next point on a clock that only counts. What happened before what, on this page, is told by
+ * it and never by the wall clock, which two requests can share and a server's stamp can invert.
+ */
+export const stamp = (): number => (ticks += 1);
+
 /** A validation problem's errors by field; `other` holds the ones that name neither field. */
 export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?: string } {
   const found: DraftErrors & { other?: string } = {};

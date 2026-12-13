@@ -6,6 +6,7 @@
     createEditKeyHolder,
     editBody,
     editFailure,
+    stamp,
     updateAlbum,
     validateDraft,
     type AlbumDetail,
@@ -27,9 +28,10 @@
     album: AlbumDetail;
     /**
      * The edit was recorded. `late` when the dialog it came from is no longer on screen, so the
-     * caller keeps its data right and says nothing.
+     * caller keeps its data right and says nothing. `sentAt` is when the request was sent, on the
+     * clock of `stamp`.
      */
-    onsaved: (saved: AlbumDetail, late: boolean) => void;
+    onsaved: (saved: AlbumDetail, late: boolean, sentAt: number) => void;
     /** Reads the album again after a 412; the new `album` arrives through the prop. */
     onrefresh: () => Promise<AlbumDetail | null>;
   } = $props();
@@ -45,6 +47,8 @@
   /** What the album now says in a field the member also changed, shown beside that field. */
   let elsewhere: DraftErrors = $state({});
   let message: string | null = $state(null);
+  /** Something the save did that is not a fault, shown where a fault would be. */
+  let notice: string | null = $state(null);
   /** Counts the openings and closings: a save belongs to the session it started in. */
   let session = $state(0);
   /** The session whose save is running; the dialog stays until it has answered. */
@@ -70,6 +74,7 @@
           elsewhere = {};
           errors = {};
           message = null;
+          notice = null;
           keys.reset();
         }
       });
@@ -124,6 +129,7 @@
     event.preventDefault();
     if (submitting) return;
     message = null;
+    notice = null;
     const checked = validateDraft({ title, description });
     if (!checked.ok) {
       errors = checked.errors;
@@ -141,13 +147,23 @@
     const target = album.id;
     const key = keys.keyFor(target, album.revision, edit);
     pending = mine;
+    const sentAt = stamp();
     try {
       const saved = await updateAlbum(api, target, album.revision, edit, key, signal);
       if (signal.aborted) return;
       keys.release(key);
       const late = left();
-      onsaved(saved, late);
-      if (!late) open = false;
+      onsaved(saved, late, sentAt);
+      if (late) return;
+      if (title.trim() === checked.value.title && description === checked.value.description) {
+        open = false;
+        return;
+      }
+      // The fields stayed open while the save ran: what was typed since is not saved, and is not
+      // thrown away. What is saved is the base now, so the next save carries only what differs.
+      base = { title: saved.title, description: saved.description };
+      elsewhere = {};
+      notice = "Saved. Your newer changes aren't saved yet.";
     } catch (error) {
       if (signal.aborted || left()) return;
       const failure = editFailure(error);
@@ -210,6 +226,9 @@
           <Icon name="error" size="sm" />{message}
         </p>{/if}
     </div>
+    <div role="status">
+      {#if notice}<p class="notice">{notice}</p>{/if}
+    </div>
   </form>
   {#snippet actions()}
     <Button
@@ -228,6 +247,12 @@
   .form {
     display: grid;
     gap: var(--space-4);
+  }
+  .notice {
+    margin: 0;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
   .message {
     display: flex;
