@@ -621,8 +621,9 @@ mod tests {
 
     /// The permission gate behind the feed: the activity names the album, and the core
     /// shows it only to a viewer who holds `view` on that object, which is the owner's
-    /// alone. This does not read the feed; `album_create_activity_hidden_from_other_member_and_admin_in_feed`
-    /// (`stube/tests/photos_albums.rs`) does.
+    /// alone. This does not read the feed;
+    /// `album_create_activity_hidden_from_other_member_and_admin_in_feed` in
+    /// `server/crates/stube/tests/photos_albums.rs` will read the real feed (A1c).
     #[tokio::test]
     async fn activity_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
@@ -651,8 +652,8 @@ mod tests {
 
     /// The permission gate behind `/changes`: the change names the album, and the core
     /// folds it into a delta only for a viewer who holds `view` on that object. This does
-    /// not read `/changes`; `album_change_hidden_from_other_member_and_admin_in_changes`
-    /// (`stube/tests/photos_albums.rs`) does.
+    /// not read `/changes`; `album_change_hidden_from_other_member_and_admin_in_changes` in
+    /// `server/crates/stube/tests/photos_albums.rs` will read the real delta (A1c).
     #[tokio::test]
     async fn change_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
@@ -829,6 +830,52 @@ mod tests {
             let expected = shown.then(|| format!("stube:photos:asset:{cover}"));
             assert_eq!(got.cover, expected, "cover {cover}");
         }
+    }
+
+    /// A cover that was allowed and then revoked: losing the source file's `view` takes the
+    /// cover away on the next read, because the library check is live.
+    #[tokio::test]
+    async fn cover_hidden_after_library_revoked() {
+        use stube_sdk::authz::{SubjectRef, TupleKey};
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Covers"))
+                .await
+                .unwrap(),
+        );
+        let file = Uuid::now_v7();
+        let cover = asset(&mut tx, &owner, file, "2026-07-12 10:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(cover)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let shown = Some(format!("stube:photos:asset:{cover}"));
+        assert_eq!(
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+            shown
+        );
+
+        let viewer = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "viewer",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[], &[viewer])
+            .await
+            .unwrap();
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+        assert_eq!(got.cover, None);
+        assert_eq!(got.title, "Covers");
     }
 
     /// R3: the role comes from the row, so a row that names another owner is not found.
