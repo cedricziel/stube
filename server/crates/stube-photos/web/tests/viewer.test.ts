@@ -5424,6 +5424,90 @@ describe("Photos preview viewer", () => {
       ]);
     });
 
+    /** A scroller whose position the test sets and reads, kept inside the content as a browser does. */
+    function scrollable(timeline: HTMLElement) {
+      const state = { top: 0 };
+      const furthest = () => {
+        const content = [...timeline.querySelectorAll<HTMLElement>(".month")].reduce(
+          (sum, month) => sum + Number.parseFloat(month.style.height),
+          0,
+        );
+        return Math.max(0, content - 600);
+      };
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => {
+          state.top = Math.min(state.top, furthest());
+          return state.top;
+        },
+        set: (value: number) => {
+          state.top = Math.min(Math.max(0, value), furthest());
+        },
+      });
+      return state;
+    }
+
+    it("resize_keeps_month_fraction_when_active_offscreen", async () => {
+      await onPhone(240, 960);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      // The active tile is the first one, then the member scrolls away from it.
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+      // 240 photos in five columns of 192 px under a 64 px header.
+      const before = 64 + 48 * 192;
+      scroll.top = before * 0.4;
+      await fireEvent.scroll(timeline);
+
+      await widen(390);
+
+      // Three columns of 130 px: the same part of the month is in view, and the first tile is not.
+      const after = 64 + 80 * 130;
+      await waitFor(() => {
+        expect(scroll.top / after).toBeCloseTo(0.4, 1);
+      });
+      expect(scroll.top).toBeGreaterThan(1000);
+      expect(document.getElementById(`asset-${assetId(1)}`)).toBeNull();
+    });
+
+    it("hidden_timeline_keeps_position_when_shown_again", async () => {
+      await onPhone(240, 390);
+      const timeline = grid();
+      const scroll = scrollable(timeline);
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 70; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      const where = scroll.top;
+      const activeBefore = active();
+      expect(where).toBeGreaterThan(5000);
+      const month = () => {
+        const section = document.querySelector<HTMLElement>('[data-month-key="2026-07"]');
+        if (!section) throw new Error("the month is not rendered");
+        return section;
+      };
+      const monthHeight = month().style.height;
+
+      // Hidden (a minimised window, display: none) the scroller measures nothing at all.
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 0 });
+      await widen(0);
+      await tick();
+      // Nothing was measured, so nothing moves: the grid keeps its geometry and its place.
+      expect(month().style.height).toBe(monthHeight);
+      expect(scroll.top).toBe(where);
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+      await widen(390);
+
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      expect(scroll.top).toBe(where);
+      expect(active()).toBe(activeBefore);
+      expect(document.getElementById(active() ?? "")?.style.height).toBe("130px");
+      expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^33\.3/);
+    });
+
     it("phone_width_virtualises_rows", async () => {
       await onPhone(240);
 
