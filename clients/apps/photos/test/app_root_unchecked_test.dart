@@ -1,0 +1,261 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/main.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'support/app_fixture.dart';
+
+const _moved = 'https://moved.example.org';
+const _plain = 'http://home.example.org';
+
+/// Answers what the saved server's address answers, and records every request.
+class _Net {
+  _Net(this.answer);
+
+  final Future<http.Response> Function(Uri url) answer;
+  final asked = <Uri>[];
+
+  http.Client get client => MockClient((request) async {
+    asked.add(request.url);
+    return answer(request.url);
+  });
+}
+
+http.Response _json(Object body) => http.Response(
+  jsonEncode(body),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+Map<String, Object?> _discovery({String? publicUrl}) => {
+  'name': 'Home',
+  'version': '0.1.0',
+  'public_url': ?publicUrl,
+  'modules': const <Object?>[],
+  'links': {'openid-configuration': '$home/.well-known/openid-configuration'},
+};
+
+Map<String, Object?> get _openId => {
+  'issuer': home,
+  'authorization_endpoint': '$home/oauth/authorize',
+  'token_endpoint': '$home/oauth/token',
+  'jwks_uri': '$home/.well-known/jwks.json',
+};
+
+void main() {
+  late Phone phone;
+
+  setUp(() async => phone = await Phone.create());
+  tearDown(() => phone.dispose());
+
+  /// Opens the app over an account on a saved server that was never confirmed.
+  Future<void> pump(
+    WidgetTester tester,
+    _Net net, {
+    String origin = home,
+  }) async {
+    await real(tester, () async {
+      await phone.seed(servers: [uncheckedServer(origin)], signIn: false);
+      await phone.sessions().adopt(serverAt(origin), signedIn());
+    });
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: net.client,
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        lockTimeout: const Duration(milliseconds: 200),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Finder text(String value) => find.text(value);
+  Finder retry() => find.widgetWithText(FilledButton, 'Try again');
+  Finder exit() => find.text('Use a different address');
+
+  Future<void> tapRetry(WidgetTester tester) async {
+    await tester.tap(retry());
+    await settle(tester);
+  }
+
+  group('an unchecked server, before any retry', () {
+    testWidgets('offers_both_ways_out_from_the_first_render', (tester) async {
+      final net = _Net((_) async => http.Response('', 503));
+      await pump(tester, net);
+
+      expect(
+        text("Couldn't check $home right now. Try again."),
+        findsOneWidget,
+      );
+      expect(retry(), findsOneWidget);
+      expect(exit(), findsOneWidget);
+      expect(net.asked, isEmpty, reason: 'showing it asks nothing');
+      final leave = find.widgetWithText(TextButton, 'Use a different address');
+      for (final button in [retry(), leave]) {
+        expect(
+          tester.getSize(button).height,
+          greaterThanOrEqualTo(kMinInteractiveDimension),
+        );
+      }
+      final semantics = tester.getSemantics(leave);
+      expect(semantics.label, 'Use a different address');
+      expect(semantics.flagsCollection.isButton, isTrue);
+    });
+
+    testWidgets('use_a_different_address_opens_the_address_screen', (
+      tester,
+    ) async {
+      await pump(tester, _Net((_) async => http.Response('', 503)));
+
+      await tester.tap(exit());
+      await tester.pumpAndSettle();
+
+      expect(text('Find your Stube'), findsOneWidget);
+    });
+  });
+
+  group('what a retry finds', () {
+    // The server's answer, the copy, and whether Try again is still offered.
+    final cases =
+        <(String, Future<http.Response> Function(Uri), String, String, bool)>[
+          (
+            'not_a_stube_server',
+            (_) async => http.Response('', 404),
+            home,
+            "$home isn't a Stube server anymore.",
+            false,
+          ),
+          (
+            'sign_in_setup_invalid',
+            (url) async => url.path == '/.well-known/stube'
+                ? _json(_discovery())
+                : http.Response('', 404),
+            home,
+            "$home's sign-in setup can't be used.",
+            false,
+          ),
+          (
+            'not_secure',
+            (_) async => http.Response('', 200),
+            _plain,
+            "$_plain isn't secure, so the app won't use it.",
+            false,
+          ),
+          (
+            'moved',
+            (_) async => _json(_discovery(publicUrl: _moved)),
+            home,
+            '$home has moved to $_moved. Use a different address to sign in there.',
+            false,
+          ),
+          (
+            'unavailable_5xx',
+            (_) async => http.Response('', 503),
+            home,
+            "Couldn't reach $home. Check your connection and try again.",
+            true,
+          ),
+          (
+            'connection_failed',
+            (_) async => throw http.ClientException('offline'),
+            home,
+            "Couldn't reach $home. Check your connection and try again.",
+            true,
+          ),
+          (
+            'something_unexpected',
+            (_) async => throw StateError('tls'),
+            home,
+            "Couldn't reach $home. Check your connection and try again.",
+            true,
+          ),
+        ];
+
+    for (final (name, answer, origin, copy, again) in cases) {
+      testWidgets(name, (tester) async {
+        final net = _Net(answer);
+        await pump(tester, net, origin: origin);
+
+        await tapRetry(tester);
+        await tester.pump(const Duration(seconds: 10));
+
+        expect(text(copy), findsOneWidget);
+        expect(exit(), findsOneWidget);
+        expect(find.text('Try again'), again ? findsOneWidget : findsNothing);
+        expect(
+          net.asked.where((u) => u.host == Uri.parse(origin).host),
+          hasLength(origin == _plain ? 0 : _requestsFor(name)),
+          reason: 'one tap, one check, no check on its own',
+        );
+        expect(
+          net.asked.where((u) => u.host == Uri.parse(_moved).host),
+          isEmpty,
+          reason: 'nothing goes to another address',
+        );
+        if (!again) {
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Use a different address'),
+                )
+                .onPressed,
+            isNotNull,
+            reason: 'the way out is the primary action',
+          );
+        }
+      });
+    }
+
+    test('every_rejection_has_a_case', () {
+      final covered = {
+        AddServerProblem.notAStubeServer,
+        AddServerProblem.signInConfigurationInvalid,
+        AddServerProblem.httpsRequired,
+        AddServerProblem.unreachable,
+      };
+      expect(covered, AddServerProblem.values.toSet());
+    });
+
+    testWidgets('after_a_temporary_failure_each_tap_checks_once', (
+      tester,
+    ) async {
+      final net = _Net((_) async => http.Response('', 503));
+      await pump(tester, net);
+
+      await tapRetry(tester);
+      expect(net.asked, hasLength(1));
+      await tapRetry(tester);
+      expect(net.asked, hasLength(2));
+      await tester.pump(const Duration(seconds: 10));
+      expect(net.asked, hasLength(2));
+    });
+
+    testWidgets('a_good_answer_refreshes_the_server_and_routes_on', (
+      tester,
+    ) async {
+      final net = _Net(
+        (url) async => switch (url.path) {
+          '/.well-known/stube' => _json(_discovery()),
+          '/.well-known/openid-configuration' => _json(_openId),
+          _ => http.Response('', 404),
+        },
+      );
+      await pump(tester, net);
+
+      await tapRetry(tester);
+
+      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(net.asked.map((u) => u.path), contains('/.well-known/stube'));
+    });
+  });
+}
+
+/// The requests one retry makes to the saved address.
+int _requestsFor(String name) => switch (name) {
+  'sign_in_setup_invalid' => 2,
+  _ => 1,
+};

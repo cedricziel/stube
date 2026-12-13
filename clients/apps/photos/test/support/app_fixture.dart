@@ -170,3 +170,9 @@ Future<void> settle(WidgetTester tester) async {
     }
   }
 }
+
+/// A saved server whose sign-in setup could not be confirmed: its address and name, no metadata.
+Server uncheckedServer(String origin) => Server(
+  origin: Uri.parse(origin),
+  info: ServerInfo(name: 'Home', version: '0.1.0', modules: const {}),
+);
