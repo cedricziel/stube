@@ -3,6 +3,7 @@
 //! through the core's content service (design D2).
 
 mod album_items;
+mod album_listing;
 mod albums;
 mod albums_mcp;
 mod albums_rest;
