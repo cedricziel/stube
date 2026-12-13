@@ -1,5 +1,8 @@
 import json
+import os
 import re
+import subprocess
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -13,6 +16,34 @@ APPS = {
     "photos": "dev.stube.photos",
     "general": "dev.stube.general",
 }
+SIGNING_WORKFLOW = ROOT / ".github" / "workflows" / "ios-signing.yml"
+RELEASE_PLEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-please.yml"
+RUBY = Path("/usr/bin/ruby")
+BAD_VERSIONS = [
+    "",
+    "01.2.3",
+    "1.2",
+    "1.2.3-beta",
+    "1.2.3\n",
+    "v1.2.3",
+    " 1.2.3",
+    "1.2.3.4",
+    "$(id)",
+]
+
+
+def signing_step(name):
+    """The text of one step of the signing workflow, from its name line."""
+    workflow = SIGNING_WORKFLOW.read_text()
+    return workflow.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+
+
+def run_blocks(workflow):
+    """Every `run: |` script in a workflow, dedented."""
+    blocks = []
+    for match in re.finditer(r"(?m)^( *)run: \|\n((?:\1 +.*\n|\n)+)", workflow):
+        blocks.append(textwrap.dedent(match.group(2)))
+    return blocks
 
 
 class FastlaneConfigTest(unittest.TestCase):
@@ -109,6 +140,136 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertIn(
             'fastlane ios testflight version:"$RELEASE_VERSION"', workflow
         )
+
+    def test_testflight_lane_defaults_to_both_apps_and_accepts_one_known_app(self):
+        fastfile = FASTFILE.read_text()
+        lane = fastfile.split("lane :testflight do", 1)[1].split(
+            "private_lane :build_signed_app", 1
+        )[0]
+
+        self.assertIn("RELEASE_VERSION_PATTERN", lane)
+        self.assertIn("options[:app]", lane)
+        self.assertIn("APPS.keys.map(&:to_s)", lane)
+        self.assertLess(lane.index("APPS.keys.map(&:to_s)"), lane.index("to_sym"))
+        self.assertIn("UI.user_error!", lane.split("APPS.keys.map(&:to_s)", 1)[1])
+        self.assertRegex(lane, r"\.each do \|name, app\|")
+        self.assertIn("APPS", lane.split("selected", 1)[1])
+
+    @unittest.skipUnless(RUBY.is_file(), "/usr/bin/ruby is not installed")
+    def test_release_version_pattern_is_strict(self):
+        line = next(
+            line
+            for line in FASTFILE.read_text().splitlines()
+            if line.startswith("RELEASE_VERSION_PATTERN = ")
+        )
+        pattern = line.split("=", 1)[1].strip()
+        script = f"puts({pattern}.match?(ARGV.fetch(0)))"
+
+        def accepts(value):
+            result = subprocess.run(
+                [str(RUBY), "-e", script, value],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return result.stdout.strip() == "true"
+
+        for value in ["0.1.0", "1.2.3", "10.20.30"]:
+            with self.subTest(accepted=value):
+                self.assertTrue(accepts(value))
+        for value in BAD_VERSIONS:
+            with self.subTest(rejected=value):
+                self.assertFalse(accepts(value))
+
+    def test_signing_workflow_testflight_request_check(self):
+        script = textwrap.dedent(
+            signing_step("Check the TestFlight request").split("run: |\n", 1)[1]
+        )
+        archive_only = {
+            "TESTFLIGHT": "false",
+            "RELEASE_VERSION": "",
+            "APP": "both",
+            "EVENT": "push",
+            "REF": "refs/heads/ci/fastlane-apps",
+        }
+        upload = {
+            "TESTFLIGHT": "true",
+            "RELEASE_VERSION": "0.1.0",
+            "APP": "photos",
+            "EVENT": "workflow_dispatch",
+            "REF": "refs/heads/main",
+        }
+
+        def check(**overrides):
+            env = {"PATH": "/usr/bin:/bin"}
+            env.update(overrides)
+            return subprocess.run(
+                ["/bin/bash", "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertEqual(0, check(**archive_only).returncode)
+        self.assertEqual(0, check(**{**archive_only, "EVENT": "workflow_dispatch", "REF": "refs/heads/main"}).returncode)
+        self.assertEqual(0, check(**upload).returncode)
+
+        failing = {
+            "version without opt-in": {**archive_only, "RELEASE_VERSION": "0.1.0"},
+            "opt-in off main": {**upload, "REF": "refs/heads/ci/fastlane-apps"},
+            "opt-in on push": {**upload, "EVENT": "push"},
+            "opt-in for both apps": {**upload, "APP": "both"},
+            "opt-in for general": {**upload, "APP": "general"},
+        }
+        for name, env in failing.items():
+            with self.subTest(name):
+                result = check(**env)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotEqual("", result.stderr)
+        for version in BAD_VERSIONS:
+            with self.subTest(version=version):
+                result = check(**{**upload, "RELEASE_VERSION": version})
+                self.assertNotEqual(0, result.returncode)
+                if version.strip():
+                    self.assertNotIn(version.strip(), result.stdout + result.stderr)
+
+    def test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch(self):
+        workflow = SIGNING_WORKFLOW.read_text()
+        inputs = workflow.split("      testflight:\n", 1)[1].split("\npermissions:", 1)[0]
+        upload = signing_step("Build and upload the internal Photos TestFlight build")
+        archive = signing_step("Build signed archives")
+
+        self.assertIn("type: boolean", inputs.split("version:", 1)[0])
+        self.assertIn("default: false", inputs.split("version:", 1)[0])
+        self.assertIn("internal TestFlight", inputs)
+        self.assertIn("Photos", inputs)
+        for condition in (
+            "inputs.testflight",
+            "github.event_name == 'workflow_dispatch'",
+            "github.ref == 'refs/heads/main'",
+        ):
+            with self.subTest(condition=condition):
+                self.assertIn(condition, upload.split("working-directory", 1)[0])
+        self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION" app:photos', upload)
+        self.assertIn("RELEASE_VERSION: ${{ inputs.version }}", upload)
+        self.assertIn("if: ${{ !inputs.testflight }}", archive)
+        self.assertIn("timeout-minutes: ${{ inputs.testflight && 120 || 90 }}", workflow)
+        self.assertLess(
+            workflow.index("name: Check the TestFlight request"),
+            workflow.index("name: Prepare signing credentials"),
+        )
+        self.assertNotIn("concurrency", workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertIn("readonly: true", FASTFILE.read_text())
+
+        for block in run_blocks(workflow):
+            self.assertNotIn("${{", block)
+        self.assertNotIn("distribute_external: true", FASTFILE.read_text())
+        self.assertNotIn("submit_beta_review: true", FASTFILE.read_text())
+
+        release = RELEASE_PLEASE_WORKFLOW.read_text()
+        self.assertIn('fastlane ios testflight version:"$RELEASE_VERSION"', release)
+        self.assertNotIn("app:", release.split("fastlane ios testflight", 1)[1].split("\n", 1)[0])
 
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()
