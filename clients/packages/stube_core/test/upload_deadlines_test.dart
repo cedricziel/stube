@@ -29,6 +29,12 @@ final _tiny = UploadTimeouts(
   abortGrace: Duration(milliseconds: 20),
 );
 
+/// Closes [client] when the test ends.
+http.Client _closing(http.Client client) {
+  addTearDown(client.close);
+  return client;
+}
+
 void main() {
   late FakeUploadServer server;
   late BytesSource source;
@@ -224,7 +230,10 @@ void main() {
       );
 
       final result = await ResumableUploader(
-        client: StubeClient(baseUrl: base, httpClient: uploadHttpClient()),
+        client: StubeClient(
+          baseUrl: base,
+          httpClient: _closing(uploadHttpClient()),
+        ),
         store: store,
         chunkBytes: 4,
         timeouts: UploadTimeouts(
@@ -245,15 +254,17 @@ void main() {
     });
 
     test('upload_http_client_has_a_finite_connect_timeout', () {
-      expect(
-        createUploadIoClient().connectionTimeout,
-        const Duration(seconds: 15),
+      final byDefault = createUploadIoClient();
+      final chosen = createUploadIoClient(
+        connectTimeout: const Duration(seconds: 3),
       );
-      expect(
-        createUploadIoClient(connectTimeout: const Duration(seconds: 3))
-            .connectionTimeout,
-        const Duration(seconds: 3),
-      );
+      addTearDown(() {
+        byDefault.close(force: true);
+        chosen.close(force: true);
+      });
+
+      expect(byDefault.connectionTimeout, const Duration(seconds: 15));
+      expect(chosen.connectionTimeout, const Duration(seconds: 3));
     });
 
     test(
@@ -265,6 +276,8 @@ void main() {
               )
               ..connectionFactory = (uri, proxyHost, proxyPort) async =>
                   ConnectionTask.fromSocket(Completer<Socket>().future, () {});
+
+        addTearDown(() => io.close(force: true));
 
         await expectLater(
           io.getUrl(Uri.parse('http://127.0.0.1:1/')),
@@ -290,7 +303,10 @@ void main() {
 
       final result =
           await ResumableUploader(
-            client: StubeClient(baseUrl: base, httpClient: uploadHttpClient()),
+            client: StubeClient(
+              baseUrl: base,
+              httpClient: _closing(uploadHttpClient()),
+            ),
             store: store,
             chunkBytes: 4,
             timeouts: UploadTimeouts(request: Duration(seconds: 5)),

@@ -28,6 +28,12 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// state for other content or with a path that is not the server's upload route is
 /// discarded, and the upload starts again under a new key. A body is never replayed.
 ///
+/// The presence check is sent once per call. When the token is refused, the client has
+/// refreshed it once (or could not) and never replays a body, so the call returns
+/// [UploadFailureKind.authRetry] (or what the session probe makes of it), with the saved
+/// state kept; the next call uses the refreshed token. After an access token expires, the
+/// first call is therefore a retryable `authRetry`.
+///
 /// Inside one call a lost connection, a timeout or a mismatching offset is mended by asking
 /// the server with `HEAD` where the upload is and resuming from that offset; the creation
 /// is re-sent only under the same stored key. After three such rounds in a row that bring
@@ -342,42 +348,35 @@ class ResumableUploader {
       state.size == size &&
       (state.uploadPath == null || isUploadRoute(state.uploadPath!));
 
-  /// Asks whether the server holds [blake3] already, under the same deadline and abort as
-  /// every other request.
+  /// Asks whether the server holds [blake3] already, once, under the same deadline and
+  /// abort as every other request.
   ///
   /// The generated `checkBlobs` takes no abort trigger, so the check goes through
-  /// [StubeClient.send] and its answer is decoded with the generated types. `send` never
-  /// replays a request that has a body, so a `401 unauthenticated`, after which the client
-  /// has refreshed the token, is retried once here: the body is a few bytes held in memory.
+  /// [StubeClient.send] and its answer is decoded with the generated types. It is never sent
+  /// again: `send` keeps its own rules for a refused token (one refresh, no replay of a
+  /// body, a sign-out after a refusal that follows a refresh), and a `401` is the failure
+  /// of the call, which the session probe then qualifies.
   Future<DateTime?> _checkPresent(String blake3, _Cancel cancel) async {
+    cancel.check();
     final payload = utf8.encode(
       jsonEncode(BlobCheckRequest(hashes: [blake3]).toJson()),
     );
-    var retried = false;
-    while (true) {
-      cancel.check();
-      final abort = _abortFor(cancel, _timeouts.request);
-      try {
-        final response = await callUpload(
-          () => _client.send(
-            'POST',
-            '/api/v1/blobs/check',
-            headers: const {
-              'content-type': 'application/json',
-              'accept': 'application/json',
-            },
-            body: Stream.value(payload),
-            contentLength: payload.length,
-            abortTrigger: abort.trigger,
-          ),
-          abort: abort,
-        );
-        return _presentIn(response, blake3);
-      } on UploadStop catch (stop) {
-        if (!stop.unauthenticated || retried) rethrow;
-        retried = true;
-      }
-    }
+    final abort = _abortFor(cancel, _timeouts.request);
+    final response = await callUpload(
+      () => _client.send(
+        'POST',
+        '/api/v1/blobs/check',
+        headers: const {
+          'content-type': 'application/json',
+          'accept': 'application/json',
+        },
+        body: Stream.value(payload),
+        contentLength: payload.length,
+        abortTrigger: abort.trigger,
+      ),
+      abort: abort,
+    );
+    return _presentIn(response, blake3);
   }
 
   static DateTime? _presentIn(http.Response response, String blake3) {
