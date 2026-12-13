@@ -521,26 +521,20 @@ class _AppRootState extends State<AppRoot> {
     final target = pending == null ? null : _serverNamed(pending, registry);
     if (target != null) {
       final name = canonicalOrigin(target.origin);
-      return _SignIn(target, 'Sign in to $name.', [
-        for (final session in result.sessions)
-          if (canonicalOrigin(session.record.server) == name)
-            _Open(
-              session,
-              'Open ${_who(session.record)} (already signed in on $name)',
-            ),
-      ]);
+      return _SignIn(
+        target,
+        'Sign in to $name.',
+        _opens([
+          for (final session in result.sessions)
+            if (canonicalOrigin(session.record.server) == name) session,
+        ], (who, origin) => 'Open $who (already signed in on $origin)'),
+      );
     }
     if (key != null) {
-      final other = result.sessions.isEmpty ? null : result.sessions.first;
-      final open = other == null
-          ? const <_Open>[]
-          : [
-              _Open(
-                other,
-                'Open ${_who(other.record)} on '
-                '${canonicalOrigin(other.record.server)}',
-              ),
-            ];
+      final open = _opens(
+        result.sessions,
+        (who, origin) => 'Open $who on $origin',
+      );
       for (final record in result.signedOut) {
         if (record.accountKey == key) {
           return (_signInTo(
@@ -687,14 +681,47 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
-  /// Who an account is, from its local record only.
-  static String _who(AccountRecord record) {
-    final name = record.name?.trim();
-    if (name != null && name.isNotEmpty) {
-      return name;
+  /// Every session as an explicit choice, in the order given. [say] words one choice from who the
+  /// account is and the server it is on. Labels that would still read the same get a short number,
+  /// in order, so two choices are never alike; what is shown comes from the local record's name and
+  /// email only, never its subject or key.
+  static List<_Open> _opens(
+    List<AccountSession> sessions,
+    String Function(String who, String origin) say,
+  ) {
+    String label(AccountSession session, [int? number]) {
+      final record = session.record;
+      final name = record.name?.trim();
+      final email = record.email?.trim();
+      final named = name != null && name.isNotEmpty;
+      final mailed = email != null && email.isNotEmpty && email != name;
+      final who = named
+          ? (mailed ? '$name ($email)' : name)
+          : (mailed ? email : null);
+      final origin = canonicalOrigin(record.server).toString();
+      if (number == null) {
+        return say(who ?? 'Account', origin);
+      }
+      return say(
+        who == null ? 'Account $number' : '$who (account $number)',
+        origin,
+      );
     }
-    final email = record.email?.trim();
-    return email != null && email.isNotEmpty ? email : record.accountId;
+
+    final plain = [for (final session in sessions) label(session)];
+    final seen = <String, int>{};
+    return [
+      for (var i = 0; i < sessions.length; i++)
+        _Open(
+          sessions[i],
+          plain.where((l) => l == plain[i]).length == 1
+              ? plain[i]
+              : label(
+                  sessions[i],
+                  seen.update(plain[i], (n) => n + 1, ifAbsent: () => 1),
+                ),
+        ),
+    ];
   }
 
   static Server? _serverOf(AccountRecord record, ServerRegistry registry) {
