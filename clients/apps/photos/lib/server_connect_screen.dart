@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show TlsException;
 
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +41,9 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   bool get _canSubmit => !_busy && _address.text.trim().isNotEmpty;
 
   /// One request at a time: a second tap, or the keyboard's action, while one runs does nothing.
+  ///
+  /// However the request ends, busy is released and the field is editable again; a completion
+  /// that arrives after the screen is gone is ignored.
   Future<void> _connect() async {
     if (!_canSubmit) {
       return;
@@ -48,19 +52,30 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       _busy = true;
       _error = null;
     });
-    await _handle(await widget.registry.add(_address.text.trim()));
+    try {
+      final AddServerResult result;
+      try {
+        result = await widget.registry.add(_address.text.trim());
+      } on Object catch (error) {
+        if (mounted) {
+          _fail(_unexpectedMessage(error));
+        }
+        return;
+      }
+      if (mounted) {
+        await _handle(result);
+      }
+    } finally {
+      if (mounted && _busy) {
+        setState(() => _busy = false);
+      }
+    }
   }
 
   Future<void> _handle(AddServerResult result) async {
-    if (!mounted) {
-      return;
-    }
     switch (result) {
       case ServerAdded(:final server):
-        setState(() {
-          _busy = false;
-          _connected = server;
-        });
+        setState(() => _connected = server);
         _resultFocus.requestFocus();
       case AddServerRejected(:final problem):
         _fail(_messageFor(problem));
@@ -76,17 +91,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         if (confirmed ?? false) {
           await _handle(await widget.registry.confirmSwitch(result));
         } else {
-          setState(() => _busy = false);
           _addressFocus.requestFocus();
         }
     }
   }
 
   void _fail(String message) {
-    setState(() {
-      _busy = false;
-      _error = message;
-    });
+    setState(() => _error = message);
     _addressFocus.requestFocus();
     unawaited(
       SemanticsService.sendAnnouncement(
@@ -259,6 +270,12 @@ ButtonStyle _target() => ButtonStyle(
   ),
   tapTargetSize: MaterialTapTargetSize.padded,
 );
+
+/// What the person reads when something the registry does not map goes wrong; never the
+/// exception's own text, which can name hosts and certificates.
+String _unexpectedMessage(Object error) => error is TlsException
+    ? 'This server\'s security certificate can\'t be trusted.'
+    : 'Couldn\'t connect to this server. Try again.';
 
 /// What the person reads for each reason the registry refused an address.
 String _messageFor(AddServerProblem problem) => switch (problem) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,9 +60,15 @@ class _Network {
   final bool fail;
   final requests = <Uri>[];
 
+  /// Thrown by the next request, whatever it is, until a test clears it.
+  Object? error;
+
   http.Client get client => MockClient((request) async {
     requests.add(request.url);
     await gate?.future;
+    if (error != null) {
+      throw error!;
+    }
     if (fail) {
       throw http.ClientException('offline');
     }
@@ -91,7 +98,11 @@ void main() {
     announcements = [];
   });
 
-  Future<void> pumpScreen(WidgetTester tester, _Network network) async {
+  Future<void> pumpScreen(
+    WidgetTester tester,
+    _Network network, {
+    bool dark = false,
+  }) async {
     tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
       SystemChannels.accessibility,
       (message) async {
@@ -110,7 +121,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: StubeTheme.light(),
+        theme: dark ? StubeTheme.dark() : StubeTheme.light(),
         home: ServerConnectScreen(
           registry: ServerRegistry.release(
             httpClient: network.client,
@@ -387,6 +398,72 @@ void main() {
     });
   });
 
+  group('an unexpected failure', () {
+    final failures = <String, (Object, String)>{
+      'handshake': (
+        const HandshakeException('boom-handshake host.internal'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'certificate': (
+        const CertificateException('boom-certificate CN=secret'),
+        'This server\'s security certificate can\'t be trusted.',
+      ),
+      'parse': (
+        const FormatException('boom-parse <html>'),
+        'Couldn\'t connect to this server. Try again.',
+      ),
+    };
+
+    for (final entry in failures.entries) {
+      testWidgets('${entry.key}_releases_busy_explains_and_allows_a_retry', (
+        tester,
+      ) async {
+        final network = _Network()..error = entry.value.$1;
+        await pumpScreen(tester, network);
+
+        await connect(tester, 'home.example.org');
+
+        final message = entry.value.$2;
+        expect(find.text(message), findsOneWidget);
+        expect(announcements, [message], reason: 'announced exactly once');
+        expect(
+          find.textContaining('boom'),
+          findsNothing,
+          reason: 'no raw text',
+        );
+        expect(find.textContaining('Exception'), findsNothing);
+        expect(find.text('Connecting…'), findsNothing);
+        expect(disabled(tester, connectButton()), isFalse);
+        final input = tester.widget<TextField>(field());
+        expect(input.readOnly, isFalse, reason: 'editable again');
+        expect(input.focusNode!.hasFocus, isTrue);
+
+        network.error = null;
+        await tester.tap(connectButton());
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsNothing);
+        expect((await storage.load()).single.origin, Uri.parse(_home));
+      });
+    }
+
+    testWidgets('a_late_completion_after_dispose_is_ignored', (tester) async {
+      final network = _Network(gate: Completer<void>());
+      await pumpScreen(tester, network);
+      await enter(tester, 'home.example.org');
+      await tester.tap(connectButton());
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox());
+      network.error = const HandshakeException('boom-late');
+      network.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(announcements, isEmpty);
+    });
+  });
+
   group('while a request runs', () {
     testWidgets('a_double_tap_sends_one_request', (tester) async {
       final network = _Network(gate: Completer<void>());
@@ -412,6 +489,20 @@ void main() {
   });
 
   group('layout and accessibility', () {
+    for (final state in ['empty', 'error']) {
+      testWidgets('${state}_in_the_dark_theme_meets_contrast', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final network = _Network(status: 404);
+        await pumpScreen(tester, network, dark: true);
+        if (state == 'error') {
+          await connect(tester, 'home.example.org');
+        }
+
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        semantics.dispose();
+      });
+    }
+
     final states = <String, Future<void> Function(WidgetTester)>{
       'empty': (tester) => pumpScreen(tester, _Network()),
       'error': (tester) async {
