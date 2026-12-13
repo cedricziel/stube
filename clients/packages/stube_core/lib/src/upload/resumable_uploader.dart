@@ -125,8 +125,15 @@ class ResumableUploader {
   /// server confirmed (the blob is present, the upload is complete): a cancel does not turn
   /// that into a failure, so it is returned as [UploadAlreadyPresent] or [UploadCompleted]
   /// with [UploadResult.stateCleanupFailed] set, as the clear after it is not started.
-  /// Every other answer after the cancel, failures included, ends the call `cancelled`
-  /// and starts no store write and no further request. No exception, message or
+  /// Every other answer after the cancel, failures included and whichever way they are
+  /// thrown, ends the call `cancelled` and starts no store write, no further request of
+  /// the uploader's and no session probe.
+  ///
+  /// The caller's cancel does not reach into [StubeClient.send]: when a `401` is still on
+  /// its way, `send` may go on to refresh the token, start a step-up, sign the account out
+  /// or repeat a body-less request through the client's [AuthHandler], also after this
+  /// call has returned `cancelled`. Those effects are the client's, unchanged by the
+  /// cancel, and a late answer never changes the result. No exception, message or
   /// header value from the transport escapes: each is reported as a kind (an unauthenticated
   /// or step-up problem as [UploadFailureKind.authRetry], other problems as their status and
   /// type, connection and timeout errors as [UploadFailureKind.network]).

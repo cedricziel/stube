@@ -36,11 +36,46 @@ String _everything(UploadResult result) {
   return parts.join(' | ');
 }
 
+/// The bytes of the body that a leak could show, in the shapes it could take.
+final _prefix = _body.take(24).toList();
+
+/// What [text] shows of what must stay hidden, with the server on [port].
+///
+/// The byte list is searched as Dart prints a list (`[1, 2, 3]`), as a bare comma list and
+/// as base64, so a failure that formats the bytes into its text is caught.
+Set<String> _leaked(String text, int port) {
+  final hidden = <String>{
+    _token,
+    'SENTINEL',
+    _idempotencyKey,
+    _uploadId,
+    '/api/v1',
+    _bodyText,
+    base64.encode(_prefix),
+    '$_prefix',
+    _prefix.join(', '),
+    _prefix.join(','),
+    '127.0.0.1',
+    '$port',
+    'localhost',
+  };
+  return hidden.where(text.contains).toSet();
+}
+
 void main() {
   late HttpServer server;
   late Uri base;
   late int port;
+  late List<String> unexpected;
   late InMemoryUploadStateStore store;
+
+  /// Answers a request the scenario did not expect at once, and keeps it for the test to
+  /// fail on, so that it never waits for a timeout.
+  Future<void> refuse(HttpRequest request) async {
+    unexpected.add('${request.method} ${request.uri.path}');
+    request.response.statusCode = 501;
+    await request.response.close();
+  }
 
   /// Starts a loopback server that speaks the happy path and hands the rest to [onPatch]
   /// and [onCheck].
@@ -52,13 +87,19 @@ void main() {
     server.listen((request) async {
       // An append is handed over unread: a handler decides how much of the body it takes.
       if (request.method == 'PATCH') {
-        return (onPatch ?? (r, b) async {})(request, const []);
+        if (onPatch != null) return onPatch(request, const []);
+        return refuse(request);
       }
       final body = await request.fold<List<int>>(
         [],
         (all, c) => all..addAll(c),
       );
       final path = request.uri.path;
+      final known =
+          path.endsWith('/blobs/check') ||
+          (request.method == 'POST' && path == '/api/v1/uploads') ||
+          (request.method == 'HEAD' && path == _uploadPath);
+      if (!known) return refuse(request);
       if (path.endsWith('/blobs/check')) {
         if (onCheck != null) return onCheck(request, body);
         request.response
@@ -123,26 +164,20 @@ void main() {
   /// upload path, the body bytes, anything the server said, and where the server is.
   void expectRedacted(UploadResult result, UploadFailureKind kind) {
     expect((result as UploadFailure).kind, kind);
-    final text = _everything(result);
-    final hidden = <String>{
-      _token,
-      'SENTINEL',
-      _idempotencyKey,
-      _uploadId,
-      '/api/v1',
-      _bodyText,
-      base64.encode(_body.take(24).toList()),
-      _body.take(24).join(','),
-      '127.0.0.1',
-      '$port',
-      'localhost',
-    };
-    for (final secret in hidden) {
-      expect(text, isNot(contains(secret)), reason: 'a ${kind.name} failure');
-    }
+    expect(
+      _leaked(_everything(result), port),
+      isEmpty,
+      reason: 'a ${kind.name} failure',
+    );
   }
 
-  setUp(() => store = InMemoryUploadStateStore());
+  setUp(() {
+    store = InMemoryUploadStateStore();
+    unexpected = [];
+    addTearDown(
+      () => expect(unexpected, isEmpty, reason: 'unexpected requests'),
+    );
+  });
 
   /// A problem document stuffed with sentinels, and the token and body echoed back.
   Future<void> leakyProblem(HttpRequest request, List<int> given) async {
@@ -170,6 +205,30 @@ void main() {
       );
     await request.response.close();
   }
+
+  group('the matcher', () {
+    test('finds_a_body_leaked_in_each_of_the_shapes_a_failure_could_print', () {
+      final leaks = {
+        'as Dart prints a list': 'failed with $_prefix',
+        'as a comma list': 'failed with ${_prefix.join(',')}',
+        'as a spaced list': 'failed with ${_prefix.join(', ')}',
+        'as base64': 'failed with ${base64.encode(_prefix)}',
+        'as text': 'failed with $_bodyText',
+        'the token': 'Bearer $_token',
+        'the port': 'connect to 127.0.0.1:4242',
+      };
+
+      for (final MapEntry(:key, :value) in leaks.entries) {
+        expect(_leaked(value, 4242), isNotEmpty, reason: key);
+      }
+      expect(_leaked('UploadFailure(network, retryable)', 4242), isEmpty);
+    });
+
+    test('prints_the_list_with_comma_and_space', () {
+      expect('${[1, 2, 3]}', '[1, 2, 3]');
+      expect('$_prefix', startsWith('[${_prefix.first}, ${_prefix[1]}'));
+    });
+  });
 
   group('over a real socket', () {
     test(
