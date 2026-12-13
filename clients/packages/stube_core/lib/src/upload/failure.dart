@@ -96,9 +96,12 @@ sealed class UploadFailure extends UploadResult {
 
 /// An [UploadFailure] that is fully described by its [kind].
 final class UploadFailed extends UploadFailure {
-  /// A failure of [kind], which is not [UploadFailureKind.server].
-  const UploadFailed(this.kind)
-    : assert(kind != UploadFailureKind.server, 'use UploadServerFailure');
+  /// A failure of [kind]; [UploadFailureKind.server] needs a status and a type, so it is
+  /// reported as a [UploadFailureKind.contractViolation] here (use [UploadServerFailure]).
+  const UploadFailed(UploadFailureKind kind)
+    : kind = kind == UploadFailureKind.server
+          ? UploadFailureKind.contractViolation
+          : kind;
 
   @override
   final UploadFailureKind kind;
