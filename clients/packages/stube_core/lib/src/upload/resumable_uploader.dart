@@ -22,9 +22,14 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// time, verifying every answer. The creation is re-sent only with the key saved before it;
 /// a saved upload is continued only from the offset an authenticated `HEAD` reports; saved
 /// state for other content or with a path that is not the server's upload route is
-/// discarded, and the upload starts again under a new key. A body is never replayed. A
-/// failure is returned with the saved key and path kept; recovering from one inside a call
-/// is the job of the layers that follow.
+/// discarded, and the upload starts again under a new key. A body is never replayed.
+///
+/// Inside one call a lost connection, a timeout or a mismatching offset is mended by asking
+/// the server with `HEAD` where the upload is and resuming from that offset; the creation
+/// is re-sent only under the same stored key. After three such rounds in a row that bring
+/// the server's offset no further the failure is returned, retryable. An upload the server
+/// no longer has (404 or 410) is started again once per call under a new key. Any other
+/// failure is returned with the saved key and path kept.
 ///
 /// The store is trusted with nothing: an error from it never escapes, and no request is
 /// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
@@ -117,66 +122,101 @@ class ResumableUploader {
       await _clear(itemKey);
       state = null;
     }
-    final resumed = state != null;
-    if (state == null) {
-      state = UploadState(
-        blake3: blake3,
-        size: size,
-        idempotencyKey: _newKey(),
-      );
-      await _save(itemKey, state);
+    final call = _Call(
+      itemKey,
+      blake3,
+      size,
+      source,
+      cancel,
+      trustCreate: state == null,
+    );
+    call.state = state ?? await _begin(call);
+    while (true) {
+      try {
+        return await _attempt(call);
+      } on UploadStop catch (stop) {
+        final kind = stop.failure.kind;
+        if (_recoverable.contains(kind) && call.progress.failed()) continue;
+        rethrow;
+      }
     }
-    var path = state.uploadPath;
-    var limits = (min: null as int?, max: null as int?);
-    if (path == null) {
+  }
+
+  /// Saves a state with a new key, so the key is stored before it is sent.
+  Future<UploadState> _begin(_Call call) async {
+    final state = UploadState(
+      blake3: call.blake3,
+      size: call.size,
+      idempotencyKey: _newKey(),
+    );
+    await _save(call.itemKey, state);
+    return state;
+  }
+
+  /// One pass: create when there is no upload yet, ask the server where it is, then
+  /// append to the end. Every offset the server reports counts as progress.
+  Future<UploadResult> _attempt(_Call call) async {
+    final cancel = call.cancel;
+    final size = call.size;
+    var offset = 0;
+    var known = false;
+    if (call.state.uploadPath == null) {
       final answer = await _send(
         cancel,
         'POST',
         '/api/v1/uploads',
         headers: {
           'upload-length': '$size',
-          'stube-blake3': blake3,
-          'idempotency-key': state.idempotencyKey,
+          'stube-blake3': call.blake3,
+          'idempotency-key': call.state.idempotencyKey,
         },
       );
       // A creation retried after the upload finished answers with its completion and
       // no limit, so it is verified as a completion before anything else.
       if (parseUploadComplete(answer.headers['upload-complete']) == true) {
-        final completion = verifyReplayedCompletion(answer, blake3, size);
+        final completion = verifyReplayedCompletion(answer, call.blake3, size);
         return UploadCompleted(
           completion,
-          stateCleanupFailed: !await _clear(itemKey),
+          stateCleanupFailed: !await _clear(call.itemKey),
         );
       }
-      path = verifyCreated(answer, size: size, trustOffset: !resumed);
-      limits = verifyAppendSizes(answer);
-      await _save(itemKey, state.withUploadPath(path));
+      final path = verifyCreated(
+        answer,
+        size: size,
+        trustOffset: call.trustCreate,
+      );
+      call.limits = verifyAppendSizes(answer);
+      call.state = call.state.withUploadPath(path);
+      await _save(call.itemKey, call.state);
+      known = call.trustCreate;
     }
-    var offset = 0;
-    if (resumed) {
+    final path = call.state.uploadPath!;
+    if (!known) {
       final answer = await _send(cancel, 'HEAD', path);
       offset = verifyHead(answer, size);
-      limits = verifyHeadLimits(answer, size);
+      call.limits = verifyHeadLimits(answer, size);
     }
+    call.progress.seen(offset);
     while (true) {
-      final length = min(_chunk(limits), size - offset);
+      final length = min(_chunk(call.limits), size - offset);
       final last = offset + length == size;
       final response = await _append(
         cancel,
         path,
-        source,
+        call.source,
         offset,
         length,
         last,
       );
       if (last) {
-        final completion = verifyCompleted(response, blake3, size);
+        final completion = verifyCompleted(response, call.blake3, size);
         return UploadCompleted(
           completion,
-          stateCleanupFailed: !await _clear(itemKey),
+          stateCleanupFailed: !await _clear(call.itemKey),
         );
       }
       offset = verifyAppended(response, offset + length);
+      call.progress.seen(offset);
     }
   }
 
@@ -293,6 +333,59 @@ class ResumableUploader {
         random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ].join();
   }
+}
+
+/// The failures a fresh look at the server can mend: the request did not get through, or
+/// the offset it sent is not where the upload is.
+const _recoverable = {
+  UploadFailureKind.network,
+  UploadFailureKind.timedOut,
+  UploadFailureKind.offsetMismatch,
+};
+
+/// The most recoveries in a row that bring the server's offset no further.
+const _maxRoundsWithoutProgress = 3;
+
+/// What one [ResumableUploader.upload] call knows as it recovers.
+final class _Call {
+  _Call(
+    this.itemKey,
+    this.blake3,
+    this.size,
+    this.source,
+    this.cancel, {
+    required this.trustCreate,
+  });
+
+  final String itemKey;
+  final String blake3;
+  final int size;
+  final UploadSource source;
+  final _Cancel cancel;
+
+  /// Whether a creation may be believed to start at offset 0: not when the key was
+  /// saved by an earlier call, whose creation may have been appended to.
+  final bool trustCreate;
+  late UploadState state;
+  var limits = (min: null as int?, max: null as int?);
+  final progress = _Progress();
+}
+
+/// Counts recoveries that bring no new offset, so a dead server is not asked forever.
+final class _Progress {
+  var _best = -1;
+  var _rounds = 0;
+
+  /// Notes an offset the server reported; a new furthest one ends the streak.
+  void seen(int offset) {
+    if (offset > _best) {
+      _best = offset;
+      _rounds = 0;
+    }
+  }
+
+  /// Notes a recoverable failure; whether another round is allowed.
+  bool failed() => ++_rounds <= _maxRoundsWithoutProgress;
 }
 
 /// The caller's cancellation for one call.
