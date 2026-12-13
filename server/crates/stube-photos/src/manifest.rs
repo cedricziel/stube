@@ -23,6 +23,7 @@ pub fn manifest() -> Manifest {
             Capability::Mcp,
             Capability::Authz,
             Capability::Scratch,
+            Capability::Activity,
         ])
         .default_enabled(true)
         .secret_keys(&[])
@@ -63,6 +64,7 @@ mod tests {
                 Capability::Mcp,
                 Capability::Authz,
                 Capability::Scratch,
+                Capability::Activity,
             ]
         );
     }
