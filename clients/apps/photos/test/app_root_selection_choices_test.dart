@@ -109,6 +109,7 @@ void main() {
       tester,
       done: () => find.textContaining('Signed in as').evaluate().isNotEmpty,
     );
+    await elapse(tester);
   }
 
   /// Every label the semantics tree speaks.

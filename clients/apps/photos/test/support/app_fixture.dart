@@ -177,6 +177,16 @@ Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
   }
 }
 
+/// Lets real I/O and whatever waits on it run for a while, as a person waits for a save.
+Future<void> elapse(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 /// A saved server whose sign-in setup could not be confirmed: its address and name, no metadata.
 Server uncheckedServer(String origin) => Server(
   origin: Uri.parse(origin),
