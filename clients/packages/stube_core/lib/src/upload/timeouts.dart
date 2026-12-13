@@ -9,6 +9,7 @@ final class UploadTimeouts {
     this.request = const Duration(seconds: 60),
     this.chunkBase = const Duration(seconds: 60),
     this.chunkBytesPerSecond = 32 * 1024,
+    this.noProgress = const Duration(seconds: 60),
     this.abortGrace = const Duration(seconds: 15),
   }) : assert(chunkBytesPerSecond > 0, 'a rate is positive');
 
@@ -21,6 +22,11 @@ final class UploadTimeouts {
 
   /// The slowest rate an append is expected to keep up.
   final int chunkBytesPerSecond;
+
+  /// How long an append may go without a byte of its body being read before it is aborted;
+  /// every byte read starts the wait again, so a slow upload that keeps moving is not cut
+  /// short while it is within its [chunk] deadline.
+  final Duration noProgress;
 
   /// How long to wait for an abort to settle before the call stops waiting for the request
   /// and ends it anyway.

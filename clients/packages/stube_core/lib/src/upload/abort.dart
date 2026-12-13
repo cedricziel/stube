@@ -14,17 +14,21 @@ final class RequestAbort {
     required Future<void>? cancel,
     required Duration deadline,
     required this.grace,
+    this._noProgress,
   }) {
     _deadline = Timer(deadline, () => _fire(byCaller: false));
+    touch();
     cancel?.then((_) => _fire(byCaller: true));
   }
 
   /// How long to wait for a fired abort to settle.
   final Duration grace;
 
+  final Duration? _noProgress;
   final _trigger = Completer<void>();
   final _gaveUp = Completer<Never>();
   Timer? _deadline;
+  Timer? _watchdog;
   Timer? _backstop;
   var _done = false;
   var _byCaller = false;
@@ -41,6 +45,14 @@ final class RequestAbort {
   /// Whether the caller, not a deadline, fired the abort.
   bool get byCaller => _byCaller;
 
+  /// Notes that the request moved, which starts the no-progress wait again.
+  void touch() {
+    final wait = _noProgress;
+    if (wait == null || _done || _trigger.isCompleted) return;
+    _watchdog?.cancel();
+    _watchdog = Timer(wait, () => _fire(byCaller: false));
+  }
+
   void _fire({required bool byCaller}) {
     if (_done || _trigger.isCompleted) return;
     _byCaller = byCaller;
@@ -56,6 +68,7 @@ final class RequestAbort {
   void dispose() {
     _done = true;
     _deadline?.cancel();
+    _watchdog?.cancel();
     _backstop?.cancel();
   }
 }

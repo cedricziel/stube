@@ -254,6 +254,9 @@ final class SourceGuard {
   /// Why the source stopped, once it did.
   UploadFailure? failure;
 
+  /// Called each time the source yields bytes: the request is moving.
+  void Function()? onProgress;
+
   /// The [length] bytes of [source] from [offset], failing when the source yields more
   /// or fewer.
   ///
@@ -283,6 +286,7 @@ final class SourceGuard {
                   if (seen > length) {
                     stop(UploadFailureKind.sourceChanged);
                   } else {
+                    onProgress?.call();
                     out.add(chunk);
                   }
                 },
