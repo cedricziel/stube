@@ -13,6 +13,7 @@ mod extract;
 pub mod http;
 mod identify;
 pub mod ingest;
+mod library;
 mod lifecycle;
 mod lookup;
 pub mod manifest;
