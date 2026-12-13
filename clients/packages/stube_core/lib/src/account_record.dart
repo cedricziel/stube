@@ -1,16 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'atomic_file.dart';
+import 'canonical_origin.dart';
+import 'lock_file.dart';
 import 'oauth_client.dart';
 
 /// The key one account on one server is stored under: its refresh token in the
 /// [SecretStore], its lock file, its in-memory session.
 ///
-/// The key carries the server and the account, so the same person on two
-/// servers, or two people on one server, never share a secret or a lock.
+/// The key carries the canonical origin of [server] and the account, so the
+/// same person on two servers, or two people on one server, never share a
+/// secret or a lock, and one server spelled two ways is one server.
 String accountKeyFor(Uri server, String accountId) => base64Url
-    .encode(utf8.encode('$server\u0000$accountId'))
+    .encode(utf8.encode('${canonicalOrigin(server)}\u0000$accountId'))
     .replaceAll('=', '');
 
 /// What the app remembers about a signed-in account besides its refresh token.
@@ -30,7 +34,7 @@ class AccountRecord {
   /// Records [account], who signed in to [server].
   factory AccountRecord.fromSignedIn(Uri server, SignedInAccount account) =>
       AccountRecord(
-        server: server,
+        server: canonicalOrigin(server),
         accountId: account.subject,
         household: account.household,
         name: account.name,
@@ -89,60 +93,249 @@ class AccountRecord {
   String toString() => 'AccountRecord($server, $accountId, $household)';
 }
 
+/// Another holder kept the account file locked past the timeout.
+final class AccountStorageBusy implements Exception {
+  /// Creates the error; [age] is how long the holder has had the lock.
+  const AccountStorageBusy({this.age});
+
+  /// How long the holder has had the lock, when known.
+  final Duration? age;
+
+  @override
+  String toString() => 'AccountStorageBusy(age: $age)';
+}
+
+/// The account file exists but could not be read or set aside, or its lock
+/// could not be taken because of an I/O failure.
+///
+/// Nothing was written, and nothing is ever written or deleted in response:
+/// the file may still hold accounts the app cannot see right now.
+final class AccountStorageReadError implements Exception {
+  /// Creates the error for the file at [path] with its [cause].
+  const AccountStorageReadError(this.path, this.cause);
+
+  /// The account file.
+  final String path;
+
+  /// What failed.
+  final Object cause;
+
+  @override
+  String toString() => 'AccountStorageReadError($path)';
+}
+
+/// What [FileAccountStorage.loadResult] read.
+class AccountLoad {
+  /// Creates a result.
+  const AccountLoad(this.records, {this.unreadable = 0});
+
+  /// The accounts that could be decoded, oldest first.
+  final List<AccountRecord> records;
+
+  /// How many stored entries could not be decoded (unknown versions or
+  /// damaged); they are kept in the file untouched.
+  final int unreadable;
+
+  /// Whether every stored entry was decoded.
+  bool get complete => unreadable == 0;
+}
+
 /// The accounts the person signed in, kept in one JSON file.
 ///
-/// Every write replaces the file atomically. An upsert or removal reads the
-/// file first, so two isolates changing it at the same moment can lose one
-/// change; sign-in and sign-out are person-driven and rare.
+/// Every change is serialised: an async queue per file orders the calls of one
+/// isolate, and a `<file>.lock` file ([LockFile]) orders isolates and
+/// processes, so concurrent upserts and removals never lose one another.
+/// Waiting for the lock is bounded by [lockTimeout] and ends in
+/// [AccountStorageBusy]. Every write replaces the file atomically.
+///
+/// The file is never overwritten blindly. A missing file reads as no accounts.
+/// A file whose bytes cannot be decoded (invalid UTF-8 or JSON, or the wrong
+/// shape) is moved aside byte for byte to `<file>.corrupt-<time>` and verified
+/// before it reads as no accounts. Any other read failure is an
+/// [AccountStorageReadError] and nothing is written. Entries this version
+/// cannot decode, and fields it does not know, are written back verbatim by
+/// [upsert] and [remove].
 class FileAccountStorage {
   /// Creates storage in [file]; its folder is created on the first write.
-  FileAccountStorage(this.file);
+  FileAccountStorage(
+    this.file, {
+    this.lockTimeout = const Duration(seconds: 5),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   /// The file the records are kept in.
   final File file;
 
-  /// The stored accounts, oldest first; unparseable entries are dropped.
-  Future<List<AccountRecord>> load() async {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(await file.readAsString());
-    } on FileSystemException {
-      return [];
-    } on FormatException {
-      return [];
-    }
-    final entries = decoded is Map<String, dynamic>
-        ? decoded['accounts']
-        : null;
-    if (entries is! List<Object?>) {
-      return [];
-    }
-    return [for (final entry in entries) ?AccountRecord.tryFromJson(entry)];
-  }
+  /// How long a change waits for another holder of the file lock.
+  final Duration lockTimeout;
 
-  /// Stores [record], replacing the one with the same account key.
-  Future<void> upsert(AccountRecord record) async {
-    final records = await load();
-    final index = records.indexWhere((r) => r.accountKey == record.accountKey);
+  final DateTime Function() _clock;
+
+  /// The tail of each file's queue, by path, so every instance of one file in
+  /// this isolate shares it.
+  static final _queues = <String, Future<void>>{};
+
+  static const _known = {
+    'server',
+    'account_id',
+    'household',
+    'name',
+    'email',
+    'session_id',
+  };
+
+  File get _lockFile => File('${file.path}.lock');
+
+  /// Removes the file lock when its owner is proven dead; see
+  /// [LockFile.recover]. Never clears a lock that may be live.
+  Future<LockRecovery> recoverLock() => LockFile.recover(_lockFile);
+
+  /// The stored accounts, oldest first; entries that cannot be decoded are
+  /// skipped (see [loadResult] to learn about them).
+  Future<List<AccountRecord>> load() async => (await loadResult()).records;
+
+  /// The stored accounts and how many entries could not be decoded.
+  Future<AccountLoad> loadResult() => _serialised(() async {
+    final entries = await _read();
+    return AccountLoad([
+      for (final e in entries) ?e.record,
+    ], unreadable: entries.where((e) => e.record == null).length);
+  });
+
+  /// Stores [record], replacing the one with the same account key, and returns
+  /// the record it replaced.
+  Future<AccountRecord?> upsert(AccountRecord record) => _serialised(() async {
+    final entries = await _read();
+    final index = entries.indexWhere(
+      (e) => e.record?.accountKey == record.accountKey,
+    );
+    final previous = index < 0 ? null : entries[index].record;
+    final fresh = _Entry(record, {
+      for (final MapEntry(:key, :value)
+          in (index < 0 ? const <String, Object?>{} : entries[index].raw)
+              .entries)
+        if (!_known.contains(key)) key: value,
+      ...record.toJson(),
+    });
     if (index < 0) {
-      records.add(record);
+      entries.add(fresh);
     } else {
-      records[index] = record;
+      entries[index] = fresh;
     }
-    await _save(records);
-  }
+    await _write(entries);
+    return previous;
+  });
 
   /// Forgets the account stored under [accountKey].
-  Future<void> remove(String accountKey) async {
-    final records = await load()
-      ..removeWhere((r) => r.accountKey == accountKey);
-    await _save(records);
+  Future<void> remove(String accountKey) => _serialised(() async {
+    final entries = await _read()
+      ..removeWhere((e) => e.record?.accountKey == accountKey);
+    await _write(entries);
+  });
+
+  Future<T> _serialised<T>(Future<T> Function() action) async {
+    final previous = _queues[file.path] ?? Future<void>.value();
+    final done = Completer<void>();
+    final tail = _queues[file.path] = done.future;
+    await previous;
+    try {
+      final LockFile lock;
+      try {
+        lock = await LockFile.acquire(_lockFile, timeout: lockTimeout);
+      } on LockFileTimeout catch (timeout) {
+        throw AccountStorageBusy(age: timeout.age);
+      } on LockFileIOError catch (error) {
+        throw AccountStorageReadError(file.path, error.cause);
+      }
+      try {
+        return await action();
+      } finally {
+        await lock.release();
+      }
+    } finally {
+      done.complete();
+      if (identical(_queues[file.path], tail)) {
+        unawaited(_queues.remove(file.path));
+      }
+    }
   }
 
-  Future<void> _save(List<AccountRecord> records) => writeFileAtomically(
+  Future<List<_Entry>> _read() async {
+    final List<int> bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on PathNotFoundException {
+      return [];
+    } on FileSystemException catch (error) {
+      throw AccountStorageReadError(file.path, error);
+    }
+    final entries = _decode(bytes);
+    if (entries == null) {
+      await _quarantine(bytes);
+      return [];
+    }
+    return entries;
+  }
+
+  static List<_Entry>? _decode(List<int> bytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      final entries = decoded is Map<String, dynamic>
+          ? decoded['accounts']
+          : null;
+      if (entries is! List<Object?>) {
+        return null;
+      }
+      return [
+        for (final entry in entries)
+          if (AccountRecord.tryFromJson(entry) case final record?)
+            _Entry(record, entry! as Map<String, dynamic>)
+          else
+            _Entry(null, const {}, verbatim: entry),
+      ];
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Moves the unreadable bytes aside and checks the copy, or throws.
+  Future<void> _quarantine(List<int> bytes) async {
+    final stamp = _clock().toUtc().millisecondsSinceEpoch;
+    var aside = File('${file.path}.corrupt-$stamp');
+    for (var n = 1; await aside.exists(); n++) {
+      aside = File('${file.path}.corrupt-$stamp-$n');
+    }
+    try {
+      await file.rename(aside.path);
+      final moved = await aside.readAsBytes();
+      if (moved.length != bytes.length ||
+          !moved.indexed.every((e) => e.$2 == bytes[e.$1])) {
+        throw const FileSystemException('quarantined bytes differ');
+      }
+    } on FileSystemException catch (error) {
+      throw AccountStorageReadError(file.path, error);
+    }
+  }
+
+  Future<void> _write(List<_Entry> entries) => writeFileAtomically(
     file,
     jsonEncode({
-      'accounts': [for (final r in records) r.toJson()],
+      'accounts': [for (final e in entries) e.json],
     }),
   );
+}
+
+/// One stored entry: the decoded record, or the raw value kept as it was.
+class _Entry {
+  _Entry(this.record, this.raw, {this.verbatim});
+
+  final AccountRecord? record;
+
+  /// The entry's fields, so fields this version does not know survive.
+  final Map<String, Object?> raw;
+
+  /// The whole entry when it could not be decoded.
+  final Object? verbatim;
+
+  Object? get json => record == null ? verbatim : raw;
 }

@@ -5,6 +5,7 @@ export 'src/account_record.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/household_scope.dart';
+export 'src/lock_file.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/secret_store.dart';
