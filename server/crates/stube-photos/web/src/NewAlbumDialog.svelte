@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, Icon, TextField } from "@stube/ui";
@@ -19,6 +19,7 @@
     signal,
     oncreated,
     onfocus,
+    onfailed,
   }: {
     open?: boolean;
     api: ApiAccess;
@@ -27,6 +28,8 @@
     oncreated: (album: AlbumSummary) => void;
     /** The dialog has closed after a success: the place to put focus. */
     onfocus: (album: AlbumSummary) => void;
+    /** A create failed after its dialog was gone, so there is nowhere in the dialog to say so. */
+    onfailed: (message: string) => void;
   } = $props();
 
   const formId = $props.id();
@@ -36,20 +39,32 @@
   let description = $state("");
   let errors: DraftErrors = $state({});
   let message: string | null = $state(null);
-  /** A create is running; the dialog stays until it has answered. */
-  let submitting = $state(false);
+  /**
+   * Counts the openings and closings of the dialog. A create belongs to the session it started in,
+   * and an answer for an earlier one must not touch the one that is on screen.
+   */
+  let session = $state(0);
+  /** The session whose create is running; the dialog stays until it has answered. */
+  let pending: number | null = $state(null);
+  const submitting = $derived(pending === session);
   let created: AlbumSummary | null = null;
 
   let wasOpen = false;
   $effect(() => {
     const now = open;
-    if (now && !wasOpen) {
-      // Every opening is a session of its own: its fields and its idempotency key start over.
-      title = "";
-      description = "";
-      errors = {};
-      message = null;
-      keys.reset();
+    if (now !== wasOpen) {
+      untrack(() => {
+        session += 1;
+        if (now) {
+          // Every opening is a session of its own: its fields and its idempotency key start over.
+          title = "";
+          description = "";
+          errors = {};
+          message = null;
+          created = null;
+          keys.reset();
+        }
+      });
     }
     wasOpen = now;
   });
@@ -96,17 +111,24 @@
       return;
     }
     errors = {};
-    submitting = true;
+    const mine = session;
+    pending = mine;
     try {
       const album = await createAlbum(api, checked.value, keys.keyFor(checked.value), signal);
       // The screen was left while the album was made: it shows on the next visit.
       if (signal.aborted) return;
-      keys.reset();
+      // The album exists whatever became of the dialog; only a dialog still on screen is closed.
       oncreated(album);
+      if (mine !== session) return;
+      keys.reset();
       created = album;
       open = false;
     } catch (error) {
       if (signal.aborted) return;
+      if (mine !== session) {
+        onfailed("The album couldn't be created");
+        return;
+      }
       if (!retriesWithSameKey(error)) keys.reset();
       const fields = error instanceof ProblemError && error.status === 400 ? serverFieldErrors(error) : {};
       if (fields.title !== undefined || fields.description !== undefined || fields.other !== undefined) {
@@ -118,7 +140,7 @@
         message = describe(error);
       }
     } finally {
-      submitting = false;
+      if (pending === mine) pending = null;
     }
   }
 </script>

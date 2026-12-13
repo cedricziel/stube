@@ -47,8 +47,16 @@ async function openAt(
   {
     empty = false,
     gate,
+    create,
     finalPage,
-  }: { empty?: boolean; gate?: Promise<void>; finalPage?: Promise<void> } = {},
+  }: {
+    empty?: boolean;
+    gate?: Promise<void>;
+    /** Answers the nth create (from 1) instead of the default 201. */
+    create?: (n: number, title: string) => Promise<Response>;
+    /** Holds the final page of albums until it settles. */
+    finalPage?: Promise<void>;
+  } = {},
 ) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
@@ -56,9 +64,15 @@ async function openAt(
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
   const requests: string[] = [];
+  const posts: { key: string | null; title: string }[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     requests.push(url.pathname);
+    if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {
+      const title = (JSON.parse(typeof init.body === "string" ? init.body : "{}") as { title: string }).title;
+      posts.push({ key: new Headers(init.headers).get("idempotency-key"), title });
+      if (create) return create(posts.length, title);
+    }
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST")
       return (gate ?? Promise.resolve()).then(
         () =>
@@ -87,7 +101,7 @@ async function openAt(
   };
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
-  return { ctx, element, requests };
+  return { ctx, element, requests, posts };
 }
 
 /** Lets the work the page queued after its last render run, so "nothing moved" is not read too early. */
@@ -330,5 +344,129 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.tagName).toBe("LI");
     });
     expect(document.activeElement?.textContent).toContain("Summer");
+  });
+
+  describe("a create that outlives its dialog", () => {
+    const created = (title: string, n = 9) =>
+      new Response(JSON.stringify({ ...album(n), title, sort: "manual", revision: 1 }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    /** A create the test answers by hand, whenever it likes. */
+    function held() {
+      const answers: ((response: Response) => void)[] = [];
+      return {
+        create: () =>
+          new Promise<Response>((resolve) => {
+            answers.push(resolve);
+          }),
+        answer: (n: number, response: Response) => answers[n]?.(response),
+      };
+    }
+    const dialogOpen = () => document.querySelector("dialog[open]");
+    const status = () =>
+      [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
+    const tiles = (title: string) => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes(title));
+
+    /** Submits "Summer" and closes the dialog under the running create, as a second Escape does. */
+    async function submitAndForceClose(create: () => Promise<Response>) {
+      const app = await openAt(1280, "/albums", { create });
+      await waitFor(() => {
+        expect(document.body.textContent).toContain("Album 2");
+      });
+      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await waitFor(() => {
+        expect(dialogOpen()).not.toBeNull();
+      });
+      await userEvent.keyboard("Summer{Enter}");
+      await waitFor(() => {
+        expect(app.posts).toHaveLength(1);
+      });
+      await userEvent.keyboard("{Escape}{Escape}");
+      if (dialogOpen()) (dialogOpen() as HTMLDialogElement).close();
+      await waitFor(() => {
+        expect(dialogOpen()).toBeNull();
+      });
+      return app;
+    }
+
+    it("double_escape_while_pending_then_error_is_announced", async () => {
+      const mock = held();
+      await submitAndForceClose(mock.create);
+
+      mock.answer(
+        0,
+        new Response(JSON.stringify({ type: "urn:stube:problem:internal", title: "Broke", status: 500 }), {
+          status: 500,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
+
+      await waitFor(() => {
+        expect(status()?.textContent).toBe("The album couldn't be created");
+      });
+      expect(dialogOpen()).toBeNull();
+    });
+
+    it("double_escape_while_pending_then_success_inserts_album", async () => {
+      const mock = held();
+      await submitAndForceClose(mock.create);
+      const focused = document.activeElement;
+
+      mock.answer(0, created("Summer"));
+
+      await waitFor(() => {
+        expect(tiles("Summer")).toHaveLength(1);
+      });
+      await waitFor(() => {
+        expect(status()?.textContent).toBe("Album created");
+      });
+      expect(dialogOpen()).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement).toBe(focused);
+      expect(document.activeElement?.tagName).not.toBe("LI");
+
+      // The next dialog closed by Cancel gives focus back to its opener, not to that old tile.
+      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await waitFor(() => {
+        expect(dialogOpen()).not.toBeNull();
+      });
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(dialogOpen()).toBeNull();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.activeElement?.textContent.trim()).toBe("New album");
+    });
+
+    it("reopen_before_old_answer_keeps_new_session", async () => {
+      const mock = held();
+      const app = await submitAndForceClose(mock.create);
+
+      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await waitFor(() => {
+        expect(dialogOpen()).not.toBeNull();
+      });
+      await userEvent.keyboard("Winter");
+      mock.answer(0, created("Summer", 8));
+
+      await waitFor(() => {
+        expect(tiles("Summer")).toHaveLength(1);
+      });
+      expect(dialogOpen()).not.toBeNull();
+      expect((document.activeElement as HTMLInputElement).value).toBe("Winter");
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => {
+        expect(app.posts).toHaveLength(2);
+      });
+      expect(app.posts[1]?.title).toBe("Winter");
+      expect(app.posts[1]?.key).not.toBe(app.posts[0]?.key);
+      expect(dialogOpen()).not.toBeNull();
+      mock.answer(1, created("Winter", 7));
+      await waitFor(() => {
+        expect(dialogOpen()).toBeNull();
+      });
+      expect(tiles("Winter")).toHaveLength(1);
+    });
   });
 });
