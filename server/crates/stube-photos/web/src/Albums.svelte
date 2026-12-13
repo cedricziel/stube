@@ -20,6 +20,7 @@
     signal,
     route,
     onnavigate,
+    openFile,
     onannounce,
   }: {
     api: ApiAccess;
@@ -28,6 +29,8 @@
     route: AlbumRoute;
     /** Moves to a path of this module. */
     onnavigate: (path: string) => void;
+    /** Opens a Files file by its global id in the app that shows it. */
+    openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
   } = $props();
@@ -208,6 +211,7 @@
     onback={() => {
       onnavigate(ALBUMS_PATH);
     }}
+    {openFile}
     {onannounce}
   />
 {:else}

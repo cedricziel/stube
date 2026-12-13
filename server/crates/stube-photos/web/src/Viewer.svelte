@@ -47,7 +47,7 @@
     assetId?: string | null;
     /** The loaded assets in timeline order. */
     items: readonly TimelineAsset[];
-    /** The timeline view the items come from: `timeline`, `favourites` or `archive`. */
+    /** The view the items come from: `timeline`, `favourites`, `archive` or `album`. */
     view?: string;
     api: ApiAccess;
     /** Changes whenever the timeline revalidates; the open panel then reads its asset again. */

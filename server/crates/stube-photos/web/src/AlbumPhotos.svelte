@@ -6,6 +6,7 @@
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import { listAlbumAssets } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
+  import Viewer from "./Viewer.svelte";
   import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
 
   /**
@@ -17,15 +18,18 @@
     api,
     signal,
     id,
+    openFile,
     onannounce,
-    onallshown,
+    ontitle,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     id: string;
+    /** Opens a Files file by its global id in the app that shows it. */
+    openFile: (fileId: string) => Promise<void>;
     onannounce: (message: string) => void;
-    /** The last page arrived while "Show more photos" held focus, which went with the button. */
-    onallshown: () => void;
+    /** Takes focus to the album's title: its photo or its button is gone. */
+    ontitle: () => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -36,7 +40,14 @@
   let moreProblem: ProblemError | null = $state(null);
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
-  let active = $state(0);
+  /** The photo the listbox is on; by id, so a list that changes under it keeps it. */
+  let activeId: string | null = $state(null);
+  let viewerOpen = $state(false);
+  let viewerId: string | null = $state(null);
+  /** Counts the times the list was read again, so an open viewer reads its photo's details again. */
+  let revalidations = $state(0);
+  /** The cursor each loaded page was read with (`null` for the first), in order. */
+  let cursors: readonly (string | null)[] = [];
   let width = $state(0);
   let baseRow = $state(192);
   let touchTarget = $state(44);
@@ -76,6 +87,7 @@
   });
 
   const geometry = $derived(gridGeometry(width || 960, baseRow, touchTarget));
+  const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const columns = $derived(geometry.columns);
   const rowHeight = $derived(geometry.rowHeight);
@@ -100,7 +112,8 @@
       const first = await listAlbumAssets(api, id, null, controller.signal);
       items = first.items;
       nextCursor = first.nextCursor;
-      active = 0;
+      cursors = [null];
+      activeId = null;
       status = "ready";
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -113,18 +126,20 @@
     if (more === "loading" || nextCursor === null) return;
     more = "loading";
     moreProblem = null;
+    const cursor = nextCursor;
     try {
-      const next = await listAlbumAssets(api, id, nextCursor, controller.signal);
+      const next = await listAlbumAssets(api, id, cursor, controller.signal);
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       // A page can repeat a photo that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       items = [...items, ...next.items.filter((item) => !shown.has(item.id))];
       nextCursor = next.nextCursor;
+      cursors = [...cursors, cursor];
       more = "idle";
       if (holdsFocus && next.nextCursor === null) {
         await tick();
         if (controller.signal.aborted) return;
-        onallshown();
+        ontitle();
         onannounce("All photos shown");
       }
     } catch (error) {
@@ -135,8 +150,8 @@
     }
   }
 
-  async function moveTo(index: number): Promise<void> {
-    active = Math.max(0, Math.min(items.length - 1, index));
+  /** Scrolls the active photo's tile into view. */
+  async function reveal(): Promise<void> {
     await tick();
     const asset = items[active];
     const node = asset ? document.getElementById(tileId(asset)) : null;
@@ -144,7 +159,59 @@
     if (node && "scrollIntoView" in node) node.scrollIntoView({ block: "nearest" });
   }
 
-  function onKeydown(event: KeyboardEvent): void {
+  async function moveTo(index: number): Promise<void> {
+    activeId = items[Math.max(0, Math.min(items.length - 1, index))]?.id ?? null;
+    await reveal();
+  }
+
+  function view(asset: TimelineAsset): void {
+    activeId = asset.id;
+    viewerId = asset.id;
+    viewerOpen = true;
+  }
+
+  /** Counts the re-reads started; only the latest one may replace what is shown. */
+  let revalidation = 0;
+
+  /** Reads every page that is shown again, after a write that may have taken a photo out. */
+  async function revalidate(): Promise<void> {
+    const used = cursors;
+    const generation = ++revalidation;
+    const fresh: TimelineAsset[] = [];
+    const seen = new SvelteSet<string>();
+    let last: string | null = null;
+    try {
+      for (const cursor of used) {
+        const next = await listAlbumAssets(api, id, cursor, controller.signal);
+        for (const asset of next.items)
+          if (!seen.has(asset.id)) {
+            seen.add(asset.id);
+            fresh.push(asset);
+          }
+        last = next.nextCursor;
+      }
+    } catch {
+      // What is shown stays; the next write or a retry reads again.
+      return;
+    }
+    if (controller.signal.aborted || cursors !== used || generation !== revalidation) return;
+    items = fresh;
+    nextCursor = last;
+    revalidations += 1;
+  }
+
+  /** The viewer closed: the grid takes focus on the photo it was on, or the title if that is gone. */
+  function viewerClosed(): void {
+    if (controller.signal.aborted) return;
+    const shown = items.find((candidate) => candidate.id === viewerId);
+    if (shown && box?.isConnected) {
+      activeId = shown.id;
+      box.focus();
+      void reveal();
+    } else ontitle();
+  }
+
+  function onMoveKey(event: KeyboardEvent): void {
     const target: Record<string, number> = {
       ArrowRight: active + 1,
       ArrowLeft: active - 1,
@@ -159,10 +226,20 @@
     void moveTo(index);
   }
 
+  function onKeydown(event: KeyboardEvent): void {
+    if ((event.key === "Enter" || event.key === " ") && activeAsset) {
+      event.preventDefault();
+      view(activeAsset);
+    } else onMoveKey(event);
+  }
+
   function onClick(event: MouseEvent): void {
     const tile = (event.target as Element).closest("[role=option]");
-    const index = items.findIndex((asset) => tileId(asset) === tile?.id);
-    if (index >= 0) active = index;
+    const asset = items.find((candidate) => tileId(candidate) === tile?.id);
+    if (!asset) return;
+    // The listbox holds the focus, whichever tile was pressed, so focus and the active photo agree.
+    box?.focus();
+    view(asset);
   }
 </script>
 
@@ -209,6 +286,21 @@
       </div>
     {/if}
   {/if}
+  <Viewer
+    bind:open={viewerOpen}
+    bind:assetId={viewerId}
+    {items}
+    {api}
+    view="album"
+    refresh={revalidations}
+    {openFile}
+    canDownload={true}
+    canChangeState={true}
+    onstate={revalidate}
+    {onannounce}
+    {signal}
+    onclose={viewerClosed}
+  />
 </div>
 
 <style>

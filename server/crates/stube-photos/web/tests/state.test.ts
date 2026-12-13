@@ -30,12 +30,25 @@ describe("leavesView", () => {
         });
       }
 
+  for (const flag of ["favourite", "archived"] as const)
+    for (const value of [true, false])
+      it(`album_${flag}_${String(value)}_stays`, () => {
+        expect(leavesView("album", { flag, value })).toBe(false);
+      });
+
   it("unknown_view_never_leaves", () => {
     expect(leavesView("hidden", { flag: "archived", value: true })).toBe(false);
   });
 });
 
 describe("knownValue", () => {
+  it("album_takes_both_flags_from_the_item_and_never_from_the_view", () => {
+    expect(knownValue(item({ archived: true }), "album", "archived")).toBe(true);
+    expect(knownValue(item({ archived: false }), "album", "archived")).toBe(false);
+    expect(knownValue(item(), "album", "archived")).toBeUndefined();
+    expect(knownValue(item({ favourite: true }), "album", "favourite")).toBe(true);
+  });
+
   it("favourite_is_the_items_own", () => {
     expect(knownValue(item({ favourite: true }), "favourites", "favourite")).toBe(true);
     expect(knownValue(item(), "timeline", "favourite")).toBe(false);
