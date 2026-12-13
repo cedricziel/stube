@@ -354,3 +354,15 @@ export function parseAlbumRoute(path: string): AlbumRoute | null {
     return { kind: "unavailable" };
   }
 }
+
+/** What adding to the chosen album came to; the album picker shows `message` and stays open. */
+export type PickerOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      /** The same add can be tried again, and the button says so. */
+      readonly retry?: boolean;
+      /** The albums are read again, as the chosen one is gone. */
+      readonly refresh?: boolean;
+    };
