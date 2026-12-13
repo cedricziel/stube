@@ -23,6 +23,8 @@ class _Store implements SecretStore {
   final reads = <String>[];
   final deletes = <String>[];
   bool failReads = false;
+  bool failDeletes = false;
+  Future<void> Function()? beforeDelete;
   bool Function(String value)? failWriteOf;
   Future<void> Function(String value)? afterWrite;
 
@@ -47,18 +49,43 @@ class _Store implements SecretStore {
   @override
   Future<void> delete(String key) async {
     deletes.add(key);
+    await beforeDelete?.call();
+    if (failDeletes) {
+      throw StateError('keystore delete failed');
+    }
     values.remove(key);
   }
 }
 
-class _Hooks implements SignOutHooks {
+class _Hooks {
   final calls = <String>[];
 
-  @override
-  Future<void> clearWebviewCookies() async => calls.add('webview');
+  /// `hook:accountId` for every call, to tell whose hook ran.
+  final accounts = <String>[];
 
-  @override
-  Future<void> cancelScheduledWork() async => calls.add('backup');
+  /// Thrown by the first hook when set; the second still has to run.
+  Object? failFirstWith;
+  Future<void> Function()? beforeSecond;
+
+  AccountSignOutHooks get scoped => AccountSignOutHooks(
+    clearWebviewCookies: clearWebviewCookies,
+    cancelScheduledWork: cancelScheduledWork,
+  );
+
+  Future<void> clearWebviewCookies(AccountRecord account) async {
+    calls.add('webview');
+    accounts.add('webview:${account.accountId}');
+    final failure = failFirstWith;
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  Future<void> cancelScheduledWork(AccountRecord account) async {
+    await beforeSecond?.call();
+    calls.add('backup');
+    accounts.add('backup:${account.accountId}');
+  }
 }
 
 Server _server({String? issuer, String? revocation, String? tokenEndpoint}) =>
@@ -106,6 +133,8 @@ void main() {
   late List<String> revoked;
   late List<String> refreshed;
   Completer<void>? tokenGate;
+  late int tokenStatus;
+  late int revokeStatus;
 
   setUp(() async {
     base = await Directory.systemTemp.createTemp('stube-sessions-test');
@@ -114,6 +143,8 @@ void main() {
     revoked = [];
     refreshed = [];
     tokenGate = null;
+    tokenStatus = 200;
+    revokeStatus = 200;
   });
 
   tearDown(() async {
@@ -124,11 +155,20 @@ void main() {
   http.Client client() => MockClient((request) async {
     if (request.url.path == '/oauth/revoke') {
       revoked.add(request.bodyFields['token']!);
-      return http.Response('{}', 200);
+      return http.Response('{}', revokeStatus);
     }
     if (request.url.path == '/oauth/token') {
-      refreshed.add(request.bodyFields['refresh_token']!);
+      refreshed.add(
+        request.bodyFields['refresh_token'] ??
+            request.bodyFields['subject_token']!,
+      );
       await tokenGate?.future;
+      if (tokenStatus != 200) {
+        return http.Response(
+          jsonEncode({'error': 'invalid_grant'}),
+          tokenStatus,
+        );
+      }
       return http.Response(
         jsonEncode({
           'access_token': 'access-rotated',
@@ -145,14 +185,20 @@ void main() {
     Duration lock = const Duration(seconds: 5),
     Duration storageLock = const Duration(seconds: 5),
     Duration restoreLock = const Duration(seconds: 5),
+    Duration signOutLock = const Duration(seconds: 5),
+    void Function(AccountRecord)? onRevoked,
+    Future<void> Function(Directory)? deleteTree,
   }) => AccountSessions(
     base: base,
     secrets: store,
-    hooks: hooks,
+    hooks: hooks.scoped,
     httpClient: client(),
     adoptLockTimeout: lock,
     restoreLockTimeout: restoreLock,
     storageLockTimeout: storageLock,
+    signOutLockTimeout: signOutLock,
+    onRevoked: onRevoked,
+    deleteTree: deleteTree,
   );
 
   File accountsFile() => File('${base.path}/accounts.json');
@@ -267,6 +313,9 @@ void main() {
     if (!_isRoot) {
       Directory('${base.path}/locks').createSync();
       Process.runSync('chmod', ['555', '${base.path}/locks']);
+      addTearDown(
+        () => Process.runSync('chmod', ['755', '${base.path}/locks']),
+      );
       expect(
         await sessions().adopt(_server(), _signedIn()),
         _failed(AdoptFailure.storageUnavailable),
@@ -1207,6 +1256,704 @@ void main() {
     });
   });
 
+  group('sign out', () {
+    Directory cacheOf(String subject) =>
+        Directory('${folderOf(subject).path}/session-cache');
+    Directory durableOf(String subject) =>
+        Directory('${folderOf(subject).path}/durable');
+
+    /// Gives [subject]'s folder the files sign-out must keep and drop.
+    void seed(String subject) {
+      cacheOf(subject).createSync(recursive: true);
+      File('${cacheOf(subject).path}/thumbs/t1')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('cached thumbnail');
+      durableOf(subject).createSync(recursive: true);
+      File('${durableOf(subject).path}/ledger.db')
+          .writeAsStringSync('ledger of $subject');
+      File('${folderOf(subject).path}/unrelated.txt')
+          .writeAsStringSync('not ours $subject');
+    }
+
+    Map<String, String> keptOf(String subject) => {
+      for (final e in folderOf(subject).listSync(recursive: true))
+        if (e is File && !e.path.contains('/session-cache/'))
+          e.path: e.readAsStringSync(),
+    };
+
+    Server noRevocation() => _server();
+    Server revocable() => _server(revocation: '$_origin/oauth/revoke');
+
+    test(
+      'sign_out_removes_only_that_accounts_secret_record_and_cache',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s, server: revocable())).session;
+        final b = (await adoptOk(
+          s,
+          subject: _other,
+          refresh: 'refresh-SECRET-B',
+          sid: 'session-b',
+          server: revocable(),
+        )).session;
+        seed(_subject);
+        seed(_other);
+        final keptA = keptOf(_subject);
+        final keptB = keptOf(_other);
+        final cacheB = cacheOf(_other).listSync(recursive: true).length;
+
+        final outcome = await s.signOut(a);
+
+        expect(outcome, isA<AccountSignedOut>());
+        expect((outcome as AccountSignedOut).revoked, isTrue);
+        expect(revoked, [_refresh], reason: 'only this account is revoked');
+        expect(secretOf(_subject), '');
+        expect(secretOf(_other), 'refresh-SECRET-B');
+        expect(cacheOf(_subject).existsSync(), isFalse);
+        expect(cacheOf(_other).listSync(recursive: true), hasLength(cacheB));
+        expect(keptOf(_subject), keptA, reason: 'durable and unknown files');
+        expect(keptOf(_other), keptB);
+        final restored = await sessions().restore([revocable()]);
+        expect(restored.sessions.map((e) => e.record.accountId), [_other]);
+        expect(restored.signedOut, isEmpty);
+        expect(hooks.calls, ['webview', 'backup'], reason: 'once');
+        expect(await b.tokens.refresh(), isNotNull, reason: 'B still works');
+      },
+    );
+
+    test(
+      'sign_out_leaves_durable_and_unrelated_files_byte_identical',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        final before = <String, List<int>>{
+          for (final e in folderOf(_subject).listSync(recursive: true))
+            if (e is File && !e.path.contains('/session-cache/'))
+              e.path: e.readAsBytesSync(),
+        };
+
+        await s.signOut(a);
+
+        expect(folderOf(_subject).existsSync(), isTrue);
+        expect(durableOf(_subject).existsSync(), isTrue);
+        final after = <String, List<int>>{
+          for (final e in folderOf(_subject).listSync(recursive: true))
+            if (e is File) e.path: e.readAsBytesSync(),
+        };
+        expect(after, before);
+      },
+    );
+
+    test('sign_out_revokes_only_at_the_servers_own_endpoint', () async {
+      for (final endpoint in [null, 'https://evil.example.test/oauth/revoke']) {
+        store.values.clear();
+        revoked.clear();
+        final server = _server(revocation: endpoint);
+        final s = sessions();
+        final session = (await adoptOk(s, server: server)).session;
+
+        final outcome = await s.signOut(session);
+
+        expect(outcome, isA<AccountSignedOut>(), reason: '$endpoint');
+        expect((outcome as AccountSignedOut).revoked, isFalse);
+        expect(revoked, isEmpty, reason: 'no trusted endpoint: $endpoint');
+        expect(secretOf(_subject), '', reason: 'still signed out locally');
+      }
+    });
+
+    test('sign_out_blocked_by_the_account_lock_changes_nothing', () async {
+      final s = sessions(signOutLock: const Duration(milliseconds: 150));
+      final a = (await adoptOk(s, server: revocable())).session;
+      seed(_subject);
+      final snapshotBefore = [
+        for (final e in base.listSync(recursive: true))
+          if (e is File) '${e.path}=${e.readAsStringSync()}',
+      ]..sort();
+      File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock')
+          .writeAsStringSync('another task');
+
+      final outcome = await s.signOut(a);
+
+      expect(
+        outcome,
+        isA<AccountSignOutBlocked>().having(
+          (o) => o.reason,
+          'reason',
+          SignOutBlock.accountLocked,
+        ),
+      );
+      expect(secretOf(_subject), _refresh);
+      expect(revoked, isEmpty);
+      expect(hooks.calls, isEmpty);
+      expect(cacheOf(_subject).existsSync(), isTrue);
+      final snapshotAfter = [
+        for (final e in base.listSync(recursive: true))
+          if (e is File &&
+              !e.path.endsWith('${_lockName(keyOf(_subject))}.lock'))
+            '${e.path}=${e.readAsStringSync()}',
+      ]..sort();
+      expect(snapshotAfter, snapshotBefore);
+      File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock')
+          .deleteSync();
+      expect((await sessions().restore([revocable()])).sessions, hasLength(1));
+    });
+
+    test(
+      'sign_out_with_an_unprovable_lock_is_blocked_and_changes_nothing',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        Directory('${base.path}/locks').deleteSync(recursive: true);
+        File('${base.path}/locks').writeAsStringSync('not a directory');
+
+        final outcome = await s.signOut(a);
+
+        expect(
+          outcome,
+          isA<AccountSignOutBlocked>().having(
+            (o) => o.reason,
+            'reason',
+            SignOutBlock.lockUnavailable,
+          ),
+        );
+        expect(secretOf(_subject), _refresh);
+        expect(cacheOf(_subject).existsSync(), isTrue);
+        expect(durableOf(_subject).existsSync(), isTrue);
+        expect(accountsFile().readAsStringSync(), contains(_subject));
+        expect(hooks.calls, isEmpty);
+      },
+    );
+
+    test(
+      'sign_out_that_cannot_delete_the_secret_is_partial_and_keeps_all',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        store.failDeletes = true;
+
+        final outcome = await s.signOut(a);
+
+        expect(
+          outcome,
+          isA<AccountSignOutPartial>().having(
+            (o) => o.leftover,
+            'leftover',
+            SignOutLeftover.secret,
+          ),
+        );
+        expect(accountsFile().readAsStringSync(), contains(_subject));
+        expect(cacheOf(_subject).existsSync(), isTrue);
+        expect(durableOf(_subject).existsSync(), isTrue);
+        expect(hooks.calls, isEmpty);
+      },
+    );
+
+    test('sign_out_that_cannot_remove_the_record_is_partial_and_restores_signed_out', () async {
+      final s = sessions(storageLock: const Duration(milliseconds: 150));
+      final a = (await adoptOk(s)).session;
+      seed(_subject);
+      final kept = keptOf(_subject);
+      holdAccountsFileLock();
+
+      final outcome = await s.signOut(a);
+
+      expect(
+        outcome,
+        isA<AccountSignOutPartial>().having(
+          (o) => o.leftover,
+          'leftover',
+          SignOutLeftover.record,
+        ),
+      );
+      expect(secretOf(_subject), '', reason: 'the secret is gone');
+      expect(cacheOf(_subject).existsSync(), isTrue, reason: 'no fallback');
+      expect(keptOf(_subject), kept);
+      File('${accountsFile().path}.lock').deleteSync();
+      final restored = await sessions().restore([noRevocation()]);
+      expect(restored.sessions, isEmpty);
+      expect(restored.signedOut.map((r) => r.accountId), [_subject]);
+    });
+
+    test(
+      'sign_out_that_cannot_delete_the_cache_is_partial_and_keeps_durable',
+      () async {
+        final tried = <String>[];
+        final s = sessions(
+          deleteTree: (directory) async {
+            tried.add(directory.path);
+            throw const FileSystemException('cannot delete');
+          },
+        );
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        final kept = keptOf(_subject);
+
+        final outcome = await s.signOut(a);
+
+        expect(
+          outcome,
+          isA<AccountSignOutPartial>().having(
+            (o) => o.leftover,
+            'leftover',
+            SignOutLeftover.cache,
+          ),
+        );
+        expect(tried, [cacheOf(_subject).path], reason: 'only the cache');
+        expect(secretOf(_subject), '');
+        expect(accountsFile().readAsStringSync(), isNot(contains(_subject)));
+        expect(keptOf(_subject), kept);
+        expect(hooks.calls, ['webview', 'backup'], reason: 'still signed out');
+      },
+    );
+
+    test(
+      'adopt_during_sign_out_waits_and_its_state_survives_the_tail',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        final reached = Completer<void>();
+        final gate = Completer<void>();
+        store.beforeDelete = () async {
+          reached.complete();
+          await gate.future;
+        };
+
+        final signingOut = s.signOut(a);
+        await reached.future;
+
+        final tooSoon = await sessions(lock: const Duration(milliseconds: 150))
+            .adopt(_server(), _signedIn(refresh: 'refresh-NEW'));
+        expect(tooSoon, _failed(AdoptFailure.accountLocked));
+        expect(
+          secretOf(_subject),
+          _refresh,
+          reason: 'sign-out has not run yet',
+        );
+
+        store.beforeDelete = null;
+        final waiting = sessions().adopt(
+          _server(),
+          _signedIn(refresh: 'refresh-NEW'),
+        );
+        gate.complete();
+        expect(await signingOut, isA<AccountSignedOut>());
+        final adopted = await waiting;
+
+        expect(adopted, isA<SessionAdopted>());
+        expect(secretOf(_subject), 'refresh-NEW');
+        File('${cacheOf(_subject).path}/fresh')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new session');
+        final restored = await sessions().restore([noRevocation()]);
+        expect(restored.sessions.map((e) => e.record.accountId), [_subject]);
+        expect(File('${cacheOf(_subject).path}/fresh').existsSync(), isTrue);
+        expect(durableOf(_subject).existsSync(), isTrue);
+      },
+    );
+
+    test('adopt_during_the_record_cleanup_is_refused_until_it_ends', () async {
+      final s = sessions();
+      final a = (await adoptOk(s)).session;
+      seed(_subject);
+      final busy = holdAccountsFileLock();
+
+      final signingOut = s.signOut(a);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final tooSoon = await sessions(
+        lock: const Duration(milliseconds: 150),
+        storageLock: const Duration(milliseconds: 150),
+      ).adopt(_server(), _signedIn(refresh: 'refresh-NEW'));
+      busy.deleteSync();
+
+      expect(tooSoon, _failed(AdoptFailure.accountLocked));
+      expect(await signingOut, isA<AccountSignedOut>());
+      expect(secretOf(_subject), '', reason: 'the refused sign-in stored none');
+      expect(cacheOf(_subject).existsSync(), isFalse);
+    });
+
+    test('a_hook_that_throws_does_not_change_the_outcome', () async {
+      for (final failure in <Object>[StateError('boom'), Exception('boom')]) {
+        store.values.clear();
+        hooks.calls.clear();
+        hooks.failFirstWith = failure;
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+
+        final outcome = await s.signOut(a);
+
+        expect(outcome, isA<AccountSignedOut>(), reason: '$failure');
+        expect(secretOf(_subject), '');
+        expect(cacheOf(_subject).existsSync(), isFalse);
+        expect(accountsFile().readAsStringSync(), isNot(contains(_subject)));
+        expect(durableOf(_subject).existsSync(), isTrue);
+        expect(hooks.calls, ['webview', 'backup'], reason: 'the other ran');
+      }
+    });
+
+    test('adopt_during_the_hooks_is_refused_and_its_work_survives', () async {
+      final s = sessions();
+      final a = (await adoptOk(s)).session;
+      seed(_subject);
+      final reached = Completer<void>();
+      final gate = Completer<void>();
+      hooks.beforeSecond = () async {
+        reached.complete();
+        await gate.future;
+      };
+
+      final signingOut = s.signOut(a);
+      await reached.future;
+      final tooSoon = await sessions(lock: const Duration(milliseconds: 150))
+          .adopt(_server(), _signedIn(refresh: 'refresh-NEW'));
+      expect(tooSoon, _failed(AdoptFailure.accountLocked));
+      expect(secretOf(_subject), '', reason: 'no new secret was stored');
+
+      hooks.beforeSecond = null;
+      final waiting = sessions().adopt(
+        _server(),
+        _signedIn(refresh: 'refresh-NEW'),
+      );
+      gate.complete();
+      expect(await signingOut, isA<AccountSignedOut>());
+      final adoptedAt = hooks.calls.length;
+      expect(await waiting, isA<SessionAdopted>());
+
+      expect(hooks.calls, ['webview', 'backup'], reason: 'before the adopt');
+      expect(adoptedAt, 2);
+      expect(secretOf(_subject), 'refresh-NEW');
+      expect(accountsFile().readAsStringSync(), contains(_subject));
+    });
+
+    test(
+      'sign_out_runs_only_that_accounts_hooks_and_keeps_the_other',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        await adoptOk(
+          s,
+          subject: _other,
+          refresh: 'refresh-SECRET-B',
+          sid: 'session-b',
+        );
+        seed(_subject);
+        seed(_other);
+        final filesB = {
+          for (final e in folderOf(_other).listSync(recursive: true))
+            if (e is File) e.path: e.readAsBytesSync(),
+        };
+
+        expect(await s.signOut(a), isA<AccountSignedOut>());
+
+        expect(hooks.accounts, [
+          'webview:$_subject',
+          'backup:$_subject',
+        ], reason: 'each hook got A only, never B');
+        expect(secretOf(_other), 'refresh-SECRET-B');
+        final afterB = {
+          for (final e in folderOf(_other).listSync(recursive: true))
+            if (e is File) e.path: e.readAsBytesSync(),
+        };
+        expect(afterB, filesB, reason: 'B cache, durable and unknown files');
+        final restored = await sessions().restore([noRevocation()]);
+        expect(restored.sessions.map((e) => e.record.accountId), [_other]);
+      },
+    );
+
+    test('sign_out_reads_the_secret_states_apart', () async {
+      // The read fails: nothing was revoked, the secret is kept.
+      final s = sessions();
+      final a = (await adoptOk(s, server: revocable())).session;
+      store.failReads = true;
+      expect(
+        await s.signOut(a),
+        isA<AccountSignOutPartial>().having(
+          (o) => o.leftover,
+          'leftover',
+          SignOutLeftover.secret,
+        ),
+      );
+      store.failReads = false;
+      expect(revoked, isEmpty);
+      expect(secretOf(_subject), _refresh);
+      expect(hooks.calls, isEmpty);
+
+      // The revocation fails, then the delete fails: still possibly live.
+      revokeStatus = 500;
+      store.failDeletes = true;
+      expect(
+        await s.signOut(a),
+        isA<AccountSignOutPartial>().having(
+          (o) => o.leftover,
+          'leftover',
+          SignOutLeftover.secret,
+        ),
+      );
+      expect(revoked, [_refresh], reason: 'tried, and the server refused');
+      expect(secretOf(_subject), _refresh);
+
+      // Revoked, then the delete fails: dead at the server, still stored.
+      revokeStatus = 200;
+      revoked.clear();
+      expect(
+        await s.signOut(a),
+        isA<AccountSignOutPartial>().having(
+          (o) => o.leftover,
+          'leftover',
+          SignOutLeftover.revokedSecret,
+        ),
+      );
+      expect(revoked, [_refresh]);
+      expect(secretOf(_subject), _refresh);
+      expect(accountsFile().readAsStringSync(), contains(_subject));
+      expect(hooks.calls, isEmpty);
+
+      // The next refresh gets invalid_grant: signed out, as documented.
+      store.failDeletes = false;
+      tokenStatus = 400;
+      expect(await a.tokens.refresh(), isNull);
+      expect(secretOf(_subject), '');
+      final restored = await sessions().restore([revocable()]);
+      expect(restored.signedOut.map((r) => r.accountId), [_subject]);
+    });
+
+    test('an_on_revoked_callback_that_throws_changes_nothing', () async {
+      final s = sessions(onRevoked: (_) => throw StateError('app bug'));
+      final a = (await adoptOk(s)).session;
+      tokenStatus = 400;
+
+      expect(await a.tokens.refresh(), isNull, reason: 'the documented result');
+
+      expect(secretOf(_subject), '', reason: 'deleted before the callback');
+      expect(
+        Directory('${base.path}/locks')
+            .listSync()
+            .where((e) => e.path.endsWith('.lock')),
+        isEmpty,
+        reason: 'the refresh lock was released',
+      );
+      expect(await s.signOut(a), isA<AccountSignedOut>());
+      expect(
+        await sessions().adopt(_server(), _signedIn(refresh: 'refresh-NEW')),
+        isA<SessionAdopted>(),
+        reason: 'the account lock is free',
+      );
+    });
+
+    for (final path in ['refresh', 'switchHousehold']) {
+      for (final throwing in [false, true]) {
+        test(
+          'revoked_${path}_with_a_failing_keystore_delete_'
+          '${throwing ? 'and_a_throwing_callback_' : ''}forgets_memory',
+          () async {
+            final notified = <String>[];
+            final s = sessions(
+              onRevoked: (record) {
+                notified.add(record.accountId);
+                if (throwing) {
+                  throw StateError('app bug $_refresh');
+                }
+              },
+            );
+            final a = (await adoptOk(s)).session;
+            expect(a.tokens.accessToken, _access);
+            store.failDeletes = true;
+            tokenStatus = 400;
+            final escaped = <Object>[];
+
+            Object? result;
+            try {
+              result = path == 'refresh'
+                  ? await a.tokens.refresh()
+                  : await a.tokens.switchHousehold(
+                      'stube:identity:household:h2',
+                    );
+            } on Object catch (error) {
+              escaped.add(error);
+            }
+
+            expect(escaped, isEmpty, reason: 'nothing escapes');
+            expect(
+              result,
+              path == 'refresh' ? isNull : HouseholdSwitch.failed,
+              reason: 'the documented failure for a revoked session',
+            );
+            expect(a.tokens.accessToken, isNull, reason: 'memory is cleared');
+            expect(a.tokens.accessTokenExpiresAt, isNull);
+            expect(notified, [_subject], reason: 'told once');
+            expect(secretOf(_subject), _refresh, reason: 'still stored');
+            expect(
+              [result.toString(), notified.toString()].join(),
+              isNot(contains(_refresh)),
+            );
+            final lock = await LockFile.acquire(
+              File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock'),
+              timeout: const Duration(milliseconds: 200),
+            );
+            await lock.release();
+
+            // The old access token is not reused; asking again retries.
+            expect(await a.tokens.accessTokenFor(), isNull);
+            expect(notified, [_subject, _subject], reason: 'retried');
+            store.failDeletes = false;
+            expect(await a.tokens.refresh(), isNull);
+            expect(secretOf(_subject), '', reason: 'the retry deleted it');
+            final restored = await sessions().restore([noRevocation()]);
+            expect(restored.signedOut.map((r) => r.accountId), [_subject]);
+          },
+        );
+      }
+    }
+
+    test(
+      'a_hook_that_takes_the_same_accounts_lock_cannot_hang_sign_out',
+      () async {
+        final s = sessions(signOutLock: const Duration(milliseconds: 150));
+        final a = (await adoptOk(s)).session;
+        final inHook = <Object>[];
+        hooks.beforeSecond = () async {
+          inHook
+            ..add(
+              await sessions(lock: const Duration(milliseconds: 150))
+                  .adopt(_server(), _signedIn(refresh: 'refresh-NEW')),
+            )
+            ..add(await s.signOut(a));
+        };
+        final stopwatch = Stopwatch()..start();
+
+        final outcome = await s.signOut(a);
+
+        expect(outcome, isA<AccountSignedOut>());
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+        expect(inHook[0], _failed(AdoptFailure.accountLocked));
+        expect(
+          inHook[1],
+          isA<AccountSignOutBlocked>().having(
+            (o) => o.reason,
+            'reason',
+            SignOutBlock.accountLocked,
+          ),
+        );
+        expect(secretOf(_subject), '', reason: 'the hook stored nothing');
+      },
+    );
+
+    test(
+      'a_revoked_secret_that_cannot_be_deleted_forgets_the_memory',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s, server: revocable())).session;
+        expect(a.tokens.accessToken, _access);
+        store.failDeletes = true;
+
+        final outcome = await s.signOut(a);
+
+        expect(
+          outcome,
+          isA<AccountSignOutPartial>().having(
+            (o) => o.leftover,
+            'leftover',
+            SignOutLeftover.revokedSecret,
+          ),
+        );
+        expect(revoked, [_refresh]);
+        expect(a.tokens.accessToken, isNull, reason: 'dead at the server');
+        expect(a.tokens.accessTokenExpiresAt, isNull);
+        final lock = await LockFile.acquire(
+          File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock'),
+          timeout: const Duration(milliseconds: 200),
+        );
+        await lock.release();
+        tokenStatus = 400;
+        expect(await a.tokens.accessTokenFor(), isNull, reason: 'not reused');
+        expect(
+          [outcome.toString(), refreshed.toString()].join().contains(_access),
+          isFalse,
+          reason: 'no request or message carries the access token',
+        );
+        expect(outcome.toString(), isNot(contains(_refresh)));
+      },
+    );
+
+    test(
+      'a_not_revoked_secret_that_cannot_be_deleted_keeps_the_memory',
+      () async {
+        for (final skipped in [false, true]) {
+          store.values.clear();
+          store.failDeletes = false;
+          revoked.clear();
+          revokeStatus = skipped ? 200 : 500;
+          final s = sessions();
+          final a = (await adoptOk(
+            s,
+            server: skipped ? noRevocation() : revocable(),
+          )).session;
+          store.failDeletes = true;
+
+          final outcome = await s.signOut(a);
+
+          expect(
+            outcome,
+            isA<AccountSignOutPartial>().having(
+              (o) => o.leftover,
+              'leftover',
+              SignOutLeftover.secret,
+            ),
+            reason: skipped ? 'skipped' : 'refused',
+          );
+          expect(a.tokens.accessToken, _access, reason: 'kept to retry');
+          expect(a.tokens.accessTokenExpiresAt, isNotNull);
+          expect(secretOf(_subject), _refresh);
+          expect(outcome.toString(), isNot(contains(_refresh)));
+          expect(outcome.toString(), isNot(contains(_access)));
+          store.failDeletes = false;
+          expect(await s.signOut(a), isA<AccountSignedOut>(), reason: 'retry');
+        }
+      },
+    );
+
+    test(
+      'a_revoked_session_signs_out_and_keeps_the_record_and_folder',
+      () async {
+        final signedOut = <AccountRecord>[];
+        final s = sessions(onRevoked: signedOut.add);
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+        final kept = keptOf(_subject);
+        tokenStatus = 400;
+
+        expect(await a.tokens.refresh(), isNull);
+
+        expect(signedOut.map((r) => r.accountKey), [keyOf(_subject)]);
+        expect(secretOf(_subject), '');
+        expect(cacheOf(_subject).existsSync(), isTrue);
+        expect(keptOf(_subject), kept);
+        final restored = await sessions().restore([noRevocation()]);
+        expect(restored.sessions, isEmpty);
+        expect(restored.signedOut.map((r) => r.accountId), [_subject]);
+      },
+    );
+
+    test('sign_out_writes_no_secret_to_any_file_or_message', () async {
+      final s = sessions();
+      final a = (await adoptOk(s, server: revocable())).session;
+      final outcome = await s.signOut(a);
+
+      final everything = [
+        ...everythingOnDisk(),
+        outcome.toString(),
+        hooks.calls.toString(),
+      ].join('\n');
+      for (final secret in [_refresh, _access]) {
+        expect(everything, isNot(contains(secret)));
+      }
+    });
+  });
+
   group('AccountDirectories', () {
     test('account_directory_is_private_and_per_account', () async {
       final directories = AccountDirectories(Directory('${base.path}/base'));
@@ -1231,8 +1978,18 @@ void main() {
         expect(a.parent.statSync().mode & 0x1ff, 0x1c0);
       }
 
-      await directories.delete(Uri.parse('https://x.example.test'), 'a');
-      expect(a.existsSync(), isFalse);
+      final cache = directories.sessionCacheFor(
+        Uri.parse('https://x.example.test'),
+        'a',
+      )..createSync(recursive: true);
+      File('${cache.path}/t').writeAsStringSync('cached');
+      File('${a.path}/keep').writeAsStringSync('kept');
+      await directories.deleteSessionCache(
+        Uri.parse('https://x.example.test'),
+        'a',
+      );
+      expect(cache.existsSync(), isFalse);
+      expect(File('${a.path}/keep').existsSync(), isTrue);
       expect(b.existsSync(), isTrue);
     });
   });

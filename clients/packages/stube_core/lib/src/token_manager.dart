@@ -363,9 +363,7 @@ class TokenManager {
       }
       if (response.statusCode == 400 && _isInvalidGrant(response)) {
         // Reuse was detected or the family was revoked: the token is dead.
-        await _secrets.delete(_refreshKey);
-        _forget();
-        _onSignedOut?.call();
+        await _revoked();
         return null;
       }
       if (response.statusCode != 200) {
@@ -444,9 +442,7 @@ class TokenManager {
       }
       if (response.statusCode == 400 && json?['error'] == 'invalid_grant') {
         // The family is revoked: the account signs in again.
-        await _secrets.delete(_refreshKey);
-        _forget();
-        _onSignedOut?.call();
+        await _revoked();
         return HouseholdSwitch.failed;
       }
       if (response.statusCode != 200) {
@@ -489,20 +485,34 @@ class TokenManager {
   /// the person can try again.
   ///
   /// Returns whether [revoke] reported success; signing out works offline
-  /// either way.
+  /// either way. Throws [SignOutSecretFailure] when the secret cannot be read
+  /// (nothing was revoked) or deleted (see [SignOutSecretFailure.revoked]).
+  ///
+  /// [whileLocked] runs after the secret is gone and before the lock is
+  /// released, so a sign-in cannot start between the secret's deletion and the
+  /// rest of the account's cleanup; an error it throws leaves the secret
+  /// deleted and reaches the caller. [lockTimeout] replaces the manager's own
+  /// wait for the lock.
   Future<bool> signOut({
     Future<bool> Function(String refreshToken)? revoke,
+    Future<void> Function()? whileLocked,
+    Duration? lockTimeout,
   }) async {
     final LockFile lock;
     try {
-      lock = await _lock();
+      lock = await _lock(lockTimeout);
     } on _LockBusy {
       throw const SignOutBlocked(SignOutBlock.accountLocked);
     } on LockFileIOError {
       throw const SignOutBlocked(SignOutBlock.lockUnavailable);
     }
     try {
-      final stored = await _secrets.read(_refreshKey);
+      final String? stored;
+      try {
+        stored = await _secrets.read(_refreshKey);
+      } on Object {
+        throw const SignOutSecretFailure(revoked: false);
+      }
       var revoked = false;
       if (stored != null && revoke != null) {
         try {
@@ -511,8 +521,19 @@ class TokenManager {
           revoked = false;
         }
       }
-      await _secrets.delete(_refreshKey);
+      try {
+        await _secrets.delete(_refreshKey);
+      } on Object {
+        if (revoked) {
+          // Dead at the server: keeping its access token only makes requests
+          // fail. A token that was not revoked may still be live, so the
+          // session stays as it was and the person can try again.
+          _forget();
+        }
+        throw SignOutSecretFailure(revoked: revoked);
+      }
       _forget();
+      await whileLocked?.call();
       return revoked;
     } finally {
       await lock.release();
@@ -520,6 +541,39 @@ class TokenManager {
   }
 
   String get _refreshKey => refreshTokenKey(_accountKey);
+
+  /// The server ended the session (`invalid_grant`): the access token and
+  /// expiry in memory are forgotten whatever the keystore does, the stored
+  /// refresh token is deleted, and the app is told once.
+  ///
+  /// A keystore that cannot delete is not an error to the caller: the refresh
+  /// or exchange still fails as a revoked session does, and the token stays
+  /// stored. The next refresh, exchange or restore sends it again, gets
+  /// `invalid_grant` again and retries the delete. Nothing about the token is
+  /// kept in the failure or logged.
+  Future<void> _revoked() async {
+    try {
+      try {
+        await _secrets.delete(_refreshKey);
+      } finally {
+        _forget();
+      }
+    } on Object {
+      // Stays stored and dead; see above.
+    }
+    _notifySignedOut();
+  }
+
+  /// Tells the app the server ended the session. The secret is already gone;
+  /// an app callback that throws must not turn the documented refresh result
+  /// into an exception.
+  void _notifySignedOut() {
+    try {
+      _onSignedOut?.call();
+    } on Object {
+      // The sign-out is done either way.
+    }
+  }
 
   void _forget() {
     _accessToken = null;
@@ -597,6 +651,23 @@ enum SignOutBlock {
 
   /// The account lock could not be taken because of an I/O failure.
   lockUnavailable,
+}
+
+/// The refresh token could not be read or deleted during a sign-out.
+///
+/// Nothing else was touched; the account's secret is still stored.
+final class SignOutSecretFailure implements Exception {
+  /// Creates the error.
+  const SignOutSecretFailure({required this.revoked});
+
+  /// Whether the server had already confirmed the token's revocation. If so
+  /// the token is dead at the server but still stored here: the next refresh
+  /// gets `invalid_grant`, which deletes it and ends the session. If not (the
+  /// read failed, the revocation failed or was skipped) it may still be live.
+  final bool revoked;
+
+  @override
+  String toString() => 'SignOutSecretFailure(revoked: $revoked)';
 }
 
 /// A sign-out that could not take the account lock and so changed nothing:
