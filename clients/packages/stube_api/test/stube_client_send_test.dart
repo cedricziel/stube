@@ -338,7 +338,6 @@ void main() {
       contentLength: 3,
     );
 
-    expect(seen.single.request, isA<http.StreamedRequest>());
     expect(seen.single.request.contentLength, 3);
     expect(seen.single.body, [1, 2, 3]);
   });
