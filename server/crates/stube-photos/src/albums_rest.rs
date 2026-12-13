@@ -1,7 +1,8 @@
-//! `POST /albums`, `GET /albums`, `GET /albums/{id}` and `POST /albums/{id}/assets`
-//! (photo-albums, owner-only phase): the routes over the album services, which the MCP tools
-//! `photos_create_album`, `photos_list_albums` and `photos_get_album` share; the tool
-//! `photos_add_to_album` will share the add service in a later layer (A3d).
+//! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `POST /albums/{id}/assets` and
+//! `GET /albums/{id}/assets` (photo-albums, owner-only phase): the routes over the album
+//! services, which the MCP tools `photos_create_album`, `photos_list_albums` and
+//! `photos_get_album` share; the tools `photos_add_to_album` and `photos_list_album_assets` will
+//! share the add and listing services in a later layer (A3d).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -21,15 +22,18 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page};
+use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page, PageRequest};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
+use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
-use crate::http::{json_response, problem_response, query_parameter, string_schema};
+use crate::http::{
+    PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
+};
 
 /// The album routes of `/api/photos/v1`.
 #[must_use]
@@ -65,6 +69,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/albums/{id}/assets",
+            get(list_assets_route),
+            list_assets_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
     ]
 }
 
@@ -76,6 +89,11 @@ pub(crate) fn components() -> Components {
         ("PhotosNewAlbum", NewAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
+        ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
+        (
+            "PhotosTimelineBucketItem",
+            PhotosTimelineBucketItem::schema(),
+        ),
         ("PhotosAddAssets", PhotosAddAssets::schema()),
         ("PhotosAddedAssets", PhotosAddedAssets::schema()),
         ("PhotosSkippedAsset", PhotosSkippedAsset::schema()),
@@ -140,6 +158,24 @@ pub(crate) struct PhotosAlbumPage {
 
 impl From<Page<PhotosAlbumSummary>> for PhotosAlbumPage {
     fn from(page: Page<PhotosAlbumSummary>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// One page of the photos of an album.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumAssetPage {
+    /// The photos, in the album's sort order.
+    items: Vec<PhotosTimelineBucketItem>,
+    /// The cursor of the next page; `null` on the last page.
+    next_cursor: Option<String>,
+}
+
+impl From<Page<PhotosTimelineBucketItem>> for PhotosAlbumAssetPage {
+    fn from(page: Page<PhotosTimelineBucketItem>) -> Self {
         Self {
             items: page.items,
             next_cursor: page.next_cursor,
@@ -218,6 +254,59 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "404",
             problem_response(
                 "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .build()
+}
+
+fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut limit = query_parameter("limit", "The page size, 1 to 200 (default 50)");
+    limit.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Integer).build()).into());
+    OperationBuilder::new()
+        .operation_id(Some("listAlbumAssets"))
+        .tag("photos")
+        .description(Some(
+            "Lists the photos of the caller's own album in the album's `sort`. It lists only \
+             photos the caller holds in their library that are not in the trash and that they \
+             have not hidden; a clip that belongs to a listed still is not an entry of its own.",
+        ))
+        .parameter(id)
+        .parameter(query_parameter(
+            "cursor",
+            "The `next_cursor` of the previous page",
+        ))
+        .parameter(limit)
+        .response(
+            "200",
+            json_response("A page of the album's photos", "PhotosAlbumAssetPage"),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: the album id is not a UUID, or a `cursor` not issued for this \
+                 caller, album and sort",
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: share links and principals without an account"),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "503",
+            problem_response(
+                "`library-too-large`: the caller's library exceeds the configured limit",
             ),
         )
         .build()
@@ -325,6 +414,20 @@ async fn get_route(
     albums::get_album(&ctx, &scope, &principal, id)
         .await
         .map(Json)
+}
+
+/// `GET /albums/{id}/assets`; the counterpart, `photos_list_album_assets`, comes in a later layer
+/// (A3d).
+async fn list_assets_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(page): Query<PageRequest>,
+) -> Result<Json<PhotosAlbumAssetPage>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page)
+        .await
+        .map(|page| Json(page.into()))
 }
 
 /// `POST /albums/{id}/assets`; its MCP counterpart, `photos_add_to_album`, comes in a later
@@ -1158,5 +1261,211 @@ mod tests {
         assert_eq!(replay.1["idempotency-replayed"], "true");
         assert_eq!(adds(&h), 1);
         assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    async fn list_assets(app: &Router, album: &str, query: &str) -> Reply {
+        send(
+            app,
+            http::Method::GET,
+            &format!("/api/photos/v1/albums/{album}/assets{query}"),
+            None,
+            "",
+        )
+        .await
+    }
+
+    /// An owner whose album holds one photo per entry of `taken`, in that order.
+    async fn owner_album(
+        db: &stube_db::Db,
+        taken: &[&str],
+    ) -> (stube_sdk::HouseholdId, Principal, Uuid, Vec<Uuid>) {
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let album = crate::albums::tests::album_of(&harness(db), &mut tx, &owner, "Trip").await;
+        let mut photos = Vec::new();
+        for taken in taken {
+            let photo = asset(&mut tx, &owner, Uuid::now_v7(), taken).await;
+            crate::albums::tests::item(&mut tx, album, photo, &owner).await;
+            photos.push(photo);
+        }
+        tx.commit().await.unwrap();
+        (home, owner, album, photos)
+    }
+
+    fn listed(page: &serde_json::Value) -> Vec<&str> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn list_album_assets_returns_owner_page() {
+        let db = database().await;
+        let (_, owner, album, photos) = owner_album(
+            db.db(),
+            &[
+                "2026-07-12 10:00:00",
+                "2026-07-12 12:00:00",
+                "2026-07-12 11:00:00",
+            ],
+        )
+        .await;
+        let app = app(db.db(), owner);
+
+        let (status, _, page) = list_assets(&app, &album.to_string(), "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{page}");
+        assert_eq!(
+            listed(&page),
+            [
+                global_asset(photos[1]),
+                global_asset(photos[2]),
+                global_asset(photos[0])
+            ]
+        );
+        assert_eq!(page["next_cursor"], serde_json::Value::Null);
+        let first = &page["items"][0];
+        assert_eq!(first["kind"], "photo");
+        assert_eq!(first["taken_local"], "2026-07-12 12:00:00.0");
+    }
+
+    #[tokio::test]
+    async fn list_album_assets_other_member_admin_and_other_household_404() {
+        let db = database().await;
+        let (home, _, album, _) = owner_album(db.db(), &["2026-07-12 10:00:00"]).await;
+        let elsewhere = household(db.db(), "B").await;
+
+        for who in [
+            member(db.db(), home, "member").await,
+            member(db.db(), home, "admin").await,
+            member(db.db(), elsewhere, "owner").await,
+        ] {
+            let (status, _, problem) =
+                list_assets(&app(db.db(), who), &album.to_string(), "").await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        }
+    }
+
+    #[tokio::test]
+    async fn link_list_album_assets_is_403() {
+        let db = database().await;
+        let (home, _, album, _) = owner_album(db.db(), &["2026-07-12 10:00:00"]).await;
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let scopes = ["core:read", "photos:read"].into_iter().collect();
+        let link = Principal::mint_link(id, home, Jti::new("link"), scopes);
+
+        let (status, _, problem) = list_assets(&app(db.db(), link), &album.to_string(), "").await;
+
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn bad_cursor_is_400_problem() {
+        let db = database().await;
+        let (_, owner, album, _) = owner_album(db.db(), &["2026-07-12 10:00:00"]).await;
+        let app = app(db.db(), owner);
+
+        for query in ["?cursor=not-a-cursor", "?cursor=", "?limit=x"] {
+            let (status, _, problem) = list_assets(&app, &album.to_string(), query).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{query}: {problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation", "{query}");
+        }
+        let (status, _, problem) = list_assets(&app, "not-a-uuid", "").await;
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
+    }
+
+    #[tokio::test]
+    async fn hidden_asset_not_listed_over_http() {
+        let db = database().await;
+        let (home, owner, album, photos) =
+            owner_album(db.db(), &["2026-07-12 10:00:00", "2026-07-12 11:00:00"]).await;
+        let mut tx = begin(db.db(), home).await;
+        crate::albums::tests::hide(&mut tx, photos[1], &owner).await;
+        tx.commit().await.unwrap();
+
+        let (status, _, page) = list_assets(&app(db.db(), owner), &album.to_string(), "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{page}");
+        assert_eq!(listed(&page), [global_asset(photos[0])]);
+    }
+
+    #[tokio::test]
+    async fn withheld_clip_not_listed_over_http() {
+        let db = database().await;
+        let (home, owner, album, _) = owner_album(db.db(), &[]).await;
+        let (still, clip, _) = crate::http::tests::live_photo(db.db(), home, &owner).await;
+        let mut tx = begin(db.db(), home).await;
+        crate::albums::tests::item(&mut tx, album, still, &owner).await;
+        crate::albums::tests::item(&mut tx, album, clip, &owner).await;
+        tx.commit().await.unwrap();
+
+        let (status, _, page) = list_assets(&app(db.db(), owner), &album.to_string(), "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{page}");
+        assert_eq!(listed(&page), [global_asset(still)]);
+        assert_eq!(page["items"][0]["has_motion"], true);
+    }
+
+    #[tokio::test]
+    async fn include_hidden_query_is_not_a_bypass() {
+        let db = database().await;
+        let (home, owner, album, photos) =
+            owner_album(db.db(), &["2026-07-12 10:00:00", "2026-07-12 11:00:00"]).await;
+        let mut tx = begin(db.db(), home).await;
+        crate::albums::tests::hide(&mut tx, photos[1], &owner).await;
+        tx.commit().await.unwrap();
+        let app = app(db.db(), owner);
+
+        for query in ["?include_hidden=true", "?include_hidden=true&limit=50"] {
+            let (status, _, page) = list_assets(&app, &album.to_string(), query).await;
+            // Step-up listings of hidden photos stay open (13.2b): the flag is ignored here.
+            assert_eq!(status, http::StatusCode::OK, "{query}: {page}");
+            assert_eq!(listed(&page), [global_asset(photos[0])], "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn list_album_assets_paginates_with_next_cursor() {
+        let db = database().await;
+        let (_, owner, album, photos) = owner_album(
+            db.db(),
+            &[
+                "2026-07-12 10:00:00",
+                "2026-07-12 11:00:00",
+                "2026-07-12 12:00:00",
+                "2026-07-12 13:00:00",
+                "2026-07-12 14:00:00",
+            ],
+        )
+        .await;
+        let app = app(db.db(), owner);
+        let mut seen = Vec::new();
+        let mut sizes = Vec::new();
+        let mut cursor: Option<String> = None;
+
+        loop {
+            let query = match &cursor {
+                Some(cursor) => format!("?limit=2&cursor={cursor}"),
+                None => "?limit=2".to_owned(),
+            };
+            let (status, _, page) = list_assets(&app, &album.to_string(), &query).await;
+            assert_eq!(status, http::StatusCode::OK, "{page}");
+            sizes.push(listed(&page).len());
+            seen.extend(listed(&page).into_iter().map(str::to_owned));
+            match page["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+
+        assert_eq!(sizes, [2, 2, 1]);
+        let newest_first: Vec<String> = photos.iter().rev().map(|id| global_asset(*id)).collect();
+        assert_eq!(seen, newest_first);
     }
 }
