@@ -60,11 +60,24 @@ class _Store implements SecretStore {
 class _Hooks implements SignOutHooks {
   final calls = <String>[];
 
-  @override
-  Future<void> clearWebviewCookies() async => calls.add('webview');
+  /// Thrown by the first hook when set; the second still has to run.
+  Object? failFirstWith;
+  Future<void> Function()? beforeSecond;
 
   @override
-  Future<void> cancelScheduledWork() async => calls.add('backup');
+  Future<void> clearWebviewCookies() async {
+    calls.add('webview');
+    final failure = failFirstWith;
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  @override
+  Future<void> cancelScheduledWork() async {
+    await beforeSecond?.call();
+    calls.add('backup');
+  }
 }
 
 Server _server({String? issuer, String? revocation, String? tokenEndpoint}) =>
@@ -1539,6 +1552,60 @@ void main() {
       expect(await signingOut, isA<AccountSignedOut>());
       expect(secretOf(_subject), '', reason: 'the refused sign-in stored none');
       expect(cacheOf(_subject).existsSync(), isFalse);
+    });
+
+    test('a_hook_that_throws_does_not_change_the_outcome', () async {
+      for (final failure in <Object>[StateError('boom'), Exception('boom')]) {
+        store.values.clear();
+        hooks.calls.clear();
+        hooks.failFirstWith = failure;
+        final s = sessions();
+        final a = (await adoptOk(s)).session;
+        seed(_subject);
+
+        final outcome = await s.signOut(a);
+
+        expect(outcome, isA<AccountSignedOut>(), reason: '$failure');
+        expect(secretOf(_subject), '');
+        expect(cacheOf(_subject).existsSync(), isFalse);
+        expect(accountsFile().readAsStringSync(), isNot(contains(_subject)));
+        expect(durableOf(_subject).existsSync(), isTrue);
+        expect(hooks.calls, ['webview', 'backup'], reason: 'the other ran');
+      }
+    });
+
+    test('adopt_during_the_hooks_is_refused_and_its_work_survives', () async {
+      final s = sessions();
+      final a = (await adoptOk(s)).session;
+      seed(_subject);
+      final reached = Completer<void>();
+      final gate = Completer<void>();
+      hooks.beforeSecond = () async {
+        reached.complete();
+        await gate.future;
+      };
+
+      final signingOut = s.signOut(a);
+      await reached.future;
+      final tooSoon = await sessions(lock: const Duration(milliseconds: 150))
+          .adopt(_server(), _signedIn(refresh: 'refresh-NEW'));
+      expect(tooSoon, _failed(AdoptFailure.accountLocked));
+      expect(secretOf(_subject), '', reason: 'no new secret was stored');
+
+      hooks.beforeSecond = null;
+      final waiting = sessions().adopt(
+        _server(),
+        _signedIn(refresh: 'refresh-NEW'),
+      );
+      gate.complete();
+      expect(await signingOut, isA<AccountSignedOut>());
+      final adoptedAt = hooks.calls.length;
+      expect(await waiting, isA<SessionAdopted>());
+
+      expect(hooks.calls, ['webview', 'backup'], reason: 'before the adopt');
+      expect(adoptedAt, 2);
+      expect(secretOf(_subject), 'refresh-NEW');
+      expect(accountsFile().readAsStringSync(), contains(_subject));
     });
 
     test(

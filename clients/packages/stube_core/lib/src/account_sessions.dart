@@ -603,9 +603,10 @@ class AccountSessions {
   /// server's own revocation endpoint (never one the discovery document names
   /// on another origin, and never when it names none), the secret is deleted,
   /// the account's record is removed (this takes the accounts-file lock), and
-  /// its session caches are deleted. A sign-in of the same account that starts
-  /// meanwhile waits for the lock, so the tail of this sign-out cannot erase
-  /// what it stores. Then the [hooks] run once.
+  /// its session caches are deleted, and the [hooks] run once, still under the
+  /// lock. A sign-in of the same account that starts meanwhile waits for the
+  /// lock, so the tail of this sign-out cannot erase what it stores or cancel
+  /// the work it schedules.
   ///
   /// It deletes nothing else: not the account's folder, its durable data (see
   /// [AccountDirectories.durableFor]), files it does not know, or any other
@@ -616,7 +617,10 @@ class AccountSessions {
   /// ([restore] reads an account without a secret as signed out).
   ///
   /// [SignOutHooks] take no account, so they clear the app's webview and
-  /// scheduled work as a whole; they never touch another account's files.
+  /// scheduled work as a whole; they never touch another account's files. A
+  /// failing hook does not change the outcome, and once the secret is deleted
+  /// nothing that fails afterwards turns the outcome into
+  /// [SignOutLeftover.secret].
   Future<SignOutOutcome> signOut(AccountSession session) async {
     final origin = canonicalOrigin(session.server.origin);
     final record = session.record;
@@ -625,35 +629,57 @@ class AccountSessions {
         ? endpoint
         : null;
     SignOutLeftover? leftover;
-    final SignOutResult result;
+    var secretDeleted = false;
+    SignOutResult? result;
     try {
       result =
           await SignOut(
             tokens: session.tokens,
             revocationEndpoint: trusted,
-            hooks: hooks,
+            // The real hooks run below, inside the lock.
+            hooks: const _NoHooks(),
             httpClient: _http,
           ).signOut(
             lockTimeout: _signOutLockTimeout,
             whileLocked: () async {
+              secretDeleted = true;
               try {
                 await _accounts.remove(record.accountKey);
+                try {
+                  await _directories.deleteSessionCache(
+                    origin,
+                    record.accountId,
+                  );
+                } on Object {
+                  leftover = SignOutLeftover.cache;
+                }
               } on Object {
                 leftover = SignOutLeftover.record;
-                return;
               }
-              try {
-                await _directories.deleteSessionCache(origin, record.accountId);
-              } on Object {
-                leftover = SignOutLeftover.cache;
+              // Inside the lock, so a sign-in that starts next cannot have its new
+              // session's work cancelled or its cookies cleared. One failing hook
+              // neither stops the other nor changes the outcome.
+              for (final hook in [
+                hooks.clearWebviewCookies,
+                hooks.cancelScheduledWork,
+              ]) {
+                try {
+                  await hook();
+                } on Object {
+                  // Not the outcome of an account that is already signed out.
+                }
               }
             },
           );
     } on Object {
-      // The secret could not be deleted: nothing after it ran.
-      return const AccountSignOutPartial(SignOutLeftover.secret);
+      // Before the secret was deleted, it could not be read or deleted and
+      // nothing after it ran. After it, the step that failed (releasing the
+      // lock) cannot undo the sign-out, so the outcome is what was cleaned.
+      if (!secretDeleted) {
+        return const AccountSignOutPartial(SignOutLeftover.secret);
+      }
     }
-    final blocked = result.blocked;
+    final blocked = result?.blocked;
     if (blocked != null) {
       return AccountSignOutBlocked(blocked);
     }
@@ -661,7 +687,7 @@ class AccountSessions {
     if (left != null) {
       return AccountSignOutPartial(left);
     }
-    return AccountSignedOut(revoked: result.revoked);
+    return AccountSignedOut(revoked: result?.revoked ?? false);
   }
 
   /// Revokes the refresh token a sign-in replaced, best effort.
@@ -702,4 +728,16 @@ class AccountSessions {
       // The old token expires on the server; nothing changes locally.
     }
   }
+}
+
+/// Hooks that do nothing: [AccountSessions.signOut] runs the real ones itself,
+/// inside the account lock.
+class _NoHooks implements SignOutHooks {
+  const _NoHooks();
+
+  @override
+  Future<void> clearWebviewCookies() async {}
+
+  @override
+  Future<void> cancelScheduledWork() async {}
 }
