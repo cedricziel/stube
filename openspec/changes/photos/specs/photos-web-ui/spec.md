@@ -659,6 +659,11 @@ The timeline grid SHALL choose its columns from the width of its container, not 
 - **WHEN** a member presses Down, or Shift+Down in select mode, at phone width
 - **THEN** the active tile moves, or the range grows, by three tiles
 
+#### Scenario: Stable width and hidden grid
+
+- **WHEN** the content grows past the container's height so that a classic scrollbar would appear, or the container is hidden (measures no width) and shown again
+- **THEN** the columns and row height do not change because of the scrollbar, and the scroll position and active tile are those from before it was hidden
+
 ### Requirement: Public shared album and phone layout
 
 Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search) and a draggable scrubber thumb, with the grid of the Phone grid requirement.
