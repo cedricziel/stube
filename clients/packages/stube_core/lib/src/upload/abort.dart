@@ -2,6 +2,46 @@ import 'dart:async';
 
 import 'package:http/http.dart' as http;
 
+/// The caller's cancellation for one call, listened to once however many requests and waits
+/// the call makes.
+///
+/// It is a single listener on the caller's future; whoever needs to know [listen]s here and
+/// takes the listener away when done, so that nothing builds up over a long call.
+final class CancelSignal {
+  /// A signal that fires when [future] completes, with a value or with an error.
+  CancelSignal(Future<void>? future) {
+    future?.then((_) => _fire(), onError: (Object _) => _fire());
+  }
+
+  final _listeners = <void Function()>{};
+
+  /// Whether the caller cancelled.
+  bool fired = false;
+
+  /// How many listeners are waiting.
+  int get listening => _listeners.length;
+
+  /// Calls [listener] when the caller cancels, at once when it already did; the result
+  /// takes the listener away.
+  void Function() listen(void Function() listener) {
+    if (fired) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+
+  void _fire() {
+    fired = true;
+    final waiting = _listeners.toList();
+    _listeners.clear();
+    for (final listener in waiting) {
+      listener();
+    }
+  }
+}
+
 /// One request's way out: the caller's cancellation or its deadline.
 ///
 /// [trigger] is the abort trigger of the request; it only ever completes normally. When it
@@ -11,13 +51,13 @@ import 'package:http/http.dart' as http;
 final class RequestAbort {
   /// An abort that fires when [cancel] completes or after [deadline].
   RequestAbort({
-    required Future<void>? cancel,
+    required CancelSignal? cancel,
     required Duration deadline,
     required this.grace,
     this._noProgress,
   }) {
     _deadline = Timer(deadline, () => _fire(byCaller: false));
-    cancel?.then((_) => _fire(byCaller: true));
+    _unlisten = cancel?.listen(() => _fire(byCaller: true));
   }
 
   /// How long to wait for a fired abort to settle.
@@ -29,6 +69,7 @@ final class RequestAbort {
   Timer? _deadline;
   Timer? _watchdog;
   Timer? _backstop;
+  void Function()? _unlisten;
   var _done = false;
   var _bodyHandedOver = false;
   var _byCaller = false;
@@ -81,5 +122,6 @@ final class RequestAbort {
     _deadline?.cancel();
     _watchdog?.cancel();
     _backstop?.cancel();
+    _unlisten?.call();
   }
 }
