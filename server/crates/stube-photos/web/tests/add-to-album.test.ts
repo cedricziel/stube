@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import AddToAlbum from "../src/AddToAlbum.svelte";
-import { ADD_LIMIT, addBlock, addOutcome } from "../src/albums.ts";
+import { ADD_LIMIT, addBlock, addOutcome, createAddKeyHolder } from "../src/albums.ts";
 import { SELECTION_CAP } from "../src/selection.ts";
 import { album, asset, json, pageOf, problem } from "./albums-helpers.ts";
 import { made } from "./album-picker-helpers.ts";
@@ -279,6 +279,94 @@ describe("Adding to an album", () => {
     expect(sent[1]?.path).toBe(sent[0]?.path);
     expect(sent[1]?.key).toBe(sent[0]?.key);
     expect(sent[1]?.body).toBe(sent[0]?.body);
+  });
+});
+
+describe("A late answer of a closed picker", () => {
+  /**
+   * Add A is sent and left pending; the picker is closed and opened again, and add B (the same
+   * album and photos) is sent and left pending too. A answers last, B then fails in a way that may
+   * pass. B's retry must carry B's own key and bytes.
+   */
+  async function lateAnswerThenRetry(answerA: () => Response) {
+    let releaseA: (response: Response) => void = () => undefined;
+    const heldA = new Promise<Response>((resolve) => {
+      releaseA = resolve;
+    });
+    let releaseB: (response: Response) => void = () => undefined;
+    const heldB = new Promise<Response>((resolve) => {
+      releaseB = resolve;
+    });
+    const { api, sent } = server((_, count) =>
+      count === 1 ? heldA : count === 2 ? heldB : added(),
+    );
+    const { ondone, view } = mountAdd(api);
+    await choose(/Album 1/);
+    await press("Add");
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    await view.rerender({ open: false });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Add to album" })).toBeNull();
+    });
+    await view.rerender({ open: true });
+    await choose(/Album 1/);
+    await press("Add");
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+
+    releaseA(answerA());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseB(problem("Down", 503));
+    await within(picker()).findByRole("button", { name: "Retry" });
+    return { api, sent, ondone, view };
+  }
+
+  it.each([
+    ["a_success", () => added()],
+    ["a_400", () => problem("Too many photos", 400, "urn:stube:problem:validation")],
+  ])("after_%s_of_the_old_add_the_new_adds_retry_keeps_its_key_and_bytes", async (_name, late) => {
+    const { sent, ondone } = await lateAnswerThenRetry(late);
+
+    await press("Retry");
+
+    await waitFor(() => {
+      expect(sent).toHaveLength(3);
+    });
+    expect(sent[1]?.key).toMatch(/^"[^"]+"$/);
+    expect(sent[1]?.key).not.toBe(sent[0]?.key);
+    expect(sent[2]?.key).toBe(sent[1]?.key);
+    expect(sent[2]?.body).toBe(sent[1]?.body);
+    expect(ondone).toHaveBeenCalledTimes(1);
+  });
+
+  it("another_album_after_that_failure_renews_the_key", async () => {
+    const { sent } = await lateAnswerThenRetry(() => added());
+
+    await choose(/Album 2/);
+    await press("Add");
+
+    await waitFor(() => {
+      expect(sent).toHaveLength(3);
+    });
+    expect(sent[2]?.path).not.toBe(sent[1]?.path);
+    expect(sent[2]?.key).not.toBe(sent[1]?.key);
+  });
+});
+
+describe("The key holder", () => {
+  it("releasing_a_stale_key_keeps_the_held_one_and_the_current_key_clears_it", () => {
+    let n = 0;
+    const keys = createAddKeyHolder(() => `k${String(++n)}`);
+    const held = keys.keyFor("album", ["a"]);
+
+    keys.release("stale");
+    expect(keys.keyFor("album", ["a"])).toBe(held);
+
+    keys.release(held);
+    expect(keys.keyFor("album", ["a"])).not.toBe(held);
   });
 });
 

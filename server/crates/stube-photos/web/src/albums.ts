@@ -290,7 +290,10 @@ export async function addToAlbum(
 /** One `Idempotency-Key` per album and photo set: the same set keeps its key, a changed one gets a new. */
 export interface AddKeyHolder {
   keyFor(album: string, assetIds: readonly string[]): string;
+  /** Forgets the held key whatever it is: a new opening is a request of its own. */
   reset(): void;
+  /** Forgets `key` only if it is still the held one; a request that ended may not wipe a later one's. */
+  release(key: string): void;
 }
 
 export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUID()): AddKeyHolder {
@@ -303,6 +306,9 @@ export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUI
     },
     reset() {
       held = null;
+    },
+    release(key) {
+      if (held?.key === key) held = null;
     },
   };
 }
