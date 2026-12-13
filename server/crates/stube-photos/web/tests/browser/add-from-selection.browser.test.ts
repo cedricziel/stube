@@ -331,6 +331,92 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
   });
 });
 
+const albumsHeading = () => document.querySelector<HTMLElement>("[data-albums-heading]");
+const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+describe.each([1280, 414])("Focus after the picker is closed for the member at %i px", (width) => {
+  it("leaving_for_albums_with_the_picker_open_puts_focus_on_the_albums_heading", async () => {
+    let release: (response: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, sent } = await start(width, { adds: () => held });
+    await openPicker(2);
+    await userEvent.click(inPicker("Add"));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+
+    ctx.navigate("/albums");
+
+    await waitFor(() => {
+      expect(dialogsOpen()).toBe(0);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(albumsHeading());
+    });
+    expect(albumsHeading()).not.toBeNull();
+    // The answer of the add that was left behind says nothing and moves nothing.
+    release(json({ added: [id("asset", 1), id("asset", 2)], skipped: [] }));
+    await settle();
+    expect(document.activeElement).toBe(albumsHeading());
+    expect(pageStatus().textContent).not.toContain("Added");
+    expect(sent).toHaveLength(1);
+
+    // And again when the route comes back through the history: the timeline is as it was left.
+    ctx.navigate("/");
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Add to album" })).not.toBeNull();
+    });
+    await userEvent.click(addButton());
+    await screen.findByRole("dialog", { name: "Add to album" });
+    ctx.navigate("/albums");
+    await waitFor(() => {
+      expect(dialogsOpen()).toBe(0);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(albumsHeading());
+    });
+  });
+
+  it("a_refresh_that_drops_every_selected_photo_closes_the_picker_and_focuses_the_grid", async () => {
+    const { replaceTiles, sent } = await start(width);
+    await openPicker(2);
+
+    replaceTiles([tile(3)]);
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => {
+      expect(dialogsOpen()).toBe(0);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(listbox());
+    });
+    await settle();
+    expect(document.activeElement).toBe(listbox());
+    expect(sent).toHaveLength(0);
+    expect(pageStatus().textContent).not.toContain("Added");
+  });
+
+  it("a_refresh_that_drops_some_selected_photos_leaves_focus_on_the_trigger", async () => {
+    const { replaceTiles, sent } = await start(width);
+    await openPicker(2);
+
+    replaceTiles([tile(2), tile(3)]);
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => {
+      expect(dialogsOpen()).toBe(0);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(addButton());
+    });
+    await settle();
+    expect(document.activeElement).toBe(addButton());
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("Add to album is not offered without albums", () => {
   it.each([
     ["a_link", { kind: "link" as const, role: "viewer" }],

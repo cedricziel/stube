@@ -187,6 +187,25 @@
       addIds.every((id) => selection.ids.has(id));
     if (!same) adding = false;
   });
+  // A picker that closed without an add that worked asked its dialog to hand focus back to the
+  // button that opened it. When that button has gone with the selection, or the screen, the focus
+  // fell to the page: it goes to the grid, or to the Albums heading, unless the member has put it
+  // somewhere on purpose. The dialog's own return has run by the time this looks.
+  let wasAdding = false;
+  $effect(() => {
+    const now = adding;
+    if (wasAdding && !now) void focusAfterPicker();
+    wasAdding = now;
+  });
+  async function focusAfterPicker(): Promise<void> {
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (ctx.signal.aborted) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
+    else viewport?.focus();
+  }
   /** The photos are in the album and the picker has closed: select mode ends with the news. */
   function addDone(message: string): void {
     leaveSelecting(false);
