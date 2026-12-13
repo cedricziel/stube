@@ -9,9 +9,23 @@ import 'account_record.dart';
 /// directory); the folders are also made owner-only where the OS has such
 /// permissions. Nothing secret is ever put in them: refresh tokens live in the
 /// keystore and access tokens in memory.
+///
+/// Each account's folder holds two kinds of data. `session-cache/` exists only
+/// for one signed-in session and is all a sign-out deletes. `durable/` (the
+/// backup ledger, the device name) and any file this package does not know
+/// outlive a sign-out, so signing in again finds them; nothing here deletes
+/// them.
 class AccountDirectories {
-  /// Creates the folders under [base].
-  const AccountDirectories(this.base);
+  /// Creates the folders under [base]. [deleteTree] removes a folder and
+  /// everything in it; it is a seam for a platform or a test that needs to
+  /// fail it.
+  const AccountDirectories(this.base, {this.deleteTree = _deleteRecursively});
+
+  /// How a folder is removed with everything in it.
+  final Future<void> Function(Directory directory) deleteTree;
+
+  static Future<void> _deleteRecursively(Directory directory) =>
+      directory.delete(recursive: true);
 
   /// The app-private directory everything lives under.
   final Directory base;
@@ -29,8 +43,8 @@ class AccountDirectories {
     return directory;
   }
 
-  /// What sign-in and sign-out may delete: caches that exist only for one
-  /// signed-in session, under the account's folder.
+  /// What a sign-out deletes: caches that exist only for one signed-in
+  /// session, under the account's folder.
   Directory sessionCacheFor(Uri server, String accountId) =>
       Directory('${directoryFor(server, accountId).path}/$sessionCacheName');
 
@@ -46,7 +60,7 @@ class AccountDirectories {
   Future<void> deleteSessionCache(Uri server, String accountId) async {
     final directory = sessionCacheFor(server, accountId);
     if (await directory.exists()) {
-      await directory.delete(recursive: true);
+      await deleteTree(directory);
     }
   }
 

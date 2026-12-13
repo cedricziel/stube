@@ -196,6 +196,35 @@ class RestoreResult {
   final int unreadableEntries;
 }
 
+/// What signing one account out clears in the app, besides the account's own
+/// files: each callback gets the record of the account being signed out.
+///
+/// An implementation must affect only that account. If the platform cannot
+/// separate one account's webview cookies or scheduled work from the others'
+/// (a single shared cookie store, a single queue), it must do nothing for that
+/// callback rather than clear another account's. They run under the signed-out
+/// account's lock, once each; one that throws changes no outcome.
+class AccountSignOutHooks {
+  /// Creates the hooks.
+  const AccountSignOutHooks({
+    required this.clearWebviewCookies,
+    required this.cancelScheduledWork,
+  });
+
+  /// Hooks that do nothing.
+  const AccountSignOutHooks.none()
+    : clearWebviewCookies = _nothing,
+      cancelScheduledWork = _nothing;
+
+  /// Clears the webview cookies of [account] only.
+  final Future<void> Function(AccountRecord account) clearWebviewCookies;
+
+  /// Cancels the scheduled background work of [account] only.
+  final Future<void> Function(AccountRecord account) cancelScheduledWork;
+
+  static Future<void> _nothing(AccountRecord account) async {}
+}
+
 /// The outcome of [AccountSessions.signOut].
 sealed class SignOutOutcome {
   const SignOutOutcome();
@@ -228,8 +257,17 @@ final class AccountSignOutBlocked extends SignOutOutcome {
 
 /// What a partly failed sign-out left behind.
 enum SignOutLeftover {
-  /// The refresh token could not be deleted; nothing else was touched.
+  /// The refresh token could not be read, or could not be deleted while it was
+  /// not revoked (the revocation failed or was skipped): it may still be live
+  /// and is still stored, and nothing else was touched. The account stays
+  /// signed in; the person can try again.
   secret,
+
+  /// The server confirmed the revocation but the refresh token could not be
+  /// deleted: it is dead at the server and still stored here, and nothing else
+  /// was touched. The next refresh gets `invalid_grant`, which deletes the
+  /// secret, calls `onRevoked` and leaves the account signed out.
+  revokedSecret,
 
   /// The secret is gone but the account's record could not be removed; the
   /// next restore lists the account as signed out.
@@ -270,10 +308,12 @@ class AccountSessions {
   /// `restoreLockTimeout` is how long [restore] waits for an account's lock
   /// before it reports that account as [UnavailableReason.accountLocked];
   /// `signOutLockTimeout` is how long [signOut] waits for it before it reports
-  /// [AccountSignOutBlocked]. [hooks] are what an explicit sign-out clears; a
-  /// failed sign-in never runs them. [onRevoked] hears of a session the server
-  /// ended: its refresh was refused, its secret is deleted, and the record and
-  /// folder stay so the app can ask for a new sign-in.
+  /// [AccountSignOutBlocked]. [hooks] clear what an explicit sign-out of one
+  /// account leaves in the app, for that account only; a failed sign-in never
+  /// runs them. [onRevoked] hears of a session the server ended: its refresh
+  /// was refused, its secret is deleted, and the record and folder stay so the
+  /// app can ask for a new sign-in; a callback that throws changes nothing.
+  /// [deleteTree] replaces how a folder is removed (see [AccountDirectories]).
   AccountSessions({
     required Directory base,
     required this._secrets,
@@ -284,9 +324,12 @@ class AccountSessions {
     Duration storageLockTimeout = const Duration(seconds: 5),
     this._signOutLockTimeout = const Duration(seconds: 5),
     this._onRevoked,
+    Future<void> Function(Directory directory)? deleteTree,
   }) : _http = httpClient ?? http.Client(),
        _locks = Directory('${base.path}/locks'),
-       _directories = AccountDirectories(base),
+       _directories = deleteTree == null
+           ? AccountDirectories(base)
+           : AccountDirectories(base, deleteTree: deleteTree),
        _accounts = FileAccountStorage(
          File('${base.path}/accounts.json'),
          lockTimeout: storageLockTimeout,
@@ -295,7 +338,7 @@ class AccountSessions {
   final SecretStore _secrets;
 
   /// What an explicit sign-out clears besides the account's own data.
-  final SignOutHooks hooks;
+  final AccountSignOutHooks hooks;
 
   final http.Client _http;
   final Duration _adoptLockTimeout;
@@ -603,8 +646,8 @@ class AccountSessions {
   /// server's own revocation endpoint (never one the discovery document names
   /// on another origin, and never when it names none), the secret is deleted,
   /// the account's record is removed (this takes the accounts-file lock), and
-  /// its session caches are deleted, and the [hooks] run once, still under the
-  /// lock. A sign-in of the same account that starts meanwhile waits for the
+  /// its session caches are deleted, and the account's [hooks] run once, still
+  /// under the lock. A sign-in of the same account that starts meanwhile waits for the
   /// lock, so the tail of this sign-out cannot erase what it stores or cancel
   /// the work it schedules.
   ///
@@ -616,11 +659,9 @@ class AccountSessions {
   /// left, and never tries another way to delete it; what is left is safe
   /// ([restore] reads an account without a secret as signed out).
   ///
-  /// [SignOutHooks] take no account, so they clear the app's webview and
-  /// scheduled work as a whole; they never touch another account's files. A
-  /// failing hook does not change the outcome, and once the secret is deleted
-  /// nothing that fails afterwards turns the outcome into
-  /// [SignOutLeftover.secret].
+  /// The [hooks] get this account's record and must affect only it. A failing
+  /// hook does not change the outcome, and once the secret is deleted nothing
+  /// that fails afterwards turns the outcome into a leftover secret.
   Future<SignOutOutcome> signOut(AccountSession session) async {
     final origin = canonicalOrigin(session.server.origin);
     final record = session.record;
@@ -664,13 +705,19 @@ class AccountSessions {
                 hooks.cancelScheduledWork,
               ]) {
                 try {
-                  await hook();
+                  await hook(record);
                 } on Object {
                   // Not the outcome of an account that is already signed out.
                 }
               }
             },
           );
+    } on SignOutSecretFailure catch (failure) {
+      return AccountSignOutPartial(
+        failure.revoked
+            ? SignOutLeftover.revokedSecret
+            : SignOutLeftover.secret,
+      );
     } on Object {
       // Before the secret was deleted, it could not be read or deleted and
       // nothing after it ran. After it, the step that failed (releasing the

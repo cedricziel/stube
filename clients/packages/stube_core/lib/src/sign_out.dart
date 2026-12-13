@@ -9,6 +9,9 @@ import 'token_manager.dart';
 ///
 /// The webview cookie store and the scheduled backup work live in the apps, not
 /// in this package, so they are handed in as hooks.
+///
+/// These hooks take no account, so they act on the app as a whole. Signing one
+/// account out of an app with several uses [AccountSignOutHooks] instead.
 abstract interface class SignOutHooks {
   /// Clears the webview's cookie store (design D9).
   Future<void> clearWebviewCookies();
@@ -40,8 +43,12 @@ class SignOutResult {
 }
 
 /// Signs one account out: revoke best effort, forget the secret and the access
-/// token, clear the app's traces, and delete the caches only when the person
-/// confirmed it.
+/// token, clear the app's traces with global [SignOutHooks], and delete
+/// [deleteCaches] only when the caller passes it, after the person confirmed.
+///
+/// [AccountSessions.signOut] is how an app signs an account out: it runs
+/// account-scoped hooks and deletes the account's session caches under the
+/// account lock, and uses this class only to revoke.
 ///
 /// The backup ledger is never touched: signing in again must not re-upload the
 /// household's photos (design D3).
