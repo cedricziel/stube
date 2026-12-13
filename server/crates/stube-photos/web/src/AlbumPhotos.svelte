@@ -170,9 +170,13 @@
     viewerOpen = true;
   }
 
+  /** Counts the re-reads started; only the latest one may replace what is shown. */
+  let revalidation = 0;
+
   /** Reads every page that is shown again, after a write that may have taken a photo out. */
   async function revalidate(): Promise<void> {
     const used = cursors;
+    const generation = ++revalidation;
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
     let last: string | null = null;
@@ -190,7 +194,7 @@
       // What is shown stays; the next write or a retry reads again.
       return;
     }
-    if (controller.signal.aborted || cursors !== used) return;
+    if (controller.signal.aborted || cursors !== used || generation !== revalidation) return;
     items = fresh;
     nextCursor = last;
     revalidations += 1;
@@ -287,6 +291,7 @@
     bind:assetId={viewerId}
     {items}
     {api}
+    view="album"
     refresh={revalidations}
     {openFile}
     canDownload={true}

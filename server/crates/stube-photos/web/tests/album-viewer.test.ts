@@ -84,7 +84,33 @@ describe("The viewer from an album", () => {
     expect(screen.getAllByRole("option")).toHaveLength(3);
   });
 
-  it("a_photo_that_left_the_album_moves_the_viewer_to_its_neighbour", async () => {
+  it("archiving_in_album_keeps_the_photo_on_screen", async () => {
+    let archivedNow = false;
+    open(albumPath(A), {
+      detail: found,
+      other: (url, init) => {
+        if (url.pathname !== "/api/photos/v1/assets/state" || init?.method !== "POST") return undefined;
+        archivedNow = true;
+        return archived();
+      },
+      assets: () => page([day(1), day(2, { archived: archivedNow }), day(3)]),
+    });
+    const list = await grid();
+    await fireEvent.keyDown(list, { key: "ArrowRight" });
+    await fireEvent.keyDown(list, { key: "Enter" });
+    const view = await screen.findByRole("dialog", { name: label(2) });
+
+    await fireEvent.click(within(view).getByRole("button", { name: "Archive" }));
+
+    await waitFor(() => {
+      expect(within(view).getByRole("button", { name: "Unarchive" })).not.toBeNull();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.getByRole("dialog", { name: label(2) })).toBe(view);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+
+  it("photo_gone_during_write_closes_viewer_and_focuses_title_even_with_neighbour", async () => {
     let reads = 0;
     open(albumPath(A), {
       detail: found,
@@ -101,8 +127,71 @@ describe("The viewer from an album", () => {
 
     await fireEvent.click(within(view).getByRole("button", { name: "Archive" }));
 
-    expect(await screen.findByRole("dialog", { name: label(3) })).not.toBeNull();
+    await waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
     expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("overlapping_revalidations_keep_the_latest_write", async () => {
+    const server = { favourite: false, archived: false };
+    const gates: { snapshot: unknown[]; release: () => void; done: Promise<void> }[] = [];
+    open(albumPath(A), {
+      detail: found,
+      other: (url, init) => {
+        if (url.pathname !== "/api/photos/v1/assets/state" || init?.method !== "POST") return undefined;
+        const sent = JSON.parse(typeof init.body === "string" ? init.body : "{}") as {
+          favourite?: boolean;
+          archived?: boolean;
+        };
+        if (sent.favourite !== undefined) server.favourite = sent.favourite;
+        if (sent.archived !== undefined) server.archived = sent.archived;
+        return archived();
+      },
+      assets: (_url, count) => {
+        const snapshot = [
+          day(1, { favourite: server.favourite }),
+          day(2, { archived: server.archived }),
+        ];
+        if (count === 1) return page(snapshot);
+        let release!: () => void;
+        const done = new Promise<void>((resolve) => (release = resolve));
+        gates.push({ snapshot, release, done });
+        return done.then(() => page(snapshot));
+      },
+    });
+    const list = await grid();
+    await fireEvent.keyDown(list, { key: "Enter" });
+    const first = await screen.findByRole("dialog", { name: label(1) });
+    await fireEvent.click(within(first).getByRole("button", { name: "Favourite" }));
+    await waitFor(() => {
+      expect(gates).toHaveLength(1);
+    });
+    await fireEvent.click(within(first).getByRole("button", { name: "Next photo" }));
+    const second = await screen.findByRole("dialog", { name: label(2) });
+    await fireEvent.click(within(second).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(gates).toHaveLength(2);
+    });
+
+    // The read that started last answers first; the older one answers after it and is stale.
+    gates[1]?.release();
+    await gates[1]?.done;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    gates[0]?.release();
+    await gates[0]?.done;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // With no confirmed change left to speak for them, the photos show what the grid holds.
+    await fireEvent.keyDown(within(second).getByRole("button", { name: "Unarchive" }), { key: "Escape" });
+    await waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    await fireEvent.keyDown(await grid(), { key: "Enter" });
+    expect(
+      within(await screen.findByRole("dialog", { name: label(2) })).getByRole("button", { name: "Unarchive" }),
+    ).not.toBeNull();
   });
 
   it("a_failed_read_after_a_write_keeps_the_photos_on_screen", async () => {
