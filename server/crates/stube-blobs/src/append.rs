@@ -678,17 +678,22 @@ async fn complete_upload(
         })
         .await
         .map_err(Problem::from)?;
-    let completion = serde_json::json!({
-        "upload_id": id.to_string(),
-        "blake3": meta.hash.to_string(),
-        "sha256": base64::engine::general_purpose::STANDARD.encode(meta.sha256),
-        "size": size,
-        "media_type": upload.media_type,
-        "claim_expires_at": store
+    // The same struct the single-request creation answers with, so both paths emit the
+    // declared completion contract (an RFC 3339 `claim_expires_at`).
+    let completion = BlobUploadCompletion {
+        upload_id: id.to_string(),
+        blake3: meta.hash.to_string(),
+        sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
+        size,
+        media_type: upload.media_type.clone(),
+        claim_expires_at: store
             .claim_expiry(scope, account, &meta.hash)
             .await
-            .map_err(Problem::from)?,
-    });
+            .map_err(Problem::from)?
+            .unwrap_or_else(time::OffsetDateTime::now_utc),
+    };
+    let completion =
+        serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
     store
         .mark_complete(scope, account, id, &meta.hash, size, &completion, replay)
         .await
@@ -1021,14 +1026,32 @@ fn replay_completion(upload: &crate::upload::Upload) -> Response {
             (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
             (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
         ],
-        Json(
+        Json(legacy_claim_normalized(
             upload
                 .last_response
                 .clone()
                 .unwrap_or(serde_json::Value::Null),
-        ),
+        )),
     )
         .into_response()
+}
+
+/// `completion` with a `claim_expires_at` that an earlier server stored as time's compact
+/// tuple (`[year, ordinal, hour, minute, second, nanosecond, offset…]`) rewritten as RFC 3339.
+/// Anything else, including a tuple that does not parse, is returned as it is.
+fn legacy_claim_normalized(mut completion: serde_json::Value) -> serde_json::Value {
+    let Some(claim) = completion.get_mut("claim_expires_at") else {
+        return completion;
+    };
+    if !claim.is_array() {
+        return completion;
+    }
+    if let Ok(parsed) = serde_json::from_value::<time::OffsetDateTime>(claim.clone())
+        && let Ok(text) = parsed.format(&time::format_description::well_known::Rfc3339)
+    {
+        *claim = serde_json::Value::String(text);
+    }
+    completion
 }
 
 /// The stored answer to an append that already happened.
@@ -1117,6 +1140,27 @@ mod tests {
             BlobError::InsufficientStorage {
                 scope: stube_sdk::QuotaScope::Instance
             }
+        );
+    }
+
+    #[test]
+    fn a_legacy_tuple_claim_is_rewritten_as_rfc_3339_and_anything_else_is_kept() {
+        let legacy = serde_json::json!({
+            "size": 5,
+            "claim_expires_at": [2026, 348, 14, 51, 15, 481_361_000, 0, 0, 0],
+        });
+        let current = serde_json::json!({"claim_expires_at": "2026-12-14T14:51:15.481361Z"});
+        let unparsable = serde_json::json!({"claim_expires_at": [1, 2]});
+
+        assert_eq!(
+            legacy_claim_normalized(legacy)["claim_expires_at"],
+            "2026-12-14T14:51:15.481361Z"
+        );
+        assert_eq!(legacy_claim_normalized(current.clone()), current);
+        assert_eq!(legacy_claim_normalized(unparsable.clone()), unparsable);
+        assert_eq!(
+            legacy_claim_normalized(serde_json::Value::Null),
+            serde_json::Value::Null
         );
     }
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:stube_api/stube_api.dart';
 import 'package:test/test.dart';
 
@@ -34,6 +36,38 @@ void main() {
 
       expect(completion.mediaType, isNull);
       expect(completion.toJson().containsKey('media_type'), isFalse);
+    });
+  });
+
+  group('the body of a real append completion', () {
+    // Captured from `PATCH /api/v1/uploads/{id}` with `Upload-Complete: ?1`.
+    const captured =
+        '{"blake3":"ea8f163db38682925e4491c5e58d4bb3506ef8c14eb78a86e908c5624a67200f",'
+        '"claim_expires_at":"2026-12-14T14:51:49.19109Z","media_type":null,'
+        '"sha256":"LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=","size":5,'
+        '"upload_id":"01a26fe3-7c2b-77f5-aff5-40e925a7ea9a"}';
+
+    test('decodes', () {
+      final completion = BlobUploadCompletion.fromJson(
+        jsonDecode(captured) as Map<String, dynamic>,
+      );
+
+      expect(completion.size, 5);
+      expect(completion.mediaType, isNull);
+      expect(
+        completion.claimExpiresAt,
+        DateTime.utc(2026, 12, 14, 14, 51, 49, 191, 90),
+      );
+    });
+
+    test('the old compact array form does not decode', () {
+      final legacy = jsonDecode(captured) as Map<String, dynamic>
+        ..['claim_expires_at'] = [2026, 348, 14, 51, 15, 481361000, 0, 0, 0];
+
+      expect(
+        () => BlobUploadCompletion.fromJson(legacy),
+        throwsA(isA<Error>()),
+      );
     });
   });
 }

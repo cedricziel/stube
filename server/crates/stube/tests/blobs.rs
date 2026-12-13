@@ -1858,6 +1858,77 @@ async fn repeat_completion_replays_201() {
     assert_eq!(again.header("upload-complete"), Some("?1"));
 }
 
+/// The `claim_expires_at` of a completion, parsed as RFC 3339.
+fn completion_claim(doc: &serde_json::Value) -> time::OffsetDateTime {
+    let text = doc["claim_expires_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("claim_expires_at is not a string: {doc}"));
+    time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|error| panic!("{text}: {error}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_completion_and_its_replay_match_the_completion_schema() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+
+    let done = fx.patch(&id, 0, "hello", true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    for key in ["upload_id", "blake3", "sha256", "size", "media_type"] {
+        assert!(doc.get(key).is_some(), "{key} missing: {doc}");
+    }
+    assert_eq!(doc["upload_id"], id);
+    assert_eq!(doc["size"], 5);
+    // The claim is the one `check` reports for the blob the upload produced.
+    let hash = doc["blake3"].as_str().unwrap();
+    let checked = fx.send_json(&fx.alice, "/api/v1/blobs/check", &check_body(&[hash]), &[]);
+    let (_, expires_at) = present(&checked).remove(0);
+    let expected =
+        time::OffsetDateTime::parse(&expires_at, &time::format_description::well_known::Rfc3339)
+            .unwrap();
+    assert_eq!(completion_claim(&doc), expected, "{doc}");
+
+    // The client lost the response and asks again at the final offset.
+    let again = fx.patch(&id, 5, "", true);
+
+    assert_eq!(again.status, 201, "{}", again.text());
+    assert_eq!(again.body, done.body, "{}", again.text());
+    assert_eq!(
+        completion_claim(&serde_json::from_slice(&again.body).unwrap()),
+        expected
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_completion_stored_in_the_legacy_array_form_replays_as_rfc_3339() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let done = fx.patch(&id, 0, "hello", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+    // What an earlier server stored: the claim expiry in time's compact tuple form.
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.uploads SET last_response = jsonb_set(last_response, \
+         '{claim_expires_at}', '[2026,348,14,51,15,481361000,0,0,0]'::jsonb)",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let again = fx.patch(&id, 5, "", true);
+
+    assert_eq!(again.status, 201, "{}", again.text());
+    let doc: serde_json::Value = serde_json::from_slice(&again.body).unwrap();
+    assert_eq!(
+        doc["claim_expires_at"], "2026-12-14T14:51:15.481361Z",
+        "{doc}"
+    );
+    assert_eq!(doc["blake3"], blake3::hash(b"hello").to_hex().to_string());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn append_after_completion_is_409_upload_completed() {
     let fx = Fixture::new().await;
