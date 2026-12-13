@@ -127,11 +127,12 @@ describe("Photos bulk state in a real browser", () => {
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
     expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
-    // The list is read again after the write, and a month shows its tiles only once it has been.
+    // The list is read again after the write. The tiles stay on screen meanwhile, so the month
+    // is loaded only once that read has landed.
     await waitFor(() => {
       expect(options()).toHaveLength(3);
+      expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
     });
-    expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
   });
 
   it("bulk_archive_by_keyboard_focus_and_status", async () => {

@@ -13,6 +13,7 @@
     parseResults,
     problemTitle,
   } from "./bulk.ts";
+  import { emptyState } from "./empty-state.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
@@ -375,12 +376,27 @@
   const view = $derived(route.query.get("view") ?? "timeline");
   /** What the selection offers: the assets as the grid shows them decide the labels. */
   const labels = $derived(bulkLabels(loadedItems.filter((item) => selection.ids.has(item.id)), view));
-  const kind = $derived(route.query.get("kind"));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
   let views: HTMLElement | undefined = $state();
+  /** The media type the route filters by; anything but a video or photo means every kind. */
+  const mediaKind = $derived.by(() => {
+    const raw = route.query.get("kind");
+    return raw === "video" || raw === "photo" ? raw : "all";
+  });
+  /** What the requests carry: no `kind` for every kind, never a value the route holds unchecked. */
+  const kind = $derived(mediaKind === "all" ? null : mediaKind);
+  const emptyText = $derived(emptyState(view, mediaKind));
+
+  function showKind(next: string): void {
+    const query = new SvelteURLSearchParams(route.query);
+    if (next === "photo" || next === "video") query.set("kind", next);
+    else query.delete("kind");
+    const text = query.toString();
+    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+  }
 
   function showView(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
@@ -885,6 +901,19 @@
           onchange={showView}
         />
       </div>
+      <div class="kinds">
+        <RadioGroup
+          legend="Media type"
+          options={[
+            { value: "all", label: "All" },
+            { value: "photo", label: "Photos" },
+            { value: "video", label: "Videos" },
+          ]}
+          value={mediaKind}
+          name="photos-kind"
+          onchange={showKind}
+        />
+      </div>
       <Button
         aria-pressed={selecting}
         onclick={() => {
@@ -955,13 +984,9 @@
       void initialize();
     }} /></div>
   {:else if buckets.length === 0}
-    <div class="state">{#if archive}
-        <EmptyState icon="archive" title="Nothing archived" description="Archived photos appear here." />
-      {:else if favourites}
-        <EmptyState icon="photos" title="No favourites yet" description="Favourite a photo and it will appear here." />
-      {:else}
-        <EmptyState icon="photos" title="No photos yet" description="Photos will appear here when they are ready." />
-      {/if}</div>
+    <div class="state">
+      <EmptyState icon={emptyText.icon} title={emptyText.title} description={emptyText.description} />
+    </div>
   {:else}
     <div
       bind:this={viewport}
@@ -1113,18 +1138,21 @@
   .topbar {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6);
     border-bottom: 1px solid var(--line);
   }
-  .views :global(.group) {
+  .views :global(.group),
+  .kinds :global(.group) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-4);
   }
-  .views :global(legend) {
+  .views :global(legend),
+  .kinds :global(legend) {
     float: inline-start;
     margin: 0 var(--space-3) 0 0;
   }
