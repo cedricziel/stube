@@ -158,7 +158,10 @@ void main() {
       return http.Response('{}', revokeStatus);
     }
     if (request.url.path == '/oauth/token') {
-      refreshed.add(request.bodyFields['refresh_token']!);
+      refreshed.add(
+        request.bodyFields['refresh_token'] ??
+            request.bodyFields['subject_token']!,
+      );
       await tokenGate?.future;
       if (tokenStatus != 200) {
         return http.Response(
@@ -1740,6 +1743,178 @@ void main() {
         reason: 'the account lock is free',
       );
     });
+
+    for (final path in ['refresh', 'switchHousehold']) {
+      for (final throwing in [false, true]) {
+        test(
+          'revoked_${path}_with_a_failing_keystore_delete_'
+          '${throwing ? 'and_a_throwing_callback_' : ''}forgets_memory',
+          () async {
+            final notified = <String>[];
+            final s = sessions(
+              onRevoked: (record) {
+                notified.add(record.accountId);
+                if (throwing) {
+                  throw StateError('app bug $_refresh');
+                }
+              },
+            );
+            final a = (await adoptOk(s)).session;
+            expect(a.tokens.accessToken, _access);
+            store.failDeletes = true;
+            tokenStatus = 400;
+            final escaped = <Object>[];
+
+            Object? result;
+            try {
+              result = path == 'refresh'
+                  ? await a.tokens.refresh()
+                  : await a.tokens.switchHousehold(
+                      'stube:identity:household:h2',
+                    );
+            } on Object catch (error) {
+              escaped.add(error);
+            }
+
+            expect(escaped, isEmpty, reason: 'nothing escapes');
+            expect(
+              result,
+              path == 'refresh' ? isNull : HouseholdSwitch.failed,
+              reason: 'the documented failure for a revoked session',
+            );
+            expect(a.tokens.accessToken, isNull, reason: 'memory is cleared');
+            expect(a.tokens.accessTokenExpiresAt, isNull);
+            expect(notified, [_subject], reason: 'told once');
+            expect(secretOf(_subject), _refresh, reason: 'still stored');
+            expect(
+              [result.toString(), notified.toString()].join(),
+              isNot(contains(_refresh)),
+            );
+            final lock = await LockFile.acquire(
+              File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock'),
+              timeout: const Duration(milliseconds: 200),
+            );
+            await lock.release();
+
+            // The old access token is not reused; asking again retries.
+            expect(await a.tokens.accessTokenFor(), isNull);
+            expect(notified, [_subject, _subject], reason: 'retried');
+            store.failDeletes = false;
+            expect(await a.tokens.refresh(), isNull);
+            expect(secretOf(_subject), '', reason: 'the retry deleted it');
+            final restored = await sessions().restore([noRevocation()]);
+            expect(restored.signedOut.map((r) => r.accountId), [_subject]);
+          },
+        );
+      }
+    }
+
+    test(
+      'a_hook_that_takes_the_same_accounts_lock_cannot_hang_sign_out',
+      () async {
+        final s = sessions(signOutLock: const Duration(milliseconds: 150));
+        final a = (await adoptOk(s)).session;
+        final inHook = <Object>[];
+        hooks.beforeSecond = () async {
+          inHook
+            ..add(
+              await sessions(lock: const Duration(milliseconds: 150))
+                  .adopt(_server(), _signedIn(refresh: 'refresh-NEW')),
+            )
+            ..add(await s.signOut(a));
+        };
+        final stopwatch = Stopwatch()..start();
+
+        final outcome = await s.signOut(a);
+
+        expect(outcome, isA<AccountSignedOut>());
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+        expect(inHook[0], _failed(AdoptFailure.accountLocked));
+        expect(
+          inHook[1],
+          isA<AccountSignOutBlocked>().having(
+            (o) => o.reason,
+            'reason',
+            SignOutBlock.accountLocked,
+          ),
+        );
+        expect(secretOf(_subject), '', reason: 'the hook stored nothing');
+      },
+    );
+
+    test(
+      'a_revoked_secret_that_cannot_be_deleted_forgets_the_memory',
+      () async {
+        final s = sessions();
+        final a = (await adoptOk(s, server: revocable())).session;
+        expect(a.tokens.accessToken, _access);
+        store.failDeletes = true;
+
+        final outcome = await s.signOut(a);
+
+        expect(
+          outcome,
+          isA<AccountSignOutPartial>().having(
+            (o) => o.leftover,
+            'leftover',
+            SignOutLeftover.revokedSecret,
+          ),
+        );
+        expect(revoked, [_refresh]);
+        expect(a.tokens.accessToken, isNull, reason: 'dead at the server');
+        expect(a.tokens.accessTokenExpiresAt, isNull);
+        final lock = await LockFile.acquire(
+          File('${base.path}/locks/${_lockName(keyOf(_subject))}.lock'),
+          timeout: const Duration(milliseconds: 200),
+        );
+        await lock.release();
+        tokenStatus = 400;
+        expect(await a.tokens.accessTokenFor(), isNull, reason: 'not reused');
+        expect(
+          [outcome.toString(), refreshed.toString()].join().contains(_access),
+          isFalse,
+          reason: 'no request or message carries the access token',
+        );
+        expect(outcome.toString(), isNot(contains(_refresh)));
+      },
+    );
+
+    test(
+      'a_not_revoked_secret_that_cannot_be_deleted_keeps_the_memory',
+      () async {
+        for (final skipped in [false, true]) {
+          store.values.clear();
+          store.failDeletes = false;
+          revoked.clear();
+          revokeStatus = skipped ? 200 : 500;
+          final s = sessions();
+          final a = (await adoptOk(
+            s,
+            server: skipped ? noRevocation() : revocable(),
+          )).session;
+          store.failDeletes = true;
+
+          final outcome = await s.signOut(a);
+
+          expect(
+            outcome,
+            isA<AccountSignOutPartial>().having(
+              (o) => o.leftover,
+              'leftover',
+              SignOutLeftover.secret,
+            ),
+            reason: skipped ? 'skipped' : 'refused',
+          );
+          expect(a.tokens.accessToken, _access, reason: 'kept to retry');
+          expect(a.tokens.accessTokenExpiresAt, isNotNull);
+          expect(secretOf(_subject), _refresh);
+          expect(outcome.toString(), isNot(contains(_refresh)));
+          expect(outcome.toString(), isNot(contains(_access)));
+          store.failDeletes = false;
+          expect(await s.signOut(a), isA<AccountSignedOut>(), reason: 'retry');
+        }
+      },
+    );
 
     test(
       'a_revoked_session_signs_out_and_keeps_the_record_and_folder',

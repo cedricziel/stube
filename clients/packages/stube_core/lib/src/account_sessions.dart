@@ -204,6 +204,16 @@ class RestoreResult {
 /// (a single shared cookie store, a single queue), it must do nothing for that
 /// callback rather than clear another account's. They run under the signed-out
 /// account's lock, once each; one that throws changes no outcome.
+///
+/// Because they run with that lock held, a hook must never take or wait for
+/// the same account's lock: it must not call [AccountSessions.adopt],
+/// [AccountSessions.restore] or [AccountSessions.signOut] for that account, or
+/// anything on its `TokenManager`. Those calls cannot succeed until the hook
+/// returns. [AccountSessions.adopt], [AccountSessions.restore] and
+/// [AccountSessions.signOut] give up after their lock timeouts
+/// (`accountLocked`, `AccountSignOutBlocked`) and the sign-out then finishes,
+/// but `TokenManager` calls wait for the manager's own lock timeout, 40
+/// seconds by default.
 class AccountSignOutHooks {
   /// Creates the hooks.
   const AccountSignOutHooks({
@@ -264,8 +274,8 @@ enum SignOutLeftover {
   secret,
 
   /// The server confirmed the revocation but the refresh token could not be
-  /// deleted: it is dead at the server and still stored here, and nothing else
-  /// was touched. The next refresh gets `invalid_grant`, which deletes the
+  /// deleted: it is dead at the server and still stored here, the session's
+  /// access token is forgotten from memory, and nothing else was touched. The next refresh gets `invalid_grant`, which deletes the
   /// secret, calls `onRevoked` and leaves the account signed out.
   revokedSecret,
 

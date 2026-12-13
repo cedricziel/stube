@@ -363,9 +363,7 @@ class TokenManager {
       }
       if (response.statusCode == 400 && _isInvalidGrant(response)) {
         // Reuse was detected or the family was revoked: the token is dead.
-        await _secrets.delete(_refreshKey);
-        _forget();
-        _notifySignedOut();
+        await _revoked();
         return null;
       }
       if (response.statusCode != 200) {
@@ -444,9 +442,7 @@ class TokenManager {
       }
       if (response.statusCode == 400 && json?['error'] == 'invalid_grant') {
         // The family is revoked: the account signs in again.
-        await _secrets.delete(_refreshKey);
-        _forget();
-        _notifySignedOut();
+        await _revoked();
         return HouseholdSwitch.failed;
       }
       if (response.statusCode != 200) {
@@ -528,6 +524,12 @@ class TokenManager {
       try {
         await _secrets.delete(_refreshKey);
       } on Object {
+        if (revoked) {
+          // Dead at the server: keeping its access token only makes requests
+          // fail. A token that was not revoked may still be live, so the
+          // session stays as it was and the person can try again.
+          _forget();
+        }
         throw SignOutSecretFailure(revoked: revoked);
       }
       _forget();
@@ -539,6 +541,28 @@ class TokenManager {
   }
 
   String get _refreshKey => refreshTokenKey(_accountKey);
+
+  /// The server ended the session (`invalid_grant`): the access token and
+  /// expiry in memory are forgotten whatever the keystore does, the stored
+  /// refresh token is deleted, and the app is told once.
+  ///
+  /// A keystore that cannot delete is not an error to the caller: the refresh
+  /// or exchange still fails as a revoked session does, and the token stays
+  /// stored. The next refresh, exchange or restore sends it again, gets
+  /// `invalid_grant` again and retries the delete. Nothing about the token is
+  /// kept in the failure or logged.
+  Future<void> _revoked() async {
+    try {
+      try {
+        await _secrets.delete(_refreshKey);
+      } finally {
+        _forget();
+      }
+    } on Object {
+      // Stays stored and dead; see above.
+    }
+    _notifySignedOut();
+  }
 
   /// Tells the app the server ended the session. The secret is already gone;
   /// an app callback that throws must not turn the documented refresh result
