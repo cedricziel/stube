@@ -161,3 +161,25 @@ abstract interface class LibrarySource {
   /// hashing step does, and only for resources that need backing up.
   Stream<List<int>> open(String localId, String resource);
 }
+
+/// The platform photo library failed. Carries no id, name or path, only the
+/// runtime type of what was thrown.
+final class LibraryPlatformFailed implements Exception {
+  /// A platform failure whose cause had runtime type [causeType].
+  const LibraryPlatformFailed(this.causeType);
+
+  /// The cause's runtime type, never its message.
+  final String causeType;
+
+  @override
+  String toString() => 'LibraryPlatformFailed';
+}
+
+/// A source cannot read content yet (mobile-apps 12.2).
+final class LibraryOpenUnsupported implements Exception {
+  /// The fixed-code refusal.
+  const LibraryOpenUnsupported();
+
+  @override
+  String toString() => 'LibraryOpenUnsupported';
+}

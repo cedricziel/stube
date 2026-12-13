@@ -1,0 +1,67 @@
+import 'library_source.dart';
+
+/// What the operating system says about the app's photo-library permission.
+///
+/// The values are the platform's own, kept apart from [LibraryAccess] so the
+/// adapter owns the mapping and a test can cover every one.
+enum PlatformPermission {
+  /// The person has not been asked.
+  notDetermined,
+
+  /// A policy forbids access and the person cannot change it.
+  restricted,
+
+  /// The person refused.
+  denied,
+
+  /// The person allowed the whole library.
+  authorized,
+
+  /// The person allowed a selection.
+  limited,
+}
+
+/// One asset as the platform reports it, in plain fields.
+final class PlatformAsset {
+  /// An asset [id] of [kind] named [title].
+  const PlatformAsset({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.modifiedAt,
+    this.createdAt,
+    this.isLivePhoto = false,
+  });
+
+  /// The platform's asset id (Android MediaStore `_id`, iOS
+  /// `localIdentifier`).
+  final String id;
+
+  /// Photo or video; the platform seam returns nothing else.
+  final LibraryKind kind;
+
+  /// The main resource's file name; empty when the platform has none.
+  final String title;
+
+  /// When the platform last modified the asset, in UTC.
+  final DateTime modifiedAt;
+
+  /// When the media was taken, in UTC, if the platform knows.
+  final DateTime? createdAt;
+
+  /// Whether the asset is a Live Photo (iOS only; Android is always false).
+  final bool isLivePhoto;
+}
+
+/// The two things the backup reads from the operating system's photo library.
+///
+/// Nothing here can ask the person for access, so a caller cannot prompt by
+/// accident: asking is a screen's decision (mobile-apps 15.2), not the scan's.
+abstract interface class PhotoLibraryPlatform {
+  /// The permission as it stands now, without prompting.
+  Future<PlatformPermission> permission();
+
+  /// Page [page] (from 0) of [size] photos and videos, newest first by when
+  /// they were taken; an empty list past the end.
+  Future<List<PlatformAsset>> assetPage({required int page, required int size});
+}

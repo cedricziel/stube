@@ -119,7 +119,11 @@ Future<ScanOutcome> scanLibrary(
     rethrow;
   } on Object catch (cause, stack) {
     Error.throwWithStackTrace(
-      LibraryScanFailed(cause.runtimeType.toString()),
+      LibraryScanFailed(
+        cause is LibraryPlatformFailed
+            ? cause.causeType
+            : cause.runtimeType.toString(),
+      ),
       stack,
     );
   }
