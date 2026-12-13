@@ -213,8 +213,8 @@ function open(
       answerOnce(() => held, key);
       return answer;
     },
-    failNext(status: number, key = "2026-07") {
-      const problem = { type: "about:blank", title: "Gone", status };
+    failNext(status: number, key = "2026-07", type = "about:blank") {
+      const problem = { type, title: "Gone", status };
       answerOnce(
         () =>
           new Response(JSON.stringify(problem), {
@@ -5585,6 +5585,48 @@ describe("Photos preview viewer", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(shown()).toEqual(ids(2, 4));
+    });
+
+    describe("a kind the filter does not know", () => {
+      const route = "/?kind=foo&view=favourites";
+      const requests = (app: ReturnType<typeof open>) =>
+        app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets"));
+
+      it("unknown_kind_requests_buckets_without_kind", async () => {
+        const app = open(library(), gone, { kind: "user" }, route);
+        await tiles();
+
+        const lists = requests(app).filter((call) => call.includes("buckets?"));
+        expect(lists.length).toBeGreaterThan(0);
+        for (const call of lists) expect(call).toBe("GET /api/photos/v1/timeline/buckets?view=favourites");
+      });
+
+      it("unknown_kind_requests_months_without_kind", async () => {
+        const app = open(library(), gone, { kind: "user" }, route);
+        await tiles();
+
+        const months = requests(app).filter((call) => call.includes("buckets/2026-07"));
+        expect(months.length).toBeGreaterThan(0);
+        for (const call of months)
+          expect(call).toBe("GET /api/photos/v1/timeline/buckets/2026-07?view=favourites");
+      });
+
+      it("unknown_kind_shows_all_and_retry_recovers", async () => {
+        const app = open(library(), gone, { kind: "user" }, route);
+        app.failNext(503, "2026-07", "urn:stube:problem:internal");
+        const retry = await screen.findByRole("button", { name: "Try again" });
+        expect(checked("All")).toBe(true);
+
+        await fireEvent.click(retry);
+
+        await waitFor(() => {
+          expect(shown()).toEqual(ids(4, 5));
+        });
+        expect(checked("All")).toBe(true);
+        expect(requests(app).filter((call) => call.includes("kind="))).toEqual([]);
+        // The route is left as it was.
+        expect(app.ctx.calls.navigate).toEqual([]);
+      });
     });
 
     it("kind_empty_states", async () => {
