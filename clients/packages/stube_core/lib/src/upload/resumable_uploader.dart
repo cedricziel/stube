@@ -5,6 +5,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'exchange.dart';
 import 'failure.dart';
+import 'session.dart';
 import 'state_store.dart';
 import 'upload_source.dart';
 import 'wire.dart';
@@ -43,11 +44,22 @@ class ResumableUploader {
   /// Throws [ArgumentError] when [chunkBytes] is not positive, before any request.
   ///
   /// [newIdempotencyKey] makes the creation key; the default is 128 random bits.
+  ///
+  /// [session] tells whether the account is still signed in. It is asked once, and only
+  /// when a call ends in a `401 unauthenticated` (the client has then refreshed or given
+  /// up, and a body is never replayed): [UploadSession.alive] is
+  /// [UploadFailureKind.authRetry], [UploadSession.signedOut]
+  /// [UploadFailureKind.signInRequired], and [UploadSession.indeterminate], or a probe that
+  /// throws or rejects, [UploadFailureKind.sessionUnavailable]. Without it every such
+  /// refusal is [UploadFailureKind.authRetry]. No other failure asks it, and none clears
+  /// the saved state. The app resets a known revocation when a new sign-in stores a token
+  /// (see [uploadSessionFrom]).
   ResumableUploader({
     required StubeClient client,
     required this._store,
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
+    this._session,
   }) : chunkBytes = _positive(chunkBytes),
        _client = client,
        _core = CoreApi(client),
@@ -61,6 +73,7 @@ class ResumableUploader {
   final CoreApi _core;
   final UploadStateStore _store;
   final String Function() _newKey;
+  final Future<UploadSession> Function()? _session;
 
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] (64 lowercase hex
   /// digits), remembering its progress under [itemKey].
@@ -98,8 +111,30 @@ class ResumableUploader {
           return stop.failure.withStateCleanupFailed();
         }
       }
+      if (stop.unauthenticated) return await _bySession(stop.failure);
       return stop.failure;
     }
+  }
+
+  /// The failure for a refused token, once the session probe has said what is left.
+  Future<UploadFailure> _bySession(UploadFailure refused) async {
+    final probe = _session;
+    if (probe == null) return refused;
+    final UploadSession session;
+    try {
+      session = await probe();
+    } on Object {
+      return const UploadFailed(UploadFailureKind.sessionUnavailable);
+    }
+    return switch (session) {
+      UploadSession.alive => refused,
+      UploadSession.signedOut => const UploadFailed(
+        UploadFailureKind.signInRequired,
+      ),
+      UploadSession.indeterminate => const UploadFailed(
+        UploadFailureKind.sessionUnavailable,
+      ),
+    };
   }
 
   Future<UploadResult> _run(
