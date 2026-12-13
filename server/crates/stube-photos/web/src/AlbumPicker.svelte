@@ -11,12 +11,15 @@
     api,
     signal,
     onsubmit,
+    ondone,
   }: {
     open?: boolean;
     api: ApiAccess;
     signal: AbortSignal;
     /** Adds to the chosen album; the picker closes when it answers ok. */
     onsubmit: (album: AlbumSummary) => Promise<PickerOutcome>;
+    /** The add worked and the picker has closed, focus back where it was; `message` is the news. */
+    ondone?: (message: string) => void;
   } = $props();
 
   const group = $props.id();
@@ -32,6 +35,8 @@
   let message: string | null = $state(null);
   let retrying = $state(false);
   let creating = $state(false);
+  /** The news of an add that worked, for the moment the dialog has closed. */
+  let done: string | null = null;
   /**
    * The album a create made in this opening, with the number of list reads started by then. A read
    * that started before it may not know the album, so it is added to that list; a read that started
@@ -70,6 +75,7 @@
           made = null;
           message = null;
           retrying = false;
+          done = null;
           void load(false);
         }
       });
@@ -201,6 +207,7 @@
       const outcome = await onsubmit(album);
       if (mine !== session) return;
       if (outcome.ok) {
+        done = outcome.message ?? "";
         open = false;
         return;
       }
@@ -219,6 +226,12 @@
     } finally {
       if (pending === mine) pending = null;
     }
+  }
+
+  function closed(): void {
+    const news = done;
+    done = null;
+    if (news !== null) ondone?.(news);
   }
 
   /** Whether a callback of the New album dialog made for `token` still belongs to this picker. */
@@ -247,7 +260,7 @@
   }
 </script>
 
-<Dialog bind:open title="Add to album">
+<Dialog bind:open title="Add to album" onclose={closed}>
   <form
     bind:this={form}
     class="form"
