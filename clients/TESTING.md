@@ -61,6 +61,44 @@ system then does needs a device. **Every item here is PENDING: nothing below is
 claimed to work until a person has run it.** Use a library with a few hundred
 items, including a Live Photo, a video and an edited photo.
 
+### iOS limited-library validation target
+
+This test-only entry point calls `PhotoManagerLibrarySource` with the real
+`PhotoManagerPlatform`. It reads the existing permission state and enumerates
+only when that state is already `limited`. It does not request permission,
+invoke `PhotoManager.requestPermission*`, call `scanLibrary`, open media, access
+the backup ledger, or make network requests. It compares the enumerated local
+IDs against an operator-supplied exact fixture set using SHA-256 fingerprints;
+matching only the count is insufficient. Neither IDs, hashes, names, contents,
+paths nor exception messages are printed. The one validation line reports the
+aggregate permission state, count and exact-set match. Flutter may also print
+ordinary build and test-runner status.
+
+Prerequisites:
+
+- A physical iOS device with a development build/install path available.
+- In iOS Settings, grant Photos access as **Limited Access** and select the
+  known fixture items. Keep a private trusted inventory of those exact items'
+  PhotoKit local identifiers; prepare their lowercase SHA-256 fingerprints
+  locally. Do not put identifiers or fingerprints in source control or logs.
+- Set `STUBE_IOS_LIMITED_FIXTURE_SHA256` in the shell to the comma-separated
+  fingerprint list. An empty or malformed list cannot pass.
+
+From `clients/apps/photos`, run (replace the device UDID and use the prepared
+private fingerprint value):
+
+```sh
+export STUBE_IOS_LIMITED_FIXTURE_SHA256='<comma-separated lowercase SHA-256 fingerprints>'
+/home/node/flutter/bin/flutter test integration_test/ios_limited_library_validation_test.dart \
+  -d '<ios-device-udid>' \
+  --dart-define="STUBE_IOS_LIMITED_FIXTURE_SHA256=$STUBE_IOS_LIMITED_FIXTURE_SHA256"
+```
+
+The entry point fails unless iOS reports `limited` and the complete enumerated
+ID set equals the known fixture set. Do not interpret a matching count by
+itself as proof. Do not run this target with full access to a personal library.
+It has not been run on a device; device verification remains **PENDING**.
+
 - **Permission states, without prompts.** With access never asked, denied,
   restricted (iOS, with a Screen Time restriction), limited and full, the app
   reports each state and a scan raises no system prompt. On Android, check
