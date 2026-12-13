@@ -1367,6 +1367,10 @@ async fn start_identity_and_modules<'a>(
                         &services.household_modules,
                     ))),
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
+                    Arc::new(stube_mcp::audit::Audit::new(
+                        Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
+                        services.sealer.as_ref(),
+                    )),
                 ),
                 state,
             ),

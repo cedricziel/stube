@@ -23,9 +23,10 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, RoleServer};
 use stube_sdk::{CoreProblem, Principal, Problem};
 
+use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::pipeline::{CallCtx, Dispatch, Pipeline, guarded};
+use crate::pipeline::{CallCtx, Dispatch, Pipeline, settle};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -42,6 +43,7 @@ pub struct StubeMcp {
     catalog: Arc<Catalog>,
     enablement: Arc<Enablement>,
     pipeline: Arc<Pipeline>,
+    audit: Arc<Audit>,
 }
 
 impl StubeMcp {
@@ -52,6 +54,7 @@ impl StubeMcp {
         catalog: Arc<Catalog>,
         enablement: Arc<Enablement>,
         dispatch: Arc<dyn Dispatch>,
+        audit: Arc<Audit>,
     ) -> Self {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
@@ -66,6 +69,7 @@ impl StubeMcp {
             pipeline: Arc::new(Pipeline::new(Arc::clone(&catalog), dispatch)),
             catalog,
             enablement,
+            audit,
         }
     }
 
@@ -148,9 +152,51 @@ impl ServerHandler for StubeMcp {
             || serde_json::Value::Object(serde_json::Map::new()),
             serde_json::Value::Object,
         );
+        let arguments_hmac = self.audit.arguments_hmac(&args);
+        let started = Instant::now();
         let call = self.pipeline.call(&request.name, &view, &ctx, args);
-        Ok(guarded(call).await?.into())
+        let (result, verdict) = settle(call).await;
+        if let Some(verdict) = verdict {
+            let verdict = verdict.or_cancelled(context.ct.is_cancelled());
+            if let (Some(account), Some(client)) = (principal.account_id(), principal.client_id()) {
+                self.audit
+                    .record(Entry {
+                        household,
+                        account,
+                        client: client.clone(),
+                        tool: request.name.to_string(),
+                        arguments_hmac,
+                        outcome: verdict.outcome,
+                        problem_type: verdict.problem_type,
+                        protocol_version: protocol_version(&context),
+                        duration_ms: i32::try_from(started.elapsed().as_millis())
+                            .unwrap_or(i32::MAX),
+                        count: 1,
+                    })
+                    .await;
+            } else {
+                tracing::error!("an authenticated call had no account or client to audit");
+            }
+        }
+        Ok(result?.into())
     }
+}
+
+/// The revision the request speaks: its `MCP-Protocol-Version` header, else the version
+/// negotiated for the session or named in `_meta`, else the newest this host implements.
+fn protocol_version(context: &RequestContext<RoleServer>) -> String {
+    context
+        .extensions
+        .get::<http::request::Parts>()
+        .and_then(|parts| parts.headers.get(&crate::peek::MCP_PROTOCOL_VERSION))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .or_else(|| {
+            context
+                .protocol_version()
+                .map(|version| version.as_str().to_owned())
+        })
+        .unwrap_or_else(|| VERSIONS[0].as_str().to_owned())
 }
 
 /// The caller and approval the bearer layer attached to the HTTP request.
@@ -199,6 +245,7 @@ pub fn router(
     catalog: Arc<Catalog>,
     enablement: Arc<Enablement>,
     dispatch: Arc<dyn Dispatch>,
+    audit: Arc<Audit>,
 ) -> Router {
     let mut allowed = vec![server_origin.to_owned()];
     allowed.extend(config.allowed_origins.iter().cloned());
@@ -222,6 +269,7 @@ pub fn router(
                 Arc::clone(&catalog_for_service),
                 Arc::clone(&enablement),
                 Arc::clone(&dispatch),
+                Arc::clone(&audit),
             ))
         },
         Arc::new(LocalSessionManager::default()),

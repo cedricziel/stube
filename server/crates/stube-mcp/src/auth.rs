@@ -571,9 +571,20 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )
+    }
+
+    /// An audit log that keeps its rows in memory.
+    fn audit() -> Arc<crate::audit::Audit> {
+        let sealer =
+            stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0);
+        Arc::new(crate::audit::Audit::new(
+            Arc::new(crate::audit::Memory::default()),
+            &sealer,
+        ))
     }
 
     /// A dispatcher for a test that never reaches a module.
@@ -716,6 +727,7 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )
@@ -758,6 +770,7 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::default()),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )

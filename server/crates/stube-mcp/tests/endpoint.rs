@@ -56,6 +56,15 @@ impl stube_mcp::pipeline::Dispatch for NoDispatch {
     }
 }
 
+/// An audit log that keeps its rows in memory.
+fn audit() -> std::sync::Arc<stube_mcp::audit::Audit> {
+    let sealer = stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0);
+    std::sync::Arc::new(stube_mcp::audit::Audit::new(
+        std::sync::Arc::new(stube_mcp::audit::Memory::default()),
+        &sealer,
+    ))
+}
+
 fn dispatch() -> std::sync::Arc<dyn stube_mcp::pipeline::Dispatch> {
     std::sync::Arc::new(NoDispatch)
 }
@@ -67,6 +76,7 @@ fn router() -> axum::Router {
         catalog(),
         enablement(),
         dispatch(),
+        audit(),
     )
 }
 
@@ -274,7 +284,14 @@ async fn oversized_chunked_body_is_413_problem() {
         max_request_bytes: 8,
         ..McpConfig::default()
     };
-    let router = endpoint::router(&config, ORIGIN, catalog(), enablement(), dispatch());
+    let router = endpoint::router(
+        &config,
+        ORIGIN,
+        catalog(),
+        enablement(),
+        dispatch(),
+        audit(),
+    );
     let body = Body::from_stream(futures_util::stream::iter([
         Ok::<_, std::io::Error>("{\"jsonrpc\":\"2.0\","),
         Ok("\"id\":1,\"method\":\"tools/list\"}"),
@@ -347,6 +364,7 @@ async fn tools_list_is_filtered_by_scope_and_approval() {
         catalog,
         enablement,
         dispatch(),
+        audit(),
     );
     let principal = stube_sdk::Principal::mint(
         stube_sdk::PrincipalKind::Agent,
@@ -489,6 +507,7 @@ async fn call_tool_is_structured_and_mirrored() {
         catalog,
         enablement,
         std::sync::Arc::new(ItemDispatch),
+        audit(),
     );
     let household = stube_sdk::HouseholdId::new();
     let mut request = tool_call("demo_get");
