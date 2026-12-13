@@ -6716,7 +6716,7 @@
                 }
               }
             },
-            "description": "`forbidden`: share links and principals without an account"
+            "description": "`forbidden`: a share link or a principal without an account; an album that is not the caller's is `404`, never `403`"
           },
           "404": {
             "content": {
