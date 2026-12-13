@@ -5,7 +5,7 @@
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
-  import { getAlbum, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { getAlbum, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -29,8 +29,11 @@
     openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
-    /** The album's words changed, by an edit or on being read again: whatever became of the dialog. */
-    onedited: (album: AlbumDetailData) => void;
+    /**
+     * The album's words changed, by an edit or on being read again: whatever became of the dialog.
+     * `sentAt` is when the request that brought them was sent, on the clock of `stamp`.
+     */
+    onedited: (album: AlbumDetailData, sentAt: number) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -89,17 +92,20 @@
   /**
    * Reads the album again after an edit was refused as stale, so the next save holds the revision it
    * should and the header shows what is there now. An answer for an album the screen has left is
-   * dropped.
+   * dropped, and one older than what the screen shows changes nothing: it is the album as it was.
    */
   async function reread(): Promise<AlbumDetailData | null> {
     const wanted = album?.id;
     if (wanted === undefined) return null;
+    const sentAt = stamp();
     try {
       const fresh = await getAlbum(api, wanted, signal);
-      if (album?.id !== wanted) return null;
+      const shown = album;
+      if (shown?.id !== wanted) return null;
+      if (fresh.revision < shown.revision) return shown;
       album = fresh;
       // The list's entry says what the album says now, whether or not the dialog is kept.
-      onedited(fresh);
+      onedited(fresh, sentAt);
       return fresh;
     } catch {
       return null;
@@ -107,9 +113,12 @@
   }
 
   /** The edit's answer is the album now: its header, the list's entry and the status region. */
-  function saved(edited: AlbumDetailData, late: boolean): void {
-    onedited(edited);
-    if (late || album?.id !== edited.id) return;
+  function saved(edited: AlbumDetailData, late: boolean, sentAt: number): void {
+    const shown = album;
+    // An answer older than the screen shows is the album as it was: it has nothing to say now.
+    if (shown?.id === edited.id && edited.revision < shown.revision) return;
+    onedited(edited, sentAt);
+    if (late || shown?.id !== edited.id) return;
     album = edited;
     onannounce("Album saved");
   }
