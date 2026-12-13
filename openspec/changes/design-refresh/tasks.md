@@ -4,13 +4,9 @@ Each group is one PR (< ~500 changed lines). This change adds no feature work: e
 
 ## 1. Surface register and boards section (scope `openspec`)
 
-- [ ] 1.1 Add the "Boards" section to `docs/design/README.md` with the status register; check: `openspec validate design-refresh --strict` and a relative-link check that every link in the changed files resolves.
-- [ ] 1.2 Name the owning task group beside each surface and mark each `blocked-on-implementation-prerequisite` surface with the group it waits on; check: every `Requires:` line in this file names a group and title that exist in `openspec/changes/<change>/tasks.md`.
-- [ ] 1.3 Resolve the open references below before any group that depends on them starts; check: each is replaced by a real group or removed.
-  - TODO-REQUIRES: the owning decision for persisted mobile data (the brief calls it D7; mobile-apps D7 is Android scheduling).
-  - TODO-REQUIRES: the Home and Music groups in the General app (mobile-apps groups 25 and 26 are the shell and links; music 25 and 26 are the client and web library).
-  - TODO-REQUIRES: the tablet Albums group (mobile-apps groups 30 and 32 are the shared iPad layout and the iPad Photos grid and viewer).
-  - TODO-REQUIRES: a web sign-in UI group (client-architecture group 13 is the BFF sign-in, not a screen).
+- [ ] 1.1 Add the "Boards" section to `docs/design/README.md` with the status register, counted per board; check: `openspec validate design-refresh --strict` and a relative-link check that every link in the changed files resolves.
+- [ ] 1.2 Name the owning task group beside each board and mark each `blocked-on-implementation-prerequisite` surface with the group it waits on; check: every `Requires:` line in this file names a group and title that exist in `openspec/changes/<change>/tasks.md`.
+- [ ] 1.3 Keep the scope gaps in the README accurate: the persisted mobile data decision is not in `openspec/changes` and mobile-apps D7 is Android scheduling; the XMP rule is photos "XMP space pairing (SA-1 - SA-4)"; files group 31 is OpenAPI and Dart client while the iPad Files work is mobile-apps group 31; no group builds a web sign-in screen (client-architecture group 13 is the BFF sign-in); no group builds the phone Music screen; check: each statement matches the group titles in the named changes.
 
 ## 2. Token path for new motifs (scope `ui`)
 
@@ -50,26 +46,27 @@ Requires: photos group 22 ("Web UI: viewer, selection and albums (scope `ui`)");
 - [ ] 6.1 Build the desktop album and the cover menu to their boards; check: Playwright at 1440, 1280, 712 and 390 px and a keyboard-only pass.
 - [ ] 6.2 Commission boards for map, people, mobile web and share; check: each is `designed` in the README before its screen is built.
 
-## 7. Shell and background surfaces (scope `ui`)
+## 7. Shell boards (scope `ui`)
 
-Requires: client-architecture group 19 ("Window manager"); client-architecture group 23 ("Keyboard model and accessibility"); client-architecture group 26 ("Compact mode"); client-architecture group 25 ("Background surfaces and mini-player host"); music group 27 ("Web UI: player, queue and mini-player background surface"); command-palette group 4 ("Palette UI and entry points")
+Requires: client-architecture group 19 ("Window manager"); client-architecture group 25 ("Background surfaces and mini-player host"); music group 27 ("Web UI: player, queue and mini-player background surface"); command-palette group 4 ("Palette UI and entry points"); command-palette group 5 ("Quick search over the core search service")
 
-- [ ] 7.1 Build or retrofit the window manager, keyboard model, compact mode and background surfaces to their boards; check: the acceptance matrix and the existing keyboard tests of each group.
-- [ ] 7.2 Build the Music mini-player and the command palette search board to their boards; check: Playwright at the four widths and contrast in both themes.
-- [ ] 7.3 Run a desktop-shell design round before any desktop-shell group is restyled; check: the desktop-shell surfaces are listed in the README with a status.
+- [ ] 7.1 Build the windows and dock, the Music mini-player (the mini-player only) and the search palette to the 1440 album/desktop and 1280 Files and search boards; check: Playwright at 1440, 1280, 712 and 390 px and contrast in both themes.
+- [ ] 7.2 Commission boards for what those two boards do not show: the compact and keyboard flows (client-architecture groups 26 and 23), the queue, shortcuts and commands, and desktop-shell; check: each surface is `designed` in the README before its screen changes.
 
-## 8. General app and tablet (scopes `ui`, `app-photos`, `music`)
+## 8. General app and tablet (scopes `ui`, `app-photos`)
 
-Requires: mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)"); mobile-apps group 32 ("iPad Photos grid and viewer (scope `app-photos`)"); mobile-apps group 33 ("iPad Music library and Now Playing (scope `music`)")
+Requires: mobile-apps group 25 ("General app: shell, module index and household switcher (scope `ui`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)")
 
-- [ ] 8.1 Home and Music screens in the General app, tablet Albums, and tablet Music to their boards, once the group references in task 1.3 are resolved; check: widget tests at 834 dp and 320 dp with text scale 2x.
+- [ ] 8.1 Build the 390 Home screen (task 25.1) and the 834 Albums board (task 21.1 with group 30) to their boards; check: widget tests at 834 dp and 320 dp with text scale 2x, in light and dark.
+- [ ] 8.2 Commission boards for the module index, the household switcher and More (task 25.2), links and share (mobile-apps group 26), the iPad Photos grid and viewer (group 32) and iPad Music (group 33); check: each is `designed` in the README before its screen is built.
+- [ ] 8.3 The 390 Music playlist board has no phone Music group to build it; check: the README states that gap until a group exists, and no group number is guessed.
 
 ## 9. Settings, admin, sign-in and share web (scope `ui`)
 
 Requires: client-architecture group 30 ("Settings app"); client-architecture group 31 ("Admin app: household"); client-architecture group 32 ("Instance storage overview and Admin app: instance"); client-architecture group 38 ("Public share page"); client-architecture group 40 ("Admin app: system, mail and external storage"); client-architecture group 41 ("Household Apps admin: content access")
 
 - [ ] 9.1 Commission boards for each surface, then retrofit it; check: each surface moves from `needs-design` to `designed` before its screen changes.
-- [ ] 9.2 The public share page shows no faces, people or location unless the link allows locations; check: a denied-variant test for a link view without the location option.
+- [ ] 9.2 The public share page shows no faces or people to a link visitor, and shows locations only where the photos change allows them (album option `link_show_location`, default false; never on a single-asset link); check: a denied-variant test where a link principal asks for faces or persons and gets 404 (photo-intelligence face recognition), and one where the album option is off and no location shows (photos photo-albums). The page adds no way to show more than those rules.
 
 ## 10. Files visual retrofit (deferred)
 
@@ -79,4 +76,4 @@ Requires: mobile-apps group 31 ("iPad Files browser and operations (scope `ui`)"
 
 ## 11. Verify
 
-- [ ] 11.1 Run `make check` and the `verify` skill; check: both pass, and `openspec validate design-refresh --strict` passes.
+- [ ] 11.1 Run `openspec validate design-refresh --strict` and the link check; each implementing pull request runs the checks of its own scope, and CI is the coordinator of the full set.

@@ -96,13 +96,18 @@ Every board and every screen built from one SHALL keep the invariants below, and
 
 #### Scenario: A shared album board shows a map
 
-- **WHEN** a board for a link view shows place names while the album's location option is off
+- **WHEN** a board for a link view shows place names while the album's `link_show_location` option is off, or on a single-asset link
 - **THEN** the board is sent back, and the screen shows no location
 
 #### Scenario: A person without the library relation
 
 - **WHEN** a link principal or a caller who lacks the `library` relation on a source opens an asset's info
 - **THEN** the info view shows no file path, source file or folder, because the photos design gives those only to callers who hold `library`
+
+#### Scenario: A link visitor sees people
+
+- **WHEN** a board for a link view lists faces or people
+- **THEN** the board is sent back, because a link principal gets 404 for faces and persons
 
 #### Scenario: Sharing before its backend
 
@@ -122,7 +127,7 @@ Every board and every screen built from one SHALL keep the invariants below, and
 #### Scenario: Persisted data in a board
 
 - **WHEN** a board needs data kept on the phone
-- **THEN** it cites the mobile-apps decision that owns persisted mobile data and does not define its own model
+- **THEN** it cites the decision that owns persisted mobile data and does not define its own model
 
 #### Scenario: A device name with a path separator
 

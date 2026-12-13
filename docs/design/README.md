@@ -126,33 +126,38 @@ The rules, the acceptance matrix and the privacy invariants are in the [design-p
 
 ### Roadmap by status
 
-**Photos phone**
+Status counts per board, not per area. Group numbers refer to each change's own `tasks.md` under `openspec/changes/`.
 
-- Shipped, needs retrofit: connect, sign-in, signed-in.
-- Designed: welcome and permissions, backup interruption, library, select, name and album. Build in the order of mobile-apps groups 17, 18, 19, 21, 20.
-- Needs design: start-date counts, continue on this device, failed, retry, processing and not-backed-up states, the pause notification, search, info and share. Share is also blocked on the sharing backend, because albums are private to their owner until then.
+**Designed boards**
 
-**Photos web**
+- Photos phone journey: welcome and permissions, backup interruption, library, select, name and album. Build in the order of mobile-apps groups 17, 18, 19, 21, 20.
+- Photos web, desktop album and cover menu (photos groups 22 and 23).
+- 1440 album/desktop and 1280 Files and search. They show the windows and dock, the mini-player and the search palette, and nothing more of the shell (client-architecture groups 19 and 25, music group 27 for the mini-player only, command-palette groups 4 and 5).
+- 390 Home. It maps to mobile-apps group 25, for the Home screen only.
+- 390 Music playlist. No group builds a phone Music screen: music group 26 is the web library only and mobile-apps group 33 is the iPad only.
+- 834 Albums. It maps to mobile-apps task 21.1 (album UI) and group 30 (iPad layout).
 
-- Designed: the desktop album and the cover menu, with photos groups 22 and 23.
-- Needs design: map, people, mobile web and share.
+**Shipped, needs retrofit**
 
-**Shell**
+- Photos phone: connect, sign-in, signed-in.
+- Files, deferred: no starts.
 
-- Designed: the window manager, keyboard model, compact mode and background surfaces (client-architecture groups 19, 23, 26 and 25), the Music mini-player (music group 27) and the command palette search board (command-palette group 4). Some of these groups are partly built; the screens follow the boards when their groups next change.
-- Needs design: a desktop-shell round.
+**Needs design**
 
-**General app and tablet**
+- Photos phone: start-date counts, continue on this device, failed, retry, processing and not-backed-up states, the pause notification, search, info and share. Share is also blocked on the sharing backend, because albums are private to their owner until then.
+- Photos web: map, people, mobile web and share.
+- Shell: the full shell, the compact and keyboard flows (client-architecture groups 26 and 23), the queue, shortcuts and commands, and desktop-shell.
+- General app: the module index, the household switcher and More (task 25.2), links and share (mobile-apps group 26).
+- iPad: the Photos grid and viewer (mobile-apps group 32) and Music (group 33).
+- Settings, the Admin apps, web sign-in and the public share page (client-architecture groups 30, 31, 32, 38, 40 and 41). Each needs a board and then a retrofit.
 
-- Designed: Home and Music in the General app, and Albums and Music on the tablet. The exact groups are listed as open references in task 1.3 of the change.
+**Scope gaps**
 
-**Settings, admin, sign-in and share web**
-
-- Needs design and then a retrofit: Settings, the Admin apps, web sign-in and the public share page (client-architecture groups 30, 31, 32, 38, 40 and 41).
-
-**Files**
-
-- Shipped, needs retrofit, deferred: no starts.
+- The persisted mobile data decision named in the brief is not in `openspec/changes`. mobile-apps D7 is Android scheduling. A board that needs persisted data cites the decision that owns it.
+- The XMP rule is the photos change's "XMP space pairing (SA-1 - SA-4)".
+- Files group 31 is the OpenAPI and Dart client; the visual iPad Files work is mobile-apps group 31.
+- No group builds a web sign-in screen. client-architecture group 13 is the BFF sign-in.
+- No group builds the phone Music screen.
 
 ## Tokens
 

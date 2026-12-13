@@ -10,20 +10,18 @@ This change is a roadmap and a small process spec. It sorts every surface into o
 
 ## What Changes
 
-- **A surface status register** in `docs/design/README.md` (section "Boards"): every surface is `designed`, `shipped-needs-retrofit`, `needs-design` or `blocked-on-implementation-prerequisite`.
+- **A surface status register** in `docs/design/README.md` (section "Boards"): every board or surface is `designed`, `shipped-needs-retrofit`, `needs-design` or `blocked-on-implementation-prerequisite`.
 - **A `design-process` capability** that fixes four rules: the statuses and what each allows, the token path for new visual motifs, the visual acceptance matrix, and the privacy and truthfulness invariants every board and screen keeps.
 - **A task list** that names, for each surface group, the existing task group it depends on and the check that proves the work. It adds no feature work of its own.
 
 ## Roadmap
 
-The tasks group the work as follows. The groups named here exist today in their own changes; this change does not renumber or amend them.
+Status counts per board, not per area. The groups named here exist today in their own changes; this change does not renumber or amend them.
 
-- **Photos phone.** Retrofit first: connect, sign-in, signed-in. Designed journey: welcome and permissions, backup interruption, library, select, name and album, in the order of mobile-apps groups 17, 18, 19, 21, 20. Needs design: start-date counts, continue on this device, failed, retry, processing and not-backed-up states, the pause notification, search, info and share.
-- **Photos web.** Groups 22 and 23, the desktop album and the cover menu are designed. Map, people, mobile web and share need design.
-- **Shell.** Window manager, keyboard and accessibility, compact mode and background surfaces, the Music mini-player and the command palette search board are designed. A desktop-shell design round is needed.
-- **General app and tablet.** Home and Music, tablet Albums and Music are designed.
-- **Settings, admin, sign-in and share web.** Each needs design and a retrofit.
-- **Files.** Visual retrofit is deferred, with no starts.
+- **Designed boards.** The Photos phone journey (mobile-apps groups 17, 18, 19, 21, 20), the Photos web desktop album and cover menu (photos groups 22 and 23), 1440 album/desktop and 1280 Files and search (windows and dock, mini-player, search palette only), 390 Home (mobile-apps group 25, Home only), 390 Music playlist (no phone Music group exists) and 834 Albums (mobile-apps task 21.1 and group 30).
+- **Shipped, needs retrofit.** Photos phone connect, sign-in and signed-in. Files, deferred with no starts.
+- **Needs design.** The rest of the Photos phone and web surfaces, the full shell beyond the boards above, the General app's module index, switcher, More, links and share, the iPad Photos grid and Music, and Settings, admin, web sign-in and share web.
+- **Scope gaps.** The README lists the references that do not match the changes as they stand.
 
 ## Impact
 
