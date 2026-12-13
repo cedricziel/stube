@@ -13,6 +13,44 @@ arrives with the onboarding screen (mobile-apps group 17). Until that lands,
 both apps open a placeholder and the browser flow cannot be started from the
 UI; the automated tests cover the client and the platform declarations.
 
+## App storage and backups (mobile-apps design D3)
+
+The Photos app keeps its server list and the accounts' records in the
+application support directory's `stube/` folder. A record holds the issuer, the
+subject, the household and the identity session id: not secrets (refresh tokens
+are in the keystore), but private, so they must not leave the device. The
+accounts' sub-folder (`stube/accounts-root/`) is handed to the app only when the
+exclusion from backups is verified: an explicit yes from the iOS Runner, or the
+Android manifest rules. On any failure, a missing handler, an unexpected error
+or an unsupported platform the app refuses account storage and keeps only the
+server list.
+
+Automated tests check that logic, the Android rule files, the manifest and the
+iOS Runner source. They do not run a real backup, compile the Swift or exercise
+a device. Everything below is manual and untested until someone does it:
+
+- [ ] **iOS: the exclusion flag is set** — run the app once on a device or
+      simulator, then check the folder's `NSURLIsExcludedFromBackupKey` (for
+      example with `xattr -l` on the simulator's data container, which shows
+      `com.apple.metadata:com_apple_backup_excludeItem`, or by reading the
+      resource value in a debug build). Also build the Runner: the Swift in
+      `AppDelegate.swift` has not been compiled.
+- [ ] **iOS: a failed exclusion refuses accounts** — make the Runner answer
+      `false` (a debug build) and confirm the app shows no sign-in and writes no
+      account file, and that a retry after fixing it enables it.
+- [ ] **Android 12+: cloud backup and device transfer leave the folder out** —
+      `android:allowBackup` is `false`. With a debug build that sets it to
+      `true`, run `adb shell bmgr backupnow dev.stube.photos` and inspect the
+      transport's archive for `files/stube/`; then transfer the app to a second
+      device and confirm `files/stube/` is absent there. `dataExtractionRules`
+      governs both on Android 12+, also with `allowBackup="false"` for the
+      transfer.
+- [ ] **Android 11 and older** — with `allowBackup="false"` there is no backup
+      and no transfer; with `true`, `fullBackupContent` must keep
+      `files/stube/` out of both. Check on a device.
+
+Do not change `android:allowBackup` until these have been done.
+
 ## Sign-in (mobile-apps group 7)
 
 Blocked until the onboarding entrypoint (group 17) exists.
