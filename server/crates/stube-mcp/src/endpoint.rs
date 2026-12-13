@@ -145,6 +145,18 @@ impl ServerHandler for StubeMcp {
         let household = principal
             .household_id()
             .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
+        // Who to audit is settled before the tool can run: no call goes unrecorded.
+        let (Some(account), Some(client)) = (
+            principal.account_id(),
+            principal
+                .client_id()
+                .filter(|client| !client.as_str().is_empty()),
+        ) else {
+            return Err(ErrorData::internal_error(
+                "the request has no account or client",
+                None,
+            ));
+        };
         let view = self.view(&context).await?;
         let scope = stube_sdk::TxScope::for_job(household, format!("mcp.{}", request.name));
         let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
@@ -158,25 +170,20 @@ impl ServerHandler for StubeMcp {
         let (result, verdict) = settle(call).await;
         if let Some(verdict) = verdict {
             let verdict = verdict.or_cancelled(context.ct.is_cancelled());
-            if let (Some(account), Some(client)) = (principal.account_id(), principal.client_id()) {
-                self.audit
-                    .record(Entry {
-                        household,
-                        account,
-                        client: client.clone(),
-                        tool: request.name.to_string(),
-                        arguments_hmac,
-                        outcome: verdict.outcome,
-                        problem_type: verdict.problem_type,
-                        protocol_version: protocol_version(&context),
-                        duration_ms: i32::try_from(started.elapsed().as_millis())
-                            .unwrap_or(i32::MAX),
-                        count: 1,
-                    })
-                    .await;
-            } else {
-                tracing::error!("an authenticated call had no account or client to audit");
-            }
+            self.audit
+                .record(Entry {
+                    household,
+                    account,
+                    client: client.clone(),
+                    tool: request.name.to_string(),
+                    arguments_hmac,
+                    outcome: verdict.outcome,
+                    problem_type: verdict.problem_type,
+                    protocol_version: protocol_version(&context),
+                    duration_ms: i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX),
+                    count: 1,
+                })
+                .await;
         }
         Ok(result?.into())
     }

@@ -4,9 +4,10 @@
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::body::Body;
-use axum::http::{Request, header};
+use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use stube_db::households::Households;
@@ -60,6 +61,8 @@ struct Answer {
     reply: Result<Value, Problem>,
     /// Whether to write a row in the call's own transaction and roll it back.
     roll_back: bool,
+    /// How many calls reached the module.
+    dispatched: Arc<AtomicUsize>,
 }
 
 impl Dispatch for Answer {
@@ -70,6 +73,7 @@ impl Dispatch for Answer {
         ctx: &'a dyn ToolCallCtx,
         _: Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
+        self.dispatched.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             if self.roll_back {
                 let mut tx = ModuleTxSource::core(self.db.clone())
@@ -92,6 +96,7 @@ impl Dispatch for Answer {
 }
 
 struct Harness {
+    dispatched: Arc<AtomicUsize>,
     test_db: TestDb,
     household: HouseholdId,
     account: AccountId,
@@ -121,6 +126,7 @@ impl Harness {
             Arc::new(PgAuditStore::new(test_db.db().clone())),
             &sealer,
         ));
+        let dispatched = Arc::new(AtomicUsize::new(0));
         let tool = ToolSpec::builder("get", "Get", "Gets a thing")
             .input_schema(json!({"type": "object", "additionalProperties": true}))
             .output_schema(json!({"type": "object"}))
@@ -136,10 +142,12 @@ impl Harness {
                 db: test_db.db().clone(),
                 reply,
                 roll_back,
+                dispatched: Arc::clone(&dispatched),
             }),
             audit,
         );
         Self {
+            dispatched,
             test_db,
             household,
             account: AccountId::new(),
@@ -149,6 +157,20 @@ impl Harness {
 
     /// Calls `demo_get` with `arguments`, given as JSON text so its key order is kept.
     async fn call(&self, arguments: &str) {
+        let principal = Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:read"]),
+        )
+        .with_household_id(self.household)
+        .with_account_id(self.account)
+        .with_client_id(ClientId::new("agent"));
+        let (status, _) = self.call_as(arguments, principal).await;
+        assert!(status.is_success(), "{status}");
+    }
+
+    /// Calls `demo_get` as `principal`, which the bearer layer would have verified.
+    async fn call_as(&self, arguments: &str, principal: Principal) -> (StatusCode, Value) {
         let body = format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"demo_get","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
         );
@@ -161,14 +183,6 @@ impl Harness {
             .header("mcp-name", "demo_get")
             .body(Body::from(body))
             .unwrap();
-        let principal = Principal::mint(
-            PrincipalKind::Agent,
-            Jti::new("t"),
-            Scopes::from_iter(["demo:read"]),
-        )
-        .with_household_id(self.household)
-        .with_account_id(self.account)
-        .with_client_id(ClientId::new("agent"));
         request.extensions_mut().insert(principal);
         request.extensions_mut().insert(Approved(Arc::new(Approval {
             tool_snapshot: vec!["demo_get".to_owned()],
@@ -177,10 +191,11 @@ impl Harness {
             version: 1,
         })));
         let response = self.app.clone().oneshot(request).await.unwrap();
-        assert!(response.status().is_success(), "{}", response.status());
-        axum::body::to_bytes(response.into_body(), 1 << 20)
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
 
     /// Runs `sql` in the household's transaction and returns its rows.
@@ -296,4 +311,30 @@ async fn arguments_are_not_stored() {
     ] {
         assert!(!stored.contains(secret), "{secret} reached the audit row");
     }
+}
+
+#[tokio::test]
+async fn call_without_client_identity_does_not_dispatch() {
+    let harness = Harness::new(Ok(json!({})), false).await;
+    // The bearer layer rejects such a token; the guard must hold without it too.
+    let anonymous = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:read"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account);
+
+    let (status, body) = harness.call_as("{}", anonymous).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["error"]["code"], -32603, "{body}");
+    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 0, "the tool ran");
+    assert!(
+        harness
+            .rows("SELECT 1 FROM core.mcp_audit")
+            .await
+            .is_empty(),
+        "a call that never ran was audited"
+    );
 }
