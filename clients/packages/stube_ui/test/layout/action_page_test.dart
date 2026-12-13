@@ -139,4 +139,37 @@ void main() {
       reason: 'the body column is no wider either',
     );
   });
+
+  testWidgets(
+    'many_actions_at_2x_scroll_in_their_region_and_leave_room_for_the_body',
+    (tester) async {
+      phone(tester, textScale: 2);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            body: StubeActionPage(
+              body: const Text('Body'),
+              actions: <Widget>[
+                FilledButton(onPressed: () {}, child: const Text('Main')),
+                for (var i = 0; i < 5; i++)
+                  TextButton(
+                    onPressed: () {},
+                    child: Text('Open someone on https://home.example.org $i'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      expect(tester.getRect(find.text('Body')).bottom, lessThan(640 / 2));
+      final last = find.textContaining('example.org 4');
+      await tester.ensureVisible(last);
+      await tester.pump();
+      expect(tester.getRect(last).bottom, lessThanOrEqualTo(640));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

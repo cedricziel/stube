@@ -6,10 +6,12 @@ import '../theme/tokens.dart';
 ///
 /// The [body] scrolls, top-aligned, in a column no wider than the compact breakpoint. The
 /// [actions] sit below it in a region of their own that stays visible: put the page under a
-/// `Scaffold` and the keyboard lifts the region instead of covering it. Each action is as wide
-/// as the column and at least [StubeTokens.controlLg] high, which is at least 48 dp, so a
-/// `FilledButton` or a `TextButton` placed here needs no sizing of its own. The first action is
-/// the one the page is for; the rest are quieter exits.
+/// `Scaffold` and the keyboard lifts the region instead of covering it. The region scrolls when
+/// its buttons would take more than half of the page, so the body is never squeezed out.
+///
+/// Each action is as wide as the column and at least [StubeTokens.controlLg] high, with a tap
+/// target of at least 48 dp, so a `FilledButton` or a `TextButton` placed here needs no sizing
+/// of its own. The first action is the one the page is for; the rest are quieter exits.
 class StubeActionPage extends StatelessWidget {
   /// Creates the page.
   const StubeActionPage({required this.body, required this.actions, super.key});
@@ -29,55 +31,68 @@ class StubeActionPage extends StatelessWidget {
       tapTargetSize: MaterialTapTargetSize.padded,
     );
     return SafeArea(
-      child: Column(
-        children: <Widget>[
-          Expanded(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.all(tokens.space6),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: tokens.breakpointCompact,
-                  ),
-                  child: body,
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              tokens.space6,
-              tokens.space2,
-              tokens.space6,
-              tokens.space4,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-                child: Theme(
-                  data: theme.copyWith(
-                    filledButtonTheme: FilledButtonThemeData(
-                      style: theme.filledButtonTheme.style?.merge(size) ?? size,
+      child: LayoutBuilder(
+        builder: (context, page) => Column(
+          children: <Widget>[
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(tokens.space6),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: tokens.breakpointCompact,
                     ),
-                    textButtonTheme: TextButtonThemeData(
-                      style: theme.textButtonTheme.style?.merge(size) ?? size,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (final (index, action)
-                          in actions.indexed) ...<Widget>[
-                        if (index > 0) SizedBox(height: tokens.space2),
-                        action,
-                      ],
-                    ],
+                    child: body,
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: page.maxHeight / 2),
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.space6,
+                    tokens.space2,
+                    tokens.space6,
+                    tokens.space4,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: tokens.breakpointCompact,
+                      ),
+                      child: Theme(
+                        data: theme.copyWith(
+                          filledButtonTheme: FilledButtonThemeData(
+                            style:
+                                theme.filledButtonTheme.style?.merge(size) ??
+                                size,
+                          ),
+                          textButtonTheme: TextButtonThemeData(
+                            style:
+                                theme.textButtonTheme.style?.merge(size) ??
+                                size,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (final (index, action)
+                                in actions.indexed) ...<Widget>[
+                              if (index > 0) SizedBox(height: tokens.space2),
+                              action,
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
