@@ -772,6 +772,7 @@ void main() {
     testWidgets('a_switch_that_cannot_be_saved_says_so_and_changes_nothing', (
       tester,
     ) async {
+      claim = '$_moved/invite/abc?token=SECRET';
       await pump(tester);
       await askAgain(tester);
       final before = accountState();
@@ -791,6 +792,8 @@ void main() {
       expect(retry(), findsOneWidget);
       expect(text('Use a different address'), findsOneWidget);
       expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(find.textContaining('invite'), findsNothing);
+      expect(find.textContaining('SECRET'), findsNothing);
       expect(accountState(), before, reason: 'no account was moved');
       expect(
         File('${phone.accounts.path}/selection.json').existsSync(),

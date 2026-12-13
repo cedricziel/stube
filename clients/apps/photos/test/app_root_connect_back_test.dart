@@ -123,7 +123,7 @@ void main() {
     await tester.tap(button('Use a different address'));
     await tester.pump();
 
-    final back = find.byType(BackButton);
+    final back = find.byTooltip('Back');
     expect(back, findsOneWidget);
     expect(tester.getSize(back).height, greaterThanOrEqualTo(48));
     expect(tester.getSize(back).width, greaterThanOrEqualTo(48));
@@ -150,7 +150,7 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'https://typed.example');
     await tester.pump();
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Back'));
     await elapse(tester);
     await tester.tap(button('Use a different address'));
     await tester.pump();
@@ -173,6 +173,6 @@ void main() {
     await pump(tester, RestoreResult(signedOut: [gone]));
 
     expect(find.text('Find your Stube'), findsOneWidget);
-    expect(find.byType(BackButton), findsNothing);
+    expect(find.byTooltip('Back'), findsNothing);
   });
 }

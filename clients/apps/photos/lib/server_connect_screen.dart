@@ -39,6 +39,9 @@ class ServerConnectScreen extends StatefulWidget {
 
   /// Leaves for the page the person came from, without asking any server; null shows no back
   /// button (there is nowhere to go back to).
+  ///
+  /// While a server is being added, neither the button nor the system's back leaves: the save
+  /// cannot be called off once it is sent, so leaving would drop its result.
   final VoidCallback? onBack;
 
   /// What the address field starts with, so what was typed survives a trip away and back.
@@ -112,13 +115,14 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         }
         if (mounted) {
           widget.onAddressChanged?.call('');
+          _address.clear();
           setState(() {
             _connected = server;
             _addedNotice = said;
           });
         }
-      case AddServerRejected(:final problem):
-        _fail(_messageFor(problem, _address.text.trim()));
+      case AddServerRejected(:final problem, :final origin):
+        _fail(_messageFor(problem, origin));
       case ServerSwitchRequired():
         final confirmed = await showDialog<bool>(
           context: context,
@@ -173,10 +177,34 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final connected = _connected;
     final onBack = widget.onBack;
+    return PopScope(
+      canPop: onBack == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) {
+          onBack?.call();
+        }
+      },
+      child: _scaffold(context, tokens, connected, onBack),
+    );
+  }
+
+  Widget _scaffold(
+    BuildContext context,
+    StubeTokens tokens,
+    Server? connected,
+    VoidCallback? onBack,
+  ) {
     return Scaffold(
       appBar: onBack == null
           ? null
-          : AppBar(leading: BackButton(onPressed: onBack)),
+          : AppBar(
+              leading: IconButton(
+                icon: const BackButtonIcon(),
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: _busy ? null : onBack,
+                style: touchTarget(),
+              ),
+            ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -261,13 +289,16 @@ String _unexpectedMessage(Object error) => error is TlsException
     : 'Couldn\'t connect to this server. Try again.';
 
 /// What the person reads for each reason the registry refused an address.
-String _messageFor(AddServerProblem problem, String address) =>
-    switch (problem) {
-      AddServerProblem.storageFailed =>
-        "Couldn't save $address on this phone. Try again.",
-      AddServerProblem.httpsRequired =>
-        'This address is not secure. Use one that starts with https://.',
-      AddServerProblem.notAStubeServer => 'No Stube server answered at this address. Check the spelling and try again.',
-      AddServerProblem.signInConfigurationInvalid => 'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
-      AddServerProblem.unreachable => 'The app could not reach this server. Check the address and your connection, then try again.',
-    };
+///
+/// A server that could not be saved is named by its canonical origin, never by what was typed:
+/// that can carry an invitation path, a query or a token.
+String _messageFor(AddServerProblem problem, Uri? origin) => switch (problem) {
+  AddServerProblem.storageFailed =>
+    "Couldn't save ${origin == null ? 'this server' : canonicalOrigin(origin)} "
+        'on this phone. Try again.',
+  AddServerProblem.httpsRequired =>
+    'This address is not secure. Use one that starts with https://.',
+  AddServerProblem.notAStubeServer => 'No Stube server answered at this address. Check the spelling and try again.',
+  AddServerProblem.signInConfigurationInvalid => 'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
+  AddServerProblem.unreachable => 'The app could not reach this server. Check the address and your connection, then try again.',
+};

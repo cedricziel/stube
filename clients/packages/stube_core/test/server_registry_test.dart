@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 const _home = 'https://home.example.org';
+const _moved = 'https://moved.example.org';
 const _openIdPath = '/.well-known/openid-configuration';
 
 http.Response _json(Object? body, {String? cacheControl}) => http.Response(
@@ -672,5 +673,106 @@ void main() {
       expect(registry.servers, hasLength(1));
       expect(storage.saved, hasLength(1));
     });
+
+    Server old(String origin) => Server(
+      origin: Uri.parse(origin),
+      info: ServerInfo(name: 'Old name', version: '0.0.1', modules: const {}),
+    );
+
+    http.Client answers({bool moves = true}) => MockClient((request) async {
+      final origin = request.url.origin;
+      if (request.url.path == '/.well-known/stube') {
+        return _json(
+          _discovery(
+            publicUrl: moves && origin == _home ? _moved : origin,
+            links: {'openid-configuration': '$origin$_openIdPath'},
+          ),
+        );
+      }
+      return _json(_metadata(origin: origin));
+    });
+
+    test('a_failed_save_names_only_the_canonical_origin', () async {
+      final registry = ServerRegistry.release(
+        httpClient: MockClient((request) async {
+          final origin = request.url.origin;
+          return request.url.path == '/.well-known/stube'
+              ? _json(
+                  _discovery(
+                    publicUrl: origin,
+                    links: {'openid-configuration': '$origin$_openIdPath'},
+                  ),
+                )
+              : _json(_metadata(origin: origin));
+        }),
+        storage: _FlakyStorage(() => true),
+      );
+
+      final result = await registry.add(
+        'HTTPS://Home.Example.org/invite/abc?token=SECRET#frag',
+      );
+
+      expect(result, isA<AddServerRejected>());
+      final rejected = result as AddServerRejected;
+      expect(rejected.origin, Uri.parse(_home));
+      for (final said in [rejected.origin.toString(), rejected.message]) {
+        expect(said, isNot(contains('invite')));
+        expect(said, isNot(contains('SECRET')));
+      }
+    });
+
+    test(
+      'a_failed_save_puts_back_the_older_entry_for_the_same_origin',
+      () async {
+        final storage = _FlakyStorage(() => true)..saved = [old(_home)];
+        final registry = ServerRegistry.release(
+          httpClient: answers(moves: false),
+          storage: storage,
+        );
+        await registry.load();
+        final before = registry.servers.single;
+
+        final result = await registry.add(_home);
+
+        expect(
+          (result as AddServerRejected).problem,
+          AddServerProblem.storageFailed,
+        );
+        expect(
+          registry.servers,
+          hasLength(1),
+          reason: 'not removed, not added',
+        );
+        expect(registry.servers.single.info.name, 'Old name');
+        expect(registry.servers.single.metadata, isNull);
+        expect(identical(registry.servers.single, before), isTrue);
+      },
+    );
+
+    test(
+      'a_failed_switch_keeps_the_old_origin_and_does_not_add_the_new',
+      () async {
+        final storage = _FlakyStorage(() => true)..saved = [old(_home)];
+        final registry = ServerRegistry.release(
+          httpClient: answers(),
+          storage: storage,
+        );
+        await registry.load();
+        final proposal = await registry.add(_home) as ServerSwitchRequired;
+        expect(proposal.publicUrl, Uri.parse(_moved));
+
+        final result = await registry.confirmSwitch(proposal);
+
+        final rejected = result as AddServerRejected;
+        expect(rejected.problem, AddServerProblem.storageFailed);
+        expect(
+          rejected.origin,
+          Uri.parse(_moved),
+          reason: 'the new destination',
+        );
+        expect(registry.servers.map((s) => s.origin), [Uri.parse(_home)]);
+        expect(registry.servers.single.info.name, 'Old name');
+      },
+    );
   });
 }
