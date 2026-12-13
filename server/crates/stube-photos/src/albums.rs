@@ -1,10 +1,6 @@
 //! Albums (photo-albums, design D11), owner-only phase: an album is its owner's private
 //! collection. Membership lives in `album_items` alone; the album's only authorization
 //! tuple is its `owner`, so an album gives nobody access to a photo (design D11).
-#![expect(
-    dead_code,
-    reason = "the list route and tool (A2b, A2c) are the first callers of the list service"
-)]
 
 use std::collections::HashMap;
 
@@ -304,7 +300,7 @@ pub(crate) struct AlbumsQuery {
 
 /// One album in a list.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub(crate) struct AlbumSummary {
+pub(crate) struct PhotosAlbumSummary {
     /// The global album id, `stube:photos:album:<uuid>`.
     pub(crate) id: String,
     pub(crate) title: String,
@@ -337,7 +333,7 @@ pub(crate) async fn list_albums(
     scope: &TxScope,
     principal: &Principal,
     query: &AlbumsQuery,
-) -> Result<Page<AlbumSummary>, Problem> {
+) -> Result<Page<PhotosAlbumSummary>, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let page = list(ctx, &mut tx, principal, query, library_limit(ctx)?).await?;
     tx.commit().await?;
@@ -356,7 +352,7 @@ pub(crate) async fn list(
     principal: &Principal,
     query: &AlbumsQuery,
     max_set: u32,
-) -> Result<Page<AlbumSummary>, Problem> {
+) -> Result<Page<PhotosAlbumSummary>, Problem> {
     crate::state::ensure_member(principal)?;
     let filter = AlbumFilter::parse(query.filter.as_deref())?;
     let empty = || Page {
@@ -427,7 +423,7 @@ pub(crate) async fn list(
         .into_iter()
         .map(|row| {
             let held = held.remove(&row.id).unwrap_or_default();
-            Ok(AlbumSummary {
+            Ok(PhotosAlbumSummary {
                 id: global_id(row.id)?.to_string(),
                 title: row.title,
                 description: row.description,
