@@ -15,7 +15,6 @@ dependencies:
   http: ^1.6.0
   material_ui: ^1.13.0
   path_provider: ^2.1.6
-  sqlite3: ^3.0.0
   stube_core: ^0.1.0
   stube_ui: ^0.1.0
 
@@ -26,6 +25,7 @@ dev_dependencies:
     sdk: flutter
   jose_plus: ^1.0.1
   lints: ^6.0.0
+  sqlite3: ^3.0.0
 
 flutter:
   uses-material-design: true
