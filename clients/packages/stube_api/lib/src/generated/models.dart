@@ -1827,6 +1827,76 @@ class PhotosAlbum {
   };
 }
 
+/// One page of the caller's albums.
+class PhotosAlbumPage {
+  const PhotosAlbumPage({required this.items, this.nextCursor});
+
+  factory PhotosAlbumPage.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosAlbumSummary.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PhotosAlbumSummary> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One album in a list.
+class PhotosAlbumSummary {
+  const PhotosAlbumSummary({
+    required this.count,
+    this.cover,
+    required this.description,
+    required this.id,
+    required this.role,
+    required this.shared,
+    required this.title,
+    required this.updatedAt,
+  });
+
+  factory PhotosAlbumSummary.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumSummary(
+        count: json['count'] as int,
+        cover: json['cover'] == null ? null : json['cover'] as String,
+        description: json['description'] as String,
+        id: json['id'] as String,
+        role: json['role'] as String,
+        shared: json['shared'] as bool,
+        title: json['title'] as String,
+        updatedAt: DateTime.parse(json['updated_at'] as String),
+      );
+
+  final int count;
+  final String? cover;
+  final String description;
+  final String id;
+  final String role;
+  final bool shared;
+  final String title;
+  final DateTime updatedAt;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    if (cover != null) 'cover': cover!,
+    'description': description,
+    'id': id,
+    'role': role,
+    'shared': shared,
+    'title': title,
+    'updated_at': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
 /// One asset as its reader may see it. Fields a caller may not see are absent, not null.
 class PhotosAsset {
   const PhotosAsset({
