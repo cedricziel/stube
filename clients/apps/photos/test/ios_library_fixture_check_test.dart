@@ -37,4 +37,14 @@ void main() {
     expect(matchesExactFixtureIds(['fixture-a'], ['not-a-sha256']), isFalse);
     expect(matchesExactFixtureIds(['fixture-a'], const []), isFalse);
   });
+
+  test('duplicate_observed_ids_do_not_match_distinct_expected_fixtures', () {
+    expect(
+      matchesExactFixtureIds(
+        ['fixture-a', 'fixture-a'],
+        [fingerprint('fixture-a'), fingerprint('fixture-b')],
+      ),
+      isFalse,
+    );
+  });
 }

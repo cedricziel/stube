@@ -2,12 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:photos/backup/library_source.dart';
-import 'package:photos/backup/photo_manager_library_source.dart';
 import 'package:photos/backup/photo_manager_platform.dart';
 
-import '../test/ios_library_fixture_check.dart';
-import '../test/limited_library_validation_platform.dart';
+import '../test/limited_library_validation_runner.dart';
 
 const _fixtureHashes = String.fromEnvironment(
   'STUBE_IOS_LIMITED_FIXTURE_SHA256',
@@ -20,6 +17,7 @@ void main() {
     var state = 'unavailable';
     var count = 0;
     var fixturesMatch = false;
+    var passed = false;
     var completed = false;
 
     try {
@@ -27,22 +25,14 @@ void main() {
         state = 'unsupported';
         throw const _ValidationUnavailable();
       }
-      final source = PhotoManagerLibrarySource(
-        const LimitedLibraryValidationPlatform(PhotoManagerPlatform()),
+      final result = await runLimitedLibraryValidation(
+        const PhotoManagerPlatform(),
+        _parseHashes(_fixtureHashes),
       );
-      final access = await source.access();
-      state = _stateName(access);
-
-      // Limited selection is the only mode in which this validation enumerates.
-      if (access == LibraryAccess.limited) {
-        final expected = _parseHashes(_fixtureHashes);
-        final assets = await source.assets().toList();
-        count = assets.length;
-        fixturesMatch = matchesExactFixtureIds(
-          assets.map((asset) => asset.localId),
-          expected,
-        );
-      }
+      state = result.state;
+      count = result.count;
+      fixturesMatch = result.fixtureSetMatches;
+      passed = result.passed;
       completed = true;
     } on _ValidationUnavailable {
       // Unsupported host is reported as an aggregate state below.
@@ -55,9 +45,10 @@ void main() {
     // ignore: avoid_print
     print(
       'library_validation state=$state count=$count '
-      'fixtures=${fixturesMatch ? 'matched' : 'not_matched'}',
+      'fixtures=${fixturesMatch ? 'matched' : 'not_matched'} '
+      'result=${passed ? 'passed' : 'failed'}',
     );
-    expect(completed && state == 'limited' && fixturesMatch, isTrue);
+    expect(completed && passed, isTrue);
   });
 }
 
@@ -69,11 +60,3 @@ List<String> _parseHashes(String value) {
   if (value.isEmpty) return const [];
   return value.split(',');
 }
-
-String _stateName(LibraryAccess access) => switch (access) {
-  LibraryAccess.full => 'full',
-  LibraryAccess.limited => 'limited',
-  LibraryAccess.denied => 'denied',
-  LibraryAccess.restricted => 'restricted',
-  LibraryAccess.notDetermined => 'not_determined',
-};
