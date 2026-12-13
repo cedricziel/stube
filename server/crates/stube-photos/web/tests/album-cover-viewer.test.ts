@@ -3,11 +3,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import {
   ALBUMS_PATH,
   COVER_ALREADY_MESSAGE,
-  COVER_CHANGED_MESSAGE,
+  COVER_CONFLICT_MESSAGE,
   COVER_SET_MESSAGE,
 } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { problem } from "./albums-helpers.ts";
+import { detailOf, json, problem } from "./albums-helpers.ts";
 import { held } from "./album-remove-helpers.ts";
 import { label } from "./album-cover-helpers.ts";
 import {
@@ -19,7 +19,7 @@ import {
   settle,
   viewer,
 } from "./album-cover-helpers.ts";
-import { pageStatus, recordStatus, viewerStatusText } from "./status.ts";
+import { pageStatus, recordStatus, viewerStatus, viewerStatusText } from "./status.ts";
 
 beforeAll(polyfillDialog);
 
@@ -208,40 +208,59 @@ describe("Set as album cover in the viewer", () => {
 });
 
 describe("A cover change that is refused as stale", () => {
-  it("an_unrelated_edit_elsewhere_is_kept_and_the_cover_goes_out_again_at_the_new_revision", async () => {
+  it("an_unrelated_edit_elsewhere_is_a_conflict_nothing_is_resent_and_the_member_chooses_again", async () => {
     const s = server();
     const view = await viewer(2);
+    coverButton(view).focus();
     s.elsewhere({ title: "Renamed elsewhere" });
-
-    await fireEvent.click(coverButton(view));
-    await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
-    });
-
-    expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
-    expect(s.patches[1]?.raw).toBe(JSON.stringify({ cover: id(2) }));
-    expect(s.patches[1]?.key).not.toBe(s.patches[0]?.key);
-    expect(s.state).toMatchObject({ cover: id(2), title: "Renamed elsewhere", revision: 3 });
-    // The header shows the album as the server has it now.
-    expect(await screen.findByRole("heading", { level: 1, name: "Renamed elsewhere" })).not.toBeNull();
-  });
-
-  it("a_cover_chosen_elsewhere_is_never_overwritten_and_the_member_chooses_again", async () => {
-    const s = server();
-    const view = await viewer(2);
-    s.elsewhere({ cover: id(3) });
+    const viewerSaid = recordStatus(viewerStatus());
     const page = recordStatus(pageStatus());
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CHANGED_MESSAGE);
+      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
+    });
+    await settle();
+
+    // One PATCH, refused; no second one went out on its own, and the cover is as it was.
+    expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"']);
+    expect(s.state).toMatchObject({ cover: id(1), title: "Renamed elsewhere", revision: 2 });
+    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
+    expect(said(page)).toEqual([]);
+    // The header shows the album as the server has it now; focus stayed on the action.
+    expect(await screen.findByRole("heading", { level: 1, name: "Renamed elsewhere" })).not.toBeNull();
+    expect(document.activeElement).toBe(coverButton(view));
+    // The action is available again, and the member's next press goes out at the revision just read.
+    expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
+    await fireEvent.click(coverButton(view));
+    await waitFor(() => {
+      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+    });
+    expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
+    expect(s.patches[1]?.raw).toBe(JSON.stringify({ cover: id(2) }));
+    expect(s.state).toMatchObject({ cover: id(2), title: "Renamed elsewhere", revision: 3 });
+  });
+
+  it("a_cover_chosen_elsewhere_is_never_overwritten_the_conflict_is_said_once_and_the_member_chooses_again", async () => {
+    const s = server();
+    const view = await viewer(2);
+    coverButton(view).focus();
+    s.elsewhere({ cover: id(3) });
+    const viewerSaid = recordStatus(viewerStatus());
+    const page = recordStatus(pageStatus());
+
+    await fireEvent.click(coverButton(view));
+    await waitFor(() => {
+      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
     });
     await settle();
 
     expect(s.patches).toHaveLength(1);
     expect(s.state.cover).toBe(id(3));
+    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
     expect(said(page)).toEqual([]);
-    // The choice was not sent; pressing again does, at the revision just read.
+    expect(document.activeElement).toBe(coverButton(view));
+    // The newer cover stays; pressing again is the member's own choice, at the revision just read.
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
       expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
@@ -258,7 +277,7 @@ describe("A cover change that is refused as stale", () => {
     s.elsewhere({ cover: id(3) });
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CHANGED_MESSAGE);
+      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
     });
     await fireEvent.click(within(view).getByRole("button", { name: "Close" }));
     await waitFor(() => {
@@ -271,19 +290,60 @@ describe("A cover change that is refused as stale", () => {
     expect(listCover()).toContain(id(3).slice(id(3).lastIndexOf(":") + 1));
   });
 
-  it("an_album_that_cannot_be_read_again_says_it_failed_and_keeps_nothing_pending", async () => {
+  it("an_album_that_cannot_be_read_again_still_says_the_conflict_and_sends_nothing_more", async () => {
     const s = server({ read: (count) => (count >= 2 ? problem("Down", 503) : undefined) });
     const view = await viewer(2);
     s.elsewhere({ title: "Moved" });
+    const viewerSaid = recordStatus(viewerStatus());
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(FAILED);
+      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
     });
+    await settle();
 
+    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
     expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
     expect(s.patches).toHaveLength(1);
     expect(s.state.cover).toBe(id(1));
+  });
+
+  it("an_album_left_while_it_is_read_again_says_nothing_anywhere", async () => {
+    const gate = held();
+    const s = server({ read: (count) => (count >= 2 ? gate.promise : undefined) });
+    const view = await viewer(2);
+    s.elsewhere({ title: "Moved" });
+    await fireEvent.click(coverButton(view));
+    await waitFor(() => {
+      expect(s.reads()).toBe(2);
+    });
+    s.app.ctx.navigate(ALBUMS_PATH);
+    await screen.findByRole("heading", { level: 1, name: "Albums" });
+    await settle();
+    const page = recordStatus(pageStatus());
+
+    gate.resolve(json(detailOf(1, { title: "Moved", revision: 2, role: "owner" })));
+    await settle();
+
+    expect(said(page)).toEqual([]);
+    expect(s.patches).toHaveLength(1);
+  });
+
+  it("a_conflict_answered_after_the_album_was_left_says_nothing_anywhere", async () => {
+    const gate = held();
+    const s = server({ script: () => gate.promise });
+    const view = await viewer(2);
+    await fireEvent.click(coverButton(view));
+    s.app.ctx.navigate(ALBUMS_PATH);
+    await screen.findByRole("heading", { level: 1, name: "Albums" });
+    await settle();
+    const page = recordStatus(pageStatus());
+
+    gate.resolve(problem("Precondition failed", 412, "urn:stube:problem:precondition-failed"));
+    await settle();
+
+    expect(said(page)).toEqual([]);
+    expect(s.patches).toHaveLength(1);
   });
 });
 

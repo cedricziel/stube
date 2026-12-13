@@ -7,7 +7,7 @@
   import {
     bulkRemoveFailure,
     COVER_ALREADY_MESSAGE,
-    COVER_CHANGED_MESSAGE,
+    COVER_CONFLICT_MESSAGE,
     COVER_SET_MESSAGE,
     coverEdit,
     coverFailure,
@@ -348,17 +348,15 @@
   let coverPending = $state(false);
   /** One key per revision and edit, kept while an answer may still be lost. */
   const coverKeys = createEditKeyHolder();
-  /** Sends are bounded: a cover that other edits keep moving under is told as a failure. */
-  const COVER_SENDS = 3;
 
   /**
    * Makes one photo the album's cover, once while a change is pending (of any photo: the album has
-   * one cover). A retry sends the same key and bytes; an answer the server stored ends the key. A
-   * refusal as stale reads the album again: when the cover is still the one the member saw, the
-   * change goes out again at the new revision (the edit that moved the album was another one); when
-   * another device chose a cover meanwhile, nothing is sent and the member decides again. The one
-   * message that comes of it is said where the member can hear it (see `say`); an album that was
-   * left says nothing, and focus is never moved.
+   * one cover). A retry after a failure with no answer sends the same key and bytes; an answer the
+   * server stored ends the key. A refusal as stale reads the album again, says the album changed
+   * elsewhere and sends nothing more: the member decides again with the album as it is now, and a
+   * newer cover is never overwritten by a choice made against an older album. The one message that
+   * comes of it is said where the member can hear it (see `say`); an album that was left says
+   * nothing, and focus is never moved.
    */
   async function setCover(photo: string): Promise<void> {
     if (!canSetCover || coverPending || left()) return;
@@ -371,45 +369,31 @@
   }
 
   async function sendCover(photo: string): Promise<void> {
-    const seen = albumCover;
-    let base = { revision: albumRevision, cover: albumCover };
-    for (let sends = 0; sends < COVER_SENDS; sends += 1) {
-      const edit = coverEdit(base, photo);
-      if (edit.cover === undefined) {
-        say(COVER_ALREADY_MESSAGE);
-        return;
-      }
-      const key = coverKeys.keyFor(id, base.revision, edit);
-      const sentAt = stamp();
-      try {
-        const saved = await updateAlbum(api, id, base.revision, edit, key, controller.signal);
-        coverKeys.release(key);
-        if (left()) return;
-        oncovered?.(saved, sentAt);
-        say(COVER_SET_MESSAGE);
-        return;
-      } catch (error) {
-        if (left()) return;
-        if (!retriesWithSameKey(error)) coverKeys.release(key);
-        const failure = coverFailure(error);
-        if (failure.kind !== "stale") {
-          say(failure.message);
-          return;
-        }
-        const fresh = (await onrefresh?.()) ?? null;
-        if (left()) return;
-        if (fresh === null) {
-          say("The cover couldn't be set. Try again.");
-          return;
-        }
-        if (fresh.cover !== seen) {
-          say(COVER_CHANGED_MESSAGE);
-          return;
-        }
-        base = { revision: fresh.revision, cover: fresh.cover };
-      }
+    const edit = coverEdit({ cover: albumCover }, photo);
+    if (edit.cover === undefined) {
+      say(COVER_ALREADY_MESSAGE);
+      return;
     }
-    say("The cover couldn't be set. Try again.");
+    const key = coverKeys.keyFor(id, albumRevision, edit);
+    const sentAt = stamp();
+    try {
+      const saved = await updateAlbum(api, id, albumRevision, edit, key, controller.signal);
+      coverKeys.release(key);
+      if (left()) return;
+      oncovered?.(saved, sentAt);
+      say(COVER_SET_MESSAGE);
+    } catch (error) {
+      if (left()) return;
+      if (!retriesWithSameKey(error)) coverKeys.release(key);
+      const failure = coverFailure(error);
+      if (failure.kind !== "stale") {
+        say(failure.message);
+        return;
+      }
+      await onrefresh?.();
+      if (left()) return;
+      say(COVER_CONFLICT_MESSAGE);
+    }
   }
 
   /**
