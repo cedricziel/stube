@@ -259,6 +259,7 @@ void main() {
     testWidgets('keeping_the_old_one_saves_and_contacts_nothing', (
       tester,
     ) async {
+      final semantics = tester.ensureSemantics();
       await pump(tester);
       final files = phone.files();
       final secrets = accountState();
@@ -278,6 +279,11 @@ void main() {
         findsNothing,
         reason: 'a choice is not a failure',
       );
+      expectLiveNotice(
+        tester,
+        'Kept $home. Try again to check it, or use a different address.',
+      );
+      semantics.dispose();
       expect(retry(), findsOneWidget);
       expect(text('Use a different address'), findsOneWidget);
       expect(movedRequests(), 0);
