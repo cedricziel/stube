@@ -619,3 +619,131 @@ async fn album_add_change_hidden_from_other_member_and_admin_in_changes() {
     );
     f.stop().await;
 }
+
+/// Removes `asset` from the album as the owner; returns the reply.
+fn remove_from(f: &Fixture, album: &Value, asset: Uuid) -> parity::Reply {
+    let path = format!("{}/assets/remove", album_path(album));
+    let body = json!({"assets": [format!("stube:photos:asset:{asset}")]});
+    f.rest(&token(f, f.account), "POST", &path, Some(body))
+}
+
+/// The ids of the objects the household feed shows `account` a `Remove` from.
+fn removed_in_feed(f: &Fixture, account: AccountId) -> Vec<String> {
+    let feed = f.rest(
+        &token(f, account),
+        "GET",
+        "/api/v1/activity?limit=100",
+        None,
+    );
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    feed.body["orderedItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["type"] == "Remove")
+        .filter_map(|entry| entry["object"]["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_remove_activity_hidden_from_other_member_and_admin_in_feed() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let id = album["id"].as_str().unwrap().to_owned();
+    let (asset, _) = seed_photo(&f).await;
+    assert_eq!(add_to(&f, &album, asset).status, 200);
+    let removed = remove_from(&f, &album, asset);
+    assert_eq!(removed.status, 200, "{}", removed.text);
+
+    let owner = removed_in_feed(&f, f.account);
+    let other = removed_in_feed(&f, member(&f, "member").await);
+    let admin = removed_in_feed(&f, member(&f, "admin").await);
+
+    assert!(owner.contains(&id), "the owner sees the Remove: {owner:?}");
+    assert!(!other.contains(&id), "{other:?}");
+    assert!(!admin.contains(&id), "{admin:?}");
+    f.stop().await;
+}
+
+/// As `album_add_change_hidden_from_other_member_and_admin_in_changes`, for a removal.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_remove_change_hidden_from_other_member_and_admin_in_changes() {
+    let f = fixture().await;
+    let (ring, _) = KeyRing::generate(1).unwrap();
+    let changes = PgChanges::new(Arc::new(PgSealer::new(ring)), Arc::new(ZeroEpoch));
+    let people = [
+        principal(f.account, &f, Role::Owner),
+        principal(member(&f, "member").await, &f, Role::Member),
+        principal(member(&f, "admin").await, &f, Role::Admin),
+    ];
+    let album = create_album(&f);
+    let (asset, _) = seed_photo(&f).await;
+    assert_eq!(add_to(&f, &album, asset).status, 200);
+    let mut states = Vec::new();
+    for who in &people {
+        let mut tx = tx(&f).await;
+        states.push(changes.state(&mut tx, who, "photos/albums").await.unwrap());
+        tx.commit().await.unwrap();
+    }
+    let removed = remove_from(&f, &album, asset);
+    assert_eq!(removed.status, 200, "{}", removed.text);
+    let album: GlobalId = album["id"].as_str().unwrap().parse().unwrap();
+
+    let [owner, other, admin] = [0, 1, 2].map(|i| (&people[i], &states[i]));
+    let owner = created_since(&f, &changes, owner.0, owner.1).await;
+    let other = created_since(&f, &changes, other.0, other.1).await;
+    let admin = created_since(&f, &changes, admin.0, admin.1).await;
+
+    assert_eq!(
+        owner.updated,
+        [album],
+        "the owner sees the change: {owner:?}"
+    );
+    assert!(
+        other.created.is_empty() && other.updated.is_empty(),
+        "{other:?}"
+    );
+    assert!(
+        admin.created.is_empty() && admin.updated.is_empty(),
+        "{admin:?}"
+    );
+    f.stop().await;
+}
+
+/// A removed photo leaves the album's count, cover and listing, and nothing else: the owner
+/// still holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_item_leaves_the_list_count_cover_and_listing() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let owner = token(&f, f.account);
+    let (kept, _) = seed_photo(&f).await;
+    let (gone, _) = seed_photo(&f).await;
+    for asset in [kept, gone] {
+        assert_eq!(add_to(&f, &album, asset).status, 200);
+    }
+    let shown = f.rest(&owner, "GET", "/api/photos/v1/albums", None);
+    assert_eq!(shown.body["items"][0]["count"], 2, "{}", shown.text);
+
+    let removed = remove_from(&f, &album, gone);
+
+    assert_eq!(removed.status, 200, "{}", removed.text);
+    let after = f.rest(&owner, "GET", "/api/photos/v1/albums", None);
+    assert_eq!(after.body["items"][0]["count"], 1, "{}", after.text);
+    assert_eq!(
+        after.body["items"][0]["cover"],
+        format!("stube:photos:asset:{kept}")
+    );
+    assert_eq!(
+        listed(&f, &owner, &album, ""),
+        [format!("stube:photos:asset:{kept}")]
+    );
+    let still_there = f.rest(
+        &owner,
+        "GET",
+        &format!("/api/photos/v1/assets/{gone}"),
+        None,
+    );
+    assert_eq!(still_there.status, 200, "{}", still_there.text);
+    f.stop().await;
+}

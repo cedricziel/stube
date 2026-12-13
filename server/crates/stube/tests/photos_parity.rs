@@ -1813,6 +1813,110 @@ async fn photos_remove_from_album_matches_rest() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let (album, photos) = album_with_photos(&f, &user, 1).await;
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let assets = json!([global_photo(photos[0])]);
+
+    let surfaces = Surfaces {
+        rest: f.rest(
+            &other_user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets/remove", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        ),
+        mcp: f.mcp_call(
+            &other_agent,
+            "photos_remove_from_album",
+            &json!({"id": album["id"], "assets": assets}),
+        ),
+    };
+
+    assert_both_not_found(&surfaces, "another member");
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, _) = album_with_photos(&f, &user, 1).await;
+
+    for assets in [
+        json!([]),
+        json!(["not-an-id"]),
+        json!(["stube:files:file:x"]),
+    ] {
+        let rest = f.rest(
+            &user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets/remove", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        );
+        let mcp = f.mcp_call(
+            &agent,
+            "photos_remove_from_album",
+            &json!({"id": album["id"], "assets": assets}),
+        );
+
+        assert_eq!(rest.status, 400, "{assets}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        assert_eq!(mcp.status, 200, "{assets}: {}", mcp.text);
+        assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+        assert_eq!(mcp.tool_problem()["status"], 400);
+        assert_eq!(
+            mcp.tool_problem()["errors"][0]["pointer"],
+            rest.body["errors"][0]["pointer"],
+            "{assets}"
+        );
+    }
+    // An id that is not an album's is refused before any lookup.
+    let wrong = f.mcp_call(
+        &agent,
+        "photos_remove_from_album",
+        &json!({"id": global_photo(Uuid::now_v7()), "assets": [global_photo(Uuid::now_v7())]}),
+    );
+    assert_eq!(wrong.tool_problem()["status"], 400, "{}", wrong.text);
+    assert_eq!(wrong.tool_problem()["errors"][0]["pointer"], "/id");
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
+/// As `photos_add_to_album_rejects_unreplayed_idempotency_key`: the host neither strips nor
+/// replays the key, so the tool's schema refuses it and nothing is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_rejects_unreplayed_idempotency_key() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, photos) = album_with_photos(&f, &user, 1).await;
+    let body =
+        json!({"id": album["id"], "assets": [global_photo(photos[0])], "idempotency_key": "k1"});
+
+    for _ in 0..2 {
+        let mcp = f.mcp_call(&agent, "photos_remove_from_album", &body);
+        assert_eq!(mcp.status, 200, "{}", mcp.text);
+        assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{}",
+            mcp.text
+        );
+        assert!(
+            mcp.text.contains("'idempotency_key' was unexpected"),
+            "{}",
+            mcp.text
+        );
+    }
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
 /// The host only reserves `idempotency_key` (mcp-host 10.1 to 10.3 are open): it neither
 /// strips nor replays it, so the tool's schema refuses it and nothing is added. When 10.1 and
 /// 10.2 land, a retry with the same key replays the first answer and this test changes with
