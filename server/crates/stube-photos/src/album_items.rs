@@ -345,6 +345,8 @@ impl PhotosAddAssets {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use stube_db::Db;
     use stube_db::testing::TestDb;
     use stube_sdk::activity::ActivityType;
@@ -355,7 +357,7 @@ mod tests {
     use super::*;
     use crate::albums::tests::{Harness, album_of, global_asset, harness, status};
     use crate::http::tests::asset;
-    use crate::test_support::{begin, household, member, migrated};
+    use crate::test_support::{begin, household, member, migrated, wait_for_lock_waiter};
 
     const LIMIT: usize = MAX_ALBUM_ITEMS;
 
@@ -1014,22 +1016,19 @@ mod tests {
             .unwrap();
         let after = w.add_with(&w.owner, album, body(second), limit);
         tokio::pin!(after);
-        let waited = tokio::time::timeout(std::time::Duration::from_millis(400), &mut after).await;
-        assert!(waited.is_err(), "the second add ran past the first's lock");
-        let mut probe = begin(w.db(), w.home).await;
-        let waiting: Vec<String> = sqlx::query_scalar(
-            "SELECT query FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_all(probe.conn())
-        .await
-        .unwrap();
-        assert!(
-            waiting.iter().any(|query| query.contains("FOR UPDATE")),
-            "the second add waits on the album row, not later on an item: {waiting:?}"
-        );
+        let waiter = wait_for_lock_waiter(w.db(), "FOR UPDATE");
+        tokio::pin!(waiter);
+        // The second add must reach the album row and wait there, not run to the end and not
+        // wait later on an item.
+        tokio::select! {
+            () = &mut waiter => {}
+            done = &mut after => panic!("the second add finished without waiting: {done:?}"),
+        }
         open.commit().await.unwrap();
-        (before, after.await)
+        let after = tokio::time::timeout(Duration::from_secs(10), after)
+            .await
+            .expect("the second add did not finish after the first committed");
+        (before, after)
     }
 
     #[tokio::test]

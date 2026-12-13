@@ -228,3 +228,58 @@ impl Content for NoContent {
         Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
     }
 }
+
+/// How often the waiters below look, and how long they look before they fail the test.
+const POLL: std::time::Duration = std::time::Duration::from_millis(20);
+const POLL_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Waits until some backend of the test database is blocked on a lock while running a
+/// statement that contains `fragment`, and panics after ten seconds, so a test that waits for a
+/// lock never hangs.
+pub(crate) async fn wait_for_lock_waiter(db: &Db, fragment: &str) {
+    let deadline = tokio::time::Instant::now() + POLL_LIMIT;
+    loop {
+        let mut tx = db.instance_tx().await.unwrap();
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        if waiting.iter().any(|query| query.contains(fragment)) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no backend waited on a lock in a statement containing {fragment:?}: {waiting:?}"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Waits until the gateway holds the idempotency key `key` for a request that has not
+/// finished, and panics after ten seconds.
+pub(crate) async fn wait_for_in_flight_key(db: &Db, key: &str) {
+    let deadline = tokio::time::Instant::now() + POLL_LIMIT;
+    loop {
+        let mut tx = db.instance_tx().await.unwrap();
+        let held: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.idempotency_keys \
+             WHERE key_hash = sha256(convert_to($1, 'UTF8')) \
+               AND state = 'in_flight' AND locked_until > now()",
+        )
+        .bind(key)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        if held > 0 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the gateway never held the idempotency key {key:?} for a running request"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}

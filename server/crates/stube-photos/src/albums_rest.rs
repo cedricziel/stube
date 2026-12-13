@@ -347,6 +347,7 @@ async fn add_route(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use axum::Router;
     use stube_sdk::principal::{Jti, PrincipalKind};
@@ -356,7 +357,9 @@ mod tests {
 
     use crate::albums::tests::harness;
     use crate::http::tests::{asset, gateway_app_in};
-    use crate::test_support::{begin, household, member, migrated};
+    use crate::test_support::{
+        begin, household, member, migrated, wait_for_in_flight_key, wait_for_lock_waiter,
+    };
 
     type Reply = (http::StatusCode, http::HeaderMap, serde_json::Value);
 
@@ -1125,15 +1128,30 @@ mod tests {
             let (app, body) = (app.clone(), body.clone());
             tokio::spawn(async move { add(&app, &album.to_string(), body, Some("k1")).await })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        assert!(!running.is_finished(), "the first add should be waiting");
+        // The first request holds its key and waits on the album row inside the handler.
+        wait_for_in_flight_key(db.db(), "k1").await;
+        wait_for_lock_waiter(db.db(), "FOR UPDATE").await;
 
-        let second = add(&app, &album.to_string(), body.clone(), Some("k1")).await;
+        let second = tokio::time::timeout(
+            Duration::from_secs(10),
+            add(&app, &album.to_string(), body.clone(), Some("k1")),
+        )
+        .await;
+        let Ok(second) = second else {
+            running.abort();
+            holder.rollback().await.unwrap();
+            panic!(
+                "the second request with the same key did not answer; it never saw the key held"
+            );
+        };
 
         assert_eq!(second.0, http::StatusCode::CONFLICT, "{}", second.2);
         assert_eq!(second.2["type"], "urn:stube:problem:conflict");
         holder.commit().await.unwrap();
-        let first = running.await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("the first request did not finish after the album row was released")
+            .unwrap();
         assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
         let replay = add(&app, &album.to_string(), body, Some("k1")).await;
         assert_eq!((replay.0, &replay.2), (http::StatusCode::OK, &first.2));
