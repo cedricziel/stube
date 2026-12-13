@@ -154,7 +154,8 @@ void main() {
 
     expect(await manager.accessTokenFor(), _access);
     expect(endpoint.requests, 0);
-    expect(store.reads, isEmpty);
+    // It reads only its own account's token, to be able to roll back.
+    expect(store.reads, [refreshTokenKey(_keyA)]);
   });
 
   test('adopt_without_refresh_token_is_refused_and_writes_nothing', () async {
@@ -252,7 +253,9 @@ void main() {
       server: _serverY,
     );
 
-    expect(store.reads, isEmpty);
+    expect(store.reads, [
+      refreshTokenKey(keyB),
+    ], reason: 'only the adopting account\'s own key is read');
     expect(store.writes, {refreshTokenKey(keyB): 'refresh-of-B-on-Y'});
     expect(store.values[refreshTokenKey(_keyA)], 'refresh-of-A-on-X');
     expect(managerA.accessToken, isNull);

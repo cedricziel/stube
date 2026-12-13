@@ -25,6 +25,7 @@ class OpenIdMetadata {
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
     required this.jwksUri,
+    this.revocationEndpoint,
   });
 
   /// Parses persisted metadata without validating it again.
@@ -36,6 +37,7 @@ class OpenIdMetadata {
     authorizationEndpoint: _url(json, 'authorization_endpoint'),
     tokenEndpoint: _url(json, 'token_endpoint'),
     jwksUri: _url(json, 'jwks_uri'),
+    revocationEndpoint: _optionalUrl(json, 'revocation_endpoint'),
   );
 
   /// Parses [json] and accepts it only when it belongs to [expectedIssuer].
@@ -64,6 +66,12 @@ class OpenIdMetadata {
   /// Where signing keys are published.
   final Uri jwksUri;
 
+  /// Where refresh tokens are revoked, when the server advertises it.
+  ///
+  /// Not validated against the issuer here: whoever sends a token to it checks
+  /// that it is the server's own origin first.
+  final Uri? revocationEndpoint;
+
   /// Throws [InvalidSignInConfiguration] unless this metadata belongs to
   /// [expectedIssuer].
   ///
@@ -86,6 +94,8 @@ class OpenIdMetadata {
     'authorization_endpoint': authorizationEndpoint.toString(),
     'token_endpoint': tokenEndpoint.toString(),
     'jwks_uri': jwksUri.toString(),
+    if (revocationEndpoint != null)
+      'revocation_endpoint': revocationEndpoint.toString(),
   };
 
   static Uri _url(Map<String, dynamic> json, String member) {
@@ -98,6 +108,12 @@ class OpenIdMetadata {
       throw InvalidSignInConfiguration('$member is not an http(s) URL');
     }
     return url;
+  }
+
+  static Uri? _optionalUrl(Map<String, dynamic> json, String member) {
+    final value = json[member];
+    final url = value is String ? Uri.tryParse(value) : null;
+    return url != null && _isHttpUrl(url) ? url : null;
   }
 
   static bool _isHttpUrl(Uri url) =>
