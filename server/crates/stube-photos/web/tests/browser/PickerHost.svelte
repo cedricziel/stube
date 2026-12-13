@@ -20,8 +20,14 @@
   type="button"
   onclick={() => {
     open = true;
-  }}
+  }}>Add to album</button
 >
-  Add to album
-</button>
+<!-- The page behind the picker closing it, as a navigation would. -->
+<button
+  type="button"
+  data-parent-close
+  onclick={() => {
+    open = false;
+  }}>Parent close</button
+>
 <AlbumPicker bind:open {api} {signal} {onsubmit} />
