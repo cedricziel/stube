@@ -1,6 +1,5 @@
 //! `POST /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the routes over
-//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` will
-//! share (A1b).
+//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -135,7 +134,7 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
-/// `POST /albums`; A1b adds `photos_create_album` as its counterpart.
+/// `POST /albums`; the counterpart is `photos_create_album`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
@@ -155,7 +154,7 @@ async fn create_route(
         .into_response())
 }
 
-/// `GET /albums/{id}`; A1b adds `photos_get_album` as its counterpart.
+/// `GET /albums/{id}`; the counterpart is `photos_get_album`.
 async fn get_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
