@@ -765,18 +765,96 @@
     ]);
   }
 
-  function scrollToMonth(index: number): void {
+  /** Where the last jump to a month left the grid; the scroll event that follows it picks no other month. */
+  let jumpedTo: number | null = null;
+  function scrollToMonth(index: number, load = true): void {
     const layout = monthLayouts[index];
     if (!layout) return;
     activeIndex = index;
     if (viewport) viewport.scrollTop = layout.top;
     scrollTop = layout.top;
-    void loadAround(index);
+    jumpedTo = viewport ? viewport.scrollTop : null;
+    if (load) void loadAround(index);
   }
+
+  /** A pointer is dragging the scrubber: the grid follows it, and only where it lands is read. */
+  let scrubbing = $state(false);
+  /** The month bubble beside the dragged thumb, kept for a moment after the release. */
+  let bubble = $state(false);
+  let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The pointer that drags: another pointer's release or cancel is not the end of the drag. */
+  let scrubPointer: number | undefined;
+  /**
+   * Only a primary press of the main button starts a drag: not a right click or a context menu, not
+   * a second finger, and not a ctrl-click (the context menu on macOS, which is not tried there).
+   */
+  function startScrub(event: PointerEvent): void {
+    if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
+    clearTimeout(bubbleTimer);
+    scrubPointer = event.pointerId;
+    scrubbing = true;
+    bubble = true;
+  }
+  /** The end of the dragging pointer, by release, cancel or lost capture, ends the drag; no other pointer's. */
+  function endScrubFor(event: PointerEvent): void {
+    if (event.pointerId === scrubPointer) endScrub();
+  }
+  /** However a drag ends, even with no release on the thumb, it settles where the thumb is, once. */
+  function endScrub(): void {
+    if (!scrubbing) return;
+    scrubbing = false;
+    scrubPointer = undefined;
+    scrollToMonth(activeIndex);
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => {
+      bubble = false;
+    }, 1000);
+  }
+
+  /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
+  let pageWidth = $state(0);
+  const compact = $derived(pageWidth > 0 && pageWidth <= 720);
+  let scrubberInput: HTMLInputElement | undefined = $state();
+  // The one scrubber moves between the header and the rail, and a focused one keeps its focus.
+  let placedCompact = false;
+  let refocusScrubber = false;
+  $effect.pre(() => {
+    const now = compact;
+    refocusScrubber = untrack(
+      () => now !== placedCompact && scrubberInput !== undefined && document.activeElement === scrubberInput,
+    );
+  });
+  $effect(() => {
+    placedCompact = compact;
+    // The thumb that was dragged is gone, and its release goes nowhere.
+    untrack(endScrub);
+    if (!refocusScrubber) return;
+    refocusScrubber = false;
+    void tick().then(() => scrubberInput?.focus());
+  });
+  $effect(() => {
+    const node = page;
+    if (!node) return;
+    const measure = () => {
+      pageWidth = node.clientWidth;
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(node);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+      clearTimeout(bubbleTimer);
+    };
+  });
 
   function onScroll(): void {
     if (!viewport) return;
     scrollTop = viewport.scrollTop;
+    // The scrubber owns the month while it is dragged and where it jumped to, however short that month is.
+    if (scrubbing || (jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1)) return;
+    jumpedTo = null;
     const middle = scrollTop + viewportHeight / 2;
     const index = monthLayouts.findIndex(
       (layout) => middle >= layout.top && middle < layout.top + layout.height,
@@ -885,6 +963,9 @@
     else if (event.key === "End") index = buckets.length - 1;
     else if (event.key === "PageUp") index = Math.max(0, activeIndex - 1);
     else if (event.key === "PageDown") index = Math.min(buckets.length - 1, activeIndex + 1);
+    // The rail runs top to bottom, newest at the top, so Up goes to the newer month.
+    else if (compact && event.key === "ArrowUp") index = Math.max(0, activeIndex - 1);
+    else if (compact && event.key === "ArrowDown") index = Math.min(buckets.length - 1, activeIndex + 1);
     if (index !== undefined) {
       event.preventDefault();
       activeAssetId = null;
@@ -938,7 +1019,34 @@
   });
 </script>
 
-<svelte:window onkeydown={onPageKeydown} />
+<svelte:window
+  onkeydown={onPageKeydown}
+  onpointerup={endScrubFor}
+  onpointercancel={endScrubFor}
+  onblur={endScrub}
+/>
+
+{#snippet scrubber()}
+  <input
+    bind:this={scrubberInput}
+    aria-label="Jump to month"
+    aria-valuetext={monthLabel(activeBucket?.key ?? "2000-01")}
+    type="range"
+    min="0"
+    max={buckets.length - 1}
+    step="1"
+    value={activeIndex}
+    oninput={(event) => {
+      scrollToMonth(Number(event.currentTarget.value), !scrubbing);
+    }}
+    onpointerdown={startScrub}
+    onchange={endScrub}
+    onlostpointercapture={endScrubFor}
+    onblur={endScrub}
+    oncontextmenu={endScrub}
+    onkeydown={onGridKeydown}
+  />
+{/snippet}
 
 <main class="photos" aria-label="Photos" data-route={route.path} bind:this={page}>
   <header class="topbar">
@@ -988,25 +1096,11 @@
         >Select {monthLabel(current.key)}</Button>
       {/if}
     {/if}
-    {#if buckets.length > 0}
+    {#if buckets.length > 0 && !compact}
       <label class="scrubber">
         <span>Jump to month</span>
-        <input
-          aria-label="Jump to month"
-          type="range"
-          min="0"
-          max={buckets.length - 1}
-          step="1"
-          value={activeIndex}
-          oninput={(event) => {
-            scrollToMonth(Number(event.currentTarget.value));
-          }}
-          onpointerup={(event) => {
-            scrollToMonth(Number(event.currentTarget.value));
-          }}
-          onkeydown={onGridKeydown}
-        />
-        <span aria-live="polite">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+        {@render scrubber()}
+        <span>{monthLabel(activeBucket?.key ?? "2000-01")}</span>
       </label>
     {/if}
   </header>
@@ -1044,6 +1138,7 @@
       <EmptyState icon={emptyText.icon} title={emptyText.title} description={emptyText.description} />
     </div>
   {:else}
+    <div class="body">
     <div
       bind:this={viewport}
       class="timeline"
@@ -1157,6 +1252,18 @@
         </section>
       {/each}
     </div>
+    {#if compact}
+      <div class="rail">
+        {@render scrubber()}
+        <span
+          class="bubble"
+          class:shown={bubble}
+          aria-hidden="true"
+          style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
+        >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+      </div>
+    {/if}
+    </div>
     <Viewer
       bind:open={viewerOpen}
       bind:assetId={activeAssetId}
@@ -1231,6 +1338,68 @@
     accent-color: var(--accent);
     min-height: var(--touch-target);
   }
+  /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
+  .rail {
+    position: relative;
+    display: flex;
+    flex: none;
+    inline-size: var(--touch-target);
+    padding-block: var(--space-2);
+    box-sizing: border-box;
+  }
+  .rail input {
+    appearance: none;
+    writing-mode: vertical-lr;
+    width: var(--touch-target);
+    height: 100%;
+    margin: 0;
+    background: transparent;
+    touch-action: none;
+  }
+  .rail input::-webkit-slider-runnable-track {
+    width: var(--touch-target);
+    background: var(--surface-sunken);
+    border-radius: var(--radius-full);
+  }
+  .rail input::-moz-range-track {
+    width: var(--touch-target);
+    background: var(--surface-sunken);
+    border-radius: var(--radius-full);
+  }
+  .rail input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    background: var(--accent);
+    border: 0;
+    border-radius: var(--radius-full);
+  }
+  .rail input::-moz-range-thumb {
+    width: var(--touch-target);
+    height: var(--touch-target);
+    background: var(--accent);
+    border: 0;
+    border-radius: var(--radius-full);
+  }
+  .bubble {
+    position: absolute;
+    inset-inline-end: 100%;
+    transform: translateY(-50%);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-overlay);
+    color: var(--ink);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--duration-fast);
+  }
+  .bubble.shown {
+    opacity: 1;
+  }
   .selection-bar {
     padding: var(--space-2) var(--space-6);
   }
@@ -1248,9 +1417,15 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  .body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
   .timeline {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: auto;
     /* Rows are as wide as the scroller, so a scrollbar that comes and goes would resize them. */
