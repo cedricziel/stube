@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProblemError } from "@stube/sdk";
 import {
-  COVER_ALREADY_MESSAGE,
   COVER_CONFLICT_MESSAGE,
   coverEdit,
   coverFailure,
@@ -19,22 +18,71 @@ const refused = (status: number, errors: unknown[] = []) =>
   );
 
 describe("coverEdit", () => {
-  it("sends_the_photo_alone_and_nothing_for_the_cover_it_is", () => {
-    expect(coverEdit({ cover: id(1) }, id(2))).toEqual({ cover: id(2) });
-    expect(coverEdit({ cover: null }, id(2))).toEqual({ cover: id(2) });
-    expect(coverEdit({ cover: id(2) }, id(2))).toEqual({});
-    expect(COVER_ALREADY_MESSAGE).toBe("This photo is already the album cover.");
-  });
-
-  it("clears_with_an_explicit_null_and_sends_nothing_when_there_is_no_cover_to_clear", () => {
-    expect(coverEdit({ cover: id(1) }, null)).toEqual({ cover: null });
-    expect("cover" in coverEdit({ cover: id(1) }, null)).toBe(true);
-    expect(coverEdit({ cover: null }, null)).toEqual({});
-    expect("cover" in coverEdit({ cover: null }, null)).toBe(false);
+  it("a_choice_is_the_photo_and_a_clear_is_an_explicit_null", () => {
+    expect(coverEdit(id(2))).toEqual({ cover: id(2) });
+    expect(coverEdit(null)).toEqual({ cover: null });
+    expect("cover" in coverEdit(null)).toBe(true);
   });
 
   it("words_a_conflict_as_a_choice_the_member_makes_again", () => {
     expect(COVER_CONFLICT_MESSAGE).toBe("The album was changed elsewhere. Choose the cover again.");
+  });
+});
+
+/**
+ * An album as the server keeps it: the owner's `chosen` photo (or none), and the cover everyone
+ * sees, which is that photo, else the newest one. The client sees only the shown cover.
+ */
+function storedAlbum(chosen: string | null, newest: string) {
+  const state = { chosen, revision: 1 };
+  const sent: { url: string; ifMatch: string | null; body: string }[] = [];
+  const api = {
+    fetch: (url: string, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      sent.push({ url, ifMatch: new Headers(init?.headers).get("if-match"), body });
+      const wanted = (JSON.parse(body) as { cover?: string | null }).cover;
+      if (wanted !== undefined && wanted !== state.chosen) {
+        state.chosen = wanted;
+        state.revision += 1;
+      }
+      return Promise.resolve(
+        json({ revision: state.revision, cover: state.chosen ?? newest }),
+      );
+    },
+  };
+  return { api, state, sent, shown: () => state.chosen ?? newest };
+}
+
+describe("choosing the cover is always sent", () => {
+  it("the_photo_that_shows_as_the_cover_only_by_default_is_still_sent_and_stored", async () => {
+    const album = storedAlbum(null, id(3));
+    expect(album.shown()).toBe(id(3));
+
+    await updateAlbum(album.api as never, A, 1, coverEdit(id(3)), "k1");
+
+    expect(album.sent).toHaveLength(1);
+    expect(album.sent[0]?.ifMatch).toBe('"1"');
+    expect(album.sent[0]?.body).toBe(JSON.stringify({ cover: id(3) }));
+    expect(album.state.chosen).toBe(id(3));
+  });
+
+  it("a_clear_is_sent_as_an_explicit_null_even_when_no_cover_was_ever_chosen", async () => {
+    const album = storedAlbum(null, id(3));
+
+    await updateAlbum(album.api as never, A, 1, coverEdit(null), "k1");
+
+    expect(album.sent).toHaveLength(1);
+    expect(album.sent[0]?.body).toBe('{"cover":null}');
+  });
+
+  it("choosing_the_chosen_cover_again_is_sent_and_the_server_answers_the_same_revision", async () => {
+    const album = storedAlbum(id(2), id(3));
+
+    const answer = await updateAlbum(album.api as never, A, 1, coverEdit(id(2)), "k1");
+
+    expect(album.sent).toHaveLength(1);
+    expect(album.sent[0]?.body).toBe(JSON.stringify({ cover: id(2) }));
+    expect(answer.revision).toBe(1);
   });
 });
 
@@ -89,11 +137,10 @@ describe("updateAlbum with a cover", () => {
         return Promise.resolve(json({ revision: 9 }));
       },
     };
-    const shown = { cover: id(1) };
 
-    await updateAlbum(api as never, A, 3, coverEdit(shown, id(2)), "k1");
-    await updateAlbum(api as never, A, 3, coverEdit(shown, null), "k2");
-    await updateAlbum(api as never, A, 3, { title: "Trip", ...coverEdit(shown, id(1)) }, "k3");
+    await updateAlbum(api as never, A, 3, coverEdit(id(2)), "k1");
+    await updateAlbum(api as never, A, 3, coverEdit(null), "k2");
+    await updateAlbum(api as never, A, 3, { title: "Trip" }, "k3");
 
     expect(bodies).toEqual([
       JSON.stringify({ cover: id(2) }),

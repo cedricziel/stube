@@ -34,14 +34,34 @@ export function server(
     read?: (count: number) => Response | undefined;
   } = {},
 ) {
+  // Like the real album: `chosen` is what the owner picked (or nothing), and the cover everyone
+  // sees is that photo, else the newest one. Choosing the photo that shows as the cover only by
+  // default still stores the choice.
   const state = {
-    cover: options.cover === undefined ? asset(1) : options.cover,
+    chosen: options.cover === undefined ? asset(1) : options.cover,
+    photos: options.count ?? 3,
     title: "Album 1",
     revision: 1,
+    /** The displayed cover: the chosen photo, else the newest. */
+    get cover(): string | null {
+      return this.chosen ?? (this.photos > 0 ? asset(this.photos) : null);
+    },
   };
   const patches: Sent[] = [];
   let reads = 0;
-  const count = options.count ?? 3;
+  /** Writes what changes; the revision moves on only when something did, as the server's. */
+  const write = (change: { cover?: string | null; title?: string }): void => {
+    let changed = false;
+    if (change.cover !== undefined && change.cover !== state.chosen) {
+      state.chosen = change.cover;
+      changed = true;
+    }
+    if (change.title !== undefined && change.title !== state.title) {
+      state.title = change.title;
+      changed = true;
+    }
+    if (changed) state.revision += 1;
+  };
   const read = () =>
     detailOf(1, {
       cover: state.cover,
@@ -56,7 +76,7 @@ export function server(
       reads += 1;
       return options.read?.(reads) ?? json(read());
     },
-    assets: () => pageOf(Array.from({ length: count }, (_, index) => day(index + 1))),
+    assets: () => pageOf(Array.from({ length: state.photos }, (_, index) => day(index + 1))),
     other: (url, init) => {
       if (init?.method !== "PATCH" || !url.pathname.endsWith(UUID)) return undefined;
       const headers = new Headers(init.headers);
@@ -71,9 +91,7 @@ export function server(
       if (sent.ifMatch !== `"${String(state.revision)}"`)
         return problem("Precondition failed", 412, "urn:stube:problem:precondition-failed");
       const body = JSON.parse(sent.raw) as { cover?: string | null; title?: string };
-      if (body.cover !== undefined) state.cover = body.cover;
-      if (body.title !== undefined) state.title = body.title;
-      state.revision += 1;
+      write(body);
       return json(read());
     },
   });
@@ -84,13 +102,16 @@ export function server(
     reads: () => reads,
     /** What the server answers once the cover is `change`: the album as it is then. */
     answer(change: { cover?: string | null; title?: string }) {
-      Object.assign(state, change);
-      state.revision += 1;
+      write(change);
       return json(read());
     },
     /** Another device edits the album: the revision moves on, the screen has not read it. */
     elsewhere(change: { cover?: string | null; title?: string }) {
-      Object.assign(state, change);
+      write(change);
+    },
+    /** Another photo is added to the album, newer than the rest: the revision moves on. */
+    addNewerPhoto() {
+      state.photos += 1;
       state.revision += 1;
     },
   };
