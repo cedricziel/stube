@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
@@ -30,6 +31,8 @@ Never refuseAnswer(http.Response response) {
   final problem = StubeProblem.fromResponse(response);
   final kind = switch (status) {
     >= 200 && < 300 => UploadFailureKind.contractViolation,
+    401 => UploadFailureKind.authRetry,
+    403 => UploadFailureKind.forbidden,
     409 => UploadFailureKind.offsetMismatch,
     404 || 410 => UploadFailureKind.uploadGone,
     413 => UploadFailureKind.payloadTooLarge,
@@ -65,6 +68,22 @@ String verifyCreated(
   if (maxSize == null) throw violation;
   if (maxSize < size) throw _stop(UploadFailureKind.payloadTooLarge);
   return location;
+}
+
+/// The append sizes an `Upload-Limit` advertises; a malformed or inconsistent one is a
+/// contract violation, so no byte is sent under it.
+({int? min, int? max}) verifyAppendSizes(http.Response response) =>
+    parseAppendSizes(response.headers['upload-limit']) ?? (throw violation);
+
+/// The limits a `HEAD` answer advertises, held to what a creation must say: exactly one
+/// `max-size` that admits [size] bytes and consistent append sizes. An answer without
+/// `Upload-Limit` advertises none and is accepted.
+({int? min, int? max}) verifyHeadLimits(http.Response response, int size) {
+  final limit = response.headers['upload-limit'];
+  if (limit == null) return (min: null, max: null);
+  final maxSize = parseMaxSize(limit);
+  if (maxSize == null || maxSize < size) throw violation;
+  return verifyAppendSizes(response);
 }
 
 /// The offset the server holds, from a `HEAD` answer.
@@ -137,23 +156,44 @@ BlobUploadCompletion verifyReplayedCompletion(
 
 /// Runs [request], reporting what goes wrong as a stop that carries no exception text.
 ///
-/// When [guard] saw the source fail, that is the reason, whatever the transport threw.
+/// When [guard] saw the source fail, that is the reason, whatever the transport threw. An
+/// aborted request is `cancelled` when [cancelled] says the caller asked for it and
+/// `timedOut` otherwise; every other error that escapes is mapped, none is passed on.
 Future<T> callUpload<T>(
   Future<T> Function() request, {
   SourceGuard? guard,
+  bool Function()? cancelled,
 }) async {
   try {
     return await request();
   } on Object catch (error) {
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
+    // The caller's cancellation may still be on its way to the flag that tells it apart.
+    if (error is http.RequestAbortedException) {
+      await Future<void>.delayed(Duration.zero);
+    }
     throw switch (error) {
-      StubeProblem(:final status, :final type) => UploadStop(
-        UploadServerFailure(status: status, problemType: type),
-      ),
-      TimeoutException() => _stop(UploadFailureKind.timedOut),
-      http.ClientException() => _stop(UploadFailureKind.network),
-      _ => error,
+      StubeProblem(:final status, :final type) =>
+        type == 'urn:stube:problem:unauthenticated' ||
+                type == 'urn:stube:problem:step-up-required'
+            ? _stop(UploadFailureKind.authRetry)
+            : status == 403
+            ? _stop(UploadFailureKind.forbidden)
+            : UploadStop(
+                UploadServerFailure(status: status, problemType: type),
+              ),
+      http.RequestAbortedException() =>
+        (cancelled?.call() ?? false)
+            ? _stop(UploadFailureKind.cancelled)
+            : _stop(UploadFailureKind.timedOut),
+      // `IOClient` wraps socket and HTTP errors in a `ClientException`, but a failed
+      // handshake or certificate check passes through as it is.
+      TlsException() => _stop(UploadFailureKind.transportSecurity),
+      http.ClientException() ||
+      TimeoutException() ||
+      IOException() => _stop(UploadFailureKind.network),
+      _ => violation,
     };
   }
 }
