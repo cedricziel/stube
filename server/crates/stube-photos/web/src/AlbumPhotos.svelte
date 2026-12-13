@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
@@ -239,24 +239,57 @@
     viewerOpen = true;
   }
 
-  /** One key per photo removed, kept while an answer may still be lost. */
-  const removeKeys = createRemoveKeyHolder();
+  /**
+   * The removals asked for and not yet answered, by photo: one request per photo, whatever the
+   * viewer does meanwhile (moves on, closes, opens again). Asking again for a photo that is pending
+   * asks for nothing.
+   */
+  const pending = new SvelteSet<string>();
+  /** One key per photo, kept while an answer may still be lost. */
+  const removeKeys = new SvelteMap<string, ReturnType<typeof createRemoveKeyHolder>>();
+  /** What the viewer is told while it is open; each one is said once. */
+  let notice: { readonly message: string; readonly serial: number } | null = $state.raw(null);
+  let noticeSerial = 0;
 
   /**
-   * Asks for one photo to leave the album. Nothing shown changes here: the viewer that asked calls
-   * `removed` once it has put its own state in order. A retry sends the same key and bytes; an answer
-   * the server stored, whatever it said, ends the key.
+   * Asks for one photo to leave the album, once while it is pending. A retry sends the same key and
+   * bytes; an answer the server stored, whatever it said, ends the key. The one message that comes
+   * of it is said where the member can hear it (see `say`); an album that was left says nothing.
    */
-  async function remove(assetId: string): Promise<RemoveAnswer> {
-    const key = removeKeys.keyFor(id, [assetId]);
+  const left = (): boolean => controller.signal.aborted;
+
+  async function remove(assetId: string): Promise<void> {
+    if (pending.has(assetId) || left()) return;
+    pending.add(assetId);
+    const holder = removeKeys.get(assetId) ?? createRemoveKeyHolder();
+    removeKeys.set(assetId, holder);
+    const key = holder.keyFor(id, [assetId]);
+    let answer: RemoveAnswer;
     try {
       const result = await removeFromAlbum(api, id, [assetId], key, controller.signal);
-      removeKeys.release(key);
-      return removeAnswer(result, assetId);
+      holder.release(key);
+      removeKeys.delete(assetId);
+      answer = removeAnswer(result, assetId);
     } catch (error) {
-      if (!retriesWithSameKey(error)) removeKeys.release(key);
-      return removeFailure(error);
+      if (!retriesWithSameKey(error)) {
+        holder.release(key);
+        removeKeys.delete(assetId);
+      }
+      answer = removeFailure(error);
     }
+    pending.delete(assetId);
+    if (left()) return;
+    if (answer.kind === "failed") say(answer.message);
+    else await removed(assetId, answer.message);
+  }
+
+  /**
+   * Says one message: in the viewer's status region while a viewer is open, as the page's region is
+   * behind its modal dialog, and in the page's region when it is not.
+   */
+  function say(message: string): void {
+    if (viewerOpen) notice = { message, serial: (noticeSerial += 1) };
+    else onannounce(message);
   }
 
   /** The screen was left, or a viewer is on screen again: neither is for this screen to move focus in. */
@@ -264,18 +297,24 @@
 
   /**
    * The photo is out of the album: the grid drops it, the album is read again, and the listing is
-   * read again behind it. Focus is only moved here when no viewer is open (one that is open keeps its
-   * own); what was said is said here only when the viewer was not showing that photo, as it says it.
+   * read again behind it. A viewer that shows it moves to the next photo, else the one before, and
+   * closes only when there is none; a viewer on another photo stays where it is. Focus moves here
+   * only when no viewer is open and it was lost: it goes to the grid, or to the title when the album
+   * is empty.
    */
-  async function removed(assetId: string, answer: RemoveAnswer): Promise<void> {
-    if (controller.signal.aborted) return;
-    const inViewer = viewerOpen && viewerId === assetId;
+  async function removed(assetId: string, message: string): Promise<void> {
     const at = items.findIndex((candidate) => candidate.id === assetId);
+    const shown = viewerOpen && viewerId === assetId;
     items = items.filter((candidate) => candidate.id !== assetId);
     if (activeId === assetId) activeId = (items[at] ?? items[at - 1])?.id ?? null;
+    if (shown) {
+      const successor = items[at] ?? items[at - 1];
+      if (successor) viewerId = successor.id;
+      else viewerOpen = false;
+    }
     onremoved?.();
     void revalidate();
-    if (!inViewer) onannounce(answer.message);
+    say(message);
     if (viewerOpen) return;
     await tick();
     if (notMine()) return;
@@ -423,8 +462,9 @@
     canDownload={true}
     canChangeState={true}
     {canRemove}
-    onremove={remove}
-    onremoved={removed}
+    onremove={(asset: string) => void remove(asset)}
+    removing={(asset: string) => pending.has(asset)}
+    {notice}
     onstate={revalidate}
     {onannounce}
     {signal}

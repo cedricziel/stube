@@ -2,92 +2,22 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { ALBUMS_PATH, albumPath, NOT_IN_ALBUM_MESSAGE, REMOVED_MESSAGE } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, asset, detailOf, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
+import { album, asset, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  A,
+  REMOVE,
+  day,
+  dialog,
+  held,
+  label,
+  removeButton,
+  server,
+  settle,
+  viewer,
+} from "./album-remove-helpers.ts";
 import { pageStatus, recordStatus, viewerStatusText } from "./status.ts";
 
 beforeAll(polyfillDialog);
-
-const A = album(1).id;
-const UUID = A.slice(A.lastIndexOf(":") + 1);
-const REMOVE = `/api/photos/v1/albums/${UUID}/assets/remove`;
-const day = (n: number) => photo(n, { taken_local: `2026-07-${String(10 + n)} 10:00:00.0` });
-const label = (n: number) => `photo from 2026-07-${String(10 + n)} 10:00:00.0`;
-const grid = () => screen.findByRole("listbox", { name: "Photos in this album" });
-const dialog = () => screen.queryByRole("dialog");
-const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 5; turn += 1) await new Promise((done) => setTimeout(done, 0));
-};
-
-interface Sent {
-  readonly key: string | null;
-  readonly raw: string;
-}
-interface Held {
-  readonly promise: Promise<Response>;
-  readonly resolve: (response: Response) => void;
-}
-const held = (): Held => {
-  let resolve: (response: Response) => void = () => undefined;
-  const promise = new Promise<Response>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
-/**
- * An album of photos 1..n that takes `POST …/assets/remove` as the server does: a photo that is
- * there is removed, any other is skipped as `not-found`. `answers` scripts the first answers instead.
- */
-function server(
-  numbers: number[],
-  answers: ((sent: Sent) => Response | Promise<Response>)[] = [],
-  role = "owner",
-  cover: string | null = null,
-) {
-  const present = [...numbers];
-  const sent: Sent[] = [];
-  let details = 0;
-  const app = open(albumPath(A), {
-    detail: () => {
-      details += 1;
-      return json(detailOf(1, { role, revision: 1 + sent.length, cover }));
-    },
-    assets: () => pageOf(present.map(day)),
-    other: (url, init) => {
-      if (url.pathname !== REMOVE || init?.method !== "POST") return undefined;
-      const raw = typeof init.body === "string" ? init.body : "";
-      const call: Sent = { key: new Headers(init.headers).get("idempotency-key"), raw };
-      sent.push(call);
-      const scripted = answers[sent.length - 1];
-      if (scripted) return scripted(call);
-      const wanted = (JSON.parse(raw) as { assets: string[] }).assets;
-      const removed = wanted.filter((id) => present.some((n) => asset(n) === id));
-      for (const id of removed)
-        present.splice(
-          present.findIndex((n) => asset(n) === id),
-          1,
-        );
-      return json({
-        removed,
-        skipped: wanted
-          .filter((id) => !removed.includes(id))
-          .map((id) => ({ id, reason: "not-found" })),
-      });
-    },
-  });
-  return { app, sent, present, details: () => details };
-}
-
-/** Opens the viewer on photo `n` (1-based position) and returns it. */
-async function viewer(position: number, name: string) {
-  const list = await grid();
-  for (let step = 1; step < position; step += 1)
-    await fireEvent.keyDown(list, { key: "ArrowRight" });
-  await fireEvent.keyDown(list, { key: "Enter" });
-  return screen.findByRole("dialog", { name });
-}
-const removeButton = (view: HTMLElement) =>
-  within(view).getByRole("button", { name: "Remove from album" });
 
 describe("Removing a photo from an album in the viewer", () => {
   it("removes_the_photo_and_the_viewer_moves_to_its_neighbour", async () => {
