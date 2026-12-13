@@ -20,7 +20,7 @@ use stube_sdk::{IdempotencyCompletion, Page, PageRequest, StoredResponse, query_
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::library::{ensure_library_size, library_ids};
+use crate::library::{LIBRARY_TOO_LARGE, ensure_library_size, library_ids};
 
 /// The event type published when an album is created.
 pub(crate) const ALBUM_CREATED: &str = "dev.stube.photos.album.created";
@@ -240,11 +240,7 @@ pub(crate) async fn get(
     if principal.account_id().map(|account| account.uuid()) != Some(row.owner_account) {
         return Err(not_found());
     }
-    let library = library_ids(tx, ctx.authz()?, principal, library_limit(ctx)?).await?;
-    let cover = held_items(tx, &[id], &library)
-        .await?
-        .remove(&id)
-        .and_then(|held| held.cover);
+    let cover = cover_of(ctx, tx, principal, id).await?;
     Ok(Album {
         id: global_id(id)?.to_string(),
         title: row.title,
@@ -256,6 +252,57 @@ pub(crate) async fn get(
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
+}
+
+/// How many of an album's items `get` checks one at a time before it lists the library.
+const COVER_PROBE: usize = 64;
+
+/// The cover of one album for `principal`, without listing the library: the explicit cover
+/// if it is a live item, then the newest live items by `taken_local`, the greater id first on
+/// a tie, each checked for `library` in turn, up to [`COVER_PROBE`] items. Past that, the
+/// library is listed and the cover chosen as [`held_items`] does.
+///
+/// After [`COVER_PROBE`] unheld items, if the caller's library exceeds `max_library_set`,
+/// `get` returns `cover: null` even when a later item is accessible; this is an exception to
+/// D11's newest-item default. Every other failure, of authorization or the database, is
+/// returned.
+async fn cover_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+) -> Result<Option<Uuid>, Problem> {
+    let authz = ctx.authz()?;
+    let items: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT x.id FROM album_items i JOIN albums a \
+           ON a.household_id = i.household_id AND a.id = i.album_id \
+         JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
+         WHERE i.album_id = $1 AND x.trashed_at IS NULL \
+         ORDER BY COALESCE(x.id = a.cover_asset_id, false) DESC, x.taken_local DESC, x.id DESC \
+         LIMIT $2",
+    )
+    .bind(album)
+    .bind(i64::try_from(COVER_PROBE).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    for id in &items {
+        let object = ObjectRef::new("photos/asset", *id);
+        if authz.check(tx, principal, "library", &object).await? {
+            return Ok(Some(*id));
+        }
+    }
+    if items.len() < COVER_PROBE {
+        return Ok(None);
+    }
+    match library_ids(tx, authz, principal, library_limit(ctx)?).await {
+        Ok(library) => Ok(held_items(tx, &[album], &library)
+            .await?
+            .remove(&album)
+            .and_then(|held| held.cover)),
+        Err(problem) if problem.type_uri() == LIBRARY_TOO_LARGE => Ok(None),
+        Err(problem) => Err(problem),
+    }
 }
 
 /// Which albums a list shows. Albums are owner-only, so `shared` is empty and `all` is
@@ -564,7 +611,9 @@ pub(crate) mod tests {
     use stube_sdk::activity::{
         Activity, ActivityError, ActivityType, FeedPage, FeedQuery, NewActivity,
     };
-    use stube_sdk::authz::{Authz, ObjectRef};
+    use stube_sdk::authz::{
+        Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
+    };
     use stube_sdk::changes::{ChangeFilter, ChangeKind, ChangeSet, Changes, SyncState};
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::household_modules::HouseholdModules;
@@ -673,16 +722,24 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn harness(db: &stube_db::Db) -> Harness {
+        harness_with(db, serde_json::json!({}), |authz| authz)
+    }
+
+    fn harness_with(
+        db: &stube_db::Db,
+        config: serde_json::Value,
+        wrap: fn(Arc<dyn Authz>) -> Arc<dyn Authz>,
+    ) -> Harness {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Events,
             Capability::Authz,
             Capability::Activity,
         ]);
-        let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+        let authz: Arc<dyn Authz> = wrap(Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
-        ));
+        )));
         let events = Arc::new(EventRecorder::default());
         let activity = Arc::new(ActivityRecorder::default());
         let changes = Arc::new(ChangesRecorder::default());
@@ -690,7 +747,7 @@ pub(crate) mod tests {
         let activity_service: Arc<dyn Activity> = activity.clone();
         let changes_service: Arc<dyn Changes> = changes.clone();
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
-        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::json!({}), metrics)
+        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .service(Capability::Authz, Arc::clone(&authz))
             .service(Capability::Events, events_service)
             .activity(activity_service)
@@ -1778,5 +1835,245 @@ pub(crate) mod tests {
         );
         let problem = get(&h.ctx, &mut tx, &roleless, album).await.unwrap_err();
         assert_eq!(status(&problem), 404);
+    }
+
+    /// What `get` reads when the library is too large to list: the owner holds three photos,
+    /// and the limit is two.
+    const TIGHT: &str = r#"{"max_library_set": 2}"#;
+
+    /// An authorization service whose library listing fails with a problem that is not about
+    /// size.
+    struct FailingList(Arc<dyn Authz>);
+
+    impl Authz for FailingList {
+        fn check<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+            self.0.check(tx, p, permission, object)
+        }
+
+        fn check_batch<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            objects: &'a [ObjectRef],
+        ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+            self.0.check_batch(tx, p, permission, objects)
+        }
+
+        fn access<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            required: &'a str,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<Access, AuthzError>> {
+            self.0.access(tx, p, required, object)
+        }
+
+        fn list_objects<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            p: &'a Principal,
+            permission: &'a str,
+            type_name: &'a str,
+            cursor: Option<&'a str>,
+            limit: u16,
+        ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
+            if permission == "library" {
+                return Box::pin(async { Err(AuthzError::Forbidden) });
+            }
+            self.0
+                .list_objects(tx, p, permission, type_name, cursor, limit)
+        }
+
+        fn list_subjects<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            object: &'a ObjectRef,
+            permission: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>> {
+            self.0.list_subjects(tx, object, permission)
+        }
+
+        fn write<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            actor: &'a Principal,
+            add: &'a [TupleWrite],
+            remove: &'a [TupleKey],
+        ) -> BoxFuture<'a, Result<(), AuthzError>> {
+            self.0.write(tx, actor, add, remove)
+        }
+
+        fn remove_object<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            actor: &'a Principal,
+            object: &'a ObjectRef,
+        ) -> BoxFuture<'a, Result<(), AuthzError>> {
+            self.0.remove_object(tx, actor, object)
+        }
+
+        fn acl_epoch<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<u64, AuthzError>> {
+            self.0.acl_epoch(tx)
+        }
+    }
+
+    /// `n` photos nobody holds, the newest first in time, all items of `album`.
+    async fn unheld_items(tx: &mut HouseholdTx, album: Uuid, owner: &Principal, n: i32) {
+        sqlx::query(
+            "WITH new AS (INSERT INTO m_photos.assets (household_id, id, file_id, \
+               content_version, origin, kind, media_type, size, file_name, folder_path, state, \
+               width, height, taken_local, taken_at, taken_source, thumbhash) \
+             SELECT core.current_household(), gen_random_uuid(), gen_random_uuid(), 1, 'managed', \
+               'photo', 'image/jpeg', 4, 'a.jpg', 'Photos', 'ready', 320, 240, \
+               '2026-08-01 00:00:00'::timestamp + make_interval(secs => k), \
+               '2026-08-01 00:00:00'::timestamp + make_interval(secs => k), 'mtime', \
+               decode('010203', 'hex') FROM generate_series(1, $3) k RETURNING id) \
+             INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+             SELECT core.current_household(), $1, id, $2 FROM new",
+        )
+        .bind(album)
+        .bind(owner.account_id().unwrap().uuid())
+        .bind(n)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_album_does_not_load_library() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness_with(db, serde_json::from_str(TIGHT).unwrap(), |authz| authz);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Big").await;
+        held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let newest = held(&mut tx, album, &owner, "2026-07-14 10:00:00").await;
+        asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-15 10:00:00").await;
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(newest)));
+    }
+
+    #[tokio::test]
+    async fn get_cover_probe_skips_unheld_newer_items() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (owner, other) = (
+            member(db, home, "member").await,
+            member(db, home, "member").await,
+        );
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Mixed").await;
+        let older = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-14 10:00:00").await;
+        item(&mut tx, album, theirs, &owner).await;
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(older)));
+    }
+
+    #[tokio::test]
+    async fn get_cover_null_when_probe_exhausted_and_library_too_large() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let tight = harness_with(db, serde_json::from_str(TIGHT).unwrap(), |authz| authz);
+        let roomy = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&tight, &mut tx, &owner, "Deep").await;
+        let oldest = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        unheld_items(&mut tx, album, &owner, 64).await;
+        for day in 2..4 {
+            asset(
+                &mut tx,
+                &owner,
+                Uuid::now_v7(),
+                &format!("2026-07-0{day} 10:00:00"),
+            )
+            .await;
+        }
+
+        // 64 newer photos the owner does not hold hide the one they do, past the probe.
+        let got = get(&tight.ctx, &mut tx, &owner, album).await.unwrap();
+        assert_eq!((got.title.as_str(), got.cover), ("Deep", None));
+        // With room to list the library, the same album finds it.
+        let got = get(&roomy.ctx, &mut tx, &owner, album).await.unwrap();
+        assert_eq!(got.cover, Some(global_asset(oldest)));
+    }
+
+    #[tokio::test]
+    async fn get_cover_probe_propagates_non_size_errors() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness_with(db, serde_json::json!({}), |authz| {
+            Arc::new(FailingList(authz))
+        });
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Deep").await;
+        held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        unheld_items(&mut tx, album, &owner, 64).await;
+
+        let problem = get(&h.ctx, &mut tx, &owner, album).await.unwrap_err();
+
+        assert_eq!(status(&problem), 403);
+    }
+
+    #[tokio::test]
+    async fn pages_through_tied_updated_at() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let mut ids = Vec::new();
+        for title in ["A", "B", "C", "D"] {
+            ids.push(album_of(&h, &mut tx, &owner, title).await);
+        }
+        sqlx::query("UPDATE albums SET updated_at = '2026-01-01T00:00:00Z'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let mut asked = query(None);
+        asked.page.limit = Some(1);
+        let mut seen = Vec::new();
+
+        loop {
+            let page = list(&h.ctx, &mut tx, &owner, &asked, MAX_SET)
+                .await
+                .unwrap();
+            seen.extend(
+                page.items
+                    .iter()
+                    .map(|album| album.id.parse::<GlobalId>().unwrap().uuid()),
+            );
+            match page.next_cursor {
+                Some(cursor) => asked.page.cursor = Some(cursor),
+                None => break,
+            }
+        }
+
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(seen, ids);
     }
 }
