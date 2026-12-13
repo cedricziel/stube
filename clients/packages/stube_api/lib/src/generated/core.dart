@@ -44,7 +44,13 @@ class CoreApi {
       );
 
   /// checkBlobs
-  Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
+  Future<BlobCheckResponse> checkBlobs({required BlobCheckRequest body}) =>
+      _client.post<BlobCheckResponse>(
+        '/api/v1/blobs/check',
+        body: body.toJson(),
+        decode: (json) =>
+            BlobCheckResponse.fromJson(json as Map<String, dynamic>),
+      );
 
   /// coreCancelJob
   Future<JobItem> coreCancelJob({required String id}) => _client.post<JobItem>(
