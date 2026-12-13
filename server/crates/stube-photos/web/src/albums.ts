@@ -239,10 +239,17 @@ export async function listAlbumAssets(
   const response = await api.fetch(`${restPath(id)}/assets${suffix}`, { signal });
   if (!response.ok) return throwProblem(response, "The photos could not be loaded");
   const body = (await response.json()) as {
-    items: readonly TimelineAsset[];
-    next_cursor: string | null;
-  };
-  return { items: body.items, nextCursor: body.next_cursor };
+    items?: readonly TimelineAsset[] | null;
+    next_cursor?: string | null;
+  } | null;
+  // A page that is no list of photos is a failure like any other, never something for the screen.
+  if (!Array.isArray(body?.items)) {
+    throw new ProblemError(
+      { type: "about:blank", title: "The photos could not be loaded", status: response.status },
+      response,
+    );
+  }
+  return { items: body.items, nextCursor: body.next_cursor ?? null };
 }
 
 /** What `POST /albums/{id}/assets` answers. */

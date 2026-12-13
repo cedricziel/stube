@@ -29,6 +29,21 @@ export const detailOf = (n: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** A photo as the album's photo list and the timeline carry it. */
+export const photo = (n: number, extra: Record<string, unknown> = {}) => ({
+  id: asset(n),
+  taken_local: "2026-07-12 10:00:00.0",
+  w: 320,
+  h: 240,
+  kind: "photo",
+  favourite: false,
+  archived: false,
+  has_motion: false,
+  thumbhash: null,
+  thumb_v: "1",
+  ...extra,
+});
+
 export const json = (body: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" }, ...init });
 export const problem = (title: string, status: number, type = "urn:stube:problem:internal") =>
@@ -46,6 +61,8 @@ afterEach(() => {
 export interface Options {
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers `GET /albums/{id}/assets`; `count` is the number of such reads so far, this one included. */
+  readonly assets?: ((url: URL, count: number) => Response | Promise<Response>) | undefined;
   /** Answers `GET /albums/{id}`; `count` is the number of such reads so far, this one included. */
   readonly detail?: ((url: URL, count: number) => Response | Promise<Response>) | undefined;
   /** Answers a timeline request before the default one does; `undefined` leaves it to the default. */
@@ -76,6 +93,7 @@ export function open(path: string, options: Options = {}) {
   const creates: SentCreate[] = [];
   const listed: string[] = [];
   const details: string[] = [];
+  const photoReads: string[] = [];
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
@@ -100,6 +118,10 @@ export function open(path: string, options: Options = {}) {
       creates.push(sent);
       return Promise.resolve(options.create?.(sent, creates.length) ?? new Response(null, { status: 404 }));
     }
+    if (/^\/api\/photos\/v1\/albums\/[^/]+\/assets$/.test(url.pathname) && (init?.method ?? "GET") === "GET") {
+      photoReads.push(`${url.pathname}${url.search}`);
+      return Promise.resolve(options.assets?.(url, photoReads.length) ?? json({ items: [], next_cursor: null }));
+    }
     if (/^\/api\/photos\/v1\/albums\/[^/]+$/.test(url.pathname) && (init?.method ?? "GET") === "GET") {
       details.push(url.pathname);
       return Promise.resolve(options.detail?.(url, details.length) ?? new Response(null, { status: 404 }));
@@ -114,7 +136,7 @@ export function open(path: string, options: Options = {}) {
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
   const albumRequests = () => listed;
-  return { element, ctx, requests, albumRequests, detailRequests: () => details, creates };
+  return { element, ctx, requests, albumRequests, detailRequests: () => details, photoRequests: () => photoReads, creates };
 }
 
 export const pageOf = (items: unknown[], next: string | null = null) => json({ items, next_cursor: next });

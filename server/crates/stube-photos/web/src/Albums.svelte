@@ -203,6 +203,7 @@
     onback={() => {
       onnavigate(ALBUMS_PATH);
     }}
+    {onannounce}
   />
 {:else}
 <section
