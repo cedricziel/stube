@@ -162,6 +162,19 @@ class Consent {
     await elapse(tester);
   }
 
+  /// From the sign-in step to the address screen, a server typed and connected.
+  Future<void> connectHome(WidgetTester tester) async {
+    await tester.tap(textButton('Use a different address'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'home.example.org');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+    await settle(
+      tester,
+      done: () => text('Connected to $home').evaluate().isNotEmpty,
+    );
+  }
+
   /// No code, state, verifier, token, session or address of the sign-in is in a log or on screen.
   void expectPrivate(WidgetTester tester) {
     final secrets = <String>[
