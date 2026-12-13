@@ -16,7 +16,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, response::Response as ApiResponse,
 };
-use stube_sdk::problem::{FieldError, Problem};
+use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{IdempotencyCompletion, ModuleCtx};
@@ -142,8 +142,7 @@ async fn create_route(
     completion: Option<Extension<IdempotencyCompletion>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
-    let new: NewAlbum = serde_json::from_slice(&body)
-        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+    let new = NewAlbum::parse(&body)?;
     let scope = TxScope::from_principal(&principal)?;
     let completion = completion.map(|Extension(completion)| completion);
     let album = albums::create_album(&ctx, &scope, &principal, new, completion.as_ref()).await?;

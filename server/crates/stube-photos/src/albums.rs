@@ -31,6 +31,14 @@ pub(crate) struct NewAlbum {
     pub(crate) description: Option<String>,
 }
 
+impl NewAlbum {
+    /// Reads a request body, as the route and the tool both do.
+    pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
+        serde_json::from_slice(body)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
+    }
+}
+
 /// An album as its owner sees it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct Album {
