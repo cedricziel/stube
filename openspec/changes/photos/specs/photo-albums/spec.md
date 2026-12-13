@@ -196,6 +196,16 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** a member lists albums with `filter=shared`, `all` or `owned`, or none
 - **THEN** `shared` is empty, `all` and `owned` are the member's own albums, and another value is 400 `validation` pointing at `/filter`
 
+#### Scenario: Reading one album of a large library
+
+- **WHEN** `GET /albums/{id}` finds that the first 64 items it checks, newest first, are not in the caller's library, and the caller's library exceeds `max_library_set`
+- **THEN** the response is 200 with `cover` `null` even when a later item is accessible, an exception to the newest-item default, and never `503`
+
+#### Scenario: Listing albums of a large library
+
+- **WHEN** `GET /albums` finds albums and the caller's library exceeds `max_library_set`, the limit the timeline has
+- **THEN** the response is 503 with problem type `urn:stube:problem:photos:library-too-large`
+
 #### Scenario: A cover the caller does not hold
 
 - **WHEN** an album's explicit cover is trashed, not in the caller's library or not an item of the album
