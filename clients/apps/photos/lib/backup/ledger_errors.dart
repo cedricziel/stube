@@ -85,3 +85,22 @@ final class LedgerWriteFailed extends LedgerException {
   @override
   String toString() => 'LedgerWriteFailed';
 }
+
+/// Upload state was offered for content that is not the row's fresh hash, or
+/// for a row that has none.
+final class LedgerUploadStateMismatch extends LedgerException {
+  /// The offered state does not match the row's fresh hash.
+  const LedgerUploadStateMismatch();
+
+  @override
+  String toString() => 'LedgerUploadStateMismatch';
+}
+
+/// The database failed a read; like [LedgerWriteFailed] it carries nothing.
+final class LedgerReadFailed extends LedgerException {
+  /// A read failed; the cause is deliberately dropped.
+  const LedgerReadFailed();
+
+  @override
+  String toString() => 'LedgerReadFailed';
+}
