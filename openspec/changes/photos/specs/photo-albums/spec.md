@@ -186,6 +186,11 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** an owner adds a photo that the album already holds but that is now in the trash, or that the owner no longer sees or no longer holds in their library
 - **THEN** it is skipped as `not-found` when it is trashed or invisible, and as `forbidden` when it is only viewable, never as `already-present`; only a photo the owner holds can be `already-present`
 
+#### Scenario: Concurrent adds respect the limit
+
+- **WHEN** two requests add to one album at once and together would pass 50 000 items
+- **THEN** one succeeds and the other answers 409 `urn:stube:problem:photos:album-limit` with nothing added, and a request that adds nothing leaves the revision, the activity feed, the events and the changes untouched
+
 #### Scenario: A guest former owner
 
 - **WHEN** an account that owns an album is made a guest, or loses its household role, and reads

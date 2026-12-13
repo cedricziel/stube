@@ -6,16 +6,21 @@ use std::collections::HashSet;
 
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
+use stube_sdk::activity::{ActivityType, NewActivity};
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::events::NewEvent;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    CoreProblem, FieldError, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal,
-    Problem, StoredResponse,
+    ChangeKind, CoreProblem, FieldError, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx,
+    Principal, Problem, StoredResponse,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::albums::{asset_id, holds_role};
+use crate::albums::{COLLECTION, asset_id, global_id, holds_role};
+
+/// The event type published when an album changes.
+pub(crate) const ALBUM_UPDATED: &str = "dev.stube.photos.album.updated";
 
 /// The most items one album holds.
 pub(crate) const MAX_ALBUM_ITEMS: usize = 50_000;
@@ -88,7 +93,8 @@ pub(crate) async fn add_assets(
 /// Adds the photos `request` names to the caller's own album `album`, up to `max_items`.
 ///
 /// The gate is the one `get` and the list have: a non-guest household role, album `view` and
-/// the owner row, else `404`; a link principal gets `403`.
+/// the owner row, else `404`; a link principal gets `403`. The album row stays locked until
+/// commit, so adds to one album run one after another and the limit holds.
 ///
 /// Each id is classified by what the caller may learn about it, in this order: not a live
 /// photo of the household, or one the caller cannot `view`, is `not-found`; one they can view
@@ -96,8 +102,9 @@ pub(crate) async fn add_assets(
 /// or added. A photo the album holds but the caller no longer sees therefore reports why it is
 /// invisible, never that the album holds it.
 ///
-/// Only the `album_items` table changes: no tuple is written, because the table alone is the
-/// membership in the owner-only phase.
+/// Only a request that adds something changes anything: the revision, one `Add` activity,
+/// `dev.stube.photos.album.updated` and the change are recorded together, and no tuple is
+/// written, because the table alone is the membership in the owner-only phase.
 pub(crate) async fn add(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -106,7 +113,7 @@ pub(crate) async fn add(
     request: AddAssets,
     max_items: usize,
 ) -> Result<AddedAssets, Problem> {
-    let account = own_album(ctx, tx, principal, album).await?;
+    let account = lock_own_album(ctx, tx, principal, album).await?;
     let ids = request.ids()?;
     let (mut outcome, candidates) = classify(ctx, tx, principal, album, ids).await?;
     if candidates.is_empty() {
@@ -138,12 +145,15 @@ pub(crate) async fn add(
             });
         }
     }
+    if !outcome.added.is_empty() {
+        record(ctx, tx, album, account, &outcome.added).await?;
+    }
     Ok(outcome)
 }
 
-/// The gate: a household role that may use albums, album `view` and the owner row. Returns the
-/// caller's account.
-async fn own_album(
+/// The gate: a household role that may use albums, album `view` and the owner row, which it
+/// locks until commit. Returns the caller's account.
+async fn lock_own_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -159,11 +169,12 @@ async fn own_album(
     if !ctx.authz()?.check(tx, principal, "view", &object).await? {
         return Err(not_found());
     }
-    let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1")
-        .bind(album)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1 FOR UPDATE")
+            .bind(album)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
     if owner != Some(account) {
         return Err(not_found());
     }
@@ -220,6 +231,54 @@ async fn classify(
         }
     }
     Ok((outcome, candidates))
+}
+
+/// What an add that changed the album leaves behind: the revision, one `Add` activity, the
+/// event and the change, the change last so the collection's counter stays locked until commit.
+async fn record(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    account: Uuid,
+    added: &[String],
+) -> Result<(), Problem> {
+    let revision: i64 = sqlx::query_scalar(
+        "UPDATE albums SET revision = revision + 1, updated_at = now() \
+         WHERE id = $1 RETURNING revision",
+    )
+    .bind(album)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let global = global_id(album)?;
+    let actor = GlobalId::from_parts("core", "account", account)
+        .map_err(|error| Problem::internal(&error))?;
+    ctx.activity()
+        .map_err(|error| Problem::internal(&error))?
+        .record(
+            tx,
+            NewActivity::new(ActivityType::Add, actor, global.clone()).target(global.clone()),
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let data = serde_json::json!({
+        "revision": revision,
+        "change": "assets-added",
+        "assets": added,
+    });
+    ctx.events()
+        .map_err(|error| Problem::internal(&error))?
+        .publish(
+            tx,
+            NewEvent::new(ALBUM_UPDATED, global.clone(), data.to_string())
+                .subject_version(revision),
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    ctx.changes()
+        .map_err(|error| Problem::internal(&error))?
+        .record(tx, COLLECTION, &[(global, ChangeKind::Updated)])
+        .await
 }
 
 /// Inserts the photos not yet in the album and returns the ones it inserted. A row that a
@@ -288,9 +347,10 @@ impl AddAssets {
 mod tests {
     use stube_db::Db;
     use stube_db::testing::TestDb;
-    use stube_sdk::HouseholdId;
+    use stube_sdk::activity::ActivityType;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
+    use stube_sdk::{ChangeKind, HouseholdId};
 
     use super::*;
     use crate::albums::tests::{Harness, album_of, global_asset, harness, status};
@@ -375,6 +435,56 @@ mod tests {
                 .fetch_one(tx.conn())
                 .await
                 .unwrap()
+        }
+
+        async fn revision(&self, album: Uuid) -> i64 {
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query_scalar("SELECT revision FROM albums WHERE id = $1")
+                .bind(album)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        }
+
+        fn activities(&self) -> Vec<(ActivityType, Uuid, Option<Uuid>)> {
+            self.h
+                .activity
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|a| {
+                    (
+                        a.kind,
+                        a.object.uuid(),
+                        a.target.as_ref().map(GlobalId::uuid),
+                    )
+                })
+                .collect()
+        }
+
+        fn updates(&self) -> Vec<NewEvent> {
+            self.h
+                .events
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.type_ == ALBUM_UPDATED)
+                .cloned()
+                .collect()
+        }
+
+        fn updated_changes(&self) -> usize {
+            self.h
+                .changes
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .flat_map(|(_, changes)| changes)
+                .filter(|(_, kind)| *kind == ChangeKind::Updated)
+                .count()
         }
     }
 
@@ -503,6 +613,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn add_records_one_activity_event_and_change() {
+        let w = world().await;
+        let album = w.album().await;
+        let (first, second) = (w.photo().await, w.photo().await);
+
+        w.add(album, &[first, second]).await.unwrap();
+
+        let adds: Vec<_> = w
+            .activities()
+            .into_iter()
+            .filter(|(kind, _, _)| *kind == ActivityType::Add)
+            .collect();
+        assert_eq!(adds, [(ActivityType::Add, album, Some(album))]);
+        let updates = w.updates();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].subject.uuid(), album);
+        assert_eq!(updates[0].subject_version, Some(2));
+        let data: serde_json::Value = serde_json::from_str(&updates[0].data).unwrap();
+        assert_eq!(data["change"], "assets-added");
+        assert_eq!(data["revision"], 2);
+        assert_eq!(
+            data["assets"],
+            serde_json::json!([global_asset(first), global_asset(second)])
+        );
+        assert_eq!(w.updated_changes(), 1);
+        let changes = w.h.changes.0.lock().unwrap();
+        let last = changes.last().unwrap();
+        assert_eq!(last.0, "photos/albums");
+        assert_eq!(last.1[0].0.uuid(), album);
+        assert_eq!(last.1[0].1, ChangeKind::Updated);
+    }
+
+    #[tokio::test]
+    async fn add_bumps_revision() {
+        let w = world().await;
+        let album = w.album().await;
+        assert_eq!(w.revision(album).await, 1);
+
+        w.add(album, &[w.photo().await]).await.unwrap();
+        assert_eq!(w.revision(album).await, 2);
+        w.add(album, &[w.photo().await]).await.unwrap();
+        assert_eq!(w.revision(album).await, 3);
+    }
+
+    #[tokio::test]
+    async fn nothing_added_records_nothing() {
+        let w = world().await;
+        let album = w.album().await;
+        let other = member(w.db(), w.home, "member").await;
+        let theirs = w.photo_of(&other).await.0;
+
+        let result = w.add(album, &[theirs, Uuid::now_v7()]).await.unwrap();
+
+        assert_eq!(result.added, Vec::<String>::new());
+        assert_eq!(w.revision(album).await, 1);
+        assert_eq!(w.updates().len(), 0);
+        assert_eq!(w.updated_changes(), 0);
+        assert!(
+            w.activities()
+                .iter()
+                .all(|(kind, _, _)| *kind != ActivityType::Add)
+        );
+    }
+
+    #[tokio::test]
+    async fn noop_add_keeps_revision_and_records_nothing() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+
+        let again = w.add(album, &[photo]).await.unwrap();
+
+        assert_eq!(again.added, Vec::<String>::new());
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!(w.updates().len(), 1);
+        assert_eq!(w.updated_changes(), 1);
+        let adds = w
+            .activities()
+            .iter()
+            .filter(|(kind, _, _)| *kind == ActivityType::Add)
+            .count();
+        assert_eq!(adds, 1);
+    }
+
+    #[tokio::test]
     async fn album_limit_problem() {
         let w = world().await;
         let album = w.album().await;
@@ -524,6 +720,7 @@ mod tests {
         assert_eq!(status(&problem), 409);
         assert_eq!(problem.type_uri(), "urn:stube:problem:photos:album-limit");
         assert_eq!(w.rows(album).await, 2);
+        assert_eq!(w.revision(album).await, 2);
         // The same request names one photo too many; one photo fits, and so does a repeat.
         let fits = w
             .add_with(&w.owner, album, body(&photos[2..3]), 3)
@@ -578,6 +775,7 @@ mod tests {
             assert!(rendered.contains(pointer), "{pointer}: {rendered}");
         }
         assert_eq!(w.rows(album).await, 0);
+        assert_eq!(w.revision(album).await, 1);
     }
 
     #[tokio::test]
@@ -630,6 +828,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(status(&unknown), 404);
         assert_eq!(w.rows(album).await, 0);
+        assert_eq!(w.revision(album).await, 1);
     }
 
     #[tokio::test]
@@ -735,6 +934,7 @@ mod tests {
         share_view(&w, photo, &w.owner).await;
         let viewable = w.add(album, &[photo]).await.unwrap();
         assert_eq!(viewable.skipped, [skipped(photo, SkipReason::Forbidden)]);
+        assert_eq!(w.revision(album).await, 2);
     }
 
     #[tokio::test]
@@ -784,5 +984,79 @@ mod tests {
             .unwrap();
 
         assert_eq!(inserted, HashSet::from([c]));
+    }
+
+    /// The first add runs but has not committed; the second starts meanwhile and must wait
+    /// for the album row, which the first holds until its commit. Returns what each answered.
+    async fn overlapping(
+        w: &World,
+        album: Uuid,
+        first: &[Uuid],
+        second: &[Uuid],
+        limit: usize,
+    ) -> (AddedAssets, Result<AddedAssets, Problem>) {
+        let mut open = begin(w.db(), w.home).await;
+        let before = add(&w.h.ctx, &mut open, &w.owner, album, body(first), limit)
+            .await
+            .unwrap();
+        let after = w.add_with(&w.owner, album, body(second), limit);
+        tokio::pin!(after);
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(400), &mut after).await;
+        assert!(waited.is_err(), "the second add ran past the first's lock");
+        open.commit().await.unwrap();
+        (before, after.await)
+    }
+
+    #[tokio::test]
+    async fn concurrent_adds_cannot_pass_album_limit() {
+        let w = world().await;
+        let album = w.album().await;
+        let first = w.photo().await;
+        w.add(album, &[first]).await.unwrap();
+        let photos = [
+            w.photo().await,
+            w.photo().await,
+            w.photo().await,
+            w.photo().await,
+        ];
+
+        let (won, lost) = overlapping(&w, album, &photos[..2], &photos[2..], 3).await;
+
+        assert_eq!(won.added.len(), 2);
+        let refused = lost.unwrap_err();
+        assert_eq!(refused.type_uri(), "urn:stube:problem:photos:album-limit");
+        assert_eq!(status(&refused), 409);
+        assert_eq!(w.rows(album).await, 3);
+        assert_eq!(w.revision(album).await, 3);
+    }
+
+    #[tokio::test]
+    async fn concurrent_adds_of_same_assets_add_once() {
+        let w = world().await;
+        let album = w.album().await;
+        let (a, b) = (w.photo().await, w.photo().await);
+
+        let (won, lost) = overlapping(&w, album, &[a, b], &[a, b], LIMIT).await;
+
+        let lost = lost.unwrap();
+        assert_eq!(won.added, [global_asset(a), global_asset(b)]);
+        assert_eq!(won.skipped, Vec::<SkippedAsset>::new());
+        assert_eq!(lost.added, Vec::<String>::new());
+        assert_eq!(
+            lost.skipped,
+            [
+                skipped(a, SkipReason::AlreadyPresent),
+                skipped(b, SkipReason::AlreadyPresent)
+            ]
+        );
+        assert_eq!(w.rows(album).await, 2);
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!(w.updates().len(), 1);
+        let adds = w
+            .activities()
+            .iter()
+            .filter(|(kind, _, _)| *kind == ActivityType::Add)
+            .count();
+        assert_eq!(adds, 1);
     }
 }
