@@ -107,13 +107,15 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "update_album",
         "Edit an album",
-        "Changes the title, description and sort of one of the caller's albums and returns it. \
-         `revision` is the album's revision as the caller last read it; if the album has moved on \
-         the answer is `precondition-failed`, so read it again first. Name at least one of \
-         `title` (trimmed, 1 to 200 characters), `description` (at most 2000; empty clears it) \
-         and `sort`; one left out is kept. Values that all equal the stored ones change \
-         nothing. Changing `sort` ends the paging cursors of the album's photos. An album that \
-         is unknown or not the caller's is `not-found`.",
+        "Changes the title, description, sort and cover of one of the caller's albums and \
+         returns it. `revision` is the album's revision as the caller last read it; if the album \
+         has moved on the answer is `precondition-failed`, so read it again first. Name at \
+         least one of `title` (trimmed, 1 to 200 characters), `description` (at most 2000; \
+         empty clears it), `sort` and `cover` (a photo the album shows the caller, as \
+         `stube:photos:asset:<uuid>`; `null` drops the chosen cover so the album shows its \
+         newest photo again); one left out is kept. Values that all equal the stored ones \
+         change nothing. Changing `sort` ends the paging cursors of the album's photos. An \
+         album that is unknown or not the caller's is `not-found`.",
     )
     // Only the shape is in the schema. The host checks a schema before the tool runs, so a
     // value keyword (`enum`, `minLength`, `maxLength`, `minimum`) would refuse a value before
@@ -127,6 +129,7 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
             "title": {"type": "string", "description": "1 to 200 characters, trimmed."},
             "description": {"type": "string", "description": "At most 2000 characters; empty clears it."},
             "sort": {"type": "string", "description": "One of `taken_desc`, `taken_asc` or `added_desc`."},
+            "cover": {"type": ["string", "null"], "description": "A global photo id, `stube:photos:asset:<uuid>`, of a photo the album shows you; `null` drops the chosen cover; left out keeps it."},
         },
         "required": ["album", "revision"],
         "additionalProperties": false,

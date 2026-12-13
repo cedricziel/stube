@@ -32,10 +32,11 @@ pub(crate) struct PhotosUpdateAlbum {
     /// `taken_desc`, `taken_asc` or `added_desc`. Never `null`.
     #[schema(nullable = false)]
     pub(crate) sort: Option<String>,
-    /// A global photo id sets the cover; `null` clears the chosen one, so the album falls back
-    /// to its newest photo; left out, the cover stays. The one field that may be `null`.
+    /// A global photo id (`stube:photos:asset:<uuid>`) sets the cover, a photo the album shows
+    /// the caller; `null` clears the chosen one, so the album falls back to its newest photo;
+    /// left out, the cover stays. The one field that may be `null`.
     #[serde(default, deserialize_with = "present")]
-    #[schema(ignore)]
+    #[schema(value_type = Option<String>)]
     pub(crate) cover: Option<CoverChange>,
 }
 

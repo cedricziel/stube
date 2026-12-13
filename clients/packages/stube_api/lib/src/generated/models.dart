@@ -2616,10 +2616,16 @@ class PhotosTimelineBucketList {
 
 /// What an owner changes about an album; a field left out stays as it is.
 class PhotosUpdateAlbum {
-  const PhotosUpdateAlbum({this.description, this.sort, this.title});
+  const PhotosUpdateAlbum({
+    this.cover,
+    this.description,
+    this.sort,
+    this.title,
+  });
 
   factory PhotosUpdateAlbum.fromJson(Map<String, dynamic> json) =>
       PhotosUpdateAlbum(
+        cover: json['cover'] == null ? null : json['cover'] as String,
         description: json['description'] == null
             ? null
             : json['description'] as String,
@@ -2627,10 +2633,12 @@ class PhotosUpdateAlbum {
         title: json['title'] == null ? null : json['title'] as String,
       );
 
+  final String? cover;
   final String? description;
   final String? sort;
   final String? title;
   Map<String, dynamic> toJson() => {
+    if (cover != null) 'cover': cover!,
     if (description != null) 'description': description!,
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,
