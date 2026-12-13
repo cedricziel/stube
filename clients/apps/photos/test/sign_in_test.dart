@@ -10,7 +10,8 @@ import 'package:stube_core/stube_core.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 
-const _failed = "Sign-in didn't finish. Try again.";
+const _failed =
+    "The server wouldn't keep you signed in, so nothing was kept. Try again.";
 const _notRemembered =
     "Signed in. This phone couldn't save which account to open next time.";
 
