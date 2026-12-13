@@ -249,6 +249,44 @@ describe.each([
     });
   });
 
+  it("escape_pressed_twice_while_adding_keeps_the_picker_until_the_answer", async () => {
+    const { opener, submits, answer } = await setup(width);
+    await startAdd(opener, submits);
+    // Before any Escape the add is held: the picker is busy and nothing has answered.
+    expect(addButton()?.getAttribute("aria-busy")).toBe("true");
+    expect(picker().querySelector("form")?.getAttribute("aria-busy")).toBe("true");
+    expect(dialogs()).toHaveLength(1);
+
+    await userEvent.keyboard("{Escape}{Escape}");
+    await settle();
+
+    expect(dialogs()).toHaveLength(1);
+    expect(addButton()?.getAttribute("aria-busy")).toBe("true");
+    answer(1, { ok: true });
+    await waitFor(() => {
+      expect(dialogs()).toHaveLength(0);
+    });
+    await waitFor(() => {
+      expect(active()).toBe(opener);
+    });
+    expect(submits).toHaveLength(1);
+  });
+
+  it("escape_closes_the_picker_when_nothing_is_pending", async () => {
+    const { opener, submits } = await setup(width);
+    await openWithKeyboard(opener);
+
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(dialogs()).toHaveLength(0);
+    });
+    await waitFor(() => {
+      expect(active()).toBe(opener);
+    });
+    expect(submits).toHaveLength(0);
+  });
+
   for (const [late, outcome] of [
     ["success", { ok: true }],
     ["refresh", { ok: false, message: "Gone", refresh: true }],
