@@ -120,7 +120,13 @@ class ResumableUploader {
   /// A hash or size out of range is [UploadFailureKind.invalidInput], before any request.
   ///
   /// Completing [cancel] (normally) aborts the request in flight and returns
-  /// [UploadFailureKind.cancelled] with the saved state kept. No exception, message or
+  /// [UploadFailureKind.cancelled] with the saved state kept. The one exception is an
+  /// answer that reaches the call, within the abort grace, as a terminal success the
+  /// server confirmed (the blob is present, the upload is complete): a cancel does not turn
+  /// that into a failure, so it is returned as [UploadAlreadyPresent] or [UploadCompleted]
+  /// with [UploadResult.stateCleanupFailed] set, as the clear after it is not started.
+  /// Every other answer after the cancel, failures included, ends the call `cancelled`
+  /// and starts no store write and no further request. No exception, message or
   /// header value from the transport escapes: each is reported as a kind (an unauthenticated
   /// or step-up problem as [UploadFailureKind.authRetry], other problems as their status and
   /// type, connection and timeout errors as [UploadFailureKind.network]).
@@ -299,6 +305,13 @@ class ResumableUploader {
           'stube-blake3': call.blake3,
           'idempotency-key': call.state.idempotencyKey,
         },
+        confirmsSuccess: (answer) => _confirms(() {
+          if (parseUploadComplete(answer.headers['upload-complete']) != true) {
+            return false;
+          }
+          verifyReplayedCompletion(answer, call.blake3, size);
+          return true;
+        }),
       );
       // A creation retried after the upload finished answers with its completion and
       // no limit, so it is verified as a completion before anything else.
@@ -337,6 +350,12 @@ class ResumableUploader {
         offset,
         length,
         last,
+        confirmsSuccess: last
+            ? (answer) => _confirms(() {
+                verifyCompleted(answer, call.blake3, size);
+                return true;
+              })
+            : null,
       );
       if (last) {
         final completion = verifyCompleted(response, call.blake3, size);
@@ -515,6 +534,8 @@ class ResumableUploader {
         abortTrigger: abort.trigger,
       ),
       abort: abort,
+      confirmsSuccess: (answer) =>
+          _confirms(() => _presentIn(answer, blake3) != null),
     );
     return _presentIn(response, blake3);
   }
@@ -546,8 +567,9 @@ class ResumableUploader {
     UploadSource source,
     int offset,
     int length,
-    bool last,
-  ) {
+    bool last, {
+    bool Function(http.Response answer)? confirmsSuccess,
+  }) {
     final guard = SourceGuard();
     return _send(
       cancel,
@@ -561,6 +583,7 @@ class ResumableUploader {
       body: guard.bind(source, offset, length),
       contentLength: length,
       guard: guard,
+      confirmsSuccess: confirmsSuccess,
     );
   }
 
@@ -572,6 +595,7 @@ class ResumableUploader {
     Stream<List<int>>? body,
     int? contentLength,
     SourceGuard? guard,
+    bool Function(http.Response answer)? confirmsSuccess,
   }) {
     cancel.check();
     final abort = _abortFor(
@@ -595,7 +619,17 @@ class ResumableUploader {
       ),
       guard: guard,
       abort: abort,
+      confirmsSuccess: confirmsSuccess ?? (_) => false,
     );
+  }
+
+  /// Whether [verify] accepts an answer.
+  static bool _confirms(bool Function() verify) {
+    try {
+      return verify();
+    } on Object {
+      return false;
+    }
   }
 
   RequestAbort _abortFor(
