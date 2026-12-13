@@ -1,5 +1,5 @@
 import { ProblemError, type ApiAccess, type SessionInfo } from "@stube/sdk";
-import { localId, throwProblem } from "./timeline.ts";
+import { localId, throwProblem, type TimelineAsset } from "./timeline.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
 export interface AlbumSummary {
@@ -187,3 +187,156 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
 /** "1 item" or "N items". */
 export const countLabel = (count: number): string =>
   `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
+
+/** One album as `GET /albums/{id}` answers it. It carries no count: the list's is the only one. */
+export interface AlbumDetail {
+  /** The global album id, `stube:photos:album:<uuid>`. */
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly cover: string | null;
+  /** `taken_desc`, `taken_asc` or `added_desc`. */
+  readonly sort: string;
+  readonly revision: number;
+  readonly role: string;
+  readonly updated_at: string;
+}
+
+/** One page of an album's photos, in the album's sort order. */
+export interface AlbumAssetPage {
+  readonly items: readonly TimelineAsset[];
+  /** The cursor of the next page; null on the last page. */
+  readonly nextCursor: string | null;
+}
+
+/** The module-local REST path of an album, from its global id. */
+const restPath = (id: string): string => `${BASE}/${encodeURIComponent(localId(id))}`;
+
+/** One album; a 404 is a `ProblemError`, whatever the reason the album is not the caller's. */
+export async function getAlbum(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<AlbumDetail> {
+  const response = await api.fetch(restPath(id), { signal });
+  if (!response.ok) return throwProblem(response, "The album could not be loaded");
+  return (await response.json()) as AlbumDetail;
+}
+
+/**
+ * One page of an album's photos, after `cursor` when there is one. It never asks for hidden photos:
+ * the server leaves the caller's own hidden photos and a still's paired clip out, and so does this.
+ */
+export async function listAlbumAssets(
+  api: ApiAccess,
+  id: string,
+  cursor: string | null,
+  signal: AbortSignal,
+): Promise<AlbumAssetPage> {
+  const query = new URLSearchParams();
+  if (cursor) query.set("cursor", cursor);
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  const response = await api.fetch(`${restPath(id)}/assets${suffix}`, { signal });
+  if (!response.ok) return throwProblem(response, "The photos could not be loaded");
+  const body = (await response.json()) as {
+    items: readonly TimelineAsset[];
+    next_cursor: string | null;
+  };
+  return { items: body.items, nextCursor: body.next_cursor };
+}
+
+
+/** What `POST /albums/{id}/assets` answers. */
+export interface AddResult {
+  readonly added: readonly string[];
+  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+}
+
+/**
+ * Adds photos to an album. `key` is the `Idempotency-Key`: a retry of the same request carries the
+ * same one, so a lost answer never records a second add.
+ */
+export async function addToAlbum(
+  api: ApiAccess,
+  id: string,
+  assetIds: readonly string[],
+  key: string,
+  signal?: AbortSignal,
+): Promise<AddResult> {
+  const response = await api.fetch(`${restPath(id)}/assets`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
+    body: JSON.stringify({ assets: assetIds }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) return throwProblem(response, "The photos could not be added");
+  return (await response.json()) as AddResult;
+}
+
+/** One `Idempotency-Key` per album and photo set: the same set keeps its key, a changed one gets a new. */
+export interface AddKeyHolder {
+  keyFor(album: string, assetIds: readonly string[]): string;
+  reset(): void;
+}
+
+export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUID()): AddKeyHolder {
+  let held: { readonly request: string; readonly key: string } | null = null;
+  return {
+    keyFor(album, assetIds) {
+      const request = JSON.stringify([album, [...new Set(assetIds)].sort()]);
+      if (held?.request !== request) held = { request, key: newKey() };
+      return held.key;
+    },
+    reset() {
+      held = null;
+    },
+  };
+}
+
+const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
+
+/**
+ * What an add did, in a sentence. A photo that was not found and one the member does not hold are
+ * worded alike, so the sentence never tells more than the server's answer allows; a photo the album
+ * already held is told apart.
+ */
+export function addSummary(result: AddResult): string {
+  const already = result.skipped.filter((skipped) => skipped.reason === "already-present").length;
+  const failed = result.skipped.length - already;
+  const parts: string[] = [];
+  if (result.added.length > 0) parts.push(`Added ${photos(result.added.length)}.`);
+  if (already > 0)
+    parts.push(`${photos(already)} ${already === 1 ? "was" : "were"} already in the album.`);
+  if (failed > 0) parts.push(`${photos(failed)} couldn't be added.`);
+  return parts.length > 0 ? parts.join(" ") : "No photos were added.";
+}
+
+/** The module-relative path of one album: its whole global id as ONE encoded path segment. */
+export const albumPath = (id: string): string => `${ALBUMS_PATH}/${encodeURIComponent(id)}`;
+
+const ALBUM_ID = /^stube:photos:album:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export type AlbumRoute =
+  | { readonly kind: "list" }
+  | { readonly kind: "detail"; readonly id: string }
+  | { readonly kind: "unavailable" };
+
+/**
+ * What a module-relative path asks of the Albums section: `null` when it is not under `/albums`, the
+ * list for `/albums`, an album for exactly one segment that decodes (once) to a global album id, and
+ * "unavailable" for any other segment, an extra one, an encoded slash or a malformed escape. It
+ * never throws.
+ */
+export function parseAlbumRoute(path: string): AlbumRoute | null {
+  if (path !== ALBUMS_PATH && !path.startsWith(`${ALBUMS_PATH}/`)) return null;
+  const rest = path.slice(ALBUMS_PATH.length + 1);
+  const segments = (rest.endsWith("/") ? rest.slice(0, -1) : rest).split("/");
+  if (segments.length === 1 && segments[0] === "") return { kind: "list" };
+  if (segments.length !== 1) return { kind: "unavailable" };
+  try {
+    const id = decodeURIComponent(segments[0] ?? "");
+    return ALBUM_ID.test(id) ? { kind: "detail", id } : { kind: "unavailable" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
