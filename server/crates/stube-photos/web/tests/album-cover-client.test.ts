@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProblemError } from "@stube/sdk";
 import {
   COVER_ALREADY_MESSAGE,
+  COVER_CONFLICT_MESSAGE,
   coverEdit,
   coverFailure,
   createEditKeyHolder,
@@ -23,6 +24,17 @@ describe("coverEdit", () => {
     expect(coverEdit({ cover: null }, id(2))).toEqual({ cover: id(2) });
     expect(coverEdit({ cover: id(2) }, id(2))).toEqual({});
     expect(COVER_ALREADY_MESSAGE).toBe("This photo is already the album cover.");
+  });
+
+  it("clears_with_an_explicit_null_and_sends_nothing_when_there_is_no_cover_to_clear", () => {
+    expect(coverEdit({ cover: id(1) }, null)).toEqual({ cover: null });
+    expect("cover" in coverEdit({ cover: id(1) }, null)).toBe(true);
+    expect(coverEdit({ cover: null }, null)).toEqual({});
+    expect("cover" in coverEdit({ cover: null }, null)).toBe(false);
+  });
+
+  it("words_a_conflict_as_a_choice_the_member_makes_again", () => {
+    expect(COVER_CONFLICT_MESSAGE).toBe("The album was changed elsewhere. Choose the cover again.");
   });
 });
 
@@ -67,6 +79,27 @@ describe("updateAlbum with a cover", () => {
     expect(new Headers(sent[0]?.init?.headers).get("idempotency-key")).toBe('"k1"');
     expect(sent[0]?.init?.body).toBe(JSON.stringify({ cover: id(2) }));
     expect(sent[1]?.init?.body).toBe('{"cover":null}');
+  });
+
+  it("the_three_body_shapes_are_a_photo_an_explicit_null_and_no_cover_key_at_all", async () => {
+    const bodies: unknown[] = [];
+    const api = {
+      fetch: (_url: string, init?: RequestInit) => {
+        bodies.push(init?.body);
+        return Promise.resolve(json({ revision: 9 }));
+      },
+    };
+    const shown = { cover: id(1) };
+
+    await updateAlbum(api as never, A, 3, coverEdit(shown, id(2)), "k1");
+    await updateAlbum(api as never, A, 3, coverEdit(shown, null), "k2");
+    await updateAlbum(api as never, A, 3, { title: "Trip", ...coverEdit(shown, id(1)) }, "k3");
+
+    expect(bodies).toEqual([
+      JSON.stringify({ cover: id(2) }),
+      '{"cover":null}',
+      '{"title":"Trip"}',
+    ]);
   });
 
   it("the_same_cover_edit_keeps_its_key_and_another_revision_or_photo_gets_a_new_one", () => {
