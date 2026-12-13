@@ -1,4 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Read access to the photo library, for backup only (mobile-apps design
+         D7). READ_MEDIA_IMAGES and READ_MEDIA_VIDEO are the Android 13+ media
+         permissions; READ_MEDIA_VISUAL_USER_SELECTED lets Android 14+ people
+         share a selection instead of everything (partial access, listed as
+         limited); READ_EXTERNAL_STORAGE covers Android 12 and older. Not asked
+         for here: ACCESS_MEDIA_LOCATION (location, mobile-apps 12.2 and 15.2),
+         READ_MEDIA_AUDIO, MANAGE_MEDIA and any write access. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
     <!-- Nothing of this app is backed up: the refresh token lives in
          Keystore-backed storage whose key never leaves the device (design D3).
          allowBackup is off, which on Android 11 and older already disables both
