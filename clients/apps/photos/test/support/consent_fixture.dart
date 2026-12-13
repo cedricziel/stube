@@ -13,8 +13,9 @@ import 'app_fixture.dart';
 import 'identity_fixture.dart';
 
 const danSubject = 'stube:identity:account:dan';
+const carlSubject = 'stube:identity:account:carl';
 
-/// Sessions that record every call to adopt.
+/// Sessions that record every call to adopt, and keep the sign-in only once [gate] opens.
 class SpySessions extends AccountSessions {
   SpySessions(Directory base, SecretStore secrets)
     : super(
@@ -26,10 +27,19 @@ class SpySessions extends AccountSessions {
   /// The server and account of each call, in order.
   final adopted = <String>[];
 
+  /// How many calls have returned, kept or refused.
+  int returned = 0;
+
+  /// Holds the call until it completes, as a slow keystore does.
+  Completer<void>? gate;
+
   @override
   Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
     adopted.add('${canonicalOrigin(server.origin)} ${result.account.subject}');
-    return super.adopt(server, result);
+    await gate?.future;
+    final kept = await super.adopt(server, result);
+    returned++;
+    return kept;
   }
 }
 
@@ -47,6 +57,7 @@ class Consent {
 
   late final alexKey = accountKeyFor(Uri.parse(home), subject);
   late final danKey = accountKeyFor(Uri.parse(home), danSubject);
+  late final carlKey = accountKeyFor(Uri.parse(home), carlSubject);
 
   Future<void> setUp() async {
     phone = await Phone.create();
@@ -141,6 +152,7 @@ class Consent {
   Finder text(String value) => find.text(value);
   Finder signIn() => find.widgetWithText(FilledButton, 'Sign in');
   Finder textButton(String label) => find.widgetWithText(TextButton, label);
+  Finder textContaining(String value) => find.textContaining(value);
   Finder openDan() => find.textContaining('Open Dan');
 
   bool signInEnabled(WidgetTester tester) =>
@@ -153,6 +165,14 @@ class Consent {
     await tester.tap(signIn());
     await tester.pump();
     return gate;
+  }
+
+  /// Starts a sign-in whose keeping is held open, and returns the gate that lets it finish.
+  Future<Completer<void>> keeping(WidgetTester tester) async {
+    sessions.gate = Completer<void>();
+    await tester.tap(signIn());
+    await settle(tester, done: () => sessions.adopted.isNotEmpty);
+    return sessions.gate!;
   }
 
   /// Lets whatever the browser's late answer starts run to its end.

@@ -22,6 +22,7 @@ class ServerConnectScreen extends StatefulWidget {
     this.notice,
     this.onAdded,
     this.onBack,
+    this.holdBack = false,
     this.initialAddress = '',
     this.onAddressChanged,
     super.key,
@@ -53,6 +54,10 @@ class ServerConnectScreen extends StatefulWidget {
   /// While a server is being added, neither the button nor the system's back leaves: the save
   /// cannot be called off once it is sent, so leaving would drop its result.
   final VoidCallback? onBack;
+
+  /// Whether something that cannot be called off is running on the page, such as a sign-in being
+  /// kept: neither the button nor the system's back leaves until it is done.
+  final bool holdBack;
 
   /// What the address field starts with, so what was typed survives a trip away and back.
   final String initialAddress;
@@ -190,7 +195,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     return PopScope(
       canPop: onBack == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_busy) {
+        if (!didPop && !_busy && !widget.holdBack) {
           onBack?.call();
         }
       },
@@ -211,7 +216,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
               leading: IconButton(
                 icon: const BackButtonIcon(),
                 tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                onPressed: _busy ? null : onBack,
+                onPressed: _busy || widget.holdBack ? null : onBack,
                 style: touchTarget(),
               ),
             ),
