@@ -81,9 +81,18 @@ class _TryAgain extends _Page {
 }
 
 class _Connect extends _Page {
-  const _Connect([this.notice, this.openable = const [], this.pending]);
+  const _Connect([
+    this.notice,
+    this.openable = const [],
+    this.back,
+    this.pending,
+  ]);
 
   final String? notice;
+
+  /// The page the person left for this one; the system's back goes there, and nothing is asked
+  /// of any server on the way.
+  final _Page? back;
 
   /// The server the person chose to follow, when they came here from its sign-in step: it is kept
   /// until another server is saved.
@@ -94,7 +103,7 @@ class _Connect extends _Page {
 
   @override
   _Page withOpenable(List<_Open> openable) =>
-      _Connect(notice, openable, pending);
+      _Connect(notice, openable, back, pending);
 }
 
 class _SignIn extends _Page {
@@ -121,9 +130,12 @@ class _SignIn extends _Page {
 }
 
 class _SignedIn extends _Page {
-  const _SignedIn(this.session);
+  const _SignedIn(this.session, [this.notice]);
 
   final AccountSession session;
+
+  /// Said quietly under the greeting, for example that the choice could not be saved.
+  final String? notice;
 }
 
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
@@ -183,9 +195,13 @@ class _AppRootState extends State<AppRoot> {
   _Page _page = const _Opening();
   bool _checking = false;
 
-  /// Counts the person's explicit choices (Open, Don't follow). A start that began before a choice
-  /// never shows its result, so the last choice wins over a late restore.
+  /// Counts the person's explicit actions: Try again, Use a different address, Open, Don't
+  /// follow. What an action started (a restore, a save) shows nothing once a later action
+  /// happened, so the last action wins and a late answer is never seen, not even for a frame.
   int _choice = 0;
+
+  /// An Open is saving its choice; no other action starts until it is done.
+  bool _saving = false;
 
   @override
   void initState() {
@@ -248,9 +264,10 @@ class _AppRootState extends State<AppRoot> {
   /// second call while one is running does nothing. Nothing account-related exists before the
   /// folder is granted.
   Future<void> _start({bool retryGrant = false, Server? refresh}) async {
-    if (_checking) {
+    if (_checking || _saving) {
       return;
     }
+    _choice++;
     _checking = true;
     try {
       await _run(retryGrant: retryGrant, refresh: refresh);
@@ -752,37 +769,71 @@ class _AppRootState extends State<AppRoot> {
     return null;
   }
 
-  var _opening = false;
-
-  /// Opens an account the person chose from a page. The choice is saved best effort: a failed
-  /// write never stops the person from getting in, and says so in the log with its own code.
+  /// Opens an account the person chose from a page, straight away. The choice is saved after
+  /// that, best effort: a failed save never stops the person or sends them anywhere, says so
+  /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
+  /// the save runs.
   Future<void> _openAccount(AccountSession session) async {
-    if (_opening) {
+    if (_saving) {
       return;
     }
-    _opening = true;
+    _saving = true;
     final turn = ++_choice;
+    setState(() => _page = _SignedIn(session));
+    final store = _services!.selection;
+    var saved = true;
     try {
-      final store = _services!.selection;
-      try {
-        await store.select(session.record.accountKey);
-      } on Object {
-        store.noteUnusable('selection_write_failed');
-      }
-      _show(turn, _SignedIn(session));
+      await store.select(session.record.accountKey);
+    } on Object {
+      store.noteUnusable('selection_write_failed');
+      saved = false;
     } finally {
-      _opening = false;
+      _saving = false;
     }
+    if (!saved) {
+      _show(
+        turn,
+        _SignedIn(
+          session,
+          "Signed in. This phone couldn't save which account to open next "
+          'time.',
+        ),
+      );
+    }
+  }
+
+  /// Leaves [from] for the address screen; the system's back comes back to it.
+  void _useAnotherAddress(_Page from) {
+    if (_saving) {
+      return;
+    }
+    _choice++;
+    setState(
+      () => _page = _Connect(
+        null,
+        const [],
+        from,
+        from is _SignIn ? from.pending : null,
+      ),
+    );
+  }
+
+  void _backFromConnect(_Page back) {
+    if (_saving) {
+      return;
+    }
+    _choice++;
+    setState(() => _page = back);
   }
 
   /// Stops following the server of a pending step: the pending server is forgotten, the selected
   /// account is left as it is, and the page is worked out again. A failed save keeps the step and
   /// says so.
   Future<void> _dontFollow(_SignIn page) async {
-    if (_opening || _checking) {
+    if (_saving || _checking) {
       return;
     }
-    _opening = true;
+    _saving = true;
     final turn = ++_choice;
     final store = _services!.selection;
     try {
@@ -800,7 +851,7 @@ class _AppRootState extends State<AppRoot> {
       );
       return;
     } finally {
-      _opening = false;
+      _saving = false;
     }
     if (mounted && turn == _choice) {
       unawaited(_start());
@@ -866,7 +917,8 @@ class _AppRootState extends State<AppRoot> {
 
   Widget _body(BuildContext context) {
     final services = _services;
-    return switch (_page) {
+    final page = _page;
+    return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
         message: "Can't keep your account private on this device right now. Try again.",
@@ -877,12 +929,20 @@ class _AppRootState extends State<AppRoot> {
         onRetry: canRetry ? () => _start(refresh: refresh) : null,
         onUseAnotherAddress: refresh == null
             ? null
-            : () => setState(() => _page = const _Connect()),
+            : () => _useAnotherAddress(page),
       ),
-      _Connect(:final notice, :final pending) => ServerConnectScreen(
-        registry: services!.registry,
-        notice: notice,
-        onAdded: pending == null ? null : (added) => _added(added, pending),
+      _Connect(:final notice, :final back, :final pending) => PopScope(
+        canPop: back == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && back != null) {
+            _backFromConnect(back);
+          }
+        },
+        child: ServerConnectScreen(
+          registry: services!.registry,
+          notice: notice,
+          onAdded: pending == null ? null : (added) => _added(added, pending),
+        ),
       ),
       final _SignIn page => _Centered(
         child: SignInStep(
@@ -897,11 +957,13 @@ class _AppRootState extends State<AppRoot> {
               ? null
               : "Don't follow ${canonicalOrigin(page.server.origin)}",
           onDecline: page.pending == null ? null : () => _dontFollow(page),
-          onUseAnotherAddress: () =>
-              setState(() => _page = _Connect(null, const [], page.pending)),
+          onUseAnotherAddress: () => _useAnotherAddress(page),
         ),
       ),
-      _SignedIn(:final session) => SignedInScreen(session: session),
+      _SignedIn(:final session, :final notice) => SignedInScreen(
+        session: session,
+        notice: notice,
+      ),
     };
   }
 }
