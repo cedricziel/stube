@@ -40,6 +40,7 @@ final class LibraryAsset {
     required this.originalName,
     required this.modifiedAt,
     this.takenAt,
+    this.renditionName,
     this.pairedVideoName,
     this.alternateName,
   }) {
@@ -67,6 +68,11 @@ final class LibraryAsset {
   /// When the media was taken, if the platform knows.
   final DateTime? takenAt;
 
+  /// The file name of the asset's current rendition when it differs from
+  /// [originalName] (an edited iOS photo's `FullSizeRender.jpg`). Only its
+  /// extension is used: the stem always comes from [originalName].
+  final String? renditionName;
+
   /// The Live Photo video's file name, such as `IMG_1234.MOV`.
   final String? pairedVideoName;
 
@@ -91,20 +97,40 @@ final class LibraryResource {
 
 /// The resources of [asset] that are backed up: the main one, a Live Photo's
 /// video, a RAW+JPEG pair's second file. An edited asset is its current
-/// rendition, which is what the platform describes.
+/// rendition, named with the original stem and the rendition's extension.
 List<LibraryResource> resourcesOf(LibraryAsset asset) => [
   LibraryResource(
     asset.kind == LibraryKind.video ? 'video' : 'photo',
-    asset.originalName,
+    _currentName(asset.originalName, asset.renditionName),
   ),
   if (asset.pairedVideoName case final name?)
     LibraryResource('paired_video', name),
   if (asset.alternateName case final name?) LibraryResource('alternate', name),
 ];
 
+String _currentName(String originalName, String? renditionName) {
+  final extension = renditionName == null ? null : _extensionOf(renditionName);
+  if (extension == null) return originalName;
+  final dot = _dotOf(originalName);
+  return '${dot == null ? originalName : originalName.substring(0, dot)}$extension';
+}
+
+int? _dotOf(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot <= 0 || dot == name.length - 1 ? null : dot;
+}
+
+String? _extensionOf(String name) {
+  final dot = _dotOf(name);
+  return dot == null ? null : name.substring(dot);
+}
+
 /// The name an edited asset is uploaded under: `<stem> (edited yyyy-mm-dd).<ext>`,
 /// where the date is the calendar date of [editedAt] at [utcOffset] (the offset
-/// in force at that instant, passed in so no machine zone is read here).
+/// in force at that instant, passed in so no machine zone is read here). The
+/// name is deterministic, so two edits on one day share it; the files module's
+/// conflict handling (same content: the existing file; otherwise a ` (n)`
+/// suffix) resolves that when it is uploaded.
 String editedName(
   String originalName,
   DateTime editedAt, {
@@ -114,10 +140,8 @@ String editedName(
   String two(int n) => n.toString().padLeft(2, '0');
   final date =
       '${local.year.toString().padLeft(4, '0')}-${two(local.month)}-${two(local.day)}';
-  final dot = originalName.lastIndexOf('.');
-  if (dot <= 0 || dot == originalName.length - 1) {
-    return '$originalName (edited $date)';
-  }
+  final dot = _dotOf(originalName);
+  if (dot == null) return '$originalName (edited $date)';
   return '${originalName.substring(0, dot)} (edited $date)${originalName.substring(dot)}';
 }
 

@@ -73,7 +73,7 @@ void main() {
       editedName('IMG_1234.HEIC', edited, utcOffset: const Duration(hours: -5)),
       'IMG_1234 (edited 2026-12-13).HEIC',
     );
-    // Half-hour zone, and a date that rolls back across a month boundary.
+    // A date that rolls back across a month boundary.
     expect(
       editedName(
         'a.jpg',
@@ -104,5 +104,71 @@ void main() {
       ),
       'a (edited 2026-12-13).jpg',
     );
+  });
+
+  test('edited_name_handles_fractional_offsets', () {
+    // The instant just before and exactly at local midnight of 2026-12-14.
+    final cases = <(Duration, DateTime)>[
+      (
+        const Duration(hours: 5, minutes: 30),
+        DateTime.utc(2026, 12, 13, 18, 30),
+      ),
+      (
+        const Duration(hours: 5, minutes: 45),
+        DateTime.utc(2026, 12, 13, 18, 15),
+      ),
+      (
+        const Duration(hours: -3, minutes: -30),
+        DateTime.utc(2026, 12, 14, 3, 30),
+      ),
+      (
+        const Duration(hours: -9, minutes: -30),
+        DateTime.utc(2026, 12, 14, 9, 30),
+      ),
+    ];
+    for (final (offset, midnight) in cases) {
+      expect(
+        editedName('a.jpg', midnight, utcOffset: offset),
+        'a (edited 2026-12-14).jpg',
+        reason: '$offset at midnight',
+      );
+      expect(
+        editedName(
+          'a.jpg',
+          midnight.subtract(const Duration(minutes: 1)),
+          utcOffset: offset,
+        ),
+        'a (edited 2026-12-13).jpg',
+        reason: '$offset a minute before',
+      );
+    }
+  });
+
+  test('edited_name_keeps_the_original_stem_and_the_rendition_extension', () {
+    final edited = LibraryAsset(
+      localId: 'A',
+      kind: LibraryKind.photo,
+      originalName: 'IMG_1234.HEIC',
+      renditionName: 'FullSizeRender.jpg',
+      modifiedAt: DateTime.utc(2026, 12, 13, 23, 30),
+    );
+    expect(_pairs(edited), [('photo', 'IMG_1234.jpg')]);
+    expect(
+      editedName(
+        resourcesOf(edited).single.fileName,
+        edited.modifiedAt,
+        utcOffset: const Duration(hours: 2),
+      ),
+      'IMG_1234 (edited 2026-12-14).jpg',
+    );
+    // A rendition without an extension leaves the original's.
+    final bare = LibraryAsset(
+      localId: 'B',
+      kind: LibraryKind.photo,
+      originalName: 'IMG_1.HEIC',
+      renditionName: 'render',
+      modifiedAt: DateTime.utc(2026, 3, 1),
+    );
+    expect(_pairs(bare), [('photo', 'IMG_1.HEIC')]);
   });
 }

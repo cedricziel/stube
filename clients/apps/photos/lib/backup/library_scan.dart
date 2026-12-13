@@ -15,22 +15,6 @@ final class ScanNoAccess extends ScanOutcome {
   final LibraryAccess access;
 }
 
-/// A resource whose asset was edited after it was backed up: upload it as a new
-/// file under [name] and keep the original.
-final class EditedUpload {
-  /// The edited [resource] of asset [localId], to be stored as [name].
-  const EditedUpload(this.localId, this.resource, this.name);
-
-  /// The asset's platform id.
-  final String localId;
-
-  /// One of [ledgerResources].
-  final String resource;
-
-  /// `<stem> (edited yyyy-mm-dd).<ext>`.
-  final String name;
-}
-
 /// A scan that read the library.
 final class ScanCompleted extends ScanOutcome {
   /// A scan under [access] that saw [assets] assets.
@@ -38,7 +22,6 @@ final class ScanCompleted extends ScanOutcome {
     required this.access,
     required this.assets,
     required this.summary,
-    required this.edited,
   });
 
   /// Full or limited.
@@ -49,9 +32,6 @@ final class ScanCompleted extends ScanOutcome {
 
   /// What the ledger did with their resources.
   final ScanSummary summary;
-
-  /// Resources to upload under an edited name, newest first.
-  final List<EditedUpload> edited;
 
   /// Under limited access, how many items the person selected ("Backing up N
   /// selected items"); null under full access.
@@ -73,32 +53,29 @@ final class LibraryScanFailed implements Exception {
 
 const int _batchSize = 200;
 
-Duration _localOffset(DateTime instant) => instant.toLocal().timeZoneOffset;
-
 /// Records what [source] shows into [ledger] for [deviceId], reading no
 /// content. New and modified resources become pending (see
 /// [BackupLedger.recordScan]); rows for items the source no longer shows are
 /// left alone, so narrowing access never forgets a backup.
 ///
-/// Without full or limited access nothing is enumerated or written. A resource
-/// that was backed up and whose asset has changed is reported in
-/// [ScanCompleted.edited] with its dated name; [offsetAt] gives the UTC offset
-/// at an edit instant (default: this machine's zone at that instant).
+/// Without full or limited access nothing is enumerated or written. Whether a
+/// changed resource is an edit is not decided here: the ledger keeps the Files
+/// link and its content identity across the reset, and [uploadPlanFor] decides
+/// once the content is hashed again. Batches commit as they go, so a failure
+/// mid-stream leaves the earlier batches recorded and a retry is safe.
 ///
 /// Source failures become [LibraryScanFailed]; ledger refusals pass through.
 Future<ScanOutcome> scanLibrary(
   LibrarySource source,
   BackupLedger ledger,
-  String deviceId, {
-  Duration Function(DateTime instant) offsetAt = _localOffset,
-}) async {
+  String deviceId,
+) async {
   try {
     final access = await source.access();
     if (access != LibraryAccess.full && access != LibraryAccess.limited) {
       return ScanNoAccess(access);
     }
     var added = 0, changed = 0, unchanged = 0, assets = 0;
-    final edited = <EditedUpload>[];
     final batch = <LibraryAsset>[];
 
     Future<void> flush() async {
@@ -106,28 +83,6 @@ Future<ScanOutcome> scanLibrary(
       final scanned = <ScannedResource>[];
       for (final asset in batch) {
         for (final r in resourcesOf(asset)) {
-          final key = AssetKey(
-            deviceId: deviceId,
-            localId: asset.localId,
-            resource: r.resource,
-          );
-          final row = await ledger.asset(key);
-          if (row != null &&
-              row.fileId != null &&
-              row.modifiedAt !=
-                  asset.modifiedAt.toUtc().millisecondsSinceEpoch) {
-            edited.add(
-              EditedUpload(
-                asset.localId,
-                r.resource,
-                editedName(
-                  r.fileName,
-                  asset.modifiedAt,
-                  utcOffset: offsetAt(asset.modifiedAt),
-                ),
-              ),
-            );
-          }
           scanned.add(
             ScannedResource(
               localId: asset.localId,
@@ -159,7 +114,6 @@ Future<ScanOutcome> scanLibrary(
         changed: changed,
         unchanged: unchanged,
       ),
-      edited: edited,
     );
   } on LedgerException {
     rethrow;

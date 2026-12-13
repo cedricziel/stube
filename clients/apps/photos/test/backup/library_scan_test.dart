@@ -1,4 +1,5 @@
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
@@ -9,7 +10,6 @@ import 'support/fake_library_source.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
 final _t0 = DateTime.utc(2026, 3, 1);
-final _t1 = DateTime.utc(2026, 12, 13, 23, 30);
 
 LibraryAsset _asset(
   String id, {
@@ -30,10 +30,8 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late BackupLedger ledger;
 
-  Future<ScanOutcome> scan(
-    FakeLibrarySource source, {
-    Duration offset = Duration.zero,
-  }) => scanLibrary(source, ledger, 'dev-1', offsetAt: (_) => offset);
+  Future<ScanOutcome> scan(FakeLibrarySource source) =>
+      scanLibrary(source, ledger, 'dev-1');
 
   Future<List<String>> ledgerOrder() async => [
     for (final r
@@ -107,38 +105,6 @@ void main() {
     expect(source.opens, 0);
     expect(outcome.summary.unchanged, 1);
     expect(await ledger.asset(key('a')), before);
-  });
-
-  test('edited_after_backup_yields_dated_edited_name', () async {
-    final source = FakeLibrarySource([_asset('a', name: 'IMG_1234.HEIC')]);
-    await scan(source);
-    await backUp('a');
-
-    source.library = [_asset('a', name: 'IMG_1234.HEIC', modifiedAt: _t1)];
-    final outcome =
-        await scan(source, offset: const Duration(hours: 2)) as ScanCompleted;
-
-    expect(outcome.edited, hasLength(1));
-    expect(outcome.edited.single.name, 'IMG_1234 (edited 2026-12-14).HEIC');
-    expect(
-      (outcome.edited.single.localId, outcome.edited.single.resource),
-      ('a', 'photo'),
-    );
-    final row = (await ledger.asset(key('a')))!;
-    expect(row.status, 'pending');
-    expect((row.fileId, row.fileName), ('stube:files:file:a', 'a.HEIC'));
-    expect(source.opens, 0);
-  });
-
-  test('a_modified_asset_never_backed_up_keeps_its_original_name', () async {
-    final source = FakeLibrarySource([_asset('a')]);
-    await scan(source);
-    source.library = [_asset('a', modifiedAt: _t1)];
-
-    final outcome = await scan(source) as ScanCompleted;
-
-    expect(outcome.summary.changed, 1);
-    expect(outcome.edited, isEmpty);
   });
 
   test('denied_access_scans_nothing_and_writes_nothing', () async {
@@ -240,6 +206,62 @@ void main() {
     expect(await rowCount(), 0);
   });
 
+  test('scan_reads_no_ledger_rows_per_resource', () async {
+    final selects = _CountingInterceptor();
+    final counted = await BackupLedger.open(
+      NativeDatabase.memory().interceptWith(selects),
+      _scope,
+    );
+    addTearDown(counted.close);
+    await counted.registerDevice(
+      id: 'dev-1',
+      owner: _scope,
+      household: 'h1',
+      name: 'iPhone',
+      createdAt: _t0,
+    );
+    final source = FakeLibrarySource([
+      for (var i = 0; i < 5; i++) _asset('a$i', paired: 'a$i.MOV'),
+    ]);
+
+    await scanLibrary(source, counted, 'dev-1');
+    expect(
+      selects.assetSelects,
+      10,
+      reason: 'one per resource, from recordScan',
+    );
+    selects.assetSelects = 0;
+    await scanLibrary(source, counted, 'dev-1');
+    expect(selects.assetSelects, 10);
+  });
+
+  test('a_mid_stream_failure_names_no_local_id_or_file_name', () async {
+    const local = 'sentinel-local-id';
+    final source = FakeLibrarySource(
+      [
+        for (var i = 0; i < 250; i++)
+          _asset('$local-$i', name: 'sentinel-name-$i.HEIC'),
+      ],
+      failure: FormatException(
+        '$local sentinel-name-3.HEIC /private/var/sentinel-path',
+      ),
+      failAfter: 230,
+    );
+
+    Object? thrown;
+    try {
+      await scan(source);
+    } on Object catch (e) {
+      thrown = e;
+    }
+
+    expect(thrown, isA<LibraryScanFailed>());
+    expect('$thrown', 'LibraryScanFailed');
+    expect((thrown! as LibraryScanFailed).causeType, 'FormatException');
+    // The first batch was committed before the failure; no row is half-written.
+    expect(await rowCount(), 200);
+  });
+
   test('ledger_refusals_pass_through_the_scan_unchanged', () async {
     final missing = scanLibrary(
       FakeLibrarySource([_asset('a')]),
@@ -248,4 +270,18 @@ void main() {
     );
     await expectLater(missing, throwsA(isA<LedgerUnknownDevice>()));
   });
+}
+
+final class _CountingInterceptor extends QueryInterceptor {
+  int assetSelects = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (statement.contains('FROM "asset"')) assetSelects++;
+    return super.runSelect(executor, statement, args);
+  }
 }

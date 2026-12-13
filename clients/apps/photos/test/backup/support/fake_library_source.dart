@@ -6,6 +6,7 @@ final class FakeLibrarySource implements LibrarySource {
     this.library, {
     this.level = LibraryAccess.full,
     this.failure,
+    this.failAfter = 0,
     this.accessFailure,
   });
 
@@ -13,6 +14,9 @@ final class FakeLibrarySource implements LibrarySource {
   List<LibraryAsset> library;
   LibraryAccess level;
   Object? failure;
+
+  /// How many assets are yielded before [failure] is thrown.
+  int failAfter;
   Object? accessFailure;
   int opens = 0;
   int enumerations = 0;
@@ -27,10 +31,12 @@ final class FakeLibrarySource implements LibrarySource {
   @override
   Stream<LibraryAsset> assets() async* {
     enumerations++;
+    var yielded = 0;
     for (final asset in library) {
       final f = failure;
-      if (f != null) throw f;
+      if (f != null && yielded >= failAfter) throw f;
       yield asset;
+      yielded++;
     }
   }
 
