@@ -42,6 +42,9 @@
     canRemove = false,
     onremove,
     removing,
+    canSetCover = false,
+    onsetcover,
+    coverPending = false,
     notice = null,
     onstate,
     onannounce,
@@ -72,7 +75,13 @@
     onremove?: (id: string) => void;
     /** Whether the asset has a removal pending, which survives this viewer closing and opening again. */
     removing?: (id: string) => boolean;
-    /** What the list says about a removal while this viewer is open; each `serial` is said once. */
+    /** Whether this view offers "Set as album cover": an album of the member's own. */
+    canSetCover?: boolean;
+    /** Asks for the asset to become the album's cover. The list answers for it, whatever becomes of this viewer. */
+    onsetcover?: (id: string) => void;
+    /** Whether a cover change is pending, which survives this viewer closing and opening again. */
+    coverPending?: boolean;
+    /** What the list says about a removal or a cover while this viewer is open; each `serial` is said once. */
     notice?: { readonly message: string; readonly serial: number } | null;
     /** Reads the timeline again after a state write; resolves once it has. */
     onstate?: () => Promise<void>;
@@ -604,6 +613,13 @@
     onremove(asset.id);
   }
 
+  /** Asks the list to make the shown asset the album's cover; a change that is pending sends nothing. */
+  function coverNow(): void {
+    if (!canSetCover || !onsetcover || !asset || coverPending) return;
+    note = null;
+    onsetcover(asset.id);
+  }
+
   function cancelDownloads(): void {
     for (const controller of downloads.values()) controller.abort();
     downloads.clear();
@@ -887,6 +903,9 @@
         {/if}
         {#if canAddToAlbum && asset}
           <IconButton label="Add to album" icon="photos" onclick={openAdd} />
+        {/if}
+        {#if canSetCover && onsetcover && asset}
+          <Button variant="quiet" loading={coverPending} onclick={coverNow}>Set as album cover</Button>
         {/if}
         {#if canRemove && onremove && asset}
           <Button variant="quiet" loading={removeBusy} onclick={removeNow}>Remove from album</Button>
