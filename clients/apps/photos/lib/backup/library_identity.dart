@@ -64,7 +64,7 @@ sealed class LibraryIdentity {
 /// namespace instead of reading across it.
 final class AndroidMediaIdentity extends LibraryIdentity {
   /// An identity on [volume] under [version] for [mediaId], a canonical
-  /// positive decimal (`1001`, not `01` or `-1`). Throws an [ArgumentError]
+  /// positive decimal up to 9223372036854775807 (`1001`, not `01` or `-1`). Throws an [ArgumentError]
   /// that names nothing if any part is missing or malformed.
   AndroidMediaIdentity({
     required this.volume,
@@ -82,13 +82,17 @@ final class AndroidMediaIdentity extends LibraryIdentity {
   /// `MediaStore.getVersion` of [volume] when the identity was made.
   final String version;
 
-  /// `MediaStore.MediaColumns._ID`, as decimal text.
+  /// `MediaStore.MediaColumns._ID`, as decimal text (at most a signed 64-bit
+  /// integer).
   final String mediaId;
 
   /// Whether this identity still holds, given the version of [volume] as it is
-  /// now: null when the volume is not listed.
+  /// now: null (or empty, which no identity is ever made under) when the volume
+  /// is not listed or has no readable version.
   IdentityCurrency currency(String? currentVersion) {
-    if (currentVersion == null) return IdentityCurrency.unavailable;
+    if (currentVersion == null || currentVersion.isEmpty) {
+      return IdentityCurrency.unavailable;
+    }
     return currentVersion == version
         ? IdentityCurrency.current
         : IdentityCurrency.stale;
@@ -140,7 +144,16 @@ const _androidTag = 'a1';
 
 final _canonicalId = RegExp(r'^[1-9][0-9]*$');
 
-bool _isMediaId(String text) => _canonicalId.hasMatch(text);
+const _maxMediaId = '9223372036854775807';
+
+/// A canonical positive decimal no larger than a signed 64-bit integer (a
+/// MediaStore `_ID` is a `long`). Compared as text, by length and then
+/// lexically, so no integer overflows; ASCII digits only.
+bool _isMediaId(String text) =>
+    _canonicalId.hasMatch(text) &&
+    (text.length < _maxMediaId.length ||
+        (text.length == _maxMediaId.length &&
+            text.compareTo(_maxMediaId) <= 0));
 
 FormatException _invalid() => const FormatException('invalid library identity');
 

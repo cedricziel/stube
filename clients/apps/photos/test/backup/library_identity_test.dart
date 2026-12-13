@@ -66,6 +66,54 @@ void main() {
       expect(before.canonical, isNot(after.canonical));
     });
 
+    test('media_id_at_signed_64_bit_max_is_accepted', () {
+      const max = '9223372036854775807';
+      final identity = _android(mediaId: max);
+
+      expect(identity.canonical, endsWith(':$max'));
+      expect(_parseAndroid(identity.canonical), identity);
+    });
+
+    test('media_id_above_signed_64_bit_max_is_rejected', () {
+      for (final id in [
+        '9223372036854775808',
+        '9223372036854775810',
+        '9999999999999999999',
+        '10000000000000000000',
+      ]) {
+        expect(() => _android(mediaId: id), throwsArgumentError, reason: id);
+        expect(
+          () => _parseAndroid('a1:vol:ver:$id'),
+          throwsFormatException,
+          reason: id,
+        );
+      }
+    });
+
+    test('overlong_media_id_is_rejected', () {
+      final id = '1' * 30;
+
+      expect(() => _android(mediaId: id), throwsArgumentError);
+      expect(() => _parseAndroid('a1:vol:ver:$id'), throwsFormatException);
+    });
+
+    test('non_ascii_digits_in_media_id_are_rejected', () {
+      // Arabic-Indic three and fullwidth three, raw and percent-encoded.
+      for (final id in ['٣', '３', '1٣', '１２']) {
+        expect(() => _android(mediaId: id), throwsArgumentError, reason: id);
+        expect(
+          () => _parseAndroid('a1:vol:ver:$id'),
+          throwsFormatException,
+          reason: 'raw $id',
+        );
+        expect(
+          () => _parseAndroid('a1:vol:ver:${Uri.encodeComponent(id)}'),
+          throwsFormatException,
+          reason: 'encoded $id',
+        );
+      }
+    });
+
     test('malformed_android_identities_are_rejected', () {
       const malformed = {
         'wrong tag': 'a2:vol:ver:1',
@@ -151,6 +199,14 @@ void main() {
       expect(identity.currency('v-2'), IdentityCurrency.current);
       expect(identity.currency('v-3'), IdentityCurrency.stale);
       expect(identity.currency(null), IdentityCurrency.unavailable);
+    });
+
+    test('empty_current_version_is_unavailable', () {
+      expect(_android().currency(''), IdentityCurrency.unavailable);
+      expect(
+        _android(version: 'v-1').currency(''),
+        IdentityCurrency.unavailable,
+      );
     });
 
     test('identity_errors_name_no_component', () {
