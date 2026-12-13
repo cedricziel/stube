@@ -168,6 +168,7 @@
   signal={controller.signal}
   oncreated={inserted}
   onfocus={focusAlbum}
+  onfailed={onannounce}
 />
 
 <style>
