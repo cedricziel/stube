@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -186,13 +186,24 @@ class AppRoot extends StatefulWidget {
   final Future<void> Function(File file, String contents)? selectionWrite;
 
   @override
-  State<AppRoot> createState() => _AppRootState();
+  State<AppRoot> createState() => AppRootState();
 }
 
-class _AppRootState extends State<AppRoot> {
+/// The state of [AppRoot]; public only so tests can read what it keeps.
+class AppRootState extends State<AppRoot> {
   AppStorage? _storage;
   _Services? _services;
-  _Page _page = const _Opening();
+  _Page _shown = const _Opening();
+
+  /// What the person sees. An address typed for one person is not kept once an account is open.
+  _Page get _page => _shown;
+  set _page(_Page page) {
+    if (page is _SignedIn) {
+      _draft = '';
+    }
+    _shown = page;
+  }
+
   bool _checking = false;
 
   /// Counts the person's explicit actions: Try again, Use a different address, Open, Don't
@@ -202,6 +213,10 @@ class _AppRootState extends State<AppRoot> {
 
   /// What was typed on the address screen; it survives a trip back and forth.
   String _draft = '';
+
+  /// The address typed so far, for tests of what is kept and when it is let go.
+  @visibleForTesting
+  String get addressDraft => _draft;
 
   /// An Open is saving its choice; no other action starts until it is done.
   bool _saving = false;
@@ -980,14 +995,8 @@ class _AppRootState extends State<AppRoot> {
             ? null
             : () => _useAnotherAddress(page),
       ),
-      _Connect(:final notice, :final back, :final pending) => PopScope(
-        canPop: back == null,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && back != null) {
-            _backFromConnect(back);
-          }
-        },
-        child: ServerConnectScreen(
+      _Connect(:final notice, :final back, :final pending) =>
+        ServerConnectScreen(
           registry: services!.registry,
           notice: notice,
           onAdded: pending == null ? null : (added) => _added(added, pending),
@@ -995,7 +1004,6 @@ class _AppRootState extends State<AppRoot> {
           initialAddress: _draft,
           onAddressChanged: (value) => _draft = value,
         ),
-      ),
       final _SignIn page => _Centered(
         child: SignInStep(
           server: page.server,
