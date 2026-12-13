@@ -220,8 +220,9 @@ final class BackupLedger {
   Future<void> markLinking(AssetKey key) =>
       _transition(key, 'linking', const AssetsCompanion());
 
-  /// `linking` to `done`, recording the Files entry and clearing the upload
-  /// state and any earlier problem.
+  /// `linking` to `done`, recording the Files entry and the content it holds
+  /// (the row's fresh hash), and clearing the upload state and any earlier
+  /// problem.
   Future<void> markDone(
     AssetKey key, {
     required String fileId,
@@ -428,7 +429,14 @@ final class BackupLedger {
             (needsHash && (row.blake3 == null || row.size == null))) {
           throw LedgerInvalidTransition(from: row.status, to: to);
         }
-        await _update(key, values.copyWith(status: Value(to)));
+        // Done records which content the Files link holds.
+        final linked = to == 'done'
+            ? values.copyWith(
+                fileBlake3: Value(row.blake3),
+                fileSize: Value(row.size),
+              )
+            : values;
+        await _update(key, linked.copyWith(status: Value(to)));
       });
 
   /// Closes the database.

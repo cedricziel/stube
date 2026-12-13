@@ -108,6 +108,14 @@ class Assets extends Table {
   /// The name of that Files entry.
   TextColumn get fileName => text().nullable()();
 
+  /// BLAKE3 of the content that Files entry holds. Set when the resource is
+  /// done and kept when a modification resets the row, so a later hash can tell
+  /// an edit (different content) from a metadata-only change (same content).
+  TextColumn get fileBlake3 => text().nullable()();
+
+  /// Byte length of that content.
+  IntColumn get fileSize => integer().nullable()();
+
   /// When the media was taken.
   IntColumn get takenAt => integer().nullable()();
 
