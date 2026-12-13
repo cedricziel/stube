@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -447,6 +448,156 @@ void main() {
         reason: method,
       );
     }
+  });
+
+  group('errors', () {
+    const leak = 'LEAK-7f3a';
+
+    Future<UploadFailure> failingWith(
+      Object Function() error, {
+      Future<void>? cancel,
+    }) async {
+      server.intercept = (r) => r.method == 'PATCH' ? throw error() : null;
+      return await uploader().upload(
+        itemKey: 'item',
+        blake3: _hash,
+        size: 10,
+        source: source,
+        cancel: cancel,
+      ) as UploadFailure;
+    }
+
+    test(
+      'transport_errors_escape_as_typed_failures_without_their_text',
+      () async {
+        final cases = <(Object Function(), UploadFailureKind)>[
+          (() => http.ClientException(leak), UploadFailureKind.network),
+          (() => TimeoutException(leak), UploadFailureKind.network),
+          (() => StateError(leak), UploadFailureKind.contractViolation),
+          (() => ArgumentError(leak), UploadFailureKind.contractViolation),
+          (() => http.RequestAbortedException(), UploadFailureKind.timedOut),
+          (
+            () => const StubeProblem(
+              type: 'urn:stube:problem:unauthenticated',
+              title: leak,
+              status: 401,
+            ),
+            UploadFailureKind.authRetry,
+          ),
+          (
+            () => const StubeProblem(
+              type: 'urn:stube:problem:step-up-required',
+              title: leak,
+              status: 401,
+            ),
+            UploadFailureKind.authRetry,
+          ),
+        ];
+        for (final (error, kind) in cases) {
+          final failure = await failingWith(error);
+
+          expect(failure.kind, kind, reason: '$failure');
+          expect('$failure', isNot(contains(leak)));
+        }
+      },
+    );
+
+    test('another_problem_escapes_as_its_status_and_type_only', () async {
+      final failure = await failingWith(
+        () => const StubeProblem(
+          type: 'urn:x',
+          title: leak,
+          status: 500,
+          detail: leak,
+        ),
+      );
+
+      expect('$failure', 'UploadFailure(server, status: 500, problem: urn:x)');
+    });
+
+    test('a_401_answer_without_an_auth_handler_is_an_auth_retry', () async {
+      server.intercept = (r) => r.method == 'PATCH'
+          ? _problem(401, 'urn:stube:problem:unauthenticated')
+          : null;
+
+      final result = await run(uploader());
+
+      expect((result as UploadFailure).kind, UploadFailureKind.authRetry);
+    });
+
+    test(
+      'caller_cancellation_yields_cancelled_not_timed_out_or_network',
+      () async {
+        final cancel = Completer<void>();
+        final failure = await failingWith(() {
+          cancel.complete();
+          return http.RequestAbortedException();
+        }, cancel: cancel.future);
+
+        expect(failure.kind, UploadFailureKind.cancelled);
+        expect(
+          await store.load('item'),
+          isNotNull,
+          reason: 'a cancelled upload can be resumed',
+        );
+      },
+    );
+
+    test('cancellation_before_the_first_request_sends_nothing', () async {
+      final result = await uploader().upload(
+        itemKey: 'item',
+        blake3: _hash,
+        size: 10,
+        source: source,
+        cancel: Future.value(),
+      );
+
+      expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+      expect(server.seen, isEmpty);
+    });
+  });
+
+  group('append limits', () {
+    Future<List<int>> chunkSizes(String limitExtra, {int chunk = 8}) async {
+      server.limitExtra = limitExtra;
+      await run(uploader(chunk: chunk));
+      return server.requests('PATCH').map((p) => p.body.length).toList();
+    }
+
+    test('advertised_max_append_size_caps_the_chunk', () async {
+      expect(await chunkSizes(', max-append-size=3'), [3, 3, 3, 1]);
+    });
+
+    test(
+      'advertised_min_append_size_raises_small_chunks_but_not_the_last',
+      () async {
+        expect(await chunkSizes(', min-append-size=4', chunk: 2), [4, 4, 2]);
+      },
+    );
+
+    test(
+      'malformed_or_inconsistent_append_limits_fail_before_any_byte',
+      () async {
+        for (final bad in [
+          ', max-append-size=',
+          ', max-append-size=3, max-append-size=3',
+          ', min-append-size=x',
+          ', min-append-size=5, max-append-size=4',
+        ]) {
+          server = FakeUploadServer(events: events)..limitExtra = bad;
+          await store.clear('item');
+
+          final result = await run(uploader());
+
+          expect(
+            (result as UploadFailure).kind,
+            UploadFailureKind.contractViolation,
+            reason: bad,
+          );
+          expect(server.requests('PATCH'), isEmpty, reason: bad);
+        }
+      },
+    );
   });
 
   test('nonpositive_chunk_bytes_are_rejected_at_runtime', () {

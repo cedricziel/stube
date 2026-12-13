@@ -49,6 +49,9 @@ class FakeUploadServer {
   final List<String>? events;
   final seen = <Seen>[];
 
+  /// Appended to the `Upload-Limit` of a creation, such as `, max-append-size=3`.
+  String limitExtra = '';
+
   /// Answers a request itself when it returns a response; null lets the server act.
   FutureOr<http.StreamedResponse?> Function(Seen request)? intercept;
   final present = <String>{};
@@ -163,7 +166,7 @@ class FakeUploadServer {
         headers: {
           'location': '/api/v1/uploads/$id',
           'upload-offset': '${u.data.length}',
-          'upload-limit': 'max-size=$length, max-age=3600',
+          'upload-limit': 'max-size=$length, max-age=3600$limitExtra',
         },
       );
     }
