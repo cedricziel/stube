@@ -43,6 +43,15 @@ describe("Album photos", () => {
     expect(screen.queryByRole("listbox", { name: "Photos in this album" })).toBeNull();
   });
 
+  it("a_malformed_page_of_photos_is_a_failed_read_not_a_crash", async () => {
+    open(albumPath(A), { detail: found, assets: () => json({}) });
+
+    expect(await screen.findByText("The photos could not be loaded")).not.toBeNull();
+
+    expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Album 1" })).not.toBeNull();
+  });
+
   it("a_failed_read_of_the_photos_offers_try_again", async () => {
     const app = open(albumPath(A), {
       detail: found,

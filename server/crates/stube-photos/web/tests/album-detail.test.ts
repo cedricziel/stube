@@ -83,6 +83,20 @@ describe("getAlbum", () => {
 });
 
 describe("listAlbumAssets", () => {
+  it.each([
+    ["an empty object", {}],
+    ["a null list", { items: null, next_cursor: null }],
+    ["a list that is no array", { items: "photos", next_cursor: null }],
+    ["a null body", null],
+  ])("malformed_assets_page_is_a_problem (%s)", async (_, body) => {
+    const access = api(() => reply(body));
+
+    const error = await listAlbumAssets(access, ALBUM, null, new AbortController().signal).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ProblemError);
+    expect((error as ProblemError).title).toBe("The photos could not be loaded");
+  });
+
   it("list_album_assets_maps_the_page_and_never_asks_for_hidden", async () => {
     const access = api(() => reply({ items: [item(1), item(2)], next_cursor: "c1" }));
 
