@@ -17,13 +17,22 @@ import 'touch_target.dart';
 /// sign-in. A successful connect only says which server the app is talking to.
 class ServerConnectScreen extends StatefulWidget {
   /// Creates the screen over [registry].
-  const ServerConnectScreen({required this.registry, this.notice, super.key});
+  const ServerConnectScreen({
+    required this.registry,
+    this.notice,
+    this.onAdded,
+    super.key,
+  });
 
   /// Fetches and validates the server at the entered address.
   final ServerRegistry registry;
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
   final String? notice;
+
+  /// Called with a server the registry saved, before the sign-in step shows. What it returns is
+  /// said quietly on that step; null says nothing.
+  final Future<String?> Function(Server server)? onAdded;
 
   @override
   State<ServerConnectScreen> createState() => _ServerConnectScreenState();
@@ -35,6 +44,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   bool _busy = false;
   String? _error;
   Server? _connected;
+  String? _addedNotice;
 
   @override
   void dispose() {
@@ -80,7 +90,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Future<void> _handle(AddServerResult result) async {
     switch (result) {
       case ServerAdded(:final server):
-        setState(() => _connected = server);
+        final said = await widget.onAdded?.call(server);
+        if (mounted) {
+          setState(() {
+            _connected = server;
+            _addedNotice = said;
+          });
+        }
       case AddServerRejected(:final problem):
         _fail(_messageFor(problem));
       case ServerSwitchRequired():
@@ -125,7 +141,10 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   }
 
   void _useAnotherAddress() {
-    setState(() => _connected = null);
+    setState(() {
+      _connected = null;
+      _addedNotice = null;
+    });
     _addressFocus.requestFocus();
   }
 
@@ -146,6 +165,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                       server: connected,
                       title:
                           'Connected to ${canonicalOrigin(connected.origin)}',
+                      notice: _addedNotice,
                       signInHint: 'Sign-in comes in the next update.',
                       onUseAnotherAddress: _useAnotherAddress,
                     ),

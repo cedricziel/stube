@@ -17,6 +17,9 @@ class SignInStep extends StatelessWidget {
     this.notice,
     this.onSignIn,
     this.signInHint,
+    this.declineLabel,
+    this.onDecline,
+    this.busy = false,
     super.key,
   });
 
@@ -34,6 +37,16 @@ class SignInStep extends StatelessWidget {
 
   /// What to say under a disabled button.
   final String? signInHint;
+
+  /// The text of a button that turns the step down, for example "Don't follow https://new"; no
+  /// such button when null.
+  final String? declineLabel;
+
+  /// What that button does.
+  final VoidCallback? onDecline;
+
+  /// Whether a choice is being saved: the buttons that start another action wait until it is done.
+  final bool busy;
 
   /// Leaves for the address screen.
   final VoidCallback onUseAnotherAddress;
@@ -78,9 +91,17 @@ class SignInStep extends StatelessWidget {
           SizedBox(height: tokens.space2),
           Text(hint, style: text.bodyMedium),
         ],
+        if (declineLabel case final label?) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          TextButton(
+            onPressed: busy ? null : onDecline,
+            style: touchTarget(),
+            child: Text(label),
+          ),
+        ],
         SizedBox(height: tokens.space4),
         TextButton(
-          onPressed: onUseAnotherAddress,
+          onPressed: busy ? null : onUseAnotherAddress,
           style: touchTarget(),
           child: const Text('Use a different address'),
         ),
