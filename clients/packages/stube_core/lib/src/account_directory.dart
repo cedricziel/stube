@@ -29,13 +29,32 @@ class AccountDirectories {
     return directory;
   }
 
-  /// Deletes the folder of [accountId] on [server] and everything in it.
-  Future<void> delete(Uri server, String accountId) async {
-    final directory = directoryFor(server, accountId);
+  /// What sign-in and sign-out may delete: caches that exist only for one
+  /// signed-in session, under the account's folder.
+  Directory sessionCacheFor(Uri server, String accountId) =>
+      Directory('${directoryFor(server, accountId).path}/$sessionCacheName');
+
+  /// What outlives a sign-out: the backup ledger, the device name and anything
+  /// else a person would lose by signing out and in again. Nothing in this
+  /// package deletes it.
+  Directory durableFor(Uri server, String accountId) =>
+      Directory('${directoryFor(server, accountId).path}/$durableName');
+
+  /// Deletes the session caches of [accountId] on [server] and nothing else:
+  /// not the account's folder, its durable data or any file this package does
+  /// not know.
+  Future<void> deleteSessionCache(Uri server, String accountId) async {
+    final directory = sessionCacheFor(server, accountId);
     if (await directory.exists()) {
       await directory.delete(recursive: true);
     }
   }
+
+  /// The folder name of the session caches.
+  static const sessionCacheName = 'session-cache';
+
+  /// The folder name of the durable data.
+  static const durableName = 'durable';
 
   /// `chmod 700` where the OS has it; iOS has no process to run it with, and
   /// its app sandbox is already private to the app.

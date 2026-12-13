@@ -490,12 +490,20 @@ class TokenManager {
   ///
   /// Returns whether [revoke] reported success; signing out works offline
   /// either way.
+  ///
+  /// [whileLocked] runs after the secret is gone and before the lock is
+  /// released, so a sign-in cannot start between the secret's deletion and the
+  /// rest of the account's cleanup; an error it throws leaves the secret
+  /// deleted and reaches the caller. [lockTimeout] replaces the manager's own
+  /// wait for the lock.
   Future<bool> signOut({
     Future<bool> Function(String refreshToken)? revoke,
+    Future<void> Function()? whileLocked,
+    Duration? lockTimeout,
   }) async {
     final LockFile lock;
     try {
-      lock = await _lock();
+      lock = await _lock(lockTimeout);
     } on _LockBusy {
       throw const SignOutBlocked(SignOutBlock.accountLocked);
     } on LockFileIOError {
@@ -513,6 +521,7 @@ class TokenManager {
       }
       await _secrets.delete(_refreshKey);
       _forget();
+      await whileLocked?.call();
       return revoked;
     } finally {
       await lock.release();

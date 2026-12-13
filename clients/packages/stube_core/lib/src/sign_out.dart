@@ -49,7 +49,7 @@ class SignOut {
   /// Creates the sign-out of [tokens]' account.
   factory SignOut({
     required TokenManager tokens,
-    required Uri revocationEndpoint,
+    Uri? revocationEndpoint,
     required SignOutHooks hooks,
     String clientId = appClientId,
     http.Client? httpClient,
@@ -75,8 +75,9 @@ class SignOut {
   /// The account's session: its secret, its lock and its in-memory token.
   final TokenManager tokens;
 
-  /// The server's `POST /oauth/revoke`.
-  final Uri revocationEndpoint;
+  /// The server's `POST /oauth/revoke`; null when there is none to trust, and
+  /// then nothing is revoked.
+  final Uri? revocationEndpoint;
 
   /// What the app has to clear besides the token.
   final SignOutHooks hooks;
@@ -92,10 +93,21 @@ class SignOut {
   ///
   /// When the account lock cannot be taken nothing is done and the result's
   /// [SignOutResult.blocked] says why.
-  Future<SignOutResult> signOut({Directory? deleteCaches}) async {
+  ///
+  /// [whileLocked] and [lockTimeout] go to [TokenManager.signOut]: the former
+  /// runs inside the account lock after the secret is gone.
+  Future<SignOutResult> signOut({
+    Directory? deleteCaches,
+    Future<void> Function()? whileLocked,
+    Duration? lockTimeout,
+  }) async {
     final bool revoked;
     try {
-      revoked = await tokens.signOut(revoke: _revoke);
+      revoked = await tokens.signOut(
+        revoke: revocationEndpoint == null ? null : _revoke,
+        whileLocked: whileLocked,
+        lockTimeout: lockTimeout,
+      );
     } on SignOutBlocked catch (blocked) {
       return SignOutResult(
         revoked: false,
@@ -131,7 +143,7 @@ class SignOut {
     try {
       final response = await _http
           .post(
-            revocationEndpoint,
+            revocationEndpoint!,
             headers: const {
               'accept': 'application/json',
               'content-type': 'application/x-www-form-urlencoded',

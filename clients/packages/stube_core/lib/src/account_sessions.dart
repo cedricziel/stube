@@ -196,6 +196,63 @@ class RestoreResult {
   final int unreadableEntries;
 }
 
+/// The outcome of [AccountSessions.signOut].
+sealed class SignOutOutcome {
+  const SignOutOutcome();
+}
+
+/// The account is signed out: its secret, record and session caches are gone.
+final class AccountSignedOut extends SignOutOutcome {
+  /// Creates the outcome.
+  const AccountSignedOut({required this.revoked});
+
+  /// Whether the server confirmed the refresh token's revocation. Signing out
+  /// works offline either way.
+  final bool revoked;
+
+  @override
+  String toString() => 'AccountSignedOut(revoked: $revoked)';
+}
+
+/// The account lock could not be taken, so nothing changed.
+final class AccountSignOutBlocked extends SignOutOutcome {
+  /// Creates the outcome.
+  const AccountSignOutBlocked(this.reason);
+
+  /// Why the lock was not taken.
+  final SignOutBlock reason;
+
+  @override
+  String toString() => 'AccountSignOutBlocked(${reason.name})';
+}
+
+/// What a partly failed sign-out left behind.
+enum SignOutLeftover {
+  /// The refresh token could not be deleted; nothing else was touched.
+  secret,
+
+  /// The secret is gone but the account's record could not be removed; the
+  /// next restore lists the account as signed out.
+  record,
+
+  /// The secret and the record are gone but the session caches could not all
+  /// be deleted.
+  cache,
+}
+
+/// A sign-out that failed partway. Durable data and unknown files were not
+/// touched, and nothing else was tried.
+final class AccountSignOutPartial extends SignOutOutcome {
+  /// Creates the outcome.
+  const AccountSignOutPartial(this.leftover);
+
+  /// What is left to clean up.
+  final SignOutLeftover leftover;
+
+  @override
+  String toString() => 'AccountSignOutPartial(${leftover.name})';
+}
+
 /// The signed-in accounts of one app: adopting a sign-in.
 ///
 /// Secrets live in the [SecretStore] only; this class keeps everything else in
@@ -211,8 +268,12 @@ class AccountSessions {
   /// `adoptLockTimeout` is how long a sign-in waits for another holder of the
   /// account lock before it reports [AdoptFailure.accountLocked];
   /// `restoreLockTimeout` is how long [restore] waits for an account's lock
-  /// before it reports that account as [UnavailableReason.accountLocked]. [hooks] are
-  /// what an explicit sign-out clears; a failed sign-in never runs them.
+  /// before it reports that account as [UnavailableReason.accountLocked];
+  /// `signOutLockTimeout` is how long [signOut] waits for it before it reports
+  /// [AccountSignOutBlocked]. [hooks] are what an explicit sign-out clears; a
+  /// failed sign-in never runs them. [onRevoked] hears of a session the server
+  /// ended: its refresh was refused, its secret is deleted, and the record and
+  /// folder stay so the app can ask for a new sign-in.
   AccountSessions({
     required Directory base,
     required this._secrets,
@@ -221,6 +282,8 @@ class AccountSessions {
     this._adoptLockTimeout = const Duration(seconds: 5),
     this._restoreLockTimeout = const Duration(seconds: 5),
     Duration storageLockTimeout = const Duration(seconds: 5),
+    this._signOutLockTimeout = const Duration(seconds: 5),
+    this._onRevoked,
   }) : _http = httpClient ?? http.Client(),
        _locks = Directory('${base.path}/locks'),
        _directories = AccountDirectories(base),
@@ -237,6 +300,8 @@ class AccountSessions {
   final http.Client _http;
   final Duration _adoptLockTimeout;
   final Duration _restoreLockTimeout;
+  final Duration _signOutLockTimeout;
+  final void Function(AccountRecord)? _onRevoked;
   final Directory _locks;
   final AccountDirectories _directories;
   final FileAccountStorage _accounts;
@@ -289,7 +354,12 @@ class AccountSessions {
     final TokenManager tokens;
     final String? priorToken;
     try {
-      tokens = _manager(origin, account.subject, metadata.tokenEndpoint);
+      tokens = _manager(
+        origin,
+        account.subject,
+        metadata.tokenEndpoint,
+        record: record,
+      );
       priorToken = await tokens.adoptWith(
         result.tokens,
         account,
@@ -443,7 +513,12 @@ class AccountSessions {
     }
     final TokenManager tokens;
     try {
-      tokens = _manager(origin, record.accountId, metadata.tokenEndpoint);
+      tokens = _manager(
+        origin,
+        record.accountId,
+        metadata.tokenEndpoint,
+        record: record,
+      );
     } on AdoptRefused {
       return unusable(UnavailableReason.recordInvalid);
     }
@@ -503,16 +578,91 @@ class AccountSessions {
     return null;
   }
 
-  TokenManager _manager(Uri origin, String accountId, Uri tokenEndpoint) =>
-      TokenManager.forAccount(
-        server: origin,
-        accountId: accountId,
-        secrets: _secrets,
-        tokenEndpoint: tokenEndpoint,
-        clientId: appClientId,
-        lockDirectory: _locks,
-        httpClient: _http,
-      );
+  TokenManager _manager(
+    Uri origin,
+    String accountId,
+    Uri tokenEndpoint, {
+    AccountRecord? record,
+  }) => TokenManager.forAccount(
+    server: origin,
+    accountId: accountId,
+    secrets: _secrets,
+    tokenEndpoint: tokenEndpoint,
+    clientId: appClientId,
+    lockDirectory: _locks,
+    httpClient: _http,
+    onSignedOut: record == null || _onRevoked == null
+        ? null
+        : () => _onRevoked(record),
+  );
+
+  /// Signs [session]'s account out, once the person confirmed it.
+  ///
+  /// Under the account lock, held from before the secret changes until the
+  /// cleanup is done: the refresh token is revoked best effort, only at the
+  /// server's own revocation endpoint (never one the discovery document names
+  /// on another origin, and never when it names none), the secret is deleted,
+  /// the account's record is removed (this takes the accounts-file lock), and
+  /// its session caches are deleted. A sign-in of the same account that starts
+  /// meanwhile waits for the lock, so the tail of this sign-out cannot erase
+  /// what it stores. Then the [hooks] run once.
+  ///
+  /// It deletes nothing else: not the account's folder, its durable data (see
+  /// [AccountDirectories.durableFor]), files it does not know, or any other
+  /// account's data. When the lock cannot be taken it changes nothing and
+  /// reports [AccountSignOutBlocked], with no fallback. When a step fails after
+  /// another succeeded it stops, reports [AccountSignOutPartial] with what is
+  /// left, and never tries another way to delete it; what is left is safe
+  /// ([restore] reads an account without a secret as signed out).
+  ///
+  /// [SignOutHooks] take no account, so they clear the app's webview and
+  /// scheduled work as a whole; they never touch another account's files.
+  Future<SignOutOutcome> signOut(AccountSession session) async {
+    final origin = canonicalOrigin(session.server.origin);
+    final record = session.record;
+    final endpoint = session.server.metadata?.revocationEndpoint;
+    final trusted = endpoint != null && canonicalOrigin(endpoint) == origin
+        ? endpoint
+        : null;
+    SignOutLeftover? leftover;
+    final SignOutResult result;
+    try {
+      result =
+          await SignOut(
+            tokens: session.tokens,
+            revocationEndpoint: trusted,
+            hooks: hooks,
+            httpClient: _http,
+          ).signOut(
+            lockTimeout: _signOutLockTimeout,
+            whileLocked: () async {
+              try {
+                await _accounts.remove(record.accountKey);
+              } on Object {
+                leftover = SignOutLeftover.record;
+                return;
+              }
+              try {
+                await _directories.deleteSessionCache(origin, record.accountId);
+              } on Object {
+                leftover = SignOutLeftover.cache;
+              }
+            },
+          );
+    } on Object {
+      // The secret could not be deleted: nothing after it ran.
+      return const AccountSignOutPartial(SignOutLeftover.secret);
+    }
+    final blocked = result.blocked;
+    if (blocked != null) {
+      return AccountSignOutBlocked(blocked);
+    }
+    final left = leftover;
+    if (left != null) {
+      return AccountSignOutPartial(left);
+    }
+    return AccountSignedOut(revoked: result.revoked);
+  }
 
   /// Revokes the refresh token a sign-in replaced, best effort.
   Future<void> _retire(
