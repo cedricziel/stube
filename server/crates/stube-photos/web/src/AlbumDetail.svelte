@@ -3,6 +3,7 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
+  import AlbumPhotos from "./AlbumPhotos.svelte";
   import { getAlbum, type AlbumDetail } from "./albums.ts";
 
   /**
@@ -15,11 +16,14 @@
     signal,
     id,
     onback,
+    onannounce,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     id: string | null;
     onback: () => void;
+    /** Says something through the page's status region. */
+    onannounce: (message: string) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -110,6 +114,17 @@
   {:else if status === "ready" && album}
     <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
     {#if album.description}<p class="description">{album.description}</p>{/if}
+    {#key album.id}
+      <AlbumPhotos
+        {api}
+        {signal}
+        id={album.id}
+        {onannounce}
+        onallshown={() => {
+          heading?.focus();
+        }}
+      />
+    {/key}
   {:else if status === "unavailable"}
     <div class="state">
       <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>
