@@ -66,4 +66,21 @@ void main() {
       reason: 'a failure reaches Dart; it is never reported as success',
     );
   });
+
+  test('no_comment_claims_the_folder_holds_only_non_secret_records', () {
+    for (final path in [
+      'lib/app_storage.dart',
+      'android/app/src/main/AndroidManifest.xml',
+      'android/app/src/main/res/xml/data_extraction_rules.xml',
+      'android/app/src/main/res/xml/full_backup_content.xml',
+      'ios/Runner/AppDelegate.swift',
+      '../../TESTING.md',
+    ]) {
+      final text = _read(path).replaceAll(RegExp(r'\s+'), ' ');
+      expect(text, isNot(contains('non-secret records')), reason: path);
+      expect(text, isNot(contains('holds no secret, only')), reason: path);
+    }
+    expect(_read('lib/app_storage.dart'), contains('session id'));
+    expect(_read('../../TESTING.md'), contains('session id'));
+  });
 }

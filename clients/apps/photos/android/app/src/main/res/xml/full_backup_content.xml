@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older: the same folder as data_extraction_rules.xml. -->
+<!-- Android 11 and older: the same folder as data_extraction_rules.xml. With
+     allowBackup="false" these versions already do neither backup nor transfer;
+     this file only keeps the folder out if allowBackup is ever turned on. -->
 <full-backup-content>
     <exclude domain="file" path="stube"/>
 </full-backup-content>

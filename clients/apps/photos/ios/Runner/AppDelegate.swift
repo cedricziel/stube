@@ -15,10 +15,11 @@ import UIKit
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
   }
 
-  /// Keeps the app's own folder (the server list and the accounts' non-secret
-  /// records) out of iCloud and device backups. Dart calls it once at startup,
-  /// before anything is written there; an error reaches Dart and is reported,
-  /// never swallowed (mobile-apps design D3).
+  /// Keeps the app's own folder (the server list and the accounts' records:
+  /// issuer, subject, household, session id; private, not secrets) out of iCloud
+  /// and device backups. Dart calls it at startup, before anything is written
+  /// there, and Dart grants account storage only on an explicit `true`; an error
+  /// reaches Dart as a failure, never as success (mobile-apps design D3).
   private func registerBackupExclusion(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "dev.stube.photos/storage", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in

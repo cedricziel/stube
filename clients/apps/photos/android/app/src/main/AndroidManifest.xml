@@ -1,9 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Nothing of this app is backed up: the refresh token lives in
          Keystore-backed storage whose key never leaves the device (design D3).
-         allowBackup is off; the two rule files also name the app's own folder,
-         so it stays out if backup is ever turned on (Android 12+ uses
-         dataExtractionRules, older versions fullBackupContent). -->
+         allowBackup is off, which on Android 11 and older already disables both
+         backup and transfer. On Android 12 and newer dataExtractionRules also
+         governs device-to-device transfer, so it names the app's own folder
+         (server list and account records: private, not secret) for cloud backup
+         and transfer; fullBackupContent names it for 11 and older if allowBackup
+         is ever turned on. Do not change allowBackup before the device checks in
+         clients/TESTING.md have been done. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
