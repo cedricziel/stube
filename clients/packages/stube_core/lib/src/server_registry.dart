@@ -57,6 +57,10 @@ enum AddServerProblem {
 
   /// The origin could not be reached, or took too long.
   unreachable,
+
+  /// The server answered and was valid, but the server list could not be written, so it was not
+  /// kept.
+  storageFailed,
 }
 
 /// The server was refused and nothing was stored.
@@ -72,6 +76,7 @@ final class AddServerRejected extends AddServerResult {
 }
 
 const _httpsRequired = 'This server needs HTTPS';
+const _notSaved = 'The server could not be saved on this phone';
 const _notAStubeServer = 'No Stube server found at this address';
 const _invalidSignIn = "This server's sign-in configuration is invalid";
 const _unreachable = 'Could not reach this server';
@@ -238,10 +243,19 @@ class ServerRegistry {
         _cacheLifetime(response.headers['cache-control']),
       ),
     );
+    final before = List<Server>.of(_servers);
     _servers
       ..removeWhere((stored) => stored.origin == origin)
       ..add(server);
-    await _storage.save(_servers);
+    try {
+      await _storage.save(_servers);
+    } on Object {
+      // What is in memory must be what is on disk, so a failed write leaves no trace.
+      _servers
+        ..clear()
+        ..addAll(before);
+      throw const _AddServerFailure(AddServerProblem.storageFailed, _notSaved);
+    }
     return ServerAdded(server);
   }
 
@@ -385,6 +399,10 @@ class ServerRegistry {
       url.host.isNotEmpty &&
       url.userInfo.isEmpty &&
       (url.scheme == 'https' || url.scheme == 'http');
+
+  /// Whether the app may talk to [origin] at all: `https`, or in a debug registry plain `http` on
+  /// loopback and `10.0.2.2` only. A caller asks before it shows a prompt about an address.
+  bool allowsOrigin(Uri origin) => _originProblem(origin) == null;
 
   AddServerProblem? _originProblem(Uri origin) {
     if (origin.scheme == 'https') {

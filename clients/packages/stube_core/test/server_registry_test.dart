@@ -55,6 +55,25 @@ class _TestClock {
   void advance(Duration duration) => _now = _now.add(duration);
 }
 
+/// A server list that keeps what it is given and can be made to fail.
+class _FlakyStorage implements ServerStorage {
+  _FlakyStorage(this.failing);
+
+  final bool Function() failing;
+  List<Server> saved = [];
+
+  @override
+  Future<List<Server>> load() async => List.of(saved);
+
+  @override
+  Future<void> save(List<Server> servers) async {
+    if (failing()) {
+      throw StateError('SENTINEL disk full');
+    }
+    saved = List.of(servers);
+  }
+}
+
 void main() {
   test('adds_https_server_from_bare_host', () async {
     final requests = <Uri>[];
@@ -561,5 +580,97 @@ void main() {
       restored.metadata!.jwksUri,
       Uri.parse('$_home/.well-known/jwks.json'),
     );
+  });
+
+  group('which origins the app may talk to', () {
+    ServerRegistry registry({required bool debug}) => debug
+        ? ServerRegistry.debug(httpClient: MockClient((_) async => _json({})))
+        : ServerRegistry.release(
+            httpClient: MockClient((_) async => _json({})),
+          );
+
+    test(
+      'a_debug_registry_allows_plain_http_on_loopback_and_the_emulator_only',
+      () {
+        final debug = registry(debug: true);
+        for (final allowed in [
+          'http://localhost:8080',
+          'http://127.0.0.1:8080',
+          'http://[::1]:8080',
+          'http://10.0.2.2:8080',
+        ]) {
+          expect(
+            debug.allowsOrigin(Uri.parse(allowed)),
+            isTrue,
+            reason: allowed,
+          );
+        }
+        for (final refused in [
+          'http://moved.example.org',
+          'http://127.0.0.2',
+          'http://0.0.0.0',
+          'http://10.0.2.3',
+          'http://192.168.1.2',
+          'http://192.168.1.20',
+          'http://localhost.example.org',
+          'http://xlocalhost',
+        ]) {
+          expect(
+            debug.allowsOrigin(Uri.parse(refused)),
+            isFalse,
+            reason: refused,
+          );
+        }
+        expect(debug.allowsOrigin(Uri.parse(_home)), isTrue, reason: 'https');
+      },
+    );
+
+    test('a_release_registry_allows_https_only', () {
+      final release = registry(debug: false);
+      expect(release.allowsOrigin(Uri.parse(_home)), isTrue);
+      for (final refused in [
+        'http://localhost:8080',
+        'http://127.0.0.1',
+        'http://10.0.2.2',
+      ]) {
+        expect(
+          release.allowsOrigin(Uri.parse(refused)),
+          isFalse,
+          reason: refused,
+        );
+      }
+    });
+  });
+
+  group('a server list that cannot be written', () {
+    test('the_server_is_refused_and_leaves_no_trace_in_memory', () async {
+      var failing = true;
+      final storage = _FlakyStorage(() => failing);
+      final registry = ServerRegistry.release(
+        httpClient: MockClient((request) async {
+          return switch (request.url.path) {
+            '/.well-known/stube' => _json(_discovery()),
+            _openIdPath => _json(_metadata()),
+            _ => throw StateError('unexpected request ${request.url}'),
+          };
+        }),
+        storage: storage,
+      );
+
+      final first = await registry.add(_home);
+
+      expect(first, isA<AddServerRejected>());
+      expect(
+        (first as AddServerRejected).problem,
+        AddServerProblem.storageFailed,
+      );
+      expect(registry.servers, isEmpty, reason: 'memory matches disk');
+
+      failing = false;
+      final second = await registry.add(_home);
+      expect(second, isA<ServerAdded>());
+      expect(registry.servers, hasLength(1));
+      expect(storage.saved, hasLength(1));
+    });
   });
 }
