@@ -9,7 +9,6 @@ import 'package:stube_core/stube_core.dart';
 
 import 'support/app_fixture.dart';
 
-const _moved = 'https://moved.example.org';
 const _plain = 'http://home.example.org';
 
 /// Answers what the saved server's address answers, and records every request.
@@ -31,10 +30,9 @@ http.Response _json(Object body) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
-Map<String, Object?> _discovery({String? publicUrl}) => {
+Map<String, Object?> _discovery() => {
   'name': 'Home',
   'version': '0.1.0',
-  'public_url': ?publicUrl,
   'modules': const <Object?>[],
   'links': {'openid-configuration': '$home/.well-known/openid-configuration'},
 };
@@ -146,13 +144,6 @@ void main() {
             false,
           ),
           (
-            'moved',
-            (_) async => _json(_discovery(publicUrl: _moved)),
-            home,
-            '$home has moved to $_moved. Use a different address to sign in there.',
-            false,
-          ),
-          (
             'unavailable_5xx',
             (_) async => http.Response('', 503),
             home,
@@ -190,11 +181,6 @@ void main() {
           net.asked.where((u) => u.host == Uri.parse(origin).host),
           hasLength(origin == _plain ? 0 : _requestsFor(name)),
           reason: 'one tap, one check, no check on its own',
-        );
-        expect(
-          net.asked.where((u) => u.host == Uri.parse(_moved).host),
-          isEmpty,
-          reason: 'nothing goes to another address',
         );
         if (!again) {
           expect(

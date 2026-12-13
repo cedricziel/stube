@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -157,14 +158,16 @@ Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
     (await tester.runAsync(action)) as T;
 
 /// Lets what a tap or the start does in real I/O finish, one short real wait at a time, until
-/// nothing is loading.
-Future<void> settle(WidgetTester tester) async {
+/// [done] holds; by default until nothing is loading.
+Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
+  bool finished() =>
+      done?.call() ?? find.byType(StubeLoading).evaluate().isEmpty;
   for (var i = 0; i < 80; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    if (find.byType(StubeLoading).evaluate().isEmpty) {
+    if (finished()) {
       await tester.pump(const Duration(milliseconds: 400));
       return;
     }
@@ -176,3 +179,29 @@ Server uncheckedServer(String origin) => Server(
   origin: Uri.parse(origin),
   info: ServerInfo(name: 'Home', version: '0.1.0', modules: const {}),
 );
+
+/// An iPhone whose Runner counts the backup-exclusion checks it is asked for and answers
+/// [answer]; [gate] holds an answer back.
+class ExclusionRunner {
+  int checks = 0;
+  bool answer = false;
+  Completer<void>? gate;
+
+  /// Installs the Runner for this test; undone before the framework checks the test's variables.
+  void install() {
+    checks = 0;
+    answer = false;
+    gate = null;
+    platform(TargetPlatform.iOS);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(appStorageChannel, (call) async {
+      checks++;
+      await gate?.future;
+      return answer;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(appStorageChannel, null),
+    );
+  }
+}
