@@ -276,6 +276,9 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Whether nothing was chosen since the start whose [turn] this is.
+  bool _isCurrent(int turn) => mounted && turn == _choice;
+
   /// Shows [page] unless the person made a choice after the start whose [turn] this is.
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
@@ -303,7 +306,7 @@ class _AppRootState extends State<AppRoot> {
       }
       services = _services ??= await _build(storage, folder.base);
       if (refresh != null) {
-        final answer = await _refresh(services.registry, refresh);
+        final answer = await _refresh(services.registry, refresh, turn);
         if (answer != null) {
           _show(turn, answer);
           return;
@@ -375,7 +378,11 @@ class _AppRootState extends State<AppRoot> {
   /// Asks a saved server for its sign-in setup again, once. Null means it answered and the
   /// restore can go on; anything else is the page that says what the answer was. Every result of
   /// the registry is mapped here, and nothing is retried on its own.
-  Future<_Page?> _refresh(ServerRegistry registry, Server server) async {
+  Future<_Page?> _refresh(
+    ServerRegistry registry,
+    Server server,
+    int turn,
+  ) async {
     final name = canonicalOrigin(server.origin);
     final AddServerResult result;
     try {
@@ -387,7 +394,7 @@ class _AppRootState extends State<AppRoot> {
       case ServerAdded():
         return null;
       case final ServerSwitchRequired proposal:
-        return _switchTo(registry, server, proposal);
+        return _switchTo(registry, server, proposal, turn);
       case AddServerRejected(:final problem):
         switch (problem) {
           case AddServerProblem.unreachable:
@@ -426,6 +433,7 @@ class _AppRootState extends State<AppRoot> {
     ServerRegistry registry,
     Server server,
     ServerSwitchRequired proposal,
+    int turn,
   ) async {
     final old = canonicalOrigin(server.origin);
     final moved = canonicalOrigin(proposal.publicUrl);
@@ -433,7 +441,8 @@ class _AppRootState extends State<AppRoot> {
         !(widget.debugServers ?? kDebugMode)) {
       return _insecureClaim(server);
     }
-    if (!mounted) {
+    if (!_isCurrent(turn)) {
+      // The person chose something else while this was being asked: no prompt, no change.
       return _unchecked(server);
     }
     final confirmed = await showDialog<bool>(
@@ -457,6 +466,9 @@ class _AppRootState extends State<AppRoot> {
         'Kept $old. Try again to check it, or use a different address.',
         refresh: server,
       );
+    }
+    if (!_isCurrent(turn)) {
+      return _unchecked(server);
     }
     final AddServerResult switched;
     try {
@@ -853,7 +865,6 @@ class _AppRootState extends State<AppRoot> {
       await store.dropPending();
     } on Object {
       store.noteUnusable('selection_write_failed');
-      _saving = false;
       _show(
         turn,
         _SignIn(
@@ -865,7 +876,11 @@ class _AppRootState extends State<AppRoot> {
       );
       return;
     } finally {
-      _saving = false;
+      if (mounted) {
+        setState(() => _saving = false);
+      } else {
+        _saving = false;
+      }
     }
     if (mounted && turn == _choice) {
       unawaited(_start());
