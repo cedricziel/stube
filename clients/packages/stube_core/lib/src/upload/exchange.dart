@@ -256,24 +256,53 @@ final class SourceGuard {
 
   /// The [length] bytes of [source] from [offset], failing when the source yields more
   /// or fewer.
-  Stream<List<int>> bind(UploadSource source, int offset, int length) async* {
+  ///
+  /// Cancelling the stream cancels the source's own subscription at once, even while the
+  /// source is silent: an aborted request must not leave a file open.
+  Stream<List<int>> bind(UploadSource source, int offset, int length) {
     var seen = 0;
-    try {
-      await for (final chunk in source.open(offset, length)) {
-        seen += chunk.length;
-        if (seen > length) throw const _SourceStopped();
-        yield chunk;
-      }
-    } on _SourceStopped {
-      failure = const UploadFailed(UploadFailureKind.sourceChanged);
-      rethrow;
-    } on Object {
-      failure = const UploadFailed(UploadFailureKind.sourceUnreadable);
-      throw const _SourceStopped();
+    StreamSubscription<List<int>>? subscription;
+    late final StreamController<List<int>> out;
+
+    void stop(UploadFailureKind kind) {
+      failure ??= UploadFailed(kind);
+      unawaited(subscription?.cancel());
+      out
+        ..addError(const _SourceStopped())
+        ..close();
     }
-    if (seen < length) {
-      failure = const UploadFailed(UploadFailureKind.sourceChanged);
-      throw const _SourceStopped();
-    }
+
+    out = StreamController<List<int>>(
+      onListen: () {
+        try {
+          subscription = source
+              .open(offset, length)
+              .listen(
+                (chunk) {
+                  seen += chunk.length;
+                  if (seen > length) {
+                    stop(UploadFailureKind.sourceChanged);
+                  } else {
+                    out.add(chunk);
+                  }
+                },
+                onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
+                onDone: () {
+                  if (seen < length) {
+                    stop(UploadFailureKind.sourceChanged);
+                  } else {
+                    out.close();
+                  }
+                },
+              );
+        } on Object {
+          stop(UploadFailureKind.sourceUnreadable);
+        }
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () => subscription?.cancel(),
+    );
+    return out.stream;
   }
 }

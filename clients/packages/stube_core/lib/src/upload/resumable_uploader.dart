@@ -49,7 +49,8 @@ class ResumableUploader {
   ///
   /// [timeouts] bound every request: one that runs past its deadline is aborted and ends as
   /// [UploadFailureKind.timedOut], which the call mends with a `HEAD` like any lost
-  /// connection.
+  /// connection. Run the client on [uploadHttpClient], whose connect timeout bounds the
+  /// phase an abort cannot reach.
   ///
   /// [session] tells whether the account is still signed in. It is asked once, and only
   /// when a call ends in a `401 unauthenticated` (the client has then refreshed or given
