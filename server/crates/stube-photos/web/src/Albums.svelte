@@ -122,12 +122,14 @@
     status = "loading";
     problem = null;
     try {
+      const sentAt = stamp();
       const page = await listAlbums(api, null, controller.signal);
       read(page.items);
       items = page.items;
       nextCursor = page.nextCursor;
       pagesLoaded = 1;
       status = "ready";
+      distrust(page.items, sentAt);
     } catch (error) {
       if (controller.signal.aborted) return;
       problem = asProblem(error);
@@ -141,6 +143,7 @@
     more = "loading";
     moreProblem = null;
     try {
+      const sentAt = stamp();
       const page = await listAlbums(api, nextCursor, controller.signal);
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
@@ -150,6 +153,7 @@
       items = [...items, ...added];
       nextCursor = page.nextCursor;
       pagesLoaded += 1;
+      distrust(added, sentAt);
       more = "idle";
       if (holdsFocus && page.nextCursor === null) {
         await tick();
@@ -222,6 +226,8 @@
   const pending = new SvelteMap<string, number>();
   let refreshing = false;
   let again = false;
+  /** When a removal that took photos out last settled, by album, held or not. */
+  const changedAt: Record<string, number> = {};
 
   /** A removal from `albumId` was sent: its count is not known until it settles and is read. */
   function removalStart(albumId: string): void {
@@ -240,10 +246,29 @@
     const outstanding = (pending.get(albumId) ?? 1) - 1;
     if (outstanding > 0) pending.set(albumId, outstanding);
     else pending.delete(albumId);
-    if (!changed || !items.some((item) => item.id === albumId)) return;
-    dirty.set(albumId, stamp());
-    unavailable.delete(albumId);
-    if (route.kind === "list") void refreshCounts();
+    // Whether or not the list holds the album yet: a page that was sent before this is stale.
+    if (changed) changedAt[albumId] = stamp();
+    if (changed && items.some((item) => item.id === albumId)) {
+      dirty.set(albumId, changedAt[albumId] ?? stamp());
+      unavailable.delete(albumId);
+    }
+    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
+    // may have been the one that kept an earlier change from being read.
+    if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
+  }
+
+  /**
+   * Page reads answer after they were sent. An album on one whose removal settled after it was sent
+   * (or is still out) comes with the count it had before: it is dirty, not shown, and read again.
+   */
+  function distrust(listed: readonly AlbumSummary[], sentAt: number): void {
+    for (const item of listed) {
+      const settledAt = changedAt[item.id] ?? 0;
+      if (!pending.has(item.id) && settledAt <= sentAt) continue;
+      dirty.set(item.id, stamp());
+      unavailable.delete(item.id);
+    }
+    if (dirty.size > 0 && route.kind === "list") void refreshCounts();
   }
 
   /**

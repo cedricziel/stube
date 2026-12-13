@@ -21,6 +21,8 @@ export const albumId = (n: number): string => album(n).id;
 export function server(
   options: {
     albums?: number;
+    /** Where the screen starts; the albums list by default. */
+    path?: string;
     pageSize?: number;
     /** The order of the list at the start, by album number; default 1, 2, 3 … */
     order?: number[];
@@ -61,7 +63,7 @@ export function server(
   const summary = (n: number) =>
     album(n, { count: counts[n], ...(titles[n] ? { title: titles[n] } : {}) });
 
-  const app = open(ALBUMS_PATH, {
+  const app = open(options.path ?? ALBUMS_PATH, {
     albums: (url, n) => {
       lists.push(url.searchParams.get("cursor") ?? "");
       const scripted = options.list?.(n, url);
@@ -191,3 +193,9 @@ export const closeViewer = async (): Promise<void> => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 };
+
+/** The tiles that say "Updating count…": none may be left once nothing is out or being read. */
+export const placeholders = (): number =>
+  [...document.querySelectorAll(".tile .count")].filter(
+    (node) => node.textContent.replace(/\s+/g, " ").trim() === "Updating count…",
+  ).length;
