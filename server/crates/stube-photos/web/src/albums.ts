@@ -357,7 +357,11 @@ export function parseAlbumRoute(path: string): AlbumRoute | null {
 
 /** What adding to the chosen album came to; the album picker shows `message` and stays open. */
 export type PickerOutcome =
-  | { readonly ok: true }
+  | {
+      readonly ok: true;
+      /** What the add came to, handed to the caller once the picker has closed. */
+      readonly message?: string;
+    }
   | {
       readonly ok: false;
       readonly message: string;
@@ -366,3 +370,26 @@ export type PickerOutcome =
       /** The albums are read again, as the chosen one is gone. */
       readonly refresh?: boolean;
     };
+
+/** The most photos one add takes; the selection holds no more than this. */
+export const ADD_LIMIT = 500;
+
+/** Why a set of this many photos cannot be added, or null when it can. */
+export const addBlock = (count: number): string | null =>
+  count > ADD_LIMIT ? `Choose up to ${String(ADD_LIMIT)} photos at a time` : null;
+
+/**
+ * What a failed add means for the picker. A missing or forbidden album is gone for the member
+ * alike; a full one is full; a request the server refused as invalid shows its own title. Anything
+ * that may pass (no answer, a 5xx, a 429, a request still running under the same key) is offered
+ * again.
+ */
+export function addOutcome(error: unknown): Extract<PickerOutcome, { ok: false }> {
+  if (!(error instanceof ProblemError) || retriesWithSameKey(error))
+    return { ok: false, message: "The photos couldn't be added", retry: true };
+  if (error.status === 404 || error.status === 403)
+    return { ok: false, message: "That album isn't available any more", refresh: true };
+  if (error.status === 409 && error.type === "urn:stube:problem:photos:album-limit")
+    return { ok: false, message: "That album is full" };
+  return { ok: false, message: error.title };
+}
