@@ -1139,6 +1139,7 @@
       onnavigate={(path: string) => {
         ctx.navigate(path);
       }}
+      openFile={(id: string) => ctx.objects.open(id)}
       onannounce={(message: string) => {
         void announce(message);
       }}

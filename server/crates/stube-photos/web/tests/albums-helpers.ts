@@ -61,6 +61,8 @@ afterEach(() => {
 export interface Options {
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers any other request first; `undefined` leaves it to the defaults. */
+  readonly other?: ((url: URL, init?: RequestInit) => Response | Promise<Response> | undefined) | undefined;
   /** Answers `GET /albums/{id}/assets`; `count` is the number of such reads so far, this one included. */
   readonly assets?: ((url: URL, count: number) => Response | Promise<Response>) | undefined;
   /** Answers `GET /albums/{id}`; `count` is the number of such reads so far, this one included. */
@@ -97,6 +99,8 @@ export function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    const other = options.other?.(url, init);
+    if (other) return Promise.resolve(other);
     const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;
     if (answered) return Promise.resolve(answered);
     if (url.pathname === "/api/photos/v1/timeline/buckets")

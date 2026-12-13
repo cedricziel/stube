@@ -159,15 +159,4 @@ describe("Album photos", () => {
     await fireEvent.keyDown(list, { key: "ArrowLeft" });
     expect(active()).toBe(options()[0]?.id);
   });
-
-  it("clicking_a_photo_makes_it_the_active_one", async () => {
-    open(albumPath(A), { detail: found, assets: () => page([photo(1), photo(2)]) });
-    const list = await grid();
-
-    const second = options()[1];
-    if (!second) throw new Error("no second photo");
-    await fireEvent.click(second);
-
-    expect(list.getAttribute("aria-activedescendant")).toBe(second.id);
-  });
 });

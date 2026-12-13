@@ -16,12 +16,15 @@
     signal,
     id,
     onback,
+    openFile,
     onannounce,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     id: string | null;
     onback: () => void;
+    /** Opens a Files file by its global id in the app that shows it. */
+    openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
   } = $props();
@@ -119,8 +122,9 @@
         {api}
         {signal}
         id={album.id}
+        {openFile}
         {onannounce}
-        onallshown={() => {
+        ontitle={() => {
           heading?.focus();
         }}
       />
