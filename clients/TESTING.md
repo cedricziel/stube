@@ -69,10 +69,20 @@ only when that state is already `limited`. It does not request permission,
 invoke `PhotoManager.requestPermission*`, call `scanLibrary`, open media, access
 the backup ledger, or make network requests. It compares the enumerated local
 IDs against an operator-supplied exact fixture set using SHA-256 fingerprints;
-matching only the count is insufficient. Neither IDs, hashes, names, contents,
-paths nor exception messages are printed. The one validation line reports the
-aggregate permission state, count and exact-set match. Flutter may also print
-ordinary build and test-runner status.
+matching only the count is insufficient. The validation target rechecks that
+access is still limited immediately before each page request, and fails closed
+if that check changes. The test's own validation line reports only aggregate
+permission state, count and exact-set match; it does not print IDs, hashes,
+names, contents, paths or exception messages. Flutter, Xcode, IDEs and device
+diagnostics may expose `--dart-define` values or other build details. Treat the
+command, build settings and all diagnostic logs as sensitive: run locally,
+avoid verbose logging, and do not capture or share those logs.
+
+The permission check and PhotoKit query cannot be made atomic by this Dart
+adapter. The operating system may change access after the boundary check; its
+own authorization at query time determines what PhotoKit returns. A passing
+run proves the observed limited state and exact returned fixture set for that
+run, not an atomic guarantee against a concurrent Settings change.
 
 Prerequisites:
 
@@ -84,12 +94,12 @@ Prerequisites:
 - Set `STUBE_IOS_LIMITED_FIXTURE_SHA256` in the shell to the comma-separated
   fingerprint list. An empty or malformed list cannot pass.
 
-From `clients/apps/photos`, run (replace the device UDID and use the prepared
-private fingerprint value):
+From `clients/apps/photos`, run on a Mac with Flutter on `PATH` (replace the
+device UDID and use the prepared private fingerprint value):
 
 ```sh
 export STUBE_IOS_LIMITED_FIXTURE_SHA256='<comma-separated lowercase SHA-256 fingerprints>'
-/home/node/flutter/bin/flutter test integration_test/ios_limited_library_validation_test.dart \
+flutter test integration_test/ios_limited_library_validation_test.dart \
   -d '<ios-device-udid>' \
   --dart-define="STUBE_IOS_LIMITED_FIXTURE_SHA256=$STUBE_IOS_LIMITED_FIXTURE_SHA256"
 ```

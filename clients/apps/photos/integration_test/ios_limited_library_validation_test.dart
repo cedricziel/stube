@@ -7,6 +7,7 @@ import 'package:photos/backup/photo_manager_library_source.dart';
 import 'package:photos/backup/photo_manager_platform.dart';
 
 import '../test/ios_library_fixture_check.dart';
+import '../test/limited_library_validation_platform.dart';
 
 const _fixtureHashes = String.fromEnvironment(
   'STUBE_IOS_LIMITED_FIXTURE_SHA256',
@@ -26,7 +27,9 @@ void main() {
         state = 'unsupported';
         throw const _ValidationUnavailable();
       }
-      final source = PhotoManagerLibrarySource(const PhotoManagerPlatform());
+      final source = PhotoManagerLibrarySource(
+        const LimitedLibraryValidationPlatform(PhotoManagerPlatform()),
+      );
       final access = await source.access();
       state = _stateName(access);
 
