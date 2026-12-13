@@ -154,6 +154,21 @@ void main() {
     ], before);
   });
 
+  test('a_platform_failure_keeps_the_cause_type_of_what_was_thrown', () async {
+    Object? thrown;
+    try {
+      await scan(
+        FakeLibrarySource([
+          _asset('a'),
+        ], failure: const LibraryPlatformFailed('PlatformException')),
+      );
+    } on Object catch (e) {
+      thrown = e;
+    }
+    expect(thrown, isA<LibraryScanFailed>());
+    expect((thrown! as LibraryScanFailed).causeType, 'PlatformException');
+  });
+
   test('library_errors_name_no_local_id_or_file_name', () async {
     const secret = 'sentinel-local-id/sentinel-name.HEIC';
     final failures = <Object>[

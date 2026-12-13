@@ -152,12 +152,35 @@ abstract interface class LibrarySource {
   /// The access the person granted.
   Future<LibraryAccess> access();
 
-  /// The assets the app may see, newest first (by when the media was taken),
-  /// as a stream so a large library is never held in memory. Under
+  /// The assets the app may see, newest first (by when the media was taken,
+  /// or the nearest date the platform has), as a stream so a large library is
+  /// never held in memory. Under
   /// [LibraryAccess.limited] these are only the selected items.
   Stream<LibraryAsset> assets();
 
   /// The bytes of [resource] of asset [localId]. A scan never calls this; the
   /// hashing step does, and only for resources that need backing up.
   Stream<List<int>> open(String localId, String resource);
+}
+
+/// The platform photo library failed. Carries no id, name or path, only the
+/// runtime type of what was thrown.
+final class LibraryPlatformFailed implements Exception {
+  /// A platform failure whose cause had runtime type [causeType].
+  const LibraryPlatformFailed(this.causeType);
+
+  /// The cause's runtime type, never its message.
+  final String causeType;
+
+  @override
+  String toString() => 'LibraryPlatformFailed';
+}
+
+/// A source cannot read content yet (mobile-apps 12.2).
+final class LibraryOpenUnsupported implements Exception {
+  /// The fixed-code refusal.
+  const LibraryOpenUnsupported();
+
+  @override
+  String toString() => 'LibraryOpenUnsupported';
 }
