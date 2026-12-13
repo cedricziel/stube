@@ -50,9 +50,20 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
 ///
 /// Neither the store nor the session probe can hold a call: each is waited for at most its
-/// deadline in [UploadTimeouts] and not past the caller's cancellation. A store write that is
-/// given up on may still land; the next call for the item waits for it first, so a late
-/// write never overwrites what that call saved.
+/// deadline in [UploadTimeouts] and not past the caller's cancellation.
+///
+/// A call never writes or sends after it has a store write it cannot confirm. A clear or save
+/// that fails, runs past its deadline or is given up on ends the call before any further write
+/// or request ([UploadFailureKind.stateUnavailable], with `stateCleanupFailed` for a clear),
+/// and once the caller's cancellation is seen no save or clear starts, apart from the clear
+/// after the server confirmed completion, which nothing follows. A write that was given up on
+/// may still land later, so the next call for the item settles it first, for at most the store
+/// deadline, then loads fresh state and goes on with what it finds.
+///
+/// That tracking is per store instance within one isolate, kept on the store object. One call
+/// per item at a time is the caller's responsibility: concurrent calls for the same item on
+/// one store are not supported. A store shared with other isolates or processes (a native
+/// background path, say) has to order its own writes: the uploader cannot see them.
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
@@ -189,8 +200,8 @@ class ResumableUploader {
       );
     }
     if (state != null && !_reusable(state, blake3, size)) {
-      // A failure to clear is harmless here: the new state replaces it, or is not made.
-      await _clear(itemKey, cancel);
+      // An unconfirmed clear may still land and erase what is saved next: stop instead.
+      await _clearBeforeGoingOn(itemKey, cancel);
       state = null;
     }
     final call = _Call(
@@ -213,20 +224,16 @@ class ResumableUploader {
             !call.restarted) {
           // The upload is gone: forget it, then start over once under a new key. When it
           // cannot be forgotten the old key and path would come back, so stop instead.
-          if (!await _clear(itemKey, cancel)) {
-            cancel.check();
-            throw const UploadStop(
-              UploadFailed(
-                UploadFailureKind.stateUnavailable,
-                cause: UploadFailureKind.uploadGone,
-                stateCleanupFailed: true,
-              ),
-            );
-          }
+          await _clearBeforeGoingOn(
+            itemKey,
+            cancel,
+            cause: UploadFailureKind.uploadGone,
+          );
           final UploadState fresh;
           try {
             fresh = await _begin(call);
-          } on UploadStop {
+          } on UploadStop catch (saving) {
+            if (saving.failure.kind == UploadFailureKind.cancelled) rethrow;
             // The old state is gone and the new key could not be saved: nothing is sent.
             throw const UploadStop(
               UploadFailed(
@@ -356,6 +363,8 @@ class ResumableUploader {
   /// for the item waits for it before touching the store ([_settleAbandoned]), so that it
   /// cannot overwrite what that call writes.
   Future<void> _save(String itemKey, UploadState state, _Cancel cancel) async {
+    // Once the caller's cancellation is seen nothing new is written.
+    cancel.check();
     final work = Future.sync(() => _store.save(itemKey, state));
     try {
       await _within(work, _timeouts.store, cancel);
@@ -374,6 +383,8 @@ class ResumableUploader {
   /// before the caller cancelled. Its error is not kept. A clear that was given up on is
   /// remembered like a save.
   Future<bool> _clear(String itemKey, _Cancel cancel) async {
+    // Not started once the caller's cancellation is seen: it counts as unconfirmed.
+    if (cancel.fired) return false;
     final work = Future.sync(() => _store.clear(itemKey));
     try {
       await _within(work, _timeouts.store, cancel);
@@ -387,6 +398,33 @@ class ResumableUploader {
     } on Object {
       return false;
     }
+  }
+
+  /// Clears the saved state before the call goes on, or stops the call.
+  ///
+  /// A clear that failed, ran past its deadline or was given up on may still land, and
+  /// would then erase what the call saves next, after a request used it. So the call writes
+  /// and sends nothing more: [UploadFailureKind.stateUnavailable] (or `cancelled`), with
+  /// `stateCleanupFailed` and the saved state as it was.
+  Future<void> _clearBeforeGoingOn(
+    String itemKey,
+    _Cancel cancel, {
+    UploadFailureKind? cause,
+  }) async {
+    cancel.check();
+    final cleared = await _clear(itemKey, cancel);
+    if (!cleared) {
+      throw UploadStop(
+        UploadFailed(
+          cancel.fired
+              ? UploadFailureKind.cancelled
+              : UploadFailureKind.stateUnavailable,
+          cause: cancel.fired ? null : cause,
+          stateCleanupFailed: true,
+        ),
+      );
+    }
+    cancel.check();
   }
 
   /// The writes given up on, by store: every uploader over the same store sees them.
