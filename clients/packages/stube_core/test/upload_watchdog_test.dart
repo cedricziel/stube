@@ -71,15 +71,34 @@ class _PacedSource implements UploadSource {
   }
 }
 
+/// A transport that only starts to read an append's body after [delay].
+class _SlowToPull extends http.BaseClient {
+  _SlowToPull(this._inner, this._delay);
+
+  final http.Client _inner;
+  final Duration _delay;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'PATCH') await Future<void>.delayed(_delay);
+    return _inner.send(request);
+  }
+}
+
 void main() {
   late FakeUploadServer server;
   late _WatchedStore store;
 
-  ResumableUploader uploader(UploadTimeouts timeouts) => ResumableUploader(
+  ResumableUploader uploader(
+    UploadTimeouts timeouts, {
+    http.Client Function(http.Client)? around,
+  }) => ResumableUploader(
     client: StubeClient(
       baseUrl: Uri.parse('https://home.example.org'),
       bearerToken: () => 'tok',
-      httpClient: AbortAwareClient(server.client),
+      httpClient: AbortAwareClient(
+        around?.call(server.client) ?? server.client,
+      ),
     ),
     store: store,
     chunkBytes: 10,
@@ -132,6 +151,71 @@ void main() {
         expect(result, isA<UploadCompleted>());
         expect(server.requests('PATCH'), hasLength(1));
         expect(server.requests('HEAD'), isEmpty);
+      },
+    );
+  });
+
+  group('the watchdog measures the flow of the body only', () {
+    // The watchdog is 80 ms and the chunk deadline 30 s; each wait below is 240 ms.
+    final slowAnswer = UploadTimeouts(
+      noProgress: Duration(milliseconds: 80),
+      chunkBase: Duration(seconds: 30),
+      abortGrace: Duration(milliseconds: 20),
+    );
+    const wait = Duration(milliseconds: 240);
+
+    test(
+      'a_final_answer_after_the_body_but_within_the_chunk_deadline_completes',
+      () async {
+        server.intercept = (r) => r.method == 'PATCH'
+            ? Future<http.StreamedResponse?>.delayed(wait)
+            : null;
+        final source = BytesSource(_bytes);
+
+        final result = await uploader(slowAnswer)
+            .upload(itemKey: 'item', blake3: _hash, size: 10, source: source);
+
+        expect(result, isA<UploadCompleted>());
+        expect(server.requests('PATCH'), hasLength(1));
+        expect(server.requests('HEAD'), isEmpty);
+        expect(source.opens, hasLength(1));
+      },
+    );
+
+    test(
+      'a_delayed_answer_to_a_non_final_append_continues_without_a_head',
+      () async {
+        final twenty = Uint8List.fromList(List.generate(20, (i) => i + 1));
+        var patches = 0;
+        server.intercept = (r) => r.method == 'PATCH' && ++patches == 1
+            ? Future<http.StreamedResponse?>.delayed(wait)
+            : null;
+        final source = BytesSource(twenty);
+
+        final result = await uploader(slowAnswer)
+            .upload(itemKey: 'item', blake3: _hash, size: 20, source: source);
+
+        expect(result, isA<UploadCompleted>());
+        expect(server.requests('PATCH'), hasLength(2));
+        expect(server.requests('HEAD'), isEmpty);
+        expect(source.opens, [(0, 10), (10, 10)]);
+      },
+    );
+
+    test(
+      'a_transport_that_pulls_the_body_late_is_not_aborted_before_it_does',
+      () async {
+        final source = BytesSource(_bytes);
+
+        final result = await uploader(
+          slowAnswer,
+          around: (inner) => _SlowToPull(inner, wait),
+        ).upload(itemKey: 'item', blake3: _hash, size: 10, source: source);
+
+        expect(result, isA<UploadCompleted>());
+        expect(server.requests('PATCH'), hasLength(1));
+        expect(server.requests('HEAD'), isEmpty);
+        expect(source.opens, hasLength(1));
       },
     );
   });

@@ -442,7 +442,9 @@ class ResumableUploader {
           : _timeouts.chunk(contentLength),
       noProgress: guard == null ? null : _timeouts.noProgress,
     );
-    guard?.onProgress = abort.touch;
+    guard
+      ?..onProgress = abort.touch
+      ..onHandedOver = abort.bodyHandedOver;
     return callUpload(
       () => _client.send(
         method,
