@@ -1,9 +1,10 @@
-//! `POST /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the routes over
-//! the album service, which the MCP tools `photos_create_album` and `photos_get_album` share.
+//! `POST /albums`, `GET /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the
+//! routes over the album service, which the MCP tools `photos_create_album`,
+//! `photos_list_albums` and `photos_get_album` share.
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -12,17 +13,19 @@ use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, response::Response as ApiResponse,
 };
 use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{IdempotencyCompletion, ModuleCtx};
+use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::albums::{self, Album, NewAlbum};
-use crate::http::{json_response, problem_response, string_schema};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
+use crate::http::{json_response, problem_response, query_parameter, string_schema};
 
 /// The album routes of `/api/photos/v1`.
 #[must_use]
@@ -37,6 +40,9 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(1, Method::GET, "/albums", get(list_route), list_operation())
+            .with_components(components())
+            .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
         RouteSpec::new(
             1,
             Method::GET,
@@ -55,6 +61,8 @@ pub(crate) fn components() -> Components {
     for (name, schema) in [
         ("PhotosAlbum", Album::schema()),
         ("PhotosNewAlbum", NewAlbum::schema()),
+        ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
+        ("PhotosAlbumPage", PhotosAlbumPage::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
@@ -102,6 +110,70 @@ fn created_response() -> ApiResponse {
         .headers
         .insert("Location".to_owned(), location.into());
     response
+}
+
+/// One page of the caller's albums.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumPage {
+    /// The albums, newest change first.
+    items: Vec<PhotosAlbumSummary>,
+    /// The cursor of the next page; `null` on the last page.
+    next_cursor: Option<String>,
+}
+
+impl From<Page<PhotosAlbumSummary>> for PhotosAlbumPage {
+    fn from(page: Page<PhotosAlbumSummary>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut limit = query_parameter("limit", "The page size, 1 to 200 (default 50)");
+    limit.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Integer).build()).into());
+    OperationBuilder::new()
+        .operation_id(Some("listAlbums"))
+        .tag("photos")
+        .description(Some(
+            "Lists the caller's own albums, newest change first. `filter` is `owned` (the \
+             default), `shared` or `all`: while albums are owner-only `shared` is empty and \
+             `all` is the same as `owned`. `count` is the photos in the album that the caller \
+             holds and that are not in the trash; `cover` is the chosen cover while it is one of \
+             them, otherwise the newest of them. A guest gets an empty page.",
+        ))
+        .parameter(query_parameter(
+            "filter",
+            "`owned` (default), `shared` or `all`",
+        ))
+        .parameter(query_parameter(
+            "cursor",
+            "The `next_cursor` of the previous page",
+        ))
+        .parameter(limit)
+        .response(
+            "200",
+            json_response("A page of the caller's albums", "PhotosAlbumPage"),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: an unknown `filter`, or a `cursor` not issued for this query",
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: share links and principals without an account"),
+        )
+        .response(
+            "503",
+            problem_response(
+                "`library-too-large`: the caller's library exceeds the configured limit",
+            ),
+        )
+        .build()
 }
 
 fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -152,6 +224,18 @@ async fn create_route(
         Json(album),
     )
         .into_response())
+}
+
+/// `GET /albums`; the counterpart is `photos_list_albums`.
+async fn list_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Query(query): Query<AlbumsQuery>,
+) -> Result<Json<PhotosAlbumPage>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    albums::list_albums(&ctx, &scope, &principal, &query)
+        .await
+        .map(|page| Json(page.into()))
 }
 
 /// `GET /albums/{id}`; the counterpart is `photos_get_album`.
@@ -584,5 +668,122 @@ mod tests {
             get(&app, &id.to_string()).await.0,
             http::StatusCode::NOT_FOUND
         );
+    }
+
+    async fn list(app: &Router, query: &str) -> Reply {
+        send(
+            app,
+            http::Method::GET,
+            &format!("/api/photos/v1/albums{query}"),
+            None,
+            "",
+        )
+        .await
+    }
+
+    fn titles(page: &serde_json::Value) -> Vec<&str> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|album| album["title"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn list_albums_returns_owned_page() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        for title in ["First", "Second"] {
+            post(&app, serde_json::json!({"title": title}), None).await;
+        }
+
+        let (status, _, page) = list(&app, "").await;
+
+        assert_eq!(status, http::StatusCode::OK, "{page}");
+        assert_eq!(titles(&page), ["Second", "First"]);
+        assert_eq!(page["next_cursor"], serde_json::Value::Null);
+        let first = &page["items"][0];
+        assert_eq!(first["count"], 0);
+        assert_eq!(first["cover"], serde_json::Value::Null);
+        assert_eq!(
+            (first["role"].as_str(), first["shared"].as_bool()),
+            (Some("owner"), Some(false))
+        );
+        let (_, _, shared) = list(&app, "?filter=shared").await;
+        assert_eq!(shared["items"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn list_albums_hidden_from_other_member_admin_and_other_household() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let elsewhere = household(db.db(), "B").await;
+        let owner = member(db.db(), home, "member").await;
+        post(
+            &app(db.db(), owner),
+            serde_json::json!({"title": "P"}),
+            None,
+        )
+        .await;
+
+        for who in [
+            member(db.db(), home, "member").await,
+            member(db.db(), home, "admin").await,
+            member(db.db(), elsewhere, "owner").await,
+        ] {
+            let (status, _, page) = list(&app(db.db(), who), "?filter=all").await;
+            assert_eq!(status, http::StatusCode::OK, "{page}");
+            assert_eq!(page["items"], serde_json::json!([]));
+        }
+    }
+
+    #[tokio::test]
+    async fn link_list_is_403_problem() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let scopes = ["core:read", "photos:read"].into_iter().collect();
+        let link = Principal::mint_link(id, home, Jti::new("link"), scopes);
+
+        let (status, _, body) = list(&app(db.db(), link), "").await;
+
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn list_albums_unknown_filter_is_400() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+
+        let (status, _, body) = list(&app, "?filter=mine").await;
+
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:validation");
+        assert_eq!(body["errors"][0]["pointer"], "/filter");
+    }
+
+    #[tokio::test]
+    async fn list_albums_paginates_with_next_cursor() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        for title in ["One", "Two", "Three"] {
+            post(&app, serde_json::json!({"title": title}), None).await;
+        }
+
+        let (_, _, first) = list(&app, "?limit=2").await;
+        let cursor = first["next_cursor"].as_str().unwrap();
+        let (status, _, second) = list(&app, &format!("?limit=2&cursor={cursor}")).await;
+
+        assert_eq!(titles(&first), ["Three", "Two"]);
+        assert_eq!(status, http::StatusCode::OK, "{second}");
+        assert_eq!(titles(&second), ["One"]);
+        assert_eq!(second["next_cursor"], serde_json::Value::Null);
+        let (status, _, bad) = list(&app, "?limit=2&cursor=garbage").await;
+        assert_eq!(status, http::StatusCode::BAD_REQUEST, "{bad}");
     }
 }
