@@ -1,18 +1,33 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
-  import { countLabel, coverUrl, listAlbums, type AlbumSummary } from "./albums.ts";
+  import {
+    albumPath,
+    ALBUMS_PATH,
+    countLabel,
+    coverUrl,
+    listAlbums,
+    type AlbumRoute,
+    type AlbumSummary,
+  } from "./albums.ts";
+  import AlbumDetail from "./AlbumDetail.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
 
   let {
     api,
     signal,
+    route,
+    onnavigate,
     onannounce,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
+    /** What the route asks of the section: the list, one album, or an album that is not there. */
+    route: AlbumRoute;
+    /** Moves to a path of this module. */
+    onnavigate: (path: string) => void;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
   } = $props();
@@ -33,14 +48,48 @@
   const stop = () => {
     controller.abort();
   };
+  /** The list is read when it is first on screen; an album opened directly leaves it for later. */
+  let listStarted = false;
   onMount(() => {
     signal.addEventListener("abort", stop);
-    void load();
     return () => {
       signal.removeEventListener("abort", stop);
       stop();
     };
   });
+
+  $effect(() => {
+    if (route.kind !== "list") {
+      returnTo = route.kind === "detail" ? route.id : "";
+      return;
+    }
+    if (!listStarted) {
+      listStarted = true;
+      untrack(() => {
+        void load();
+      });
+    } else if (returnTo !== null) {
+      void returnFocus();
+    }
+  });
+
+  /**
+   * The album the member came back from, or "" for one that is not there; the list puts focus on
+   * its tile, or on the heading when that tile is not on the list.
+   */
+  let returnTo: string | null = null;
+
+  async function returnFocus(): Promise<void> {
+    if (returnTo === null || status === "loading") return;
+    const album = returnTo;
+    returnTo = null;
+    await tick();
+    if (controller.signal.aborted || route.kind !== "list") return;
+    (
+      (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
+      section?.querySelector<HTMLElement>("[data-albums-heading]")
+    )?.focus();
+  }
 
   /** A failure without a problem type of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown): ProblemError => {
@@ -70,6 +119,7 @@
       problem = asProblem(error);
       status = "error";
     }
+    void returnFocus();
   }
 
   async function showMore(): Promise<void> {
@@ -145,6 +195,16 @@
   >
 {/snippet}
 
+{#if route.kind !== "list"}
+  <AlbumDetail
+    {api}
+    {signal}
+    id={route.kind === "detail" ? route.id : null}
+    onback={() => {
+      onnavigate(ALBUMS_PATH);
+    }}
+  />
+{:else}
 <section
   bind:this={section}
   class="albums"
@@ -171,16 +231,25 @@
   {:else}
     <ul class="grid">
       {#each items as album (album.id)}
-        <li class="tile" tabindex="-1" data-album-id={album.id}>
-          <div class="cover">
-            {#if album.cover}
-              <img src={coverUrl(api, album.cover)} alt="" loading="lazy" />
-            {:else}
-              <span class="placeholder"><Icon name="photos" size="lg" /></span>
-            {/if}
-          </div>
-          <span class="title">{album.title}</span>
-          <span class="count">{countLabel(album.count)}</span>
+        <li>
+          <button
+            type="button"
+            class="tile"
+            data-album-id={album.id}
+            onclick={() => {
+              onnavigate(albumPath(album.id));
+            }}
+          >
+            <span class="cover">
+              {#if album.cover}
+                <img src={coverUrl(api, album.cover)} alt="" loading="lazy" />
+              {:else}
+                <span class="placeholder"><Icon name="photos" size="lg" /></span>
+              {/if}
+            </span>
+            <span class="title">{album.title}</span>
+            <span class="count">{countLabel(album.count)}</span>
+          </button>
         </li>
       {/each}
     </ul>
@@ -194,6 +263,7 @@
     {/if}
   {/if}
 </section>
+{/if}
 
 <NewAlbumDialog
   bind:open={creating}
@@ -248,9 +318,18 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    inline-size: 100%;
     min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
   }
   .cover {
+    display: block;
     aspect-ratio: 1;
     overflow: hidden;
     border-radius: var(--radius-md);
