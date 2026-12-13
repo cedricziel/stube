@@ -17,6 +17,10 @@ use http::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use stube_sdk::{CoreProblem, Problem};
 
+use crate::aggregate::{OVERFLOW_TOOL, Rejected};
+use crate::audit::Outcome;
+use crate::endpoint::VERSIONS;
+
 /// `Mcp-Method`, the request's method as the client saw it.
 pub const MCP_METHOD: HeaderName = HeaderName::from_static("mcp-method");
 /// `Mcp-Name`, the tool, resource or prompt the request names.
@@ -38,6 +42,8 @@ pub struct HeaderLayer {
     pub account_tools: Arc<crate::limits::KeyedLimit>,
     /// The tools and the scopes they require.
     pub catalog: Arc<crate::catalog::Catalog>,
+    /// Where throttled and scope-denied calls are counted.
+    pub audit: Arc<crate::audit::Audit>,
 }
 
 /// Reads the body once, checks the protocol headers against it, and hands the rebuilt
@@ -74,9 +80,23 @@ pub async fn check_headers(
             return unknown;
         }
         if let Some(over) = over_tool_limit(&layer, &parts.extensions) {
+            note_rejected(
+                &layer,
+                &parts.extensions,
+                &peek,
+                version.as_deref(),
+                Outcome::RateLimited,
+            );
             return over;
         }
         if let Some(refused) = insufficient_scope(&layer, &parts.extensions, &peek) {
+            note_rejected(
+                &layer,
+                &parts.extensions,
+                &peek,
+                version.as_deref(),
+                Outcome::DeniedScope,
+            );
             return refused;
         }
     }
@@ -84,14 +104,53 @@ pub async fn check_headers(
         .await
 }
 
+/// Counts a rejected tool call for the audit log, under the tool's name when the global
+/// catalog has it and under `*` otherwise, so a client cannot mint keys with invented names.
+///
+/// The household's enablement is not read here, so a tool of a module the household has
+/// turned off is counted under its own name (design D7). The bearer layer guarantees the
+/// principal's household, account and client, so the early returns are unreachable guards.
+fn note_rejected(
+    layer: &HeaderLayer,
+    extensions: &http::Extensions,
+    peek: &RpcPeek,
+    version: Option<&str>,
+    outcome: Outcome,
+) {
+    let Some(principal) = extensions.get::<stube_sdk::Principal>() else {
+        return;
+    };
+    let (Some(household), Some(account), Some(client)) = (
+        principal.household_id(),
+        principal.account_id(),
+        principal.client_id(),
+    ) else {
+        return;
+    };
+    let tool = peek
+        .name
+        .as_deref()
+        .filter(|name| layer.catalog.entry(name).is_some())
+        .unwrap_or(OVERFLOW_TOOL);
+    layer.audit.note_rejected(Rejected {
+        household,
+        account,
+        client,
+        tool,
+        outcome,
+        protocol_version: version.unwrap_or(VERSIONS[0].as_str()),
+    });
+}
+
 /// The 429 for a tool call past its client's or account's bucket.
 fn over_tool_limit(layer: &HeaderLayer, extensions: &http::Extensions) -> Option<Response> {
     let principal = extensions.get::<stube_sdk::Principal>()?;
     let household = principal.household_id()?;
-    let client = principal
-        .client_id()
-        .map_or("", stube_sdk::ClientId::as_str);
-    if !layer.tools.acquire(&format!("{household}/{client}")) {
+    let client = principal.client_id()?;
+    if !layer
+        .tools
+        .acquire(&format!("{household}/{}", client.as_str()))
+    {
         return Some(Problem::core(CoreProblem::RateLimited).into_response());
     }
     let account = principal.account_id()?;

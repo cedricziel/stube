@@ -270,13 +270,14 @@ pub fn router(
             .to_owned()
     }));
     let catalog_for_service = Arc::clone(&catalog);
+    let audit_for_service = Arc::clone(&audit);
     let server = StreamableHttpService::new(
         move || {
             Ok(StubeMcp::new(
                 Arc::clone(&catalog_for_service),
                 Arc::clone(&enablement),
                 Arc::clone(&dispatch),
-                Arc::clone(&audit),
+                Arc::clone(&audit_for_service),
             ))
         },
         Arc::new(LocalSessionManager::default()),
@@ -300,6 +301,7 @@ pub fn router(
             config.rate_limit.tool_call_burst,
         )),
         catalog,
+        audit,
     });
     Router::new()
         .fallback_service(server)
