@@ -2165,6 +2165,53 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn hidden_cover_falls_back_to_next_visible() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Covers").await;
+        let oldest = held(&mut tx, album, &owner, "2026-07-12 09:00:00").await;
+        let middle = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let newest = held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(middle)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        hide(&mut tx, middle, &owner).await;
+        let explicit = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+        hide(&mut tx, newest, &owner).await;
+        let fallback = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+        hide(&mut tx, oldest, &owner).await;
+        let none = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+
+        // The hidden explicit cover gives way to the newest visible photo, then the next.
+        assert_eq!(
+            explicit,
+            (Some(global_asset(newest)), Some(global_asset(newest)))
+        );
+        assert_eq!(
+            fallback,
+            (Some(global_asset(oldest)), Some(global_asset(oldest)))
+        );
+        assert_eq!(none, (None, None));
+    }
+
+    #[tokio::test]
     async fn get_probe_skips_hidden() {
         let test_db = migrated().await;
         let db = test_db.db();

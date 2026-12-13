@@ -1181,6 +1181,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn already_present_then_hidden_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        w.hide(photo, &w.owner).await;
+
+        let result = w.add(album, &[photo]).await.unwrap();
+
+        assert_eq!(result.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
+        assert_eq!(w.rows(album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn hidden_only_add_writes_nothing() {
+        let w = world().await;
+        let album = w.album().await;
+        let (hidden, trashed) = (w.photo().await, w.photo().await);
+        w.hide(hidden, &w.owner).await;
+        trash(&w, trashed).await;
+        let other = member(w.db(), w.home, "member").await;
+        let foreign = w.photo_of(&other).await.0;
+
+        let result = w
+            .add(album, &[hidden, trashed, foreign, Uuid::now_v7()])
+            .await
+            .unwrap();
+
+        assert_eq!(result.added, Vec::<String>::new());
+        assert_eq!(result.skipped.len(), 4);
+        assert_eq!(w.rows(album).await, 0);
+        assert_eq!(w.revision(album).await, 1);
+        assert_eq!(w.updates().len(), 0);
+        assert_eq!(w.updated_changes(), 0);
+        assert!(
+            w.activities()
+                .iter()
+                .all(|(kind, _, _)| *kind != ActivityType::Add)
+        );
+    }
+
+    #[tokio::test]
+    async fn other_accounts_hidden_flag_does_not_affect_owner() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        let other = member(w.db(), w.home, "member").await;
+        w.hide(photo, &other).await;
+
+        let result = w.add(album, &[photo]).await.unwrap();
+
+        assert_eq!(result.added, [global_asset(photo)]);
+        let mut tx = begin(w.db(), w.home).await;
+        let page = crate::albums::list(
+            &w.h.ctx,
+            &mut tx,
+            &w.owner,
+            &crate::albums::AlbumsQuery::default(),
+            1000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (page.items[0].count, page.items[0].cover.clone()),
+            (1, Some(global_asset(photo)))
+        );
+        let got = crate::albums::get(&w.h.ctx, &mut tx, &w.owner, album)
+            .await
+            .unwrap();
+        assert_eq!(got.cover, Some(global_asset(photo)));
+    }
+
+    #[tokio::test]
     async fn adding_withheld_clip_is_not_found() {
         let w = world().await;
         let album = w.album().await;
