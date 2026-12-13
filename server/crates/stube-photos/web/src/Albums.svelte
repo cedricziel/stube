@@ -95,7 +95,11 @@
 
   async function focusAlbum(album: AlbumSummary): Promise<void> {
     await tick();
-    section?.querySelector<HTMLElement>(`[data-album-id="${album.id}"]`)?.focus();
+    // With no tile to take it, the heading does; the button that opened the dialog may be gone.
+    (
+      section?.querySelector<HTMLElement>(`[data-album-id="${album.id}"]`) ??
+      section?.querySelector<HTMLElement>("[data-albums-heading]")
+    )?.focus();
   }
 </script>
 
@@ -161,12 +165,9 @@
 <NewAlbumDialog
   bind:open={creating}
   {api}
-  {signal}
+  signal={controller.signal}
   oncreated={inserted}
   onfocus={focusAlbum}
-  onfailed={() => {
-    onannounce("The album could not be created");
-  }}
 />
 
 <style>

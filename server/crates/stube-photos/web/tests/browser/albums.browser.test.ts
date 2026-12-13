@@ -41,7 +41,11 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
 /** Opens this route at this width: three photos and two pages of albums behind the Albums tab. */
-async function openAt(width: number, route = "/") {
+async function openAt(
+  width: number,
+  route = "/",
+  { empty = false, gate }: { empty?: boolean; gate?: Promise<void> } = {},
+) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -52,7 +56,8 @@ async function openAt(width: number, route = "/") {
     const url = new URL(path, location.origin);
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST")
-      return Promise.resolve(
+      return (gate ?? Promise.resolve()).then(
+        () =>
         new Response(
           JSON.stringify({
             ...album(9),
@@ -67,6 +72,7 @@ async function openAt(width: number, route = "/") {
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
+    if (url.pathname === "/api/photos/v1/albums" && empty) return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/albums")
       return Promise.resolve(
         url.searchParams.get("cursor") === "c2"
@@ -230,5 +236,34 @@ describe("Albums at desktop width", () => {
       expect(document.querySelector('[aria-label="Loading Photos timeline"]')).toBeNull();
       expect(options()).toHaveLength(3);
     });
+  });
+
+  it("escape_while_pending_from_empty_state_keeps_focus", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAt(1280, "/albums", { empty: true, gate });
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("No albums yet");
+    });
+    await userEvent.click(page.getByRole("button", { name: "New album" }));
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    await userEvent.keyboard("Summer{Enter}");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(document.querySelector("dialog[open]")).not.toBeNull();
+    expect(document.querySelector<HTMLButtonElement>("dialog[open] button:disabled")?.textContent.trim()).toBe("Cancel");
+    release();
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("LI");
+    });
+    expect(document.activeElement?.textContent).toContain("Summer");
   });
 });
