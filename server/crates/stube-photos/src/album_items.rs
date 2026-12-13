@@ -96,9 +96,10 @@ pub(crate) async fn add_assets(
 /// commit, so adds to one album run one after another and the limit holds.
 ///
 /// Each id is classified by what the caller may learn about it, in this order: not a live
-/// photo of the household, one the caller has hidden, or one the caller cannot `view`, is
-/// `not-found`; one they can view but do not hold in their `library` is `forbidden`; only a
-/// held one can be `already-present` or added. A photo the album holds but the caller no longer sees therefore reports why it is
+/// photo of the household, one the caller has hidden, a clip that its still withholds, or one
+/// the caller cannot `view`, is `not-found`; one they can view but do not hold in their
+/// `library` is `forbidden`; only a held one can be `already-present` or added. A photo the
+/// album holds but the caller no longer sees therefore reports why it is
 /// invisible, never that the album holds it.
 ///
 /// Only a request that adds something changes anything: the revision, one `Add` activity,
@@ -180,6 +181,37 @@ async fn lock_own_album(
     Ok(account)
 }
 
+/// The Live Photo clips among `ids` that a live still the caller holds withholds, as in the
+/// timeline: the clip is not an asset of its own in an album, so it is not counted, covered
+/// or added.
+async fn withheld_clips(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, Problem> {
+    let authz = ctx.authz()?;
+    let pairs: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
+        "SELECT a.id, a.motion_of FROM m_photos.assets a \
+         JOIN m_photos.assets still \
+           ON still.household_id = a.household_id AND still.id = a.motion_of \
+         WHERE a.id = ANY($1) AND a.trashed_at IS NULL AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("a", "still")
+    ))
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut withheld = HashSet::new();
+    for (clip, still) in pairs {
+        let object = ObjectRef::new("photos/asset", still);
+        if authz.check(tx, principal, "library", &object).await? {
+            withheld.insert(clip);
+        }
+    }
+    Ok(withheld)
+}
+
 /// Sorts `ids` into the ones to add and the ones to skip, each skipped with the reason the
 /// caller may learn (see [`add`]).
 async fn classify(
@@ -212,6 +244,7 @@ async fn classify(
     .map_err(|error| Problem::internal(&error))?
     .into_iter()
     .collect();
+    let withheld = withheld_clips(ctx, tx, principal, &ids).await?;
     let present: HashSet<Uuid> = sqlx::query_scalar(
         "SELECT asset_id FROM album_items WHERE album_id = $1 AND asset_id = ANY($2)",
     )
@@ -226,7 +259,7 @@ async fn classify(
     let mut candidates = Vec::new();
     for id in ids {
         let object = ObjectRef::new("photos/asset", id);
-        let reason = if !live.contains(&id) || hidden.contains(&id) {
+        let reason = if !live.contains(&id) || hidden.contains(&id) || withheld.contains(&id) {
             Some(PhotosSkipReason::NotFound)
         } else if authz.check(tx, principal, "library", &object).await? {
             present
@@ -1144,6 +1177,31 @@ mod tests {
         let result = w.add(album, &[photo]).await.unwrap();
 
         assert_eq!(result.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
+        assert_eq!(w.rows(album).await, 0);
+    }
+
+    #[tokio::test]
+    async fn adding_withheld_clip_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let (_, clip, _) = crate::http::tests::live_photo(w.db(), w.home, &w.owner).await;
+
+        let result = w.add(album, &[clip]).await.unwrap();
+
+        assert_eq!(result.skipped, [skipped(clip, PhotosSkipReason::NotFound)]);
+        assert_eq!(w.rows(album).await, 0);
+    }
+
+    #[tokio::test]
+    async fn adding_clip_of_hidden_still_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, clip, _) = crate::http::tests::live_photo(w.db(), w.home, &w.owner).await;
+        w.hide(still, &w.owner).await;
+
+        let result = w.add(album, &[clip]).await.unwrap();
+
+        assert_eq!(result.skipped, [skipped(clip, PhotosSkipReason::NotFound)]);
         assert_eq!(w.rows(album).await, 0);
     }
 }
