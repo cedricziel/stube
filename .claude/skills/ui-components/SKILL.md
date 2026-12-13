@@ -43,9 +43,9 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Family | Components |
 | --- | --- |
 | Theme and icons | `StubeTheme`, `StubeTokens`, `StubeIcon` |
-| Layout | `StubeScaffold`, `StubeSettingsTile` family, `StubeProgressRow` |
+| Layout | `StubeScaffold`, `StubeSettingsTile` family, `StubeProgressRow`, `StubeActionPage` (scrolling body, bottom action region above the keyboard) |
 | Collections | `StubeMediaGrid`, ThumbHash placeholder |
-| States | `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView` |
+| States | `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView`, `StubeMessageBlock` (info or error icon plus words; the caller decides how it is read) |
 | Missing, build here first | `StubeTable` (large screens), `StubeStat`/`StubeStatGrid` |
 
 ## Table contract

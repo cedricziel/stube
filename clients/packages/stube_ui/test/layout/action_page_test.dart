@@ -1,0 +1,142 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+const _lead =
+    'Enter the address of your Stube server. Your photos stay on it, and nothing '
+    'leaves your home network unless you choose to share it.';
+
+void main() {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    bool dark = false,
+    int paragraphs = 3,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      theme: dark ? StubeTheme.dark() : StubeTheme.light(),
+      home: Scaffold(
+        body: StubeActionPage(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Heading', style: const TextStyle()),
+              for (var i = 0; i < paragraphs; i++) const Text(_lead),
+              const Text('End'),
+              const SizedBox(
+                key: ValueKey('fill'),
+                width: double.infinity,
+                height: 4,
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            FilledButton(onPressed: () {}, child: const Text('Main')),
+            TextButton(onPressed: () {}, child: const Text('Quiet')),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  /// A phone [width] by [height] dp whose keyboard covers [keyboard] dp of the bottom.
+  void phone(
+    WidgetTester tester, {
+    double width = 320,
+    double height = 640,
+    double keyboard = 0,
+    double textScale = 1,
+  }) {
+    tester.view.physicalSize = Size(width, height);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  StubeTokens tokens(WidgetTester tester) =>
+      Theme.of(tester.element(find.byType(StubeActionPage)))
+          .extension<StubeTokens>()!;
+
+  for (final dark in [false, true]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'fits_320dp_${dark ? 'dark' : 'light'}_at_${scale.toInt()}x_with_both_actions_in_view',
+        (tester) async {
+          phone(tester, textScale: scale);
+          await pumpPage(tester, dark: dark);
+
+          expect(tester.takeException(), isNull, reason: 'no overflow');
+          for (final label in ['Main', 'Quiet']) {
+            final rect = tester.getRect(find.text(label));
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(320));
+            expect(rect.bottom, lessThanOrEqualTo(640));
+          }
+        },
+      );
+    }
+  }
+
+  testWidgets('actions_stay_above_the_keyboard_and_the_body_scrolls', (
+    tester,
+  ) async {
+    phone(tester, keyboard: 300, textScale: 2);
+    await pumpPage(tester, paragraphs: 8);
+
+    expect(tester.takeException(), isNull);
+    for (final button in [
+      find.widgetWithText(FilledButton, 'Main'),
+      find.widgetWithText(TextButton, 'Quiet'),
+    ]) {
+      expect(tester.getRect(button).bottom, lessThanOrEqualTo(640 - 300));
+      expect(tester.getRect(button).top, greaterThanOrEqualTo(0));
+    }
+    final last = find.text('End');
+    expect(tester.getRect(last).bottom, greaterThan(640 - 300));
+    await tester.ensureVisible(last);
+    await tester.pump();
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(640 - 300));
+  });
+
+  testWidgets('actions_are_as_wide_as_the_column_large_and_a_48dp_target', (
+    tester,
+  ) async {
+    phone(tester);
+    await pumpPage(tester);
+    final t = tokens(tester);
+
+    for (final button in [
+      find.widgetWithText(FilledButton, 'Main'),
+      find.widgetWithText(TextButton, 'Quiet'),
+    ]) {
+      expect(tester.getSize(button).width, 320 - 2 * t.space6);
+      final visible = find.descendant(
+        of: button,
+        matching: find.byType(Material),
+      );
+      expect(
+        tester.getSize(visible.first).height,
+        greaterThanOrEqualTo(t.controlLg),
+        reason: 'the button itself is a large control',
+      );
+      expect(
+        tester.getSize(button).height,
+        greaterThanOrEqualTo(kMinInteractiveDimension),
+        reason: 'and its tap target is at least 48 dp',
+      );
+    }
+
+    phone(tester, width: 900, height: 700);
+    await tester.pump();
+    expect(
+      tester.getSize(find.widgetWithText(FilledButton, 'Main')).width,
+      t.breakpointCompact,
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('fill'))).width,
+      t.breakpointCompact,
+      reason: 'the body column is no wider either',
+    );
+  });
+}

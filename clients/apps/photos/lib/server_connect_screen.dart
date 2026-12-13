@@ -220,10 +220,10 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                 style: touchTarget(),
               ),
             ),
-      body: SafeArea(
-        child: connected == null
-            ? _formPage(context, tokens)
-            : Center(
+      body: connected == null
+          ? _formPage(context, tokens)
+          : SafeArea(
+              child: Center(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.all(tokens.space6),
                   child: ConstrainedBox(
@@ -239,55 +239,20 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                   ),
                 ),
               ),
-      ),
+            ),
     );
   }
 
   /// The address form: what the person reads and types scrolls, and Connect stays in an action
-  /// region at the bottom of the screen. The scaffold lifts the region above the keyboard, so the
-  /// action is never hidden by it.
+  /// region at the bottom of the screen that the keyboard lifts rather than covers.
   Widget _formPage(BuildContext context, StubeTokens tokens) {
     final text = Theme.of(context).textTheme;
-    return Column(
-      children: <Widget>[
-        Expanded(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(tokens.space6),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-                child: _form(context, tokens, text),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            tokens.space6,
-            tokens.space2,
-            tokens.space6,
-            tokens.space4,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _canSubmit ? _connect : null,
-                  style: touchTarget().merge(
-                    ButtonStyle(
-                      minimumSize: WidgetStatePropertyAll(
-                        Size.fromHeight(tokens.controlLg),
-                      ),
-                    ),
-                  ),
-                  child: Text(_busy ? 'Connecting…' : 'Connect'),
-                ),
-              ),
-            ),
-          ),
+    return StubeActionPage(
+      body: _form(context, tokens, text),
+      actions: <Widget>[
+        FilledButton(
+          onPressed: _canSubmit ? _connect : null,
+          child: Text(_busy ? 'Connecting…' : 'Connect'),
         ),
       ],
     );
@@ -311,7 +276,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           SizedBox(height: tokens.space4),
           Semantics(
             liveRegion: true,
-            child: _MessageBlock(icon: 'info', message: notice),
+            child: StubeMessageBlock.info(message: notice),
           ),
         ],
         SizedBox(height: tokens.space6),
@@ -349,46 +314,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                   // Visual only: the field itself carries the message as its hint and says it is
                   // invalid, so a screen reader reads it once, where focus lands.
                   : ExcludeSemantics(
-                      child: _MessageBlock(
-                        icon: 'error',
-                        message: _error!,
-                        isError: true,
-                      ),
+                      child: StubeMessageBlock.error(message: _error!),
                     ),
             ),
           ),
         ),
-      ],
-    );
-  }
-}
-
-/// A message under the field or the lead: an icon of the shared set and the words, so colour is
-/// never the only thing that says what kind of message it is.
-class _MessageBlock extends StatelessWidget {
-  const _MessageBlock({
-    required this.icon,
-    required this.message,
-    this.isError = false,
-  });
-
-  final String icon;
-  final String message;
-  final bool isError;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final scheme = Theme.of(context).colorScheme;
-    final color = isError ? scheme.error : scheme.onSurfaceVariant;
-    final style = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: color);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        StubeIcon(icon, size: tokens.iconSm, color: color),
-        SizedBox(width: tokens.space2),
-        Expanded(child: Text(message, style: style)),
       ],
     );
   }
