@@ -275,19 +275,50 @@ final class SourceGuard {
   /// Called once the last byte of the body is with the transport.
   void Function()? onHandedOver;
 
-  /// The [length] bytes of [source] from [offset], failing when the source yields more
-  /// or fewer.
+  /// The [length] bytes of [source] from [offset]; the body fails with
+  /// [UploadFailureKind.sourceChanged] when the source closes before [length] or yields a
+  /// chunk that crosses it.
   ///
-  /// Cancelling the stream cancels the source's own subscription at once, even while the
-  /// source is silent: an aborted request must not leave a file open.
+  /// A body of [length] zero ends at once and the source is not opened. Otherwise it ends,
+  /// and the source is let go of, as soon as exactly [length] bytes have come: whatever the source would yield next is never read, so a source that never closes
+  /// after its last byte cannot hold the request open, and one that yields more is not
+  /// noticed.
+  ///
+  /// The body ends once, whatever order the source's events come in and even when it
+  /// delivers them inside `listen`; a source whose cancel fails does not change the outcome
+  /// and the failure is not kept. Cancelling the stream cancels the source's own
+  /// subscription at once, even while the source is silent: an aborted request must not
+  /// leave a file open.
   Stream<List<int>> bind(UploadSource source, int offset, int length) {
     var seen = 0;
+    var ended = false;
     StreamSubscription<List<int>>? subscription;
     late final StreamController<List<int>> out;
 
+    var released = false;
+
+    /// Lets go of the source once it is held, whatever its cancel does.
+    Future<void> letGo() async {
+      if (subscription == null || released) return;
+      released = true;
+      try {
+        await subscription?.cancel();
+      } on Object {
+        // The outcome is decided; what the source says about closing is not kept.
+      }
+    }
+
+    /// Ends the body once: a later event of any kind is ignored.
+    bool end() {
+      if (ended) return false;
+      ended = true;
+      unawaited(letGo());
+      return true;
+    }
+
     void stop(UploadFailureKind kind) {
+      if (!end()) return;
       failure ??= UploadFailed(kind);
-      unawaited(subscription?.cancel());
       out
         ..addError(const _SourceStopped())
         ..close();
@@ -296,37 +327,57 @@ final class SourceGuard {
     out = StreamController<List<int>>(
       onListen: () {
         onProgress?.call();
+        if (length == 0) {
+          // Nothing to read: the body is complete before the source is opened, as a source
+          // that closes without a data event, or never, could not end it.
+          if (end()) {
+            onHandedOver?.call();
+            unawaited(out.close());
+          }
+          return;
+        }
         try {
           subscription = source
               .open(offset, length)
               .listen(
                 (chunk) {
+                  if (ended) return;
                   seen += chunk.length;
                   if (seen > length) {
                     stop(UploadFailureKind.sourceChanged);
                   } else {
                     onProgress?.call();
                     out.add(chunk);
-                    if (seen == length) onHandedOver?.call();
+                    if (seen == length && end()) {
+                      // Every declared byte is with the transport: the body ends here,
+                      // whether or not the source would ever close.
+                      onHandedOver?.call();
+                      unawaited(out.close());
+                    }
                   }
                 },
                 onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
                 onDone: () {
                   if (seen < length) {
                     stop(UploadFailureKind.sourceChanged);
-                  } else {
+                  } else if (end()) {
                     onHandedOver?.call();
-                    out.close();
+                    unawaited(out.close());
                   }
                 },
               );
+          // A source that delivered inside `listen` ended the body before it was held.
+          if (ended) unawaited(letGo());
         } on Object {
           stop(UploadFailureKind.sourceUnreadable);
         }
       },
       onPause: () => subscription?.pause(),
       onResume: () => subscription?.resume(),
-      onCancel: () => subscription?.cancel(),
+      onCancel: () {
+        ended = true;
+        return letGo();
+      },
     );
     return out.stream;
   }

@@ -149,7 +149,12 @@ void main() {
             .upload(itemKey: 'item', blake3: _hash, size: 10, source: next);
 
         expect(result, isA<UploadCompleted>());
-        expect(next.opens, [(10, 0)], reason: 'only the empty closing append');
+        expect(
+          next.opens,
+          isEmpty,
+          reason: 'the empty closing append has nothing to read',
+        );
+        expect(server.requests('PATCH').last.body, isEmpty);
       },
     );
 
