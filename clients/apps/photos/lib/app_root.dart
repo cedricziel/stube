@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'account_selection.dart';
 import 'app_storage.dart';
 import 'server_connect_screen.dart';
 import 'server_switch_dialog.dart';
@@ -16,10 +17,11 @@ import 'touch_target.dart';
 
 /// What the app has once account storage is granted.
 class _Services {
-  _Services(this.registry, this.sessions);
+  _Services(this.registry, this.sessions, this.selection);
 
   final ServerRegistry registry;
   final AccountSessions sessions;
+  final AccountSelection selection;
 }
 
 sealed class _Page {
@@ -84,6 +86,7 @@ class AppRoot extends StatefulWidget {
     this.lockTimeout,
     this.createSessions,
     this.debugServers,
+    this.selectionLog,
     super.key,
   });
 
@@ -105,6 +108,9 @@ class AppRoot extends StatefulWidget {
   /// Whether plain-http servers on loopback are allowed, as in debug builds (the default of a
   /// debug build). A release build follows only https, and never offers a move to anything else.
   final bool? debugServers;
+
+  /// Takes the code of a stored selection that could not be used, once each; the log when null.
+  final void Function(String code)? selectionLog;
 
   @override
   State<AppRoot> createState() => _AppRootState();
@@ -158,7 +164,14 @@ class _AppRootState extends State<AppRoot> {
             storage: FileServerStorage(storage.serversFile),
           );
     await registry.load();
-    return _Services(registry, _newSessions(base));
+    return _Services(
+      registry,
+      _newSessions(base),
+      AccountSelection(
+        File('${base.path}/selection.json'),
+        log: widget.selectionLog,
+      ),
+    );
   }
 
   /// Opens the folder when it is not open, then restores and routes. Safe to call again.
@@ -232,9 +245,50 @@ class _AppRootState extends State<AppRoot> {
       }
       return;
     }
+    final selection = result.storage == RestoreStorage.ok
+        ? await _usableSelection(services, result)
+        : Selection.none;
     if (mounted) {
-      setState(() => _page = _route(result, services.registry));
+      setState(() => _page = _route(result, services.registry, selection));
     }
+  }
+
+  /// The stored selection, without what cannot be used in this run. A pending server that the
+  /// saved servers do not name is ignored, not removed: an unreadable or empty server list looks
+  /// the same as a server that was never saved, so nothing is dropped from the file and nothing
+  /// is asked of that address. A selected account that restore did not return is ignored the
+  /// same way. Each says so once in the log, as a code. Nothing here writes.
+  Future<Selection> _usableSelection(
+    _Services services,
+    RestoreResult result,
+  ) async {
+    final store = services.selection;
+    final stored = await store.load();
+    var account = stored.account;
+    var pending = stored.pendingServer;
+    if (pending != null && _serverNamed(pending, services.registry) == null) {
+      store.noteUnusable('selection_pending_unknown');
+      pending = null;
+    }
+    if (account != null && !_knows(result, account)) {
+      store.noteUnusable('selection_account_unknown');
+      account = null;
+    }
+    return Selection(account: account, pendingServer: pending);
+  }
+
+  static bool _knows(RestoreResult result, String key) =>
+      result.sessions.any((s) => s.record.accountKey == key) ||
+      result.signedOut.any((r) => r.accountKey == key) ||
+      result.unavailable.any((u) => u.record.accountKey == key);
+
+  static Server? _serverNamed(String origin, ServerRegistry registry) {
+    for (final server in registry.servers) {
+      if (canonicalOrigin(server.origin).toString() == origin) {
+        return server;
+      }
+    }
+    return null;
   }
 
   /// Asks a saved server for its sign-in setup again, once. Null means it answered and the
@@ -388,9 +442,61 @@ class _AppRootState extends State<AppRoot> {
     refresh: server,
   );
 
-  /// What the person sees after a restore, by a fixed priority. Within a tier the first entry in
-  /// restore order wins, and restore order is the order of the accounts file, oldest first, so
-  /// the same files always give the same screen.
+  /// What the person sees after a restore, in this order:
+  ///
+  /// 1. The selected account, when it is signed in: an explicit choice that still works wins,
+  ///    even over a server the person chose to follow.
+  /// 2. A server the person chose to follow and has not signed in to (it is saved on this phone):
+  ///    its sign-in step. This beats a selected account that is signed out or unavailable, because
+  ///    the person chose the move after that account.
+  /// 3. The selected account's own page, when it is signed out or unavailable.
+  /// 4. [_tiers].
+  ///
+  /// Storage that is busy or unreadable keeps its retry page before any of these, and the
+  /// selection is not read at all.
+  _Page _route(
+    RestoreResult result,
+    ServerRegistry registry,
+    Selection selection,
+  ) {
+    if (result.storage != RestoreStorage.ok) {
+      return _tiers(result, registry);
+    }
+    final key = selection.account;
+    if (key != null) {
+      for (final session in result.sessions) {
+        if (session.record.accountKey == key) {
+          return _SignedIn(session);
+        }
+      }
+    }
+    final pending = selection.pendingServer;
+    final target = pending == null ? null : _serverNamed(pending, registry);
+    if (target != null) {
+      return _SignIn(target, 'Sign in to ${canonicalOrigin(target.origin)}.');
+    }
+    if (key != null) {
+      for (final record in result.signedOut) {
+        if (record.accountKey == key) {
+          return _signInTo(
+                _serverOf(record, registry),
+                'You were signed out. Sign in again.',
+              ) ??
+              const _Connect(_serverUnknown);
+        }
+      }
+      for (final entry in result.unavailable) {
+        if (entry.record.accountKey == key) {
+          return _actionable(entry, registry) ?? _other(entry, registry);
+        }
+      }
+    }
+    return _tiers(result, registry);
+  }
+
+  /// What the person sees when nothing was chosen, by a fixed priority. Within a tier the first
+  /// entry in restore order wins, and restore order is the order of the accounts file, oldest
+  /// first, so the same files always give the same screen.
   ///
   /// 1. A live session.
   /// 2. Storage busy or unreadable: retry.
@@ -400,7 +506,7 @@ class _AppRootState extends State<AppRoot> {
   /// 4. Any other unavailable account, then signed-out accounts whose server is not saved.
   /// 5. Saved account data that could not be read at all: the address screen, with a note.
   /// 6. The address screen.
-  _Page _route(RestoreResult result, ServerRegistry registry) {
+  _Page _tiers(RestoreResult result, ServerRegistry registry) {
     if (result.sessions.isNotEmpty) {
       return _SignedIn(result.sessions.first);
     }

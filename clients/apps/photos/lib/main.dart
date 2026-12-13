@@ -24,6 +24,7 @@ class StubeApp extends StatefulWidget {
     this.lockTimeout,
     this.createSessions,
     this.debugServers,
+    this.selectionLog,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -45,6 +46,9 @@ class StubeApp extends StatefulWidget {
 
   /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
   final bool? debugServers;
+
+  /// Takes the code of a stored selection that could not be used; the log when null.
+  final void Function(String code)? selectionLog;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -71,6 +75,7 @@ class _StubeAppState extends State<StubeApp> {
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,
         debugServers: widget.debugServers,
+        selectionLog: widget.selectionLog,
       ),
     );
   }
