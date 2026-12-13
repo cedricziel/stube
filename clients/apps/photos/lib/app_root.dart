@@ -245,45 +245,36 @@ class _AppRootState extends State<AppRoot> {
       }
       return;
     }
-    final Selection selection;
-    try {
-      selection = await _usableSelection(services, result);
-    } on Object {
-      if (mounted) {
-        setState(
-          () => _page = const _TryAgain(
-            "Couldn't read your saved accounts from this phone. Try again.",
-          ),
-        );
-      }
-      return;
-    }
+    final selection = result.storage == RestoreStorage.ok
+        ? await _usableSelection(services, result)
+        : Selection.none;
     if (mounted) {
       setState(() => _page = _route(result, services.registry, selection));
     }
   }
 
-  /// The stored selection, without what cannot be used: a server that is no longer saved on this
-  /// phone is dropped from the file, and a selected account that restore did not return is
-  /// ignored. Each says so once in the log, as a code.
+  /// The stored selection, without what cannot be used in this run. A pending server that the
+  /// saved servers do not name is ignored, not removed: an unreadable or empty server list looks
+  /// the same as a server that was never saved, so nothing is dropped from the file and nothing
+  /// is asked of that address. A selected account that restore did not return is ignored the
+  /// same way. Each says so once in the log, as a code. Nothing here writes.
   Future<Selection> _usableSelection(
     _Services services,
     RestoreResult result,
   ) async {
     final store = services.selection;
-    var selection = await store.load();
-    final pending = selection.pendingServer;
+    final stored = await store.load();
+    var account = stored.account;
+    var pending = stored.pendingServer;
     if (pending != null && _serverNamed(pending, services.registry) == null) {
       store.noteUnusable('selection_pending_unknown');
-      await store.dropPending();
-      selection = store.current;
+      pending = null;
     }
-    final account = selection.account;
     if (account != null && !_knows(result, account)) {
       store.noteUnusable('selection_account_unknown');
-      return Selection(pendingServer: selection.pendingServer);
+      account = null;
     }
-    return selection;
+    return Selection(account: account, pendingServer: pending);
   }
 
   static bool _knows(RestoreResult result, String key) =>
@@ -461,12 +452,16 @@ class _AppRootState extends State<AppRoot> {
   /// 3. The selected account's own page, when it is signed out or unavailable.
   /// 4. [_tiers].
   ///
-  /// Storage that is busy or unreadable keeps its retry page over 2 and 3.
+  /// Storage that is busy or unreadable keeps its retry page before any of these, and the
+  /// selection is not read at all.
   _Page _route(
     RestoreResult result,
     ServerRegistry registry,
     Selection selection,
   ) {
+    if (result.storage != RestoreStorage.ok) {
+      return _tiers(result, registry);
+    }
     final key = selection.account;
     if (key != null) {
       for (final session in result.sessions) {
@@ -475,26 +470,24 @@ class _AppRootState extends State<AppRoot> {
         }
       }
     }
-    if (result.storage == RestoreStorage.ok) {
-      final pending = selection.pendingServer;
-      final target = pending == null ? null : _serverNamed(pending, registry);
-      if (target != null) {
-        return _SignIn(target, 'Sign in to ${canonicalOrigin(target.origin)}.');
-      }
-      if (key != null) {
-        for (final record in result.signedOut) {
-          if (record.accountKey == key) {
-            return _signInTo(
-                  _serverOf(record, registry),
-                  'You were signed out. Sign in again.',
-                ) ??
-                const _Connect(_serverUnknown);
-          }
+    final pending = selection.pendingServer;
+    final target = pending == null ? null : _serverNamed(pending, registry);
+    if (target != null) {
+      return _SignIn(target, 'Sign in to ${canonicalOrigin(target.origin)}.');
+    }
+    if (key != null) {
+      for (final record in result.signedOut) {
+        if (record.accountKey == key) {
+          return _signInTo(
+                _serverOf(record, registry),
+                'You were signed out. Sign in again.',
+              ) ??
+              const _Connect(_serverUnknown);
         }
-        for (final entry in result.unavailable) {
-          if (entry.record.accountKey == key) {
-            return _actionable(entry, registry) ?? _other(entry, registry);
-          }
+      }
+      for (final entry in result.unavailable) {
+        if (entry.record.accountKey == key) {
+          return _actionable(entry, registry) ?? _other(entry, registry);
         }
       }
     }

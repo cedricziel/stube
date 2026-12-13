@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
@@ -37,10 +39,12 @@ AccountRecord _record(String account, [String origin = home]) =>
 void main() {
   late Phone phone;
   late List<String> logged;
+  late List<Uri> asked;
 
   setUp(() async {
     phone = await Phone.create();
     logged = [];
+    asked = [];
   });
   tearDown(() => phone.dispose());
 
@@ -77,15 +81,22 @@ void main() {
     WidgetTester tester,
     RestoreResult result, {
     List<Server>? servers,
+    String? rawServers,
   }) async {
     await real(
       tester,
       () => phone.seed(servers: servers ?? [serverAt(home)], signIn: false),
     );
+    if (rawServers != null) {
+      File('${phone.root.path}/servers.json').writeAsStringSync(rawServers);
+    }
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
       StubeApp(
-        httpClient: silentNetwork(),
+        httpClient: MockClient((request) async {
+          asked.add(request.url);
+          return http.Response('', 404);
+        }),
         openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
@@ -226,7 +237,7 @@ void main() {
       );
     });
 
-    testWidgets('missing_from_the_saved_servers_is_dropped_and_logged', (
+    testWidgets('missing_from_the_saved_servers_is_ignored_this_run_and_kept', (
       tester,
     ) async {
       final sessions = await twoAccounts(tester);
@@ -234,16 +245,57 @@ void main() {
         account: sessions[0].record.accountKey,
         pending: 'https://gone.example.org',
       );
+      final before = selectionFile().readAsStringSync();
 
       await pump(tester, RestoreResult(sessions: [sessions[0]]));
 
       expect(text('Signed in as Alex'), findsOneWidget);
-      expect(jsonDecode(selectionFile().readAsStringSync()), {
-        'account': sessions[0].record.accountKey,
-        'pendingServer': null,
-      });
+      expect(selectionFile().readAsStringSync(), before, reason: 'not dropped');
       expect(logged, ['selection_pending_unknown']);
     });
+
+    for (final broken in <String, String>{
+      'an_unreadable_server_list': '{not json',
+      'an_empty_server_list': '[]',
+    }.entries) {
+      testWidgets(
+        '${broken.key}_ignores_a_pending_server_without_dropping_or_asking_it',
+        (tester) async {
+          final sessions = await twoAccounts(tester);
+          writeSelection(
+            account: sessions[1].record.accountKey,
+            pending: _second,
+          );
+          final before = selectionFile().readAsStringSync();
+          final result = RestoreResult(sessions: sessions);
+
+          await pump(tester, result, rawServers: broken.value);
+          expect(
+            text('Signed in as Bea'),
+            findsOneWidget,
+            reason: 'live selected wins',
+          );
+
+          writeSelection(pending: _second);
+          final unselected = selectionFile().readAsStringSync();
+          await pump(tester, result, rawServers: broken.value);
+          expect(
+            text('Signed in as Alex'),
+            findsOneWidget,
+            reason: 'tiers, not the pending step',
+          );
+          expect(text('Sign in to $_second'), findsNothing);
+
+          expect(selectionFile().readAsStringSync(), unselected);
+          expect(before, isNot(unselected));
+          expect(asked.where((u) => u.origin == _second), isEmpty);
+          expect(logged, [
+            'selection_pending_unknown',
+            'selection_pending_unknown',
+          ], reason: 'once in each of the two runs');
+        },
+      );
+    }
 
     testWidgets(
       'missing_from_the_saved_servers_falls_through_to_the_selected_page',
@@ -261,23 +313,35 @@ void main() {
       },
     );
 
-    testWidgets('busy_storage_keeps_its_retry_page', (tester) async {
-      writeSelection(pending: _second);
+    for (final storage in [RestoreStorage.busy, RestoreStorage.unreadable]) {
+      testWidgets(
+        '${storage.name}_storage_keeps_its_retry_page_and_reads_no_selection',
+        (tester) async {
+          writeSelection(
+            account: 'not-an-account',
+            pending: 'https://gone.example.org',
+          );
+          final before = selectionFile().readAsStringSync();
 
-      await pump(
-        tester,
-        const RestoreResult(storage: RestoreStorage.busy),
-        servers: [serverAt(home), serverAt(_second)],
-      );
+          await pump(tester, RestoreResult(storage: storage));
 
-      expect(
-        text(
-          'Another task is using your saved accounts. Try again in a moment.',
-        ),
-        findsOneWidget,
+          expect(
+            text(
+              storage == RestoreStorage.busy
+                  ? 'Another task is using your saved accounts. Try again in a moment.'
+                  : "Couldn't read your saved accounts from this phone. Try again.",
+            ),
+            findsOneWidget,
+          );
+          expect(
+            logged,
+            isEmpty,
+            reason: 'nothing is evaluated against an incomplete result',
+          );
+          expect(selectionFile().readAsStringSync(), before);
+        },
       );
-      expect(text('Sign in to $_second'), findsNothing);
-    });
+    }
   });
 
   group('what cannot be used falls back to the default order', () {
