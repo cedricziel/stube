@@ -15,7 +15,7 @@ import 'src/oauth_client.dart';
 import 'src/secret_store.dart';
 
 export 'src/oauth_client.dart' show BrowserAuthenticator;
-export 'src/secret_store.dart' show SecretStore;
+export 'src/secret_store.dart' show ListableSecretStore, SecretStore;
 
 /// The platform keystore: the iOS Keychain and Android's Keystore-backed
 /// encrypted storage.
@@ -24,7 +24,7 @@ export 'src/secret_store.dart' show SecretStore;
 /// (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), so background work
 /// can read the refresh token while the phone is locked, and a backup restored
 /// on another phone cannot decrypt it.
-class FlutterSecretStore implements SecretStore {
+class FlutterSecretStore implements ListableSecretStore {
   /// Creates the store over [storage], which tests may replace.
   FlutterSecretStore([FlutterSecureStorage? storage])
     : _storage =
@@ -46,6 +46,9 @@ class FlutterSecretStore implements SecretStore {
 
   @override
   Future<void> delete(String key) => _storage.delete(key: key);
+
+  @override
+  Future<List<String>> keys() async => (await _storage.readAll()).keys.toList();
 }
 
 /// The per-app directory the account lock files live in.

@@ -11,7 +11,7 @@ const _subject = 'stube:identity:account:a';
 const _refresh = 'refresh-SECRET-1';
 const _access = 'access-SECRET-1';
 
-class _Store implements SecretStore {
+class _ListableStore implements ListableSecretStore {
   final values = <String, String>{};
   final writes = <String, String>{};
 
@@ -26,6 +26,9 @@ class _Store implements SecretStore {
 
   @override
   Future<void> delete(String key) async => values.remove(key);
+
+  @override
+  Future<List<String>> keys() async => values.keys.toList();
 }
 
 class _Hooks implements SignOutHooks {
@@ -72,12 +75,12 @@ Matcher _failed(AdoptFailure failure) =>
 
 void main() {
   late Directory base;
-  late _Store store;
+  late _ListableStore store;
   late List<Uri> revoked;
 
   setUp(() async {
     base = await Directory.systemTemp.createTemp('stube-sessions-test');
-    store = _Store();
+    store = _ListableStore();
     revoked = [];
   });
 
@@ -205,6 +208,96 @@ void main() {
       Uri.parse('$_origin/oauth/revoke'),
     ], reason: 'the unsaved refresh token is revoked');
     expect(Directory('${base.path}/accounts').listSync(), isEmpty);
+  });
+
+  group('restore', () {
+    Future<AccountRecord> signedIn() async {
+      final result = await sessions().adopt(_server(), _signedIn());
+      return (result as SessionAdopted).session.record;
+    }
+
+    test('restore_returns_the_signed_in_account', () async {
+      final record = await signedIn();
+
+      final restored = await sessions().restore([_server()]);
+
+      expect(restored, hasLength(1));
+      expect(restored.single.record.accountKey, record.accountKey);
+      expect(restored.single.record.household, 'stube:identity:household:h1');
+      expect(restored.single.tokens.accessToken, isNull);
+      expect(store.values, hasLength(1));
+    });
+
+    test('restore_removes_a_record_without_a_secret', () async {
+      final record = await signedIn();
+      store.values.clear();
+
+      final restored = await sessions().restore([_server()]);
+
+      expect(restored, isEmpty);
+      expect(await FileAccountStorage(accountsFile()).load(), isEmpty);
+      expect(
+        Directory('${base.path}/accounts/${record.accountKey}').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('restore_deletes_a_secret_without_a_record', () async {
+      final record = await signedIn();
+      store.values[refreshTokenKey('orphan')] = 'orphan-refresh';
+      store.values['unrelated.key'] = 'kept';
+
+      final restored = await sessions().restore([_server()]);
+
+      expect(restored, hasLength(1));
+      expect(store.values, {
+        refreshTokenKey(record.accountKey): _refresh,
+        'unrelated.key': 'kept',
+      });
+    });
+
+    test('restore_treats_a_corrupt_record_file_as_signed_out', () async {
+      final record = await signedIn();
+      accountsFile().writeAsStringSync('{nope');
+
+      final restored = await sessions().restore([_server()]);
+
+      expect(restored, isEmpty);
+      expect(
+        base.listSync().any((e) => e.path.contains('accounts.json.corrupt-')),
+        isTrue,
+      );
+      expect(
+        store.values.containsKey(refreshTokenKey(record.accountKey)),
+        isFalse,
+        reason: 'the secret of a lost record is an orphan',
+      );
+    });
+
+    test('restore_keeps_an_account_whose_server_is_not_known_yet', () async {
+      await signedIn();
+
+      final restored = await sessions().restore([]);
+
+      expect(restored, isEmpty);
+      expect(store.values, hasLength(1));
+      expect(await FileAccountStorage(accountsFile()).load(), hasLength(1));
+    });
+
+    test('restore_clears_a_lock_a_dead_process_left', () async {
+      final key = accountKeyFor(Uri.parse(_origin), _subject);
+      final locks = Directory('${base.path}/locks')..createSync();
+      File(
+        '${locks.path}/${base64Url.encode(utf8.encode(key)).replaceAll('=', '')}.lock',
+      ).writeAsStringSync('dead');
+      File('${accountsFile().path}.lock').writeAsStringSync('dead');
+
+      await sessions().restore([_server()]);
+      final result = await sessions(lock: const Duration(milliseconds: 150))
+          .adopt(_server(), _signedIn());
+
+      expect(result, isA<SessionAdopted>());
+    });
   });
 
   group('AccountDirectories', () {
