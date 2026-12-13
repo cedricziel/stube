@@ -24,12 +24,15 @@ class PhotosApi {
   );
 
   /// createAlbum
-  Future<PhotosAlbum> createAlbum({required PhotosNewAlbum body}) =>
-      _client.post<PhotosAlbum>(
-        '/api/photos/v1/albums',
-        body: body.toJson(),
-        decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
-      );
+  Future<PhotosAlbum> createAlbum({
+    String? ifMatch,
+    required PhotosNewAlbum body,
+  }) => _client.post<PhotosAlbum>(
+    '/api/photos/v1/albums',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getAlbum
   Future<PhotosAlbum> getAlbum({required String id}) =>
@@ -169,5 +172,17 @@ class PhotosApi {
     body: body.toJson(),
     decode: (json) =>
         PhotosSetStateResult.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateAlbum
+  Future<PhotosAlbum> updateAlbum({
+    required String id,
+    String? ifMatch,
+    required PhotosUpdateAlbum body,
+  }) => _client.patch<PhotosAlbum>(
+    '/api/photos/v1/albums/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
   );
 }

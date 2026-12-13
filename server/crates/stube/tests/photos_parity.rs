@@ -1769,3 +1769,71 @@ async fn photos_add_to_album_rejects_unreplayed_idempotency_key() {
     assert_eq!(album_rows(&f, &album).await, 0);
     f.stop().await;
 }
+
+/// `PATCH /albums/{id}` as `token`, with `If-Match` `revision` when given.
+fn patch_album(
+    f: &Fixture,
+    token: &str,
+    album: &Value,
+    revision: Option<i64>,
+    body: &Value,
+) -> parity::Reply {
+    let mut headers = vec![("Content-Type", "application/json".to_owned())];
+    if let Some(revision) = revision {
+        headers.push(("If-Match", format!("\"{revision}\"")));
+    }
+    f.rest_with_headers(
+        token,
+        "PATCH",
+        &format!("/api/photos/v1/albums/{}", album_uuid(album)),
+        &headers,
+        Some(&body.to_string()),
+    )
+}
+
+/// The arguments of `photos_update_album`: the REST body, the album and the revision.
+fn update_args(album: &Value, revision: i64, body: &Value) -> Value {
+    let mut args = body.clone();
+    let map = args.as_object_mut().unwrap();
+    map.insert("album".to_owned(), album["id"].clone());
+    map.insert("revision".to_owned(), json!(revision));
+    args
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (via_rest, via_mcp) = (new_album(&f, &user, "REST"), new_album(&f, &user, "MCP"));
+    let body = json!({"title": " Alps ", "description": "Snow", "sort": "taken_asc"});
+
+    let rest = patch_album(&f, &user, &via_rest, Some(1), &body);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 1, &body),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(rest.body["title"], "Alps");
+    assert_eq!(rest.body["revision"], 2);
+    assert_eq!(rest.headers["etag"], "\"2\"");
+    // What each surface wrote reads back the same, with the new tag.
+    for album in [&via_rest, &via_mcp] {
+        let read = f.rest(
+            &user,
+            "GET",
+            &format!("/api/photos/v1/albums/{}", album_uuid(album)),
+            None,
+        );
+        assert_eq!(read.headers["etag"], "\"2\"");
+        assert_eq!(read.body["sort"], "taken_asc");
+    }
+    f.stop().await;
+}
