@@ -1437,6 +1437,100 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remove_from_other_members_album_is_404() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 1).await;
+        let elsewhere = household(db.db(), "B").await;
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        for who in [
+            member(db.db(), home, "member").await,
+            member(db.db(), home, "admin").await,
+            member(db.db(), elsewhere, "owner").await,
+        ] {
+            let (status, _, problem) =
+                remove(&app(db.db(), who), &album.to_string(), body.clone(), None).await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        }
+        assert_eq!(rows(db.db(), home, album).await, 1);
+        let (status, _, ok) = remove(&app(db.db(), owner), &album.to_string(), body, None).await;
+        assert_eq!(status, http::StatusCode::OK, "{ok}");
+        assert_eq!(rows(db.db(), home, album).await, 0);
+    }
+
+    #[tokio::test]
+    async fn guest_and_roleless_former_owner_remove_is_404() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 1).await;
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+        let account = owner.account_id().unwrap();
+        let scopes = ["photos:read", "photos:write"].into_iter().collect();
+        let roleless = Principal::mint(PrincipalKind::User, Jti::new("roleless"), scopes)
+            .with_account_id(account)
+            .with_household_id(home);
+
+        for who in [
+            owner
+                .clone()
+                .with_membership_role(stube_sdk::principal::Role::Guest),
+            roleless,
+        ] {
+            let (status, _, problem) =
+                remove(&app(db.db(), who), &album.to_string(), body.clone(), None).await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND, "{problem}");
+        }
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn link_remove_is_403() {
+        let db = database().await;
+        let (home, _, album, photos) = album_holding(db.db(), 1).await;
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let scopes = ["core:read", "photos:read", "photos:write"]
+            .into_iter()
+            .collect();
+        let link = Principal::mint_link(id, home, Jti::new("link"), scopes);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        let (status, _, problem) =
+            remove(&app(db.db(), link), &album.to_string(), body, None).await;
+
+        assert_eq!(status, http::StatusCode::FORBIDDEN, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn remove_with_the_same_key_and_another_body_is_refused() {
+        let db = database().await;
+        let (home, owner, album, photos) = album_holding(db.db(), 2).await;
+        let app = app(db.db(), owner);
+        let first = remove(
+            &app,
+            &album.to_string(),
+            serde_json::json!({"assets": [global_asset(photos[0])]}),
+            Some("k1"),
+        )
+        .await;
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+
+        let other = remove(
+            &app,
+            &album.to_string(),
+            serde_json::json!({"assets": [global_asset(photos[1])]}),
+            Some("k1"),
+        )
+        .await;
+
+        assert!(other.0.is_client_error(), "{}", other.2);
+        assert!(other.1.get("idempotency-replayed").is_none());
+        // The second body was not run: its photo is still in the album.
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
     async fn remove_validation_is_400_problem() {
         let db = database().await;
         let (home, owner, album, photos) = album_holding(db.db(), 1).await;

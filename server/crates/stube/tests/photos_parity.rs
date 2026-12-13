@@ -1813,6 +1813,201 @@ async fn photos_remove_from_album_matches_rest() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_denied_matches_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let (album, photos) = album_with_photos(&f, &user, 1).await;
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let assets = json!([global_photo(photos[0])]);
+
+    let surfaces = Surfaces {
+        rest: f.rest(
+            &other_user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets/remove", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        ),
+        mcp: f.mcp_call(
+            &other_agent,
+            "photos_remove_from_album",
+            &json!({"id": album["id"], "assets": assets}),
+        ),
+    };
+
+    assert_both_not_found(&surfaces, "another member");
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
+/// A member of the fixture's household with `role`, approved for `/mcp`.
+async fn friend_with_role(f: &Fixture, role: &str) -> AccountId {
+    let account = friend(f).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(f.home)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    account
+}
+
+/// An admin, a guest, a member of another household and a share link, each of whom is refused
+/// as the other member is, on both surfaces, and removes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_denied_variants_match_rest() {
+    let f = fixture().await;
+    let (user, _) = album_tokens(&f, f.account);
+    let (album, photos) = album_with_photos(&f, &user, 1).await;
+    let assets = json!([global_photo(photos[0])]);
+    let path = format!("/api/photos/v1/albums/{}/assets/remove", album_uuid(&album));
+    let args = json!({"id": album["id"], "assets": assets});
+    let scopes = "core:read core:write photos:read photos:write";
+
+    for role in ["admin", "guest"] {
+        let who = friend_with_role(&f, role).await;
+        let (rest_token, agent) = album_tokens(&f, who);
+        let surfaces = Surfaces {
+            rest: f.rest(&rest_token, "POST", &path, Some(json!({"assets": assets}))),
+            mcp: f.mcp_call(&agent, "photos_remove_from_album", &args),
+        };
+        assert_both_not_found(&surfaces, role);
+    }
+    // The same account in the other household, where the album is not. Its agent approval is
+    // the home household's, so `/mcp` there is refused before any tool runs.
+    f.join_other().await;
+    let rest = f.rest(
+        &f.token("user", scopes, "/api", f.other),
+        "POST",
+        &path,
+        Some(json!({"assets": assets})),
+    );
+    assert_eq!(rest.status, 404, "{}", rest.text);
+    assert_eq!(rest.problem(), NOT_FOUND);
+    let mcp = f.mcp_call(
+        &f.token("agent", scopes, "/mcp", f.other),
+        "photos_remove_from_album",
+        &args,
+    );
+    assert_eq!(mcp.status, 401, "{}", mcp.text);
+    // A share link is refused on REST and has no way into `/mcp`.
+    let link = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+         token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+         $4, now() + interval '1 hour', $5)",
+    )
+    .bind(link)
+    .bind(f.home)
+    .bind(photos[0])
+    .bind(vec![9_u8; 32])
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let token = f.link_token_with_scope(
+        &GlobalId::from_parts("core", "link", link).unwrap(),
+        "core:read photos:read photos:write",
+    );
+    let rest = f.rest(&token, "POST", &path, Some(json!({"assets": assets})));
+    let mcp = f.mcp_call(&token, "photos_remove_from_album", &args);
+    assert_eq!(rest.status, 403, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:forbidden");
+    assert_eq!(
+        mcp.status, 401,
+        "/mcp takes no link principal: {}",
+        mcp.text
+    );
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_validation_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, _) = album_with_photos(&f, &user, 1).await;
+
+    let too_many: Vec<String> = (0..501).map(|_| global_photo(Uuid::now_v7())).collect();
+    for assets in [
+        json!([]),
+        json!(["not-an-id"]),
+        json!(["stube:files:file:x"]),
+        json!(too_many),
+    ] {
+        let rest = f.rest(
+            &user,
+            "POST",
+            &format!("/api/photos/v1/albums/{}/assets/remove", album_uuid(&album)),
+            Some(json!({"assets": assets})),
+        );
+        let mcp = f.mcp_call(
+            &agent,
+            "photos_remove_from_album",
+            &json!({"id": album["id"], "assets": assets}),
+        );
+
+        assert_eq!(rest.status, 400, "{assets}: {}", rest.text);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        assert_eq!(mcp.status, 200, "{assets}: {}", mcp.text);
+        assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:validation");
+        assert_eq!(mcp.tool_problem()["status"], 400);
+        assert_eq!(
+            mcp.tool_problem()["errors"][0]["pointer"],
+            rest.body["errors"][0]["pointer"],
+            "{assets}"
+        );
+    }
+    // An id that is not an album's is refused before any lookup.
+    let wrong = f.mcp_call(
+        &agent,
+        "photos_remove_from_album",
+        &json!({"id": global_photo(Uuid::now_v7()), "assets": [global_photo(Uuid::now_v7())]}),
+    );
+    assert_eq!(wrong.tool_problem()["status"], 400, "{}", wrong.text);
+    assert_eq!(wrong.tool_problem()["errors"][0]["pointer"], "/id");
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
+/// As `photos_add_to_album_rejects_unreplayed_idempotency_key`: the host neither strips nor
+/// replays the key, so the tool's schema refuses it and nothing is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_rejects_unreplayed_idempotency_key() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, photos) = album_with_photos(&f, &user, 1).await;
+    let body =
+        json!({"id": album["id"], "assets": [global_photo(photos[0])], "idempotency_key": "k1"});
+
+    for _ in 0..2 {
+        let mcp = f.mcp_call(&agent, "photos_remove_from_album", &body);
+        assert_eq!(mcp.status, 200, "{}", mcp.text);
+        assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+        assert_eq!(
+            mcp.tool_problem()["type"],
+            "urn:stube:problem:validation",
+            "{}",
+            mcp.text
+        );
+        assert!(
+            mcp.text.contains("'idempotency_key' was unexpected"),
+            "{}",
+            mcp.text
+        );
+    }
+    assert_eq!(album_rows(&f, &album).await, 1);
+    f.stop().await;
+}
+
 /// The host only reserves `idempotency_key` (mcp-host 10.1 to 10.3 are open): it neither
 /// strips nor replays it, so the tool's schema refuses it and nothing is added. When 10.1 and
 /// 10.2 land, a retry with the same key replays the first answer and this test changes with
