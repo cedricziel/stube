@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/server_connect_screen.dart';
+import 'package:photos/sign_in_step.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -146,6 +147,13 @@ void main() {
           registry: ServerRegistry.release(
             httpClient: network.client,
             storage: storage,
+          ),
+          signIn: (server, title, notice, useAnotherAddress) => SignInStep(
+            server: server,
+            title: title,
+            notice: notice,
+            onSignIn: () {},
+            onUseAnotherAddress: useAnotherAddress,
           ),
           onAdded: onAdded,
         ),
@@ -614,18 +622,15 @@ void main() {
   });
 
   group('a connected server', () {
-    testWidgets('shows_the_origin_and_name_and_offers_no_sign_in', (
-      tester,
-    ) async {
+    testWidgets('shows_the_origin_and_name_and_offers_sign_in', (tester) async {
       await pumpScreen(tester, _Network());
 
       await connect(tester, 'HOME.example.org:443');
 
       expect(find.text('Connected to $_home'), findsOneWidget);
       expect(find.text('Home'), findsOneWidget);
-      expect(find.text('Sign-in comes in the next update.'), findsOneWidget);
       final signIn = find.widgetWithText(FilledButton, 'Sign in');
-      expect(tester.widget<FilledButton>(signIn).onPressed, isNull);
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
       expect(field(), findsNothing);
       expect((await storage.load()).single.origin, Uri.parse(_home));
     });

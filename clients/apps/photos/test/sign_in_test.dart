@@ -1,0 +1,251 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jose_plus/jose.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/main.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'support/app_fixture.dart';
+import 'support/identity_fixture.dart';
+
+const _failed = "Sign-in didn't finish. Try again.";
+const _notRemembered =
+    "Signed in. This phone couldn't save which account to open next time.";
+
+/// Sessions whose sign-in is kept or refused as the test says.
+class _Sessions extends AccountSessions {
+  _Sessions(Directory base, SecretStore secrets, this.refuse)
+    : super(
+        base: base,
+        secrets: secrets,
+        hooks: const AccountSignOutHooks.none(),
+      );
+
+  final bool refuse;
+
+  @override
+  Future<AdoptResult> adopt(Server server, SignInSucceeded result) async =>
+      refuse
+      ? const AdoptFailed(AdoptFailure.noRefreshToken)
+      : super.adopt(server, result);
+}
+
+void main() {
+  late JsonWebKey key;
+  late Phone phone;
+  late FakeBrowser browser;
+  late FakeServer server;
+
+  setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
+
+  setUp(() async {
+    phone = await Phone.create();
+    browser = FakeBrowser();
+    server = FakeServer(key)..browser = browser;
+  });
+
+  tearDown(() => phone.dispose());
+
+  File selectionFile() => File('${phone.accounts.path}/selection.json');
+  Map<String, Object?> stored() =>
+      jsonDecode(selectionFile().readAsStringSync()) as Map<String, Object?>;
+  final alexKey = accountKeyFor(Uri.parse(home), subject);
+
+  /// A saved, checked server the person chose to follow and has not signed in to.
+  Future<void> followHome(WidgetTester tester, {String? account}) async {
+    await real(tester, () => phone.seed(signIn: false));
+    selectionFile().writeAsStringSync(
+      jsonEncode({'account': account, 'pendingServer': home}),
+    );
+  }
+
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    bool refuseAdopt = false,
+    Future<void> Function(File, String)? write,
+    List<String>? log,
+  }) async {
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: server.client,
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        browser: browser,
+        lockTimeout: const Duration(milliseconds: 500),
+        selectionWrite: write,
+        selectionLog: log?.add,
+        createSessions: (base) => _Sessions(base, phone.secrets, refuseAdopt),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Finder text(String value) => find.text(value);
+  Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+  Future<void> tapSignIn(WidgetTester tester, bool Function() done) async {
+    await tester.tap(button('Sign in'));
+    await settle(tester, done: done);
+    await elapse(tester);
+  }
+
+  bool signedInAsAlex() => text('Signed in as Alex').evaluate().isNotEmpty;
+
+  group('signing in from the sign-in step', () {
+    testWidgets('opens_the_browser_and_lands_on_the_signed_in_screen', (
+      tester,
+    ) async {
+      await followHome(tester);
+      await pumpApp(tester);
+      expect(text('Sign in to $home'), findsOneWidget);
+
+      await tapSignIn(tester, signedInAsAlex);
+
+      expect(text('Signed in as Alex'), findsOneWidget);
+      final request = browser.opened.single;
+      expect(request.origin, home);
+      expect(request.path, '/oauth/authorize');
+      expect(request.queryParameters['client_id'], appClientId);
+      expect(
+        request.queryParameters['redirect_uri'],
+        'https://stube.58lab.org/oauth/app-callback/photos',
+      );
+      expect(request.queryParameters['code_challenge_method'], 'S256');
+      expect(
+        request.queryParameters['scope'],
+        allOf(contains('offline_access'), isNot(contains('instance:admin'))),
+      );
+      expect(server.tokenRequests.single['code'], 'code-1');
+      expect(
+        stored(),
+        {'account': alexKey.toString(), 'pendingServer': null},
+        reason:
+            'the account is the one to open next time, and nothing is pending',
+      );
+    });
+
+    testWidgets(
+      'the_new_account_beats_an_older_live_one_now_and_after_a_restart',
+      (tester) async {
+        await real(tester, () async {
+          await phone.seed(signIn: false);
+          await phone.sessions().adopt(
+            serverAt(home),
+            signedIn(
+              account: 'stube:identity:account:dan',
+              name: 'Dan',
+              sid: 'sid-dan',
+              refresh: 'refresh-dan',
+            ),
+          );
+        });
+        selectionFile().writeAsStringSync(
+          jsonEncode({'account': null, 'pendingServer': home}),
+        );
+        await pumpApp(tester);
+        expect(text('Sign in to $home'), findsOneWidget);
+        expect(find.textContaining('Open Dan'), findsOneWidget);
+
+        await tapSignIn(tester, signedInAsAlex);
+
+        expect(text('Signed in as Alex'), findsOneWidget, reason: 'at once');
+        await tester.pumpWidget(const SizedBox());
+        await pumpApp(tester);
+
+        await settle(tester, done: signedInAsAlex);
+        await elapse(tester);
+        expect(
+          text('Signed in as Alex'),
+          findsOneWidget,
+          reason: 'after a restart',
+        );
+        expect(browser.opened, hasLength(1), reason: 'no second sign-in');
+        expect(phone.secrets.values.values, contains(refreshToken));
+      },
+    );
+
+    testWidgets('a_sign_in_that_cannot_be_kept_leaves_the_selection_alone', (
+      tester,
+    ) async {
+      await followHome(tester);
+      final before = selectionFile().readAsStringSync();
+      await pumpApp(tester, refuseAdopt: true);
+      final files = phone.files();
+
+      await tapSignIn(tester, () => text(_failed).evaluate().isNotEmpty);
+
+      expect(text(_failed), findsOneWidget);
+      expect(
+        button('Sign in'),
+        findsOneWidget,
+        reason: 'the person can try again',
+      );
+      expect(selectionFile().readAsStringSync(), before);
+      expect(
+        phone.files()[selectionFile().path.substring(phone.root.path.length)],
+        before,
+      );
+      expect(
+        phone.files().keys,
+        files.keys,
+        reason: 'nothing else was written',
+      );
+    });
+
+    testWidgets('a_selection_that_cannot_be_saved_keeps_the_person_signed_in', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await followHome(tester);
+      final before = selectionFile().readAsStringSync();
+      final log = <String>[];
+      await pumpApp(
+        tester,
+        write: (file, contents) async =>
+            throw const FileSystemException('SENTINEL /data/user/0/x'),
+        log: log,
+      );
+
+      await tapSignIn(tester, signedInAsAlex);
+
+      expect(text('Signed in as Alex'), findsOneWidget);
+      expectLiveNotice(tester, _notRemembered);
+      expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(log, ['selection_write_failed']);
+      expect(selectionFile().readAsStringSync(), before);
+      expect(
+        phone.secrets.values.values,
+        contains(refreshToken),
+        reason: 'still signed in',
+      );
+      semantics.dispose();
+    });
+  });
+
+  group('signing in right after connecting', () {
+    testWidgets('a_new_server_signs_in_from_the_connected_step', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      await tester.enterText(find.byType(TextField), 'home.example.org');
+      await tester.pump();
+      await tester.tap(button('Connect'));
+      await settle(
+        tester,
+        done: () => text('Connected to $home').evaluate().isNotEmpty,
+      );
+      expect(text('Connected to $home'), findsOneWidget);
+
+      await tapSignIn(tester, signedInAsAlex);
+
+      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(
+        browser.opened.single.queryParameters['scope'],
+        allOf(contains('photos:read'), contains('files:read')),
+      );
+      expect(stored()['account'], alexKey.toString());
+    });
+  });
+}

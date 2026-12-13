@@ -1,0 +1,125 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'app_fixture.dart';
+
+const _callback = 'https://stube.58lab.org/oauth/app-callback/photos';
+
+String _base64Url(List<int> bytes) =>
+    base64UrlEncode(bytes).replaceAll('=', '');
+
+String _segment(Map<String, Object?> json) =>
+    _base64Url(utf8.encode(jsonEncode(json)));
+
+/// The browser: records the authorization request and answers with a callback.
+class FakeBrowser implements BrowserAuthenticator {
+  /// Answers a callback built from the request, as the server's page would.
+  Uri? Function(Uri request) answer = approve;
+
+  /// Every authorization request the app opened.
+  final opened = <Uri>[];
+
+  /// A person who approved: the code, the app's own `state` and the server's `iss`.
+  static Uri approve(Uri request) => Uri.parse(_callback).replace(
+    queryParameters: {
+      'code': 'code-1',
+      'state': request.queryParameters['state']!,
+      'iss': home,
+    },
+  );
+
+  /// A callback that carries another attempt's `state`.
+  static Uri wrongState(Uri request) => Uri.parse(
+    _callback,
+  ).replace(queryParameters: {'code': 'code-1', 'state': 'other', 'iss': home});
+
+  /// A person who closed the browser.
+  static Uri? close(Uri request) => null;
+
+  /// Holds the sheet open until it completes, as a person who is still signing in.
+  Completer<void>? gate;
+
+  @override
+  Future<Uri?> authenticate(Uri authorizationUrl) async {
+    opened.add(authorizationUrl);
+    await gate?.future;
+    return answer(authorizationUrl);
+  }
+}
+
+/// A Stube server that discovers, publishes its keys and mints tokens for [subject].
+class FakeServer {
+  FakeServer(this.key);
+
+  /// The key the ID tokens are signed with and the JWKS publishes.
+  final JsonWebKey key;
+
+  /// The browser whose last request holds the `nonce` the ID token must echo.
+  late FakeBrowser browser;
+
+  /// The token requests the app made.
+  final tokenRequests = <Map<String, String>>[];
+
+  http.Client get client => MockClient((request) async {
+    switch (request.url.path) {
+      case '/.well-known/stube':
+        return _json({
+          'name': 'Home',
+          'version': '0.1.0',
+          'public_url': home,
+          'modules': [
+            {'id': 'files', 'version': '0.1.0', 'api': '/api/files/v1'},
+            {'id': 'photos', 'version': '0.1.0', 'api': '/api/photos/v1'},
+          ],
+          'links': {
+            'openid-configuration': '$home/.well-known/openid-configuration',
+          },
+        });
+      case '/.well-known/openid-configuration':
+        return _json({
+          'issuer': home,
+          'authorization_endpoint': '$home/oauth/authorize',
+          'token_endpoint': '$home/oauth/token',
+          'jwks_uri': '$home/.well-known/jwks.json',
+        });
+      case '/.well-known/jwks.json':
+        return _json({
+          'keys': [key.toJson()],
+        });
+      case '/oauth/token':
+        tokenRequests.add(request.bodyFields);
+        return _json(_tokens());
+    }
+    return http.Response('', 404);
+  });
+
+  Map<String, Object?> _tokens() {
+    final nonce = browser.opened.last.queryParameters['nonce'];
+    final input =
+        '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
+        '${_segment({'iss': home, 'aud': appClientId, 'sub': subject, 'sid': 'session-1', 'name': 'Alex', 'exp': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+    final signature = _base64Url(
+      key.sign(utf8.encode(input), algorithm: 'RS256'),
+    );
+    return {
+      'access_token':
+          'e30.${_segment({'sub': subject, 'sid': 'session-1', 'hh': 'stube:identity:household:h1'})}.sig',
+      'refresh_token': refreshToken,
+      'id_token': '$input.$signature',
+      'token_type': 'Bearer',
+      'expires_in': 3600,
+      'scope': 'openid profile offline_access core:read core:write',
+    };
+  }
+
+  http.Response _json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+}
