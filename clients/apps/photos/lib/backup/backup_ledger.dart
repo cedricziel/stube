@@ -241,6 +241,42 @@ final class BackupLedger {
     ),
   );
 
+  /// `hashing` to `done` for a resource whose fresh hash equals the content its
+  /// Files link already holds (a metadata-only change, or an unchanged resource
+  /// of an edited asset): the link, its name and its content identity stay, the
+  /// upload state, attempts and problem are cleared, and no upload or relink
+  /// happens. Refused with [LedgerInvalidTransition], writing nothing, unless
+  /// the row is `hashing` with a fresh hash, has a link, and blake3 and size
+  /// both equal `file_blake3` and `file_size`.
+  ///
+  /// This is the call after `uploadPlanFor` answers `AlreadyBackedUp`; the
+  /// engine order (pending: not built yet) is `recordHash`, `uploadPlanFor`,
+  /// then this when equal, or `markUploading` before the uploader, `markLinking`,
+  /// link under the edited name and `markDone` when different.
+  Future<void> keepLinkedFile(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    final same =
+        row.status == 'hashing' &&
+        row.fileId != null &&
+        row.blake3 != null &&
+        row.blake3 == row.fileBlake3 &&
+        row.size != null &&
+        row.size == row.fileSize;
+    if (!same) throw LedgerInvalidTransition(from: row.status, to: 'done');
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('done'),
+        uploadUrl: Value(null),
+        idemKey: Value(null),
+        uploadBlake3: Value(null),
+        uploadSize: Value(null),
+        attempts: Value(0),
+        lastProblem: Value(null),
+      ),
+    );
+  });
+
   /// Gives up on a resource without failing it, keeping the reason code.
   Future<void> markSkipped(AssetKey key, {required String problem}) async =>
       _transition(
