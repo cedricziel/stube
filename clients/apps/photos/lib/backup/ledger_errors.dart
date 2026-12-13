@@ -79,8 +79,12 @@ final class LedgerUnknownDevice extends LedgerException {
 /// The driver's own exception can carry the statement and its values, which are
 /// server, account and device identifiers; this one carries nothing.
 final class LedgerWriteFailed extends LedgerException {
-  /// A write failed; the cause is deliberately dropped.
-  const LedgerWriteFailed();
+  /// A write failed; the cause's text is deliberately dropped.
+  const LedgerWriteFailed({this.causeType = ''});
+
+  /// The runtime type of the cause (for example `SqliteException`), never its
+  /// message: a programming error surfaces by type and stack trace, not text.
+  final String causeType;
 
   @override
   String toString() => 'LedgerWriteFailed';
@@ -98,8 +102,12 @@ final class LedgerUploadStateMismatch extends LedgerException {
 
 /// The database failed a read; like [LedgerWriteFailed] it carries nothing.
 final class LedgerReadFailed extends LedgerException {
-  /// A read failed; the cause is deliberately dropped.
-  const LedgerReadFailed();
+  /// A read failed; the cause's text is deliberately dropped.
+  const LedgerReadFailed({this.causeType = ''});
+
+  /// The runtime type of the cause (for example `SqliteException`), never its
+  /// message: a programming error surfaces by type and stack trace, not text.
+  final String causeType;
 
   @override
   String toString() => 'LedgerReadFailed';

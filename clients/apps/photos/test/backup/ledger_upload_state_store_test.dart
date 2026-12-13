@@ -131,6 +131,65 @@ void main() {
     }
   });
 
+  test('load_for_an_unknown_device_fails', () async {
+    final misbound = LedgerUploadStateStore(ledger, 'dev-2');
+    await expectLater(
+      misbound.load(_itemKey),
+      throwsA(isA<LedgerUnknownDevice>()),
+    );
+    // An unknown asset on a known device is simply nothing saved.
+    expect(
+      await store.load(ItemKeyCodec.encode('never-seen', 'photo')),
+      isNull,
+    );
+  });
+
+  Future<void> expectNothingSaved() async {
+    final row = (await ledger.asset(_asset))!;
+    expect(
+      (row.uploadUrl, row.idemKey, row.uploadBlake3, row.uploadSize),
+      (null, null, null, null),
+    );
+  }
+
+  test('a_late_save_after_done_writes_nothing', () async {
+    await uploading();
+    await ledger.markLinking(_asset);
+    await ledger.markDone(_asset, fileId: 'f', fileName: 'n');
+
+    await expectLater(
+      store.save(_itemKey, _state()),
+      throwsA(isA<LedgerUploadStateMismatch>()),
+    );
+    await expectNothingSaved();
+    expect((await ledger.asset(_asset))!.status, 'done');
+  });
+
+  test('a_late_save_after_skip_writes_nothing', () async {
+    await hashed();
+    await ledger.markSkipped(_asset, problem: 'excluded-by-policy');
+
+    await expectLater(
+      store.save(_itemKey, _state()),
+      throwsA(isA<LedgerUploadStateMismatch>()),
+    );
+    await expectNothingSaved();
+  });
+
+  test('a_late_save_after_a_rescan_writes_nothing', () async {
+    await uploading();
+    await ledger.recordScan('dev-1', [
+      ScannedResource(localId: _local, resource: 'photo', modifiedAt: _t1),
+    ]);
+    expect((await ledger.asset(_asset))!.status, 'pending');
+
+    await expectLater(
+      store.save(_itemKey, _state()),
+      throwsA(isA<LedgerUploadStateMismatch>()),
+    );
+    await expectNothingSaved();
+  });
+
   test('clear_removes_only_the_upload_columns', () async {
     await uploading();
     await store.save(_itemKey, _state(path: '/api/v1/blobs/uploads/u1'));

@@ -32,28 +32,35 @@ final class BackupLedger {
   /// Opens (creating on first use) the ledger on [executor].
   ///
   /// Throws [LedgerSchemaTooNew] when the file was written by a newer app and
-  /// [LedgerScopeMismatch] when it already holds a device of another scope.
-  /// The executor is closed on failure and the file is left untouched.
+  /// [LedgerScopeMismatch] when it already holds a device of another scope; any
+  /// driver or executor failure (also while migrating) becomes a
+  /// [LedgerReadFailed]. The executor is closed on every failure path and the
+  /// file is left untouched.
   static Future<BackupLedger> open(
     QueryExecutor executor,
     AccountScope scope,
   ) async {
     final db = LedgerDatabase(executor);
     try {
-      final foreign =
-          await (db.select(db.devices)
-                ..where(
-                  (d) =>
-                      d.server.equals(scope.server).not() |
-                      d.account.equals(scope.account).not(),
-                )
-                ..limit(1))
-              .getSingleOrNull();
-      if (foreign != null) {
-        throw const LedgerScopeMismatch();
-      }
+      final foreign = await _mapDriverErrors(
+        () =>
+            (db.select(db.devices)
+                  ..where(
+                    (d) =>
+                        d.server.equals(scope.server).not() |
+                        d.account.equals(scope.account).not(),
+                  )
+                  ..limit(1))
+                .getSingleOrNull(),
+        (type) => LedgerReadFailed(causeType: type),
+      );
+      if (foreign != null) throw const LedgerScopeMismatch();
     } on Object {
-      await db.close();
+      try {
+        await db.close();
+      } on Object {
+        // The original failure is the one to report.
+      }
       rethrow;
     }
     return BackupLedger._(scope, db);
@@ -83,8 +90,12 @@ final class BackupLedger {
       rootFolderId: Value(rootFolderId),
       createdAt: createdAt.toUtc().millisecondsSinceEpoch,
     );
-    await _guard(() => _db.into(_db.devices).insert(row));
-    return (_db.select(_db.devices)..where((d) => d.id.equals(id))).getSingle();
+    return _tx(() async {
+      await _db.into(_db.devices).insert(row);
+      return (_db.select(
+        _db.devices,
+      )..where((d) => d.id.equals(id))).getSingle();
+    });
   }
 
   /// Every device of this ledger's scope, oldest first.
@@ -115,7 +126,7 @@ final class BackupLedger {
       );
       final modifiedAt = r.modifiedAt.toUtc().millisecondsSinceEpoch;
       final takenAt = r.takenAt?.toUtc().millisecondsSinceEpoch;
-      final row = await asset(key);
+      final row = await _byKey(key).getSingleOrNull();
       if (row == null) {
         await _db
             .into(_db.assets)
@@ -155,9 +166,12 @@ final class BackupLedger {
     return ScanSummary(added: added, changed: changed, unchanged: unchanged);
   });
 
-  /// The row for [key], or null.
-  Future<AssetRow?> asset(AssetKey key) =>
-      _read(() => _byKey(key).getSingleOrNull());
+  /// The row for [key], or null; an unregistered device throws
+  /// [LedgerUnknownDevice] like every other access.
+  Future<AssetRow?> asset(AssetKey key) => _read(() async {
+    await _requireDevice(key.deviceId);
+    return _byKey(key).getSingleOrNull();
+  });
 
   /// `pending` to `hashing`. The fresh hash is dropped, so [markUploading] and
   /// [markLinking] need a new [recordHash], also after a crash mid-hashing; a
@@ -260,9 +274,13 @@ final class BackupLedger {
   /// server created the upload, its URL, together with the content they belong
   /// to.
   ///
-  /// [blake3] and [size] must equal the row's fresh hash. With no fresh hash, or
-  /// a different one, this throws [LedgerUploadStateMismatch] and writes
-  /// nothing, so a stored upload never outlives the content it was made for.
+  /// The engine marks a resource `uploading` before it calls the uploader, so
+  /// the row must be `uploading`, and [blake3] and [size] must equal its fresh
+  /// hash. Any other status, no fresh hash or a different one throws
+  /// [LedgerUploadStateMismatch] and writes nothing: a late save never outlives
+  /// the content or the step it was made for. [clearUploadState] is allowed in
+  /// any status, and reading the state is status-agnostic (the content identity
+  /// gates it; `done` already clears it).
   Future<void> saveUploadState(
     AssetKey key, {
     required String blake3,
@@ -271,7 +289,7 @@ final class BackupLedger {
     String? uploadUrl,
   }) => _tx(() async {
     final row = await _require(key);
-    if (row.blake3 != blake3 || row.size != size) {
+    if (row.status != 'uploading' || row.blake3 != blake3 || row.size != size) {
       throw const LedgerUploadStateMismatch();
     }
     await _update(
@@ -375,10 +393,10 @@ final class BackupLedger {
 
   // No driver exception leaves the ledger (see _mapDriverErrors).
   Future<T> _guard<T>(Future<T> Function() write) =>
-      _mapDriverErrors(write, const LedgerWriteFailed());
+      _mapDriverErrors(write, (type) => LedgerWriteFailed(causeType: type));
 
   Future<T> _read<T>(Future<T> Function() read) =>
-      _mapDriverErrors(read, const LedgerReadFailed());
+      _mapDriverErrors(read, (type) => LedgerReadFailed(causeType: type));
 
   Future<AssetRow> _require(AssetKey key) async {
     await _requireDevice(key.deviceId);
@@ -419,16 +437,17 @@ final class BackupLedger {
 
 // Whatever the driver throws (SqliteException, DriftWrappedException,
 // DriftRemoteException from an isolate executor, a closed database) can carry a
-// statement and its values, so only a fixed code leaves; the stack trace stays.
+// statement and its values, so only a fixed code and the cause's type leave;
+// the stack trace stays.
 Future<T> _mapDriverErrors<T>(
   Future<T> Function() body,
-  LedgerException failure,
+  LedgerException Function(String causeType) failure,
 ) async {
   try {
     return await body();
   } on LedgerException {
     rethrow;
-  } on Object catch (_, stack) {
-    Error.throwWithStackTrace(failure, stack);
+  } on Object catch (cause, stack) {
+    Error.throwWithStackTrace(failure(cause.runtimeType.toString()), stack);
   }
 }
