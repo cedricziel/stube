@@ -95,6 +95,13 @@ class Assets extends Table {
   /// The upload's idempotency key.
   TextColumn get idemKey => text().nullable()();
 
+  /// BLAKE3 of the content [uploadUrl] and [idemKey] belong to. [blake3] is the
+  /// latest fresh hash and may differ; an upload resumes only when they match.
+  TextColumn get uploadBlake3 => text().nullable()();
+
+  /// Byte length of the content [uploadUrl] and [idemKey] belong to.
+  IntColumn get uploadSize => integer().nullable()();
+
   /// The Files entry this resource is linked to once done.
   TextColumn get fileId => text().nullable()();
 

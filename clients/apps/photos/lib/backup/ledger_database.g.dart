@@ -603,6 +603,28 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _uploadBlake3Meta = const VerificationMeta(
+    'uploadBlake3',
+  );
+  @override
+  late final GeneratedColumn<String> uploadBlake3 = GeneratedColumn<String>(
+    'upload_blake3',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _uploadSizeMeta = const VerificationMeta(
+    'uploadSize',
+  );
+  @override
+  late final GeneratedColumn<int> uploadSize = GeneratedColumn<int>(
+    'upload_size',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _fileIdMeta = const VerificationMeta('fileId');
   @override
   late final GeneratedColumn<String> fileId = GeneratedColumn<String>(
@@ -647,6 +669,8 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     lastProblem,
     uploadUrl,
     idemKey,
+    uploadBlake3,
+    uploadSize,
     fileId,
     fileName,
     takenAt,
@@ -742,6 +766,21 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         idemKey.isAcceptableOrUnknown(data['idem_key']!, _idemKeyMeta),
       );
     }
+    if (data.containsKey('upload_blake3')) {
+      context.handle(
+        _uploadBlake3Meta,
+        uploadBlake3.isAcceptableOrUnknown(
+          data['upload_blake3']!,
+          _uploadBlake3Meta,
+        ),
+      );
+    }
+    if (data.containsKey('upload_size')) {
+      context.handle(
+        _uploadSizeMeta,
+        uploadSize.isAcceptableOrUnknown(data['upload_size']!, _uploadSizeMeta),
+      );
+    }
     if (data.containsKey('file_id')) {
       context.handle(
         _fileIdMeta,
@@ -813,6 +852,14 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         DriftSqlType.string,
         data['${effectivePrefix}idem_key'],
       ),
+      uploadBlake3: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}upload_blake3'],
+      ),
+      uploadSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}upload_size'],
+      ),
       fileId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}file_id'],
@@ -870,6 +917,13 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
   /// The upload's idempotency key.
   final String? idemKey;
 
+  /// BLAKE3 of the content [uploadUrl] and [idemKey] belong to. [blake3] is the
+  /// latest fresh hash and may differ; an upload resumes only when they match.
+  final String? uploadBlake3;
+
+  /// Byte length of the content [uploadUrl] and [idemKey] belong to.
+  final int? uploadSize;
+
   /// The Files entry this resource is linked to once done.
   final String? fileId;
 
@@ -890,6 +944,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     this.lastProblem,
     this.uploadUrl,
     this.idemKey,
+    this.uploadBlake3,
+    this.uploadSize,
     this.fileId,
     this.fileName,
     this.takenAt,
@@ -917,6 +973,12 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     }
     if (!nullToAbsent || idemKey != null) {
       map['idem_key'] = Variable<String>(idemKey);
+    }
+    if (!nullToAbsent || uploadBlake3 != null) {
+      map['upload_blake3'] = Variable<String>(uploadBlake3);
+    }
+    if (!nullToAbsent || uploadSize != null) {
+      map['upload_size'] = Variable<int>(uploadSize);
     }
     if (!nullToAbsent || fileId != null) {
       map['file_id'] = Variable<String>(fileId);
@@ -951,6 +1013,12 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       idemKey: idemKey == null && nullToAbsent
           ? const Value.absent()
           : Value(idemKey),
+      uploadBlake3: uploadBlake3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(uploadBlake3),
+      uploadSize: uploadSize == null && nullToAbsent
+          ? const Value.absent()
+          : Value(uploadSize),
       fileId: fileId == null && nullToAbsent
           ? const Value.absent()
           : Value(fileId),
@@ -980,6 +1048,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       lastProblem: serializer.fromJson<String?>(json['lastProblem']),
       uploadUrl: serializer.fromJson<String?>(json['uploadUrl']),
       idemKey: serializer.fromJson<String?>(json['idemKey']),
+      uploadBlake3: serializer.fromJson<String?>(json['uploadBlake3']),
+      uploadSize: serializer.fromJson<int?>(json['uploadSize']),
       fileId: serializer.fromJson<String?>(json['fileId']),
       fileName: serializer.fromJson<String?>(json['fileName']),
       takenAt: serializer.fromJson<int?>(json['takenAt']),
@@ -1000,6 +1070,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       'lastProblem': serializer.toJson<String?>(lastProblem),
       'uploadUrl': serializer.toJson<String?>(uploadUrl),
       'idemKey': serializer.toJson<String?>(idemKey),
+      'uploadBlake3': serializer.toJson<String?>(uploadBlake3),
+      'uploadSize': serializer.toJson<int?>(uploadSize),
       'fileId': serializer.toJson<String?>(fileId),
       'fileName': serializer.toJson<String?>(fileName),
       'takenAt': serializer.toJson<int?>(takenAt),
@@ -1018,6 +1090,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     Value<String?> lastProblem = const Value.absent(),
     Value<String?> uploadUrl = const Value.absent(),
     Value<String?> idemKey = const Value.absent(),
+    Value<String?> uploadBlake3 = const Value.absent(),
+    Value<int?> uploadSize = const Value.absent(),
     Value<String?> fileId = const Value.absent(),
     Value<String?> fileName = const Value.absent(),
     Value<int?> takenAt = const Value.absent(),
@@ -1033,6 +1107,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     lastProblem: lastProblem.present ? lastProblem.value : this.lastProblem,
     uploadUrl: uploadUrl.present ? uploadUrl.value : this.uploadUrl,
     idemKey: idemKey.present ? idemKey.value : this.idemKey,
+    uploadBlake3: uploadBlake3.present ? uploadBlake3.value : this.uploadBlake3,
+    uploadSize: uploadSize.present ? uploadSize.value : this.uploadSize,
     fileId: fileId.present ? fileId.value : this.fileId,
     fileName: fileName.present ? fileName.value : this.fileName,
     takenAt: takenAt.present ? takenAt.value : this.takenAt,
@@ -1054,6 +1130,12 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           : this.lastProblem,
       uploadUrl: data.uploadUrl.present ? data.uploadUrl.value : this.uploadUrl,
       idemKey: data.idemKey.present ? data.idemKey.value : this.idemKey,
+      uploadBlake3: data.uploadBlake3.present
+          ? data.uploadBlake3.value
+          : this.uploadBlake3,
+      uploadSize: data.uploadSize.present
+          ? data.uploadSize.value
+          : this.uploadSize,
       fileId: data.fileId.present ? data.fileId.value : this.fileId,
       fileName: data.fileName.present ? data.fileName.value : this.fileName,
       takenAt: data.takenAt.present ? data.takenAt.value : this.takenAt,
@@ -1074,6 +1156,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           ..write('lastProblem: $lastProblem, ')
           ..write('uploadUrl: $uploadUrl, ')
           ..write('idemKey: $idemKey, ')
+          ..write('uploadBlake3: $uploadBlake3, ')
+          ..write('uploadSize: $uploadSize, ')
           ..write('fileId: $fileId, ')
           ..write('fileName: $fileName, ')
           ..write('takenAt: $takenAt')
@@ -1094,6 +1178,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     lastProblem,
     uploadUrl,
     idemKey,
+    uploadBlake3,
+    uploadSize,
     fileId,
     fileName,
     takenAt,
@@ -1113,6 +1199,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           other.lastProblem == this.lastProblem &&
           other.uploadUrl == this.uploadUrl &&
           other.idemKey == this.idemKey &&
+          other.uploadBlake3 == this.uploadBlake3 &&
+          other.uploadSize == this.uploadSize &&
           other.fileId == this.fileId &&
           other.fileName == this.fileName &&
           other.takenAt == this.takenAt);
@@ -1130,6 +1218,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
   final Value<String?> lastProblem;
   final Value<String?> uploadUrl;
   final Value<String?> idemKey;
+  final Value<String?> uploadBlake3;
+  final Value<int?> uploadSize;
   final Value<String?> fileId;
   final Value<String?> fileName;
   final Value<int?> takenAt;
@@ -1146,6 +1236,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.lastProblem = const Value.absent(),
     this.uploadUrl = const Value.absent(),
     this.idemKey = const Value.absent(),
+    this.uploadBlake3 = const Value.absent(),
+    this.uploadSize = const Value.absent(),
     this.fileId = const Value.absent(),
     this.fileName = const Value.absent(),
     this.takenAt = const Value.absent(),
@@ -1163,6 +1255,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.lastProblem = const Value.absent(),
     this.uploadUrl = const Value.absent(),
     this.idemKey = const Value.absent(),
+    this.uploadBlake3 = const Value.absent(),
+    this.uploadSize = const Value.absent(),
     this.fileId = const Value.absent(),
     this.fileName = const Value.absent(),
     this.takenAt = const Value.absent(),
@@ -1184,6 +1278,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Expression<String>? lastProblem,
     Expression<String>? uploadUrl,
     Expression<String>? idemKey,
+    Expression<String>? uploadBlake3,
+    Expression<int>? uploadSize,
     Expression<String>? fileId,
     Expression<String>? fileName,
     Expression<int>? takenAt,
@@ -1201,6 +1297,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       if (lastProblem != null) 'last_problem': lastProblem,
       if (uploadUrl != null) 'upload_url': uploadUrl,
       if (idemKey != null) 'idem_key': idemKey,
+      if (uploadBlake3 != null) 'upload_blake3': uploadBlake3,
+      if (uploadSize != null) 'upload_size': uploadSize,
       if (fileId != null) 'file_id': fileId,
       if (fileName != null) 'file_name': fileName,
       if (takenAt != null) 'taken_at': takenAt,
@@ -1220,6 +1318,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Value<String?>? lastProblem,
     Value<String?>? uploadUrl,
     Value<String?>? idemKey,
+    Value<String?>? uploadBlake3,
+    Value<int?>? uploadSize,
     Value<String?>? fileId,
     Value<String?>? fileName,
     Value<int?>? takenAt,
@@ -1237,6 +1337,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       lastProblem: lastProblem ?? this.lastProblem,
       uploadUrl: uploadUrl ?? this.uploadUrl,
       idemKey: idemKey ?? this.idemKey,
+      uploadBlake3: uploadBlake3 ?? this.uploadBlake3,
+      uploadSize: uploadSize ?? this.uploadSize,
       fileId: fileId ?? this.fileId,
       fileName: fileName ?? this.fileName,
       takenAt: takenAt ?? this.takenAt,
@@ -1280,6 +1382,12 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     if (idemKey.present) {
       map['idem_key'] = Variable<String>(idemKey.value);
     }
+    if (uploadBlake3.present) {
+      map['upload_blake3'] = Variable<String>(uploadBlake3.value);
+    }
+    if (uploadSize.present) {
+      map['upload_size'] = Variable<int>(uploadSize.value);
+    }
     if (fileId.present) {
       map['file_id'] = Variable<String>(fileId.value);
     }
@@ -1309,6 +1417,8 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
           ..write('lastProblem: $lastProblem, ')
           ..write('uploadUrl: $uploadUrl, ')
           ..write('idemKey: $idemKey, ')
+          ..write('uploadBlake3: $uploadBlake3, ')
+          ..write('uploadSize: $uploadSize, ')
           ..write('fileId: $fileId, ')
           ..write('fileName: $fileName, ')
           ..write('takenAt: $takenAt, ')
@@ -2156,6 +2266,8 @@ typedef $$AssetsTableCreateCompanionBuilder = AssetsCompanion Function({
   Value<String?> lastProblem,
   Value<String?> uploadUrl,
   Value<String?> idemKey,
+  Value<String?> uploadBlake3,
+  Value<int?> uploadSize,
   Value<String?> fileId,
   Value<String?> fileName,
   Value<int?> takenAt,
@@ -2173,6 +2285,8 @@ typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
   Value<String?> lastProblem,
   Value<String?> uploadUrl,
   Value<String?> idemKey,
+  Value<String?> uploadBlake3,
+  Value<int?> uploadSize,
   Value<String?> fileId,
   Value<String?> fileName,
   Value<int?> takenAt,
@@ -2240,6 +2354,16 @@ class $$AssetsTableFilterComposer
 
   ColumnFilters<String> get idemKey => $composableBuilder(
     column: $table.idemKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get uploadBlake3 => $composableBuilder(
+    column: $table.uploadBlake3,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get uploadSize => $composableBuilder(
+    column: $table.uploadSize,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2323,6 +2447,16 @@ class $$AssetsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get uploadBlake3 => $composableBuilder(
+    column: $table.uploadBlake3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get uploadSize => $composableBuilder(
+    column: $table.uploadSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get fileId => $composableBuilder(
     column: $table.fileId,
     builder: (column) => ColumnOrderings(column),
@@ -2385,6 +2519,16 @@ class $$AssetsTableAnnotationComposer
   GeneratedColumn<String> get idemKey =>
       $composableBuilder(column: $table.idemKey, builder: (column) => column);
 
+  GeneratedColumn<String> get uploadBlake3 => $composableBuilder(
+    column: $table.uploadBlake3,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get uploadSize => $composableBuilder(
+    column: $table.uploadSize,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get fileId =>
       $composableBuilder(column: $table.fileId, builder: (column) => column);
 
@@ -2434,6 +2578,8 @@ class $$AssetsTableTableManager
                 Value<String?> lastProblem = const Value.absent(),
                 Value<String?> uploadUrl = const Value.absent(),
                 Value<String?> idemKey = const Value.absent(),
+                Value<String?> uploadBlake3 = const Value.absent(),
+                Value<int?> uploadSize = const Value.absent(),
                 Value<String?> fileId = const Value.absent(),
                 Value<String?> fileName = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
@@ -2450,6 +2596,8 @@ class $$AssetsTableTableManager
                 lastProblem: lastProblem,
                 uploadUrl: uploadUrl,
                 idemKey: idemKey,
+                uploadBlake3: uploadBlake3,
+                uploadSize: uploadSize,
                 fileId: fileId,
                 fileName: fileName,
                 takenAt: takenAt,
@@ -2468,6 +2616,8 @@ class $$AssetsTableTableManager
                 Value<String?> lastProblem = const Value.absent(),
                 Value<String?> uploadUrl = const Value.absent(),
                 Value<String?> idemKey = const Value.absent(),
+                Value<String?> uploadBlake3 = const Value.absent(),
+                Value<int?> uploadSize = const Value.absent(),
                 Value<String?> fileId = const Value.absent(),
                 Value<String?> fileName = const Value.absent(),
                 Value<int?> takenAt = const Value.absent(),
@@ -2484,6 +2634,8 @@ class $$AssetsTableTableManager
                 lastProblem: lastProblem,
                 uploadUrl: uploadUrl,
                 idemKey: idemKey,
+                uploadBlake3: uploadBlake3,
+                uploadSize: uploadSize,
                 fileId: fileId,
                 fileName: fileName,
                 takenAt: takenAt,
