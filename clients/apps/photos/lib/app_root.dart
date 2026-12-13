@@ -83,6 +83,7 @@ class AppRoot extends StatefulWidget {
     required this.secrets,
     this.lockTimeout,
     this.createSessions,
+    this.debugServers,
     super.key,
   });
 
@@ -100,6 +101,10 @@ class AppRoot extends StatefulWidget {
 
   /// Builds the account sessions over a granted folder; a test passes one that records calls.
   final AccountSessions Function(Directory base)? createSessions;
+
+  /// Whether plain-http servers on loopback are allowed, as in debug builds (the default of a
+  /// debug build). A release build follows only https, and never offers a move to anything else.
+  final bool? debugServers;
 
   @override
   State<AppRoot> createState() => _AppRootState();
@@ -143,7 +148,7 @@ class _AppRootState extends State<AppRoot> {
 
   /// The servers and sessions over a granted folder.
   Future<_Services> _build(AppStorage storage, Directory base) async {
-    final registry = kDebugMode
+    final registry = (widget.debugServers ?? kDebugMode)
         ? ServerRegistry.debug(
             httpClient: widget.httpClient,
             storage: FileServerStorage(storage.serversFile),
@@ -289,6 +294,10 @@ class _AppRootState extends State<AppRoot> {
   ) async {
     final old = canonicalOrigin(server.origin);
     final moved = canonicalOrigin(proposal.publicUrl);
+    if (proposal.publicUrl.scheme != 'https' &&
+        !(widget.debugServers ?? kDebugMode)) {
+      return _insecureClaim(server);
+    }
     if (!mounted) {
       return _unchecked(server);
     }
@@ -308,24 +317,65 @@ class _AppRootState extends State<AppRoot> {
       ),
     );
     if (confirmed != true) {
-      return _unchecked(server);
+      // Keeping the old address or going back is a choice, not a failure.
+      return _TryAgain(
+        'Kept $old. Try again to check it, or use a different address.',
+        refresh: server,
+      );
     }
+    final AddServerResult switched;
     try {
-      final switched = await registry.confirmSwitch(proposal);
-      if (switched is ServerAdded) {
-        return _SignIn(
-          switched.server,
-          '$old has moved to $moved. Sign in there to continue.',
-        );
-      }
+      switched = await registry.confirmSwitch(proposal);
     } on Object {
-      // Falls through to the page below.
+      return _TryAgain(
+        "Couldn't switch $old to $moved right now. Try again.",
+        refresh: server,
+      );
     }
-    return _TryAgain(
-      "Couldn't switch $old to $moved right now. Try again.",
-      refresh: server,
-    );
+    switch (switched) {
+      case ServerAdded(:final server):
+        return _SignIn(
+          server,
+          'You chose to follow $old to $moved. Sign in to $moved.',
+        );
+      case ServerSwitchRequired():
+        return _TryAgain(
+          "Couldn't switch $old to $moved right now. Try again.",
+          refresh: server,
+        );
+      case AddServerRejected(:final problem):
+        switch (problem) {
+          case AddServerProblem.unreachable:
+            return _TryAgain(
+              "Couldn't reach $moved. Check your connection and try again.",
+              refresh: server,
+            );
+          case AddServerProblem.notAStubeServer:
+            return _TryAgain(
+              "$moved didn't answer like a Stube server, so nothing changed. "
+              "If you're on a public Wi-Fi or behind a proxy, sign in to the "
+              'network and try again, or use a different address.',
+              refresh: server,
+            );
+          case AddServerProblem.signInConfigurationInvalid:
+            return _TryAgain(
+              "$moved's sign-in setup can't be used, so nothing changed. Use a "
+              'different address.',
+              refresh: server,
+              canRetry: false,
+            );
+          case AddServerProblem.httpsRequired:
+            return _insecureClaim(server);
+        }
+    }
   }
+
+  static _TryAgain _insecureClaim(Server server) => _TryAgain(
+    "${canonicalOrigin(server.origin)} pointed to an address that isn't "
+    'secure. Use a different address.',
+    refresh: server,
+    canRetry: false,
+  );
 
   static _TryAgain _unchecked(Server server) => _TryAgain(
     "Couldn't check ${canonicalOrigin(server.origin)} right now. Try again.",

@@ -23,6 +23,7 @@ class StubeApp extends StatefulWidget {
     this.secrets,
     this.lockTimeout,
     this.createSessions,
+    this.debugServers,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -41,6 +42,9 @@ class StubeApp extends StatefulWidget {
 
   /// Builds the account sessions over a granted folder; a test passes one that records calls.
   final AccountSessions Function(Directory base)? createSessions;
+
+  /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
+  final bool? debugServers;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -66,6 +70,7 @@ class _StubeAppState extends State<StubeApp> {
         secrets: _secrets,
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,
+        debugServers: widget.debugServers,
       ),
     );
   }

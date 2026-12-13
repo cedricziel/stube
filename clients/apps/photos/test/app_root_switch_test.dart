@@ -34,32 +34,57 @@ Map<String, Object?> _openId(String origin) => {
   'jwks_uri': '$origin/.well-known/jwks.json',
 };
 
+/// How the address the old server points to answers.
+enum _Moved { answers, notStube, unavailable, throws, badSetup, foreignIssuer }
+
 void main() {
   late Phone phone;
   late List<Uri> asked;
-  var movedAnswers = true;
+  late List<http.BaseRequest> sent;
+  var moved = _Moved.answers;
+  var claim = _moved;
   Completer<void>? gate;
   final runner = ExclusionRunner();
 
   setUp(() async {
     phone = await Phone.create();
     asked = [];
-    movedAnswers = true;
+    sent = [];
+    moved = _Moved.answers;
+    claim = _moved;
     gate = null;
   });
   tearDown(() => phone.dispose());
 
-  /// The saved server says it lives at [_moved]; [_moved] answers while [movedAnswers].
+  /// The saved server says it lives at [claim]; [_moved] answers as [moved] says.
   http.Client network() => MockClient((request) async {
     asked.add(request.url);
+    sent.add(request);
     await gate?.future;
     final origin = request.url.origin;
-    if (origin == _moved && !movedAnswers) {
-      return http.Response('SENTINEL /data/user/0/secret.json', 404);
+    if (origin == _moved) {
+      switch (moved) {
+        case _Moved.answers:
+          break;
+        case _Moved.notStube:
+          return http.Response('SENTINEL /data/user/0/secret.json', 404);
+        case _Moved.unavailable:
+          return http.Response('SENTINEL', 503);
+        case _Moved.throws:
+          throw StateError('SENTINEL /data/user/0/secret.json');
+        case _Moved.badSetup:
+          if (request.url.path == '/.well-known/openid-configuration') {
+            return http.Response('SENTINEL', 404);
+          }
+        case _Moved.foreignIssuer:
+          if (request.url.path == '/.well-known/openid-configuration') {
+            return _json(_openId('https://evil.example.org'));
+          }
+      }
     }
     return switch (request.url.path) {
       '/.well-known/stube' => _json(
-        _discovery(origin, publicUrl: origin == home ? _moved : null),
+        _discovery(origin, publicUrl: origin == home ? claim : null),
       ),
       '/.well-known/openid-configuration' => _json(_openId(origin)),
       _ => http.Response('', 404),
@@ -70,7 +95,7 @@ void main() {
   int homeRequests() => asked.where((u) => u.origin == home).length;
 
   /// An account at [home] whose server was saved but never confirmed, on a phone that grants.
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {bool debugServers = true}) async {
     runner.install();
     runner.answer = true;
     await real(tester, () async {
@@ -83,6 +108,7 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
+        debugServers: debugServers,
       ),
     );
     await settle(tester);
@@ -157,6 +183,12 @@ void main() {
       );
 
       expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('You chose to follow $home to $_moved. Sign in to $_moved.'),
+        findsOneWidget,
+        reason: 'the move stays a claim the person accepted',
+      );
+      expect(find.textContaining('verified'), findsNothing);
       expect(movedRequests(), greaterThan(0));
       final saved = await real(
         tester,
@@ -218,8 +250,13 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
 
       expect(
-        text("Couldn't check $home right now. Try again."),
+        text('Kept $home. Try again to check it, or use a different address.'),
         findsOneWidget,
+      );
+      expect(
+        find.textContaining("Couldn't"),
+        findsNothing,
+        reason: 'a choice is not a failure',
       );
       expect(retry(), findsOneWidget);
       expect(text('Use a different address'), findsOneWidget);
@@ -297,24 +334,222 @@ void main() {
       expect(homeRequests(), 1);
     });
 
-    testWidgets('a_new_address_that_cannot_be_used_leaves_a_way_out', (
+    /// Picks "Use <new>" and waits for the page that follows.
+    Future<void> useIt(WidgetTester tester) async {
+      await tester.tap(text('Use $_moved'));
+      await settle(tester);
+    }
+
+    testWidgets('a_new_address_that_does_not_answer_like_a_stube_server', (
       tester,
     ) async {
       await pump(tester);
-      movedAnswers = false;
+      moved = _Moved.notStube;
       final files = phone.files();
       await askAgain(tester);
 
-      await tester.tap(text('Use $_moved'));
-      await settle(tester);
+      await useIt(tester);
 
       expect(
-        find.textContaining("Couldn't switch $home to $_moved"),
+        text(
+          "$_moved didn't answer like a Stube server, so nothing changed. If "
+          "you're on a public Wi-Fi or behind a proxy, sign in to the network "
+          'and try again, or use a different address.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(retry(), findsOneWidget, reason: 'a proxy looks the same');
+      expect(text('Use a different address'), findsOneWidget);
+      expect(phone.files(), files, reason: 'nothing saved');
+    });
+
+    testWidgets('a_new_address_that_is_down_offers_try_again', (tester) async {
+      await pump(tester);
+      moved = _Moved.unavailable;
+      await askAgain(tester);
+
+      await useIt(tester);
+
+      expect(
+        text("Couldn't reach $_moved. Check your connection and try again."),
         findsOneWidget,
       );
       expect(retry(), findsOneWidget);
+    });
+
+    for (final (name, mode) in [
+      ('bad_sign_in_setup', _Moved.badSetup),
+      ('a_sign_in_setup_for_another_issuer', _Moved.foreignIssuer),
+    ]) {
+      testWidgets('a_new_address_with_${name}_has_only_a_way_out', (
+        tester,
+      ) async {
+        await pump(tester);
+        moved = mode;
+        final files = phone.files();
+        await askAgain(tester);
+
+        await useIt(tester);
+
+        expect(
+          text(
+            "$_moved's sign-in setup can't be used, so nothing changed. Use a "
+            'different address.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Try again'),
+          findsNothing,
+          reason: 'it will not change',
+        );
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Use a different address'),
+              )
+              .onPressed,
+          isNotNull,
+          reason: 'the way out is the primary action',
+        );
+        expect(find.textContaining('SENTINEL'), findsNothing);
+        expect(phone.files(), files);
+      });
+    }
+
+    const insecure =
+        "$home pointed to an address that isn't secure. Use a different address.";
+
+    testWidgets('a_release_build_never_offers_a_cleartext_address', (
+      tester,
+    ) async {
+      claim = 'http://moved.example.org';
+      await pump(tester, debugServers: false);
+
+      await tester.tap(retry());
+      await settle(tester);
+
+      expect(text(insecure), findsOneWidget);
+      expect(
+        find.textContaining('Use http'),
+        findsNothing,
+        reason: 'no prompt',
+      );
+      expect(find.text('Try again'), findsNothing);
+      expect(
+        asked.where((u) => u.host == 'moved.example.org'),
+        isEmpty,
+        reason: 'nothing is sent to a cleartext address',
+      );
+    });
+
+    testWidgets('a_debug_build_still_refuses_cleartext_beyond_loopback', (
+      tester,
+    ) async {
+      claim = 'http://moved.example.org';
+      await pump(tester);
+      await tester.tap(retry());
+      await settle(
+        tester,
+        done: () => find.textContaining('Use http').evaluate().isNotEmpty,
+      );
+
+      await tester.tap(find.textContaining('Use http'));
+      await settle(tester);
+
+      expect(text(insecure), findsOneWidget);
+      expect(asked.where((u) => u.host == 'moved.example.org'), isEmpty);
+    });
+
+    testWidgets('going_back_from_the_prompt_is_a_choice_not_a_failure', (
+      tester,
+    ) async {
+      await pump(tester);
+      final files = phone.files();
+      await askAgain(tester);
+
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+
+      expect(
+        text('Kept $home. Try again to check it, or use a different address.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining("Couldn't"), findsNothing);
+      expect(movedRequests(), 0);
+      expect(phone.files(), files);
+    });
+
+    testWidgets('a_switch_that_throws_ends_on_a_stable_page', (tester) async {
+      await pump(tester);
+      moved = _Moved.throws;
+      final files = phone.files();
+      await askAgain(tester);
+
+      await useIt(tester);
+
+      expect(
+        text("Couldn't switch $home to $_moved right now. Try again."),
+        findsOneWidget,
+      );
+      expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(find.textContaining('StateError'), findsNothing);
+      expect(retry(), findsOneWidget);
       expect(text('Use a different address'), findsOneWidget);
       expect(phone.files(), files, reason: 'nothing saved');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a_second_try_after_a_failed_switch_asks_again_first', (
+      tester,
+    ) async {
+      await pump(tester);
+      moved = _Moved.unavailable;
+      await askAgain(tester);
+      await useIt(tester);
+      final afterFirst = movedRequests();
+      expect(afterFirst, greaterThan(0));
+      moved = _Moved.answers;
+
+      await askAgain(tester);
+
+      expect(text('Use $_moved'), findsOneWidget, reason: 'asked again');
+      expect(
+        movedRequests(),
+        afterFirst,
+        reason: 'nothing sent before the answer',
+      );
+      await useIt(tester);
+      expect(movedRequests(), greaterThan(afterFirst));
+    });
+
+    testWidgets('the_new_address_only_ever_sees_plain_discovery_requests', (
+      tester,
+    ) async {
+      await pump(tester);
+      await askAgain(tester);
+      await tester.tap(text('Use $_moved'));
+      await settle(
+        tester,
+        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+      );
+
+      final toMoved = sent.where((r) => r.url.origin == _moved).toList();
+      expect(toMoved, isNotEmpty);
+      for (final request in toMoved) {
+        expect(request.method, 'GET');
+        expect(
+          request.url.path,
+          anyOf('/.well-known/stube', '/.well-known/openid-configuration'),
+        );
+        expect(request.url.hasQuery, isFalse);
+        expect(
+          request.headers.keys.map((k) => k.toLowerCase()),
+          isNot(anyOf(contains('authorization'), contains('cookie'))),
+          reason: 'no credentials before the person signs in there',
+        );
+      }
     });
   });
 }
