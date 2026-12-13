@@ -35,6 +35,8 @@ afterEach(() => {
 interface Options {
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers a timeline request before the default one does; `undefined` leaves it to the default. */
+  readonly timeline?: (url: URL) => Response | Promise<Response> | undefined;
 }
 
 function open(path: string, options: Options = {}) {
@@ -52,6 +54,8 @@ function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;
+    if (answered) return Promise.resolve(answered);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(
         json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } }),
@@ -268,6 +272,92 @@ describe("Albums screen", () => {
     await screen.findByText("Something broke");
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Couldn't load more albums");
+    });
+  });
+
+  describe("coming back from Albums to another view", () => {
+    const BUCKETS = "/api/photos/v1/timeline/buckets";
+    const view = (url: URL) => `${url.searchParams.get("view") ?? ""}/${url.searchParams.get("kind") ?? ""}`;
+    /** The second a view's one photo was taken at, so the tiles of two views tell apart. */
+    const SECONDS: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
+    const tileFor = (url: URL) => ({
+      id: asset(Number(SECONDS[view(url)])),
+      taken_local: `2026-07-12T10:00:${SECONDS[view(url)] ?? "00"}`,
+      w: 1200,
+      h: 800,
+      kind: url.searchParams.get("kind") ?? "photo",
+      favourite: false,
+      thumbhash: null,
+      thumb_v: "v1",
+    });
+    const viewsOf = (url: URL) =>
+      url.pathname === BUCKETS
+        ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } })
+        : json({ items: [tileFor(url)] }, { headers: { "content-type": "application/json", etag: `"c-${view(url)}"` } });
+    const photoAt = (second: string) => screen.findByRole("option", { name: new RegExp(`10:00:${second}`) });
+
+    it("albums_to_changed_view_loads_new_timeline", async () => {
+      const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      await photoAt("01");
+
+      app.ctx.navigate("/albums");
+      await screen.findByText("Album 1");
+      app.ctx.navigate("/?view=favourites");
+
+      await photoAt("02");
+      expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
+      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
+      expect(app.requests).toContain(`${BUCKETS}?view=favourites`);
+    });
+
+    it("albums_to_changed_kind_loads_new_timeline", async () => {
+      const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      await photoAt("01");
+
+      app.ctx.navigate("/albums");
+      await screen.findByText("Album 1");
+      app.ctx.navigate("/?kind=video");
+
+      await photoAt("03");
+      expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
+      expect(app.requests).toContain(`${BUCKETS}?view=timeline&kind=video`);
+    });
+
+    it("albums_to_unchanged_query_reuses_timeline", async () => {
+      const app = open("/?view=favourites", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      const tile = await photoAt("02");
+      const before = app.requests.filter((request) => request.includes("timeline")).length;
+
+      app.ctx.navigate("/albums");
+      await screen.findByText("Album 1");
+      app.ctx.navigate("/?view=favourites");
+
+      expect(await photoAt("02")).toBe(tile);
+      expect(app.requests.filter((request) => request.includes("timeline"))).toHaveLength(before);
+    });
+
+    it("stale_response_from_old_view_is_dropped", async () => {
+      let release: (response: Response) => void = () => undefined;
+      const held = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      const app = open("/", {
+        albums: () => pageOf([album(1)]),
+        timeline: (url) => (url.pathname === `${BUCKETS}/2026-07` && view(url) === "timeline/" ? held : viewsOf(url)),
+      });
+      await waitFor(() => {
+        expect(app.requests).toContain(`${BUCKETS}/2026-07?view=timeline`);
+      });
+
+      app.ctx.navigate("/albums");
+      await screen.findByText("Album 1");
+      app.ctx.navigate("/?view=favourites");
+      await photoAt("02");
+      release(viewsOf(new URL(`http://stube.test${BUCKETS}/2026-07?view=timeline`)));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
+      expect(screen.getByRole("option", { name: /10:00:02/ })).not.toBeNull();
     });
   });
 });
