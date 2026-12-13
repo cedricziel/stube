@@ -189,7 +189,13 @@
     if (!newer) return;
     entry.revision = album.revision;
     items = [
-      { ...held, title: album.title, description: album.description, updated_at: album.updated_at },
+      {
+        ...held,
+        title: album.title,
+        description: album.description,
+        cover: album.cover,
+        updated_at: album.updated_at,
+      },
       ...items.filter((item) => item.id !== album.id),
     ];
   }
