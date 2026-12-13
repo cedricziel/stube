@@ -87,6 +87,30 @@ class PhotosApi {
         PhotosTimelineBucketContents.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listAlbumAssets
+  Future<PhotosAlbumAssetPage> listAlbumAssets({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosAlbumAssetPage>(
+    '/api/photos/v1/albums/${id}/assets',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) =>
+        PhotosAlbumAssetPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listAlbumAssets, all pages.
+  Stream<PhotosTimelineBucketItem> listAlbumAssetsAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/albums/${id}/assets',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) =>
+        PhotosTimelineBucketItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listAlbums
   Future<PhotosAlbumPage> listAlbums({
     String? filter,
