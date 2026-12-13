@@ -22,6 +22,7 @@ References: mobile-apps group 17 ("Photos app: onboarding (scope `app-photos`)")
 
 - [ ] 3.1 Bring the connect screen, the sign-in step and the signed-in screen to the interactive journey; check: widget tests at 320 dp with text scale 2x (no overflow), 48 dp targets, and focus on the result or error. This does not wait on group 17.
 - [ ] 3.2 Keep the retrofit to presentation; check: `flutter test` for the app passes unchanged.
+- [x] 3.3 Commission a board for an account or sign-in state only when it introduces a motif that no `stube_ui` component or token covers. The account choice and "Open <other>" choices, the pending-server exits and "Don't follow", the in-flight, abandoned and cancelled sign-in, quiet notices and Back use existing components and tokens, so none needs a board; check: `clients/apps/photos/lib/sign_in_step.dart`, `sign_in_panel.dart` and `app_root.dart` take every colour, size and spacing from `StubeTokens` and the theme, `make check-dart-visuals` passes, and the result is "none needed": `scripts/check-dart-visuals.py` exits 0 and those files hold no literal colour, text style or spacing.
 
 ## 4. Photos phone: boards and builds (scope `app-photos`)
 
