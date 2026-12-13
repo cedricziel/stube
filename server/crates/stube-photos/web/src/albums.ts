@@ -501,6 +501,38 @@ export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
   return { kind: "failed", message: "The photo couldn't be removed from the album" };
 }
 
+/**
+ * What removing a selection did, in a sentence, built only from the server's own answer: the photos
+ * it removed and the ones it did not find in the album (its only reason to skip). `notSent` counts
+ * the selected photos that were left out of the request because a removal of them was already
+ * pending; they are said as such and not counted as either.
+ */
+export function removeSummary(result: RemoveResult, notSent = 0): string {
+  const removed = result.removed.length;
+  const missing = result.skipped.length;
+  const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
+  const parts: string[] = [];
+  if (removed > 0) parts.push(`Removed ${photos(removed)} from this album.`);
+  if (missing > 0)
+    parts.push(`${photos(missing)} ${missing === 1 ? "was" : "were"} no longer in it.`);
+  if (notSent > 0)
+    parts.push(
+      `${photos(notSent)} already being removed ${notSent === 1 ? "was" : "were"} left out.`,
+    );
+  if (removed > 0)
+    parts.push(removed === 1 ? "It's still in your library." : "They're still in your library.");
+  return parts.length > 0 ? parts.join(" ") : "No photos were removed from this album.";
+}
+
+/** What a failed removal of a selection says: the server's own title when it gave one. */
+export function bulkRemoveFailure(error: unknown): string {
+  if (error instanceof ProblemError && error.status !== 404 && error.status !== 403) {
+    const title = error.title.trim();
+    if (error.type !== "about:blank" && title !== "") return title;
+  }
+  return removeFailure(error).message;
+}
+
 /** What a failed removal says; a missing or forbidden album is gone for the member alike. */
 export function removeFailure(error: unknown): Extract<RemoveAnswer, { kind: "failed" }> {
   if (error instanceof ProblemError && (error.status === 404 || error.status === 403))
@@ -529,7 +561,8 @@ export function addSummary(result: AddResult): string {
 /** The module-relative path of one album: its whole global id as ONE encoded path segment. */
 export const albumPath = (id: string): string => `${ALBUMS_PATH}/${encodeURIComponent(id)}`;
 
-const ALBUM_ID = /^stube:photos:album:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ALBUM_ID =
+  /^stube:photos:album:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type AlbumRoute =
   | { readonly kind: "list" }
