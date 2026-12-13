@@ -447,6 +447,67 @@ export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUI
   };
 }
 
+/** What `POST /albums/{id}/assets/remove` answers: the one reason a photo is skipped is `not-found`. */
+export interface RemoveResult {
+  readonly removed: readonly string[];
+  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+}
+
+/**
+ * Takes photos out of an album; they stay in the library. `key` is the `Idempotency-Key`: a retry of
+ * the same request carries the same one and the same bytes, so a lost answer never records a second
+ * removal.
+ */
+export async function removeFromAlbum(
+  api: ApiAccess,
+  id: string,
+  assetIds: readonly string[],
+  key: string,
+  signal?: AbortSignal,
+): Promise<RemoveResult> {
+  const response = await api.fetch(`${restPath(id)}/assets/remove`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
+    body: JSON.stringify({ assets: canonicalAssetIds(assetIds) }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) return throwProblem(response, "The photos could not be removed");
+  return (await response.json()) as RemoveResult;
+}
+
+/** One key per album and photo set, as for an add: the same set keeps its key, a changed one gets a new. */
+export const createRemoveKeyHolder = createAddKeyHolder;
+
+/** What the viewer says once a photo is out of the album; the photo itself is not deleted. */
+export const REMOVED_MESSAGE = "Removed from this album. It's still in your library.";
+
+/** What the viewer says when the server did not find the photo in the album. */
+export const NOT_IN_ALBUM_MESSAGE = "That photo isn't in this album any more.";
+
+/** What removing one photo came to, for the screen that asked. */
+export type RemoveAnswer =
+  | { readonly kind: "removed" | "gone"; readonly message: string }
+  | { readonly kind: "failed"; readonly message: string };
+
+/**
+ * What the answer to a removal of the single photo `id` is. The photo is `removed` or it was
+ * `skipped`, which is `gone`: it was not in the album for the caller. Any other answer is not one
+ * this client can tell more about, and is a failure that may be tried again.
+ */
+export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
+  if (result.removed.includes(id)) return { kind: "removed", message: REMOVED_MESSAGE };
+  if (result.skipped.some((skipped) => skipped.id === id))
+    return { kind: "gone", message: NOT_IN_ALBUM_MESSAGE };
+  return { kind: "failed", message: "The photo couldn't be removed from the album" };
+}
+
+/** What a failed removal says; a missing or forbidden album is gone for the member alike. */
+export function removeFailure(error: unknown): Extract<RemoveAnswer, { kind: "failed" }> {
+  if (error instanceof ProblemError && (error.status === 404 || error.status === 403))
+    return { kind: "failed", message: "This album isn't available any more" };
+  return { kind: "failed", message: "The photo couldn't be removed from the album" };
+}
+
 const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
 
 /**

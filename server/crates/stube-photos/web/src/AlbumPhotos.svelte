@@ -4,7 +4,16 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
-  import { listAlbumAssets, staleCursor } from "./albums.ts";
+  import {
+    createRemoveKeyHolder,
+    listAlbumAssets,
+    removeAnswer,
+    removeFailure,
+    removeFromAlbum,
+    retriesWithSameKey,
+    staleCursor,
+    type RemoveAnswer,
+  } from "./albums.ts";
   import PhotoTile from "./PhotoTile.svelte";
   import Viewer from "./Viewer.svelte";
   import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
@@ -22,6 +31,8 @@
     onannounce,
     ontitle,
     onstale,
+    canRemove = false,
+    onremoved,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -38,6 +49,10 @@
      * screen says and does nothing).
      */
     onstale: () => Promise<"changed" | "same" | "left">;
+    /** Whether the viewer offers "Remove from album": the album is the member's own. */
+    canRemove?: boolean;
+    /** A photo left the album: the album is read again for its revision and cover. */
+    onremoved?: () => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -224,6 +239,52 @@
     viewerOpen = true;
   }
 
+  /** One key per photo removed, kept while an answer may still be lost. */
+  const removeKeys = createRemoveKeyHolder();
+
+  /**
+   * Asks for one photo to leave the album. Nothing shown changes here: the viewer that asked calls
+   * `removed` once it has put its own state in order. A retry sends the same key and bytes; an answer
+   * the server stored, whatever it said, ends the key.
+   */
+  async function remove(assetId: string): Promise<RemoveAnswer> {
+    const key = removeKeys.keyFor(id, [assetId]);
+    try {
+      const result = await removeFromAlbum(api, id, [assetId], key, controller.signal);
+      removeKeys.release(key);
+      return removeAnswer(result, assetId);
+    } catch (error) {
+      if (!retriesWithSameKey(error)) removeKeys.release(key);
+      return removeFailure(error);
+    }
+  }
+
+  /** The screen was left, or a viewer is on screen again: neither is for this screen to move focus in. */
+  const notMine = (): boolean => controller.signal.aborted || viewerOpen;
+
+  /**
+   * The photo is out of the album: the grid drops it, the album is read again, and the listing is
+   * read again behind it. Focus is only moved here when no viewer is open (one that is open keeps its
+   * own); what was said is said here only when the viewer was not showing that photo, as it says it.
+   */
+  async function removed(assetId: string, answer: RemoveAnswer): Promise<void> {
+    if (controller.signal.aborted) return;
+    const inViewer = viewerOpen && viewerId === assetId;
+    const at = items.findIndex((candidate) => candidate.id === assetId);
+    items = items.filter((candidate) => candidate.id !== assetId);
+    if (activeId === assetId) activeId = (items[at] ?? items[at - 1])?.id ?? null;
+    onremoved?.();
+    void revalidate();
+    if (!inViewer) onannounce(answer.message);
+    if (viewerOpen) return;
+    await tick();
+    if (notMine()) return;
+    const held = document.activeElement;
+    if (held !== null && held !== document.body) return;
+    if (items.length > 0 && box?.isConnected) box.focus();
+    else ontitle();
+  }
+
   /** Counts the re-reads started; only the latest one may replace what is shown. */
   let revalidation = 0;
 
@@ -361,6 +422,9 @@
     {openFile}
     canDownload={true}
     canChangeState={true}
+    {canRemove}
+    onremove={remove}
+    onremoved={removed}
     onstate={revalidate}
     {onannounce}
     {signal}
