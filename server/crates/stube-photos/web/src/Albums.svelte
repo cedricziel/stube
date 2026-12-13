@@ -95,13 +95,38 @@
     }
   }
 
-  /** A new album goes to the top of the list as it is, with no read of the list. */
+  /** The album a create made while the list was in error; the list is read again for it. */
+  let recovering: AlbumSummary | null = null;
+
+  /**
+   * A new album goes to the top of the list as it is, with no read of the list. From the error
+   * state there is no list to put it in, so the list is read again instead.
+   */
   function inserted(album: AlbumSummary): void {
+    if (status === "error") {
+      recovering = album;
+      void recover(album);
+      return;
+    }
     items = [album, ...items.filter((item) => item.id !== album.id)];
     onannounce("Album created");
   }
 
-  async function focusAlbum(album: AlbumSummary): Promise<void> {
+  /**
+   * Reads the list again after a create from the error state. The album exists either way: if the
+   * read works, its tile takes focus; if not, the problem stays, and the heading takes it.
+   */
+  async function recover(album: AlbumSummary): Promise<void> {
+    await load();
+    if (recovering?.id === album.id) recovering = null;
+    if (controller.signal.aborted) return;
+    onannounce("Album created");
+    await focusAlbum(album, true);
+  }
+
+  async function focusAlbum(album: AlbumSummary, recovered = false): Promise<void> {
+    // The dialog closing is not the end of a create that is still reading the list again.
+    if (!recovered && recovering?.id === album.id) return;
     await tick();
     // With no tile to take it, the heading does; the button that opened the dialog may be gone.
     (
@@ -128,7 +153,7 @@
 >
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
-    {#if status === "ready" && items.length > 0}{@render newAlbum()}{/if}
+    {#if (status === "ready" && items.length > 0) || status === "error"}{@render newAlbum()}{/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
