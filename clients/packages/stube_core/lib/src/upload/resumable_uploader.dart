@@ -200,6 +200,7 @@ class ResumableUploader {
     while (true) {
       final length = min(_chunk(call.limits), size - offset);
       final last = offset + length == size;
+      call.progress.sent(offset + length);
       final response = await _append(
         cancel,
         path,
@@ -375,9 +376,19 @@ final class _Call {
 final class _Progress {
   var _best = -1;
   var _rounds = 0;
+  int? _sentTo;
+
+  /// Notes that an append up to [end] is about to be sent.
+  void sent(int end) => _sentTo = max(_sentTo ?? 0, end);
 
   /// Notes an offset the server reported; a new furthest one ends the streak.
+  ///
+  /// What the server holds never goes back, and never passes what this call sent, so
+  /// either is a contract violation.
   void seen(int offset) {
+    if (offset < _best) throw violation;
+    final sent = _sentTo;
+    if (sent != null && offset > sent) throw violation;
     if (offset > _best) {
       _best = offset;
       _rounds = 0;

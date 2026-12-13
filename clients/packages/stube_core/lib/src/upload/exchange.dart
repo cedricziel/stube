@@ -32,6 +32,7 @@ Never refuseAnswer(http.Response response) {
   final kind = switch (status) {
     >= 200 && < 300 => UploadFailureKind.contractViolation,
     401 => UploadFailureKind.authRetry,
+    403 => UploadFailureKind.forbidden,
     409 => UploadFailureKind.offsetMismatch,
     404 || 410 => UploadFailureKind.uploadGone,
     413 => UploadFailureKind.payloadTooLarge,
@@ -75,10 +76,12 @@ String verifyCreated(
     parseAppendSizes(response.headers['upload-limit']) ?? (throw violation);
 
 /// The limits a `HEAD` answer advertises, held to what a creation must say: exactly one
-/// `max-size` that admits [size] bytes and consistent append sizes. The server sends them
-/// on every `HEAD`, so an upload resumed from saved state is checked as a new one is.
+/// `max-size` that admits [size] bytes and consistent append sizes. An answer without
+/// `Upload-Limit` advertises none and is accepted.
 ({int? min, int? max}) verifyHeadLimits(http.Response response, int size) {
-  final maxSize = parseMaxSize(response.headers['upload-limit']);
+  final limit = response.headers['upload-limit'];
+  if (limit == null) return (min: null, max: null);
+  final maxSize = parseMaxSize(limit);
   if (maxSize == null || maxSize < size) throw violation;
   return verifyAppendSizes(response);
 }
@@ -175,6 +178,8 @@ Future<T> callUpload<T>(
         type == 'urn:stube:problem:unauthenticated' ||
                 type == 'urn:stube:problem:step-up-required'
             ? _stop(UploadFailureKind.authRetry)
+            : status == 403
+            ? _stop(UploadFailureKind.forbidden)
             : UploadStop(
                 UploadServerFailure(status: status, problemType: type),
               ),

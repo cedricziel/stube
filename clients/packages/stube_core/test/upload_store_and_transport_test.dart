@@ -220,7 +220,6 @@ void main() {
 
     test('a_resumed_head_with_a_bad_limit_sends_no_append', () async {
       for (final limit in <String?>[
-        null,
         'max-age=60',
         'max-size=10, max-size=10',
         'max-size=9',
