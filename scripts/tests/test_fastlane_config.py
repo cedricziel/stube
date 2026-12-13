@@ -211,7 +211,8 @@ class FastlaneConfigTest(unittest.TestCase):
             )
 
         self.assertEqual(0, check(**archive_only).returncode)
-        self.assertEqual(0, check(**{**archive_only, "EVENT": "workflow_dispatch", "REF": "refs/heads/main"}).returncode)
+        manual_archive = {**archive_only, "EVENT": "workflow_dispatch", "REF": "refs/heads/main"}
+        self.assertEqual(0, check(**manual_archive).returncode)
         self.assertEqual(0, check(**upload).returncode)
 
         failing = {

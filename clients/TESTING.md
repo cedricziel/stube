@@ -89,3 +89,17 @@ Blocked until the onboarding entrypoint (group 17) exists.
 - [ ] **Android browser without Auth Tab** — on a device whose default browser
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
       the verified App Link.
+
+## Getting an internal Photos build
+
+Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
+to `photos`, tick the TestFlight input and enter a version as
+`MAJOR.MINOR.PATCH`. From a terminal:
+
+```sh
+gh workflow run ios-signing.yml --ref main -f app=photos -f testflight=true -f version=0.1.0
+```
+
+The build goes to internal testers only. It is never sent to external groups or
+to review. With the TestFlight box unticked the workflow only archives and
+uploads nothing.

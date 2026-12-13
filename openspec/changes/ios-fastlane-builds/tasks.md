@@ -10,3 +10,10 @@
 - [x] 1.8 Run `make check` and the project `verify` skill; record any host or credential limit without exposing secret values.
 - [ ] 1.9 Add `scripts/tests/test_fastlane_config.py::test_testflight_release_uses_release_version_and_next_build_number`, `::test_testflight_upload_stays_internal`, and `::test_release_please_runs_testflight_only_for_a_new_release`; run them in GitHub CI.
 - [ ] 1.10 Run GitHub CI for the signed archive workflow and the release workflow source checks. Confirm the TestFlight job is gated on Release Please creating a release, uses the matching tag and version, and does not submit for App Store review.
+
+## 2. Manual internal Photos TestFlight builds
+
+- [x] 2.1 Let `lane :testflight` take an optional `app:` option and share one strict version pattern; prove with `scripts/tests/test_fastlane_config.py::test_testflight_lane_defaults_to_both_apps_and_accepts_one_known_app` and `::test_release_version_pattern_is_strict`.
+- [x] 2.2 Add the request check to `ios-signing.yml`, before the signing credentials, so an upload needs a manual dispatch on `main`, app `photos` and a strict version; prove with `::test_signing_workflow_testflight_request_check`.
+- [x] 2.3 Add the opt-in `testflight` and `version` inputs, gate the archive step on them and add the Photos upload step; prove with `::test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch`. Document the steps in `clients/TESTING.md`.
+- [ ] 2.4 Dispatch the workflow once from main with the Photos opt-in and confirm the build reaches internal testers only (owner: coordinator).
