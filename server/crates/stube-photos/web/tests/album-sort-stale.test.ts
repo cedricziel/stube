@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { albumPath } from "../src/albums.ts";
+import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
 import { album, detailOf, json, open, problem } from "./albums-helpers.ts";
 import { A, UUID_A, field, heading, openEdit } from "./album-edit-helpers.ts";
 import {
@@ -125,11 +125,8 @@ describe("Album photos after the sort changed on another device", () => {
       });
       await shownAs(changed ? [3, 1] : [4, 3]);
       expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-      const spoken = said.stop();
       // Said once, and said for what happened: another sort, or the same one.
-      expect(spoken.filter((text) => text === ORDER_CHANGED || text === FROM_START)).toEqual([
-        changed ? ORDER_CHANGED : FROM_START,
-      ]);
+      expect(said.stop()).toEqual([changed ? ORDER_CHANGED : FROM_START]);
     },
   );
 });
@@ -169,9 +166,7 @@ describe("Album photos after a write meets a refused cursor", () => {
     // The viewer went with the old listing, and the title has the focus it left behind.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    expect(said.stop().filter((text) => text.startsWith("This album's order"))).toEqual([
-      ORDER_CHANGED,
-    ]);
+    expect(said.stop()).toEqual([ORDER_CHANGED]);
   });
 
   it("with_the_same_sort_an_open_viewer_stays_open_and_keeps_the_focus_while_the_grid_starts_over", async () => {
@@ -197,7 +192,7 @@ describe("Album photos after a write meets a refused cursor", () => {
     const view = screen.getByRole("dialog");
     expect(view.contains(document.activeElement)).toBe(true);
     expect(shown()).toEqual([4, 3]);
-    expect(said.stop().filter((text) => text.includes("from the start"))).toEqual([FROM_START]);
+    expect(said.stop()).toEqual([FROM_START]);
   });
 
   it("a_late_page_asked_for_before_the_recovery_never_joins_the_new_listing", async () => {
@@ -270,6 +265,80 @@ describe("Album photos after a write meets a refused cursor", () => {
     });
     await shownAs([4]);
   });
+});
+
+describe("Album photos recovering after the member left the album", () => {
+  /** Opens album 1, refuses its cursor, and holds the answer to the album's second reading. */
+  async function holdReread(answer: Response) {
+    const reread = gate();
+    const server = sortServer({ pageSize: 2, ...staleOnce });
+    let reads = 0;
+    const app = open(albumPath(A), {
+      ...server.options,
+      detail: (url) =>
+        !url.pathname.endsWith(UUID_A)
+          ? json(detailOf(2))
+          : ++reads === 2
+            ? reread.promise.then(() => answer)
+            : server.options.detail(),
+    });
+    await heading("Album 1");
+    await shownAs([4, 3]);
+    const said = recordStatus(pageStatus());
+    await more();
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    return { app, server, said, release: reread.release };
+  }
+
+  it.each([
+    ["another sort", () => json(detailOf(1, { sort: "added_desc", revision: 2 }))],
+    ["the same sort", () => json(detailOf(1))],
+  ])(
+    "an_answer_for_the_album_left_for_another_album_says_nothing_and_asks_for_nothing_for_%s",
+    async (_name, answer) => {
+      const { app, server, said, release } = await holdReread(answer());
+      app.ctx.navigate(albumPath(album(2).id));
+      await heading("Album 2");
+      await settle();
+      const focused = document.activeElement;
+      const reads = server.reads.length;
+
+      release();
+      await settle();
+
+      expect(said.stop()).toEqual([]);
+      expect(server.reads).toHaveLength(reads);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Album 2");
+      expect(document.activeElement).toBe(focused);
+      expect(app.detailRequests().filter((path) => path.endsWith(UUID_A))).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    ["another sort", () => json(detailOf(1, { sort: "added_desc", revision: 2 }))],
+    ["the same sort", () => json(detailOf(1))],
+  ])(
+    "an_answer_for_the_album_left_for_the_list_says_nothing_and_takes_no_focus_for_%s",
+    async (_name, answer) => {
+      const { app, server, said, release } = await holdReread(answer());
+      app.ctx.navigate(ALBUMS_PATH);
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "Back to Albums" })).toBeNull();
+      });
+      await settle();
+      const focused = document.activeElement;
+      const reads = server.reads.length;
+
+      release();
+      await settle();
+
+      expect(said.stop()).toEqual([]);
+      expect(server.reads).toHaveLength(reads);
+      expect(document.activeElement).toBe(focused);
+    },
+  );
 });
 
 describe("Album photos recovering while the member is somewhere else", () => {

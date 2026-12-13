@@ -148,23 +148,32 @@
   }
 
   /**
-   * The photos met a cursor the album's new sort refused. The album is read again; if its sort is
-   * another, the photos are replaced by a listing for it, and whatever held focus in the old one,
-   * the viewer among it, is gone: the heading takes the focus the page was left with. Focus that is
-   * anywhere else (a dialog still open, another screen) stays where it is.
+   * The photos met a cursor the album's new sort refused. The album is read again, and the answer
+   * is one of three. `"left"`: the member went elsewhere meanwhile (another album, the list, a retry
+   * of this one), so nothing is said and no focus moves. `"changed"`: the sort is another; the
+   * photos are replaced by a listing for it, which removes whatever held focus in the old one (the
+   * viewer among it), so this screen says so once and the heading takes the focus the page was left
+   * with. `"same"`: the sort is the same, or the album could not be read; the photos start over.
+   * Focus that is anywhere else (a dialog still open) stays where it is.
    */
-  async function stale(): Promise<boolean> {
+  async function stale(): Promise<"changed" | "same" | "left"> {
     const mine = current;
     const wanted = album?.id;
+    const own = controller;
     const before = album?.sort;
+    const left = (): boolean =>
+      signal.aborted ||
+      mine !== current ||
+      own === null ||
+      own.signal.aborted ||
+      album?.id !== wanted;
     const fresh = await reread();
-    const changed = fresh !== null && before !== undefined && fresh.sort !== before;
-    if (changed) {
-      await tick();
-      if (mine === current && !signal.aborted && album?.id === wanted && focusLost())
-        heading?.focus();
-    }
-    return changed;
+    if (left()) return "left";
+    if (fresh === null || before === undefined || fresh.sort === before) return "same";
+    onannounce("This album's order changed. Showing it from the start.");
+    await tick();
+    if (!left() && focusLost()) heading?.focus();
+    return "changed";
   }
 </script>
 

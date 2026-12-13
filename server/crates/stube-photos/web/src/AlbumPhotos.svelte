@@ -32,11 +32,12 @@
     /** Takes focus to the album's title: its photo or its button is gone. */
     ontitle: () => void;
     /**
-     * A cursor was refused: the album's sort changed elsewhere. The caller reads the album again;
-     * if the sort is another, it replaces this screen with one for that sort, takes the focus this
-     * screen's removal leaves behind, and answers `true`.
+     * A cursor was refused: the album's sort may have changed elsewhere. The caller reads the album
+     * again and answers `"changed"` (it said so, and replaces this screen with one for that sort),
+     * `"same"` (this screen starts over and says so) or `"left"` (the member went elsewhere: this
+     * screen says and does nothing).
      */
-    onstale: () => Promise<boolean>;
+    onstale: () => Promise<"changed" | "same" | "left">;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -153,16 +154,14 @@
     const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
     epoch += 1;
     try {
-      const changed = await onstale();
-      if (!signal.aborted)
-        onannounce(
-          changed
-            ? "This album's order changed. Showing it from the start."
-            : "Showing this album from the start.",
-        );
-      // This screen is read again, and the button focus is on goes with its pages: the title takes
-      // the focus if it is still there. A viewer that is open keeps it, and keeps open.
-      if (!changed && holdsFocus && moreArea?.contains(document.activeElement)) ontitle();
+      const outcome = await onstale();
+      if (outcome === "left") return;
+      if (outcome === "same" && !controller.signal.aborted) {
+        onannounce("Showing this album from the start.");
+        // This screen is read again, and the button focus is on goes with its pages: the title
+        // takes the focus if it is still there. A viewer that is open keeps it, and keeps open.
+        if (holdsFocus && moreArea?.contains(document.activeElement)) ontitle();
+      }
       await tick();
       if (controller.signal.aborted) return;
       await load();
