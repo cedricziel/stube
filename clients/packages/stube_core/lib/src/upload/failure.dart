@@ -64,6 +64,9 @@ enum UploadFailureKind {
   /// The server's limit is below the content's size.
   payloadTooLarge,
 
+  /// The server refused the request for good: the account may not do this.
+  forbidden,
+
   /// The account is signed out.
   signInRequired,
 
