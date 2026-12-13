@@ -1,0 +1,53 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../stube_icon.dart';
+import '../theme/tokens.dart';
+
+/// A message of a screen: an icon of the shared set and the words, so colour is never the only
+/// thing that says what kind of message it is (mobile-apps design D6).
+///
+/// It takes no semantics decisions: the icon is decorative and the words are plain text. The
+/// caller says how the message is read, for example as a live region when it appears, or not at
+/// all when something else already carries it.
+class StubeMessageBlock extends StatelessWidget {
+  /// A message that tells the person something.
+  const StubeMessageBlock.info({required this.message, super.key})
+    : icon = 'info',
+      isError = false;
+
+  /// A message that says something went wrong.
+  const StubeMessageBlock.error({required this.message, super.key})
+    : icon = 'error',
+      isError = true;
+
+  /// The words.
+  final String message;
+
+  /// The icon name from the shared set.
+  final String icon;
+
+  /// Whether the message says something went wrong.
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final color = isError
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurfaceVariant;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        StubeIcon(icon, size: tokens.iconSm, color: color),
+        SizedBox(width: tokens.space2),
+        Expanded(
+          child: Text(
+            message,
+            style: theme.textTheme.bodyMedium?.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
