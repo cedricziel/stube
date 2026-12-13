@@ -101,7 +101,7 @@ void main() {
   group('a gone upload', () {
     for (final status in [404, 410]) {
       test(
-        'expired_upload_starts_a_new_one_with_a_new_key_on_$status',
+        'a_saved_upload_gone_with_${status}_is_replaced_by_one_creation_under_a_new_key',
         () async {
           final store = InMemoryUploadStateStore();
           server.forget(uploadId(7), status: status);
@@ -127,29 +127,26 @@ void main() {
       );
     }
 
-    test(
-      'a_second_gone_in_one_call_is_returned_and_clears_the_state',
-      () async {
-        final store = InMemoryUploadStateStore();
-        server.intercept = (r) => r.method == 'PATCH'
-            ? _problem(404, 'urn:stube:problem:not-found')
-            : null;
+    test('a_second_404_in_one_call_is_terminal_after_exactly_one_restart_and_clears_the_state', () async {
+      final store = InMemoryUploadStateStore();
+      server.intercept = (r) => r.method == 'PATCH'
+          ? _problem(404, 'urn:stube:problem:not-found')
+          : null;
 
-        final result = await run(store);
+      final result = await run(store);
 
-        expect((result as UploadFailure).kind, UploadFailureKind.uploadGone);
-        expect(
-          server.requests('POST').where((r) => r.path.endsWith('/uploads')),
-          hasLength(2),
-          reason: 'one fresh creation, not more',
-        );
-        expect(await store.load('item'), isNull);
-      },
-    );
+      expect((result as UploadFailure).kind, UploadFailureKind.uploadGone);
+      expect(
+        server.requests('POST').where((r) => r.path.endsWith('/uploads')),
+        hasLength(2),
+        reason: 'one fresh creation, not more',
+      );
+      expect(await store.load('item'), isNull);
+    });
 
     for (final shape in _Shape.values) {
       test(
-        'a_gone_upload_that_cannot_be_forgotten_is_not_restarted_${shape.name}',
+        'a_gone_upload_that_cannot_be_cleared_returns_state_unavailable_with_a_gone_cause_and_sends_no_creation_${shape.name}',
         () async {
           final store = _Store(shape, {'clear'});
           await saved(store, key: 'old-key', path: _route(7));
@@ -169,6 +166,33 @@ void main() {
             isEmpty,
           );
           expect(server.requests('PATCH'), isEmpty);
+        },
+      );
+    }
+
+    for (final shape in _Shape.values) {
+      test(
+        'a_failed_save_of_the_fresh_key_after_a_gone_upload_sends_no_creation_${shape.name}',
+        () async {
+          final store = _Store(shape, {});
+          await saved(store, key: 'old-key', path: _route(7));
+          store.failing.add('save2');
+
+          final result = await run(store);
+
+          expect(
+            (result as UploadFailure).kind,
+            UploadFailureKind.stateUnavailable,
+          );
+          expect((result as UploadFailed).cause, UploadFailureKind.uploadGone);
+          expect(result.retryable, isTrue);
+          expect('$result', isNot(contains(_sentinel)));
+          expect(
+            server.requests('POST').where((r) => r.path.endsWith('/uploads')),
+            isEmpty,
+            reason: 'no creation under the old or a new key',
+          );
+          expect(await store.load('item'), isNull, reason: 'old state is gone');
         },
       );
     }

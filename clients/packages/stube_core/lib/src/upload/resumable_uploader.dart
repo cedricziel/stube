@@ -190,12 +190,25 @@ class ResumableUploader {
               ),
             );
           }
-          call.restart(await _begin(call));
+          final UploadState fresh;
+          try {
+            fresh = await _begin(call);
+          } on UploadStop {
+            // The old state is gone and the new key could not be saved: nothing is sent.
+            throw const UploadStop(
+              UploadFailed(
+                UploadFailureKind.stateUnavailable,
+                cause: UploadFailureKind.uploadGone,
+              ),
+            );
+          }
+          call.restart(fresh);
           continue;
         }
         if (_recoverable.contains(kind) && call.progress.failed()) continue;
         if (failure is UploadServerFailure &&
             !failure.retryable &&
+            failure.status != 409 &&
             call.state.uploadPath == null) {
           // The server answered the creation with a failure it stored for this key.
           if (!await _clear(itemKey)) {
@@ -259,7 +272,7 @@ class ResumableUploader {
     if (!known) {
       final answer = await _send(cancel, 'HEAD', path);
       offset = verifyHead(answer, size);
-      call.limits = verifyHeadLimits(answer, size);
+      call.limits = verifyHeadLimits(answer, size) ?? call.limits;
     }
     call.progress.seen(offset);
     while (true) {
