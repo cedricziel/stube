@@ -33,6 +33,8 @@ afterEach(() => {
 export interface Options {
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers a timeline request before the default one does; `undefined` leaves it to the default. */
+  readonly timeline?: ((url: URL) => Response | Promise<Response> | undefined) | undefined;
   /** Answers `POST /albums`; `count` is the number of creates so far, this one included. */
   readonly create?: ((sent: SentCreate, count: number) => Response | Promise<Response>) | undefined;
 }
@@ -61,6 +63,8 @@ export function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;
+    if (answered) return Promise.resolve(answered);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(
         json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } }),
