@@ -293,6 +293,174 @@ mod tests {
         assert!(listed.items[0].has_motion);
     }
 
+    /// What `owner` sees of `album`: the list's count and cover, the cover `get` finds, and the
+    /// photos listed.
+    async fn shape(
+        h: &Harness,
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        album: Uuid,
+    ) -> (i64, Option<String>, Option<String>, Vec<String>) {
+        let query = crate::albums::AlbumsQuery::default();
+        let listed = crate::albums::list(&h.ctx, tx, who, &query, MAX_SET)
+            .await
+            .unwrap();
+        let got = crate::albums::get(&h.ctx, tx, who, album).await.unwrap();
+        let summary = &listed.items[0];
+        (
+            summary.count,
+            summary.cover.clone(),
+            got.cover,
+            ids(h, tx, who, album).await,
+        )
+    }
+
+    #[tokio::test]
+    async fn still_and_clip_count_once_and_list_the_still() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (still, clip, _) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, still, &owner).await;
+        item(&mut tx, album, clip, &owner).await;
+
+        let seen = shape(&h, &mut tx, &owner, album).await;
+
+        assert_eq!(
+            seen,
+            (
+                1,
+                Some(global(still)),
+                Some(global(still)),
+                vec![global(still)]
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn clip_only_album_with_still_held_elsewhere_is_empty() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (_, clip, _) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Clips").await;
+        item(&mut tx, album, clip, &owner).await;
+
+        let seen = shape(&h, &mut tx, &owner, album).await;
+
+        assert_eq!(seen, (0, None, None, Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn hidden_still_withholds_its_clip_from_count_cover_and_listing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (still, clip, _) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, still, &owner).await;
+        item(&mut tx, album, clip, &owner).await;
+        hide(&mut tx, still, &owner).await;
+
+        let seen = shape(&h, &mut tx, &owner, album).await;
+
+        assert_eq!(seen, (0, None, None, Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn clip_counted_and_listed_when_still_trashed_or_revoked() {
+        use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (still, clip, still_file) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Clips").await;
+        item(&mut tx, album, clip, &owner).await;
+        let alone = (
+            1,
+            Some(global(clip)),
+            Some(global(clip)),
+            vec![global(clip)],
+        );
+        set(
+            &mut tx,
+            "UPDATE assets SET trashed_at = now() WHERE id = $1 AND $2::uuid IS NULL",
+            still,
+            None,
+        )
+        .await;
+
+        let trashed = shape(&h, &mut tx, &owner, album).await;
+        set(
+            &mut tx,
+            "UPDATE assets SET trashed_at = NULL WHERE id = $1 AND $2::uuid IS NULL",
+            still,
+            None,
+        )
+        .await;
+        let withheld = shape(&h, &mut tx, &owner, album).await;
+        let viewer = TupleKey::new(
+            ObjectRef::new("files/file", still_file),
+            "viewer",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[], &[viewer])
+            .await
+            .unwrap();
+        let revoked = shape(&h, &mut tx, &owner, album).await;
+
+        assert_eq!(trashed, alone);
+        assert_eq!(withheld, (0, None, None, Vec::new()));
+        assert_eq!(revoked, alone);
+    }
+
+    #[tokio::test]
+    async fn clip_counted_and_listed_when_pair_no_longer_holds() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (_, clip, _) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Clips").await;
+        item(&mut tx, album, clip, &owner).await;
+        set(
+            &mut tx,
+            "UPDATE assets SET folder_path = 'moved' WHERE id = $1 AND $2::uuid IS NULL",
+            clip,
+            None,
+        )
+        .await;
+
+        let seen = shape(&h, &mut tx, &owner, album).await;
+
+        assert_eq!(
+            seen,
+            (
+                1,
+                Some(global(clip)),
+                Some(global(clip)),
+                vec![global(clip)]
+            )
+        );
+    }
+
     #[tokio::test]
     async fn trashed_item_not_listed_until_restored() {
         let test_db = migrated().await;
