@@ -264,6 +264,39 @@ While an album is owner-only, `PATCH /albums/{id}` and `photos_update_album` SHA
 - **WHEN** an owner sends `PATCH` with the `ETag` of an older revision
 - **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed` and the album is unchanged
 
+### Requirement: `If-Match` compares strongly
+
+`If-Match` SHALL use strong comparison (RFC 9110): `*` matches any revision and skips the check, and a weak tag never matches.
+
+#### Scenario: Weak tag
+
+- **WHEN** an owner sends `PATCH` with `If-Match: W/"<current revision>"`
+- **THEN** the response is 412 and the album is unchanged
+
+#### Scenario: Any revision
+
+- **WHEN** an owner sends `PATCH` with `If-Match: *`
+- **THEN** the response is 200 and the edit is applied
+
+### Requirement: Both surfaces judge an edit in the same order
+
+The service, not an input schema, SHALL judge every value, so `PATCH` and the tool answer a stale revision with an invalid value alike and an invalid value at the current revision with the same problem and field pointers. The tool has no idempotency key.
+
+#### Scenario: Stale revision with an invalid value
+
+- **WHEN** an owner sends a stale revision with a `sort` that is none of the three orders, by `PATCH` or by the tool
+- **THEN** both answer 412 `precondition-failed` and the album is unchanged
+
+#### Scenario: The host's own faults
+
+- **WHEN** the tool is called with a wrong type or an unknown property
+- **THEN** the host answers 400 `validation` before the service runs, pointing at an unknown property as `""` where REST points at the property
+
+#### Scenario: Idempotency key on the tool
+
+- **WHEN** a caller names an `idempotency_key` argument of `photos_update_album`
+- **THEN** the host refuses it with 400 `validation` and the album is unchanged
+
 ### Requirement: Only the owner edits an album
 
 An edit SHALL pass the gate an add has, with the album row locked until commit: a caller without a non-guest household role, another member, an administrator, a member of another household and an unknown album get `404`, a link principal `403`.

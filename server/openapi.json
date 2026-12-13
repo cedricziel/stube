@@ -2701,25 +2701,16 @@
         "description": "What an owner changes about an album; a field left out stays as it is.",
         "properties": {
           "description": {
-            "description": "At most 2000 characters; empty clears it.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "At most 2000 characters; empty clears it. Never `null`.",
+            "type": "string"
           },
           "sort": {
-            "description": "`taken_desc`, `taken_asc` or `added_desc`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "`taken_desc`, `taken_asc` or `added_desc`. Never `null`.",
+            "type": "string"
           },
           "title": {
-            "description": "1 to 200 characters, trimmed.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "1 to 200 characters, trimmed. Never `null`.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -6720,7 +6711,7 @@
             }
           },
           {
-            "description": "The album's `ETag` as the caller last read it, `\"<revision>\"`",
+            "description": "The album's `ETag` as the caller last read it, `\"<revision>\"`; `*` matches any revision and skips the check, a weak tag (`W/\"<revision>\"`) never matches",
             "in": "header",
             "name": "If-Match",
             "required": true,
