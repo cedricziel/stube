@@ -104,8 +104,12 @@ pub async fn check_headers(
         .await
 }
 
-/// Counts a rejected tool call for the audit log, under the tool's name when the catalog
-/// knows it and under `*` otherwise, so a client cannot mint keys with invented names.
+/// Counts a rejected tool call for the audit log, under the tool's name when the global
+/// catalog has it and under `*` otherwise, so a client cannot mint keys with invented names.
+///
+/// The household's enablement is not read here, so a tool of a module the household has
+/// turned off is counted under its own name (design D7). The bearer layer guarantees the
+/// principal's household, account and client, so the early returns are unreachable guards.
 fn note_rejected(
     layer: &HeaderLayer,
     extensions: &http::Extensions,
@@ -142,10 +146,11 @@ fn note_rejected(
 fn over_tool_limit(layer: &HeaderLayer, extensions: &http::Extensions) -> Option<Response> {
     let principal = extensions.get::<stube_sdk::Principal>()?;
     let household = principal.household_id()?;
-    let client = principal
-        .client_id()
-        .map_or("", stube_sdk::ClientId::as_str);
-    if !layer.tools.acquire(&format!("{household}/{client}")) {
+    let client = principal.client_id()?;
+    if !layer
+        .tools
+        .acquire(&format!("{household}/{}", client.as_str()))
+    {
         return Some(Problem::core(CoreProblem::RateLimited).into_response());
     }
     let account = principal.account_id()?;
