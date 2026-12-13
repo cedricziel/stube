@@ -1,5 +1,6 @@
-//! `photos_create_album` and `photos_get_album` (photo-albums, owner-only phase): the same
-//! services and the same authorization as `POST /albums` and `GET /albums/{id}`.
+//! `photos_create_album`, `photos_list_albums` and `photos_get_album` (photo-albums, owner-only
+//! phase): the same services and the same authorization as `POST /albums`, `GET /albums` and
+//! `GET /albums/{id}`.
 
 use stube_sdk::ModuleCtx;
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
@@ -7,10 +8,11 @@ use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use uuid::Uuid;
 
-use crate::albums::{self, Album, NewAlbum};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
+use crate::albums_rest::PhotosAlbumPage;
 
-/// The two album tools.
-pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
+/// The three album tools.
+pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
     let output = serde_json::to_value(Album::schema()).unwrap_or_default();
     let create = ToolSpec::builder(
         "create_album",
@@ -56,7 +58,40 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/albums/{id}")
     .build()?;
-    Ok([create, get])
+    let list = ToolSpec::builder(
+        "list_albums",
+        "List albums",
+        "Lists the caller's own albums, newest change first, a page at a time. `filter` is \
+         `owned` (the default), `shared` or `all`; while albums are owner-only `shared` is empty \
+         and `all` is the same as `owned`. `count` is the photos in the album that the caller \
+         holds and that are not in the trash; `cover` is the chosen cover while it is one of \
+         them, otherwise the newest of them. Pass `next_cursor` as `cursor` for the next page.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "filter": {"type": "string", "description": "`owned` (default), `shared` or `all`."},
+            "cursor": {"type": "string", "description": "The `next_cursor` of the previous page."},
+            "limit": {"type": "integer", "description": "The page size; 1 to 200, default 50."},
+        },
+        "additionalProperties": false,
+    }))
+    .output_schema(page_schema())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/albums")
+    .build()?;
+    Ok([create, list, get])
+}
+
+/// The schema of a page, with the album entry inlined: a tool schema has no components to
+/// resolve a `$ref` against.
+fn page_schema() -> serde_json::Value {
+    let mut root = serde_json::to_value(PhotosAlbumPage::schema()).unwrap_or_default();
+    if let Some(items) = root.pointer_mut("/properties/items/items") {
+        *items = serde_json::to_value(PhotosAlbumSummary::schema()).unwrap_or_default();
+    }
+    root
 }
 
 /// Serves the album tools: the arguments are the REST body or path, the answer the REST body.
@@ -71,6 +106,13 @@ pub(crate) async fn call_tool(
             let body = serde_json::to_vec(&args).map_err(|error| Problem::internal(&error))?;
             let new = NewAlbum::parse(&body)?;
             albums::create_album(ctx, tool.scope(), tool.principal(), new, None).await?
+        }
+        "list_albums" => {
+            let query: AlbumsQuery = serde_json::from_value(args)
+                .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+            let page = albums::list_albums(ctx, tool.scope(), tool.principal(), &query).await?;
+            return serde_json::to_value(PhotosAlbumPage::from(page))
+                .map_err(|error| Problem::internal(&error));
         }
         "get_album" => {
             let id = album_id(&args)?;
