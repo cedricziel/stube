@@ -163,4 +163,26 @@ describe("Albums at desktop width", () => {
     });
     expect(picked()).toBe(2);
   });
+
+  it("albums_to_changed_view_loads_the_new_timeline", async () => {
+    const { ctx, requests } = await openAt(1280);
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+
+    ctx.navigate("/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    ctx.navigate("/?view=favourites");
+
+    const buckets = () => requests.filter((path) => path === "/api/photos/v1/timeline/buckets");
+    await waitFor(() => {
+      expect(buckets()).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(document.querySelector('[aria-label="Loading Photos timeline"]')).toBeNull();
+      expect(options()).toHaveLength(3);
+    });
+  });
 });
