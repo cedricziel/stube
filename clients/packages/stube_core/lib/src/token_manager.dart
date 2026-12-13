@@ -150,24 +150,52 @@ class TokenManager {
 
   /// Takes over the tokens of a sign-in that just finished against [server].
   ///
-  /// The manager must be bound with [TokenManager.forAccount], and [server]
-  /// and [account]'s verified subject must be the server and account it is
-  /// bound to; otherwise nothing is taken over, so one account's session can
-  /// never be stored under another's key. Under the account lock [refresh]
-  /// uses, it stores only the refresh token in the [SecretStore] under this
-  /// account's key and keeps the access token and its expiry in memory. The
-  /// household comes from [account], or from the access token's `hh` claim. It
-  /// does not refresh: the adopted access token is used as is until it nears
-  /// its expiry.
-  ///
-  /// Throws [AdoptRefused], having created no lock and changed nothing, when
-  /// the manager is not bound, [server] or [account] is not the bound one, or
-  /// [tokens] carries no refresh token. It also throws, having written
-  /// nothing, when another holder keeps the lock past `lockTimeout`.
+  /// Shorthand for [adoptWith] with nothing else to commit.
   Future<void> adopt(
     TokenSet tokens,
     SignedInAccount account, {
     required Uri server,
+    Duration? lockTimeout,
+  }) async {
+    await adoptWith(
+      tokens,
+      account,
+      server: server,
+      steps: const AdoptSteps(),
+      lockTimeout: lockTimeout,
+    );
+  }
+
+  /// Takes over the tokens of a sign-in that just finished against [server],
+  /// together with whatever [steps] stores beside them, as one critical
+  /// section under the account lock [refresh] uses.
+  ///
+  /// The manager must be bound with [TokenManager.forAccount], and [server]
+  /// and [account]'s verified subject must be the server and account it is
+  /// bound to; otherwise nothing is taken over, so one account's session can
+  /// never be stored under another's key. Inside the lock it reads the account's
+  /// prior refresh token, runs [AdoptSteps.begin], stores only the new refresh
+  /// token in the [SecretStore], and runs [AdoptSteps.commit]; the lock is not
+  /// released in between, so no refresh, restore or second sign-in sees the new
+  /// token without its commit. If anything after the new token was written
+  /// fails, the prior token is written back (or, when there was none, the new
+  /// one is deleted, but only if it is still the stored one) and the failure is
+  /// rethrown; the prior record, folder and session are never touched. The
+  /// access token, expiry and household are kept in memory only after the
+  /// commit, so a manager that fails to adopt keeps what it held. It does not
+  /// refresh: the adopted access token is used until it nears its expiry.
+  ///
+  /// Returns the prior refresh token, if any, so the caller can retire it after
+  /// the new one is durable. Throws [AdoptRefused], having changed nothing,
+  /// when the manager is not bound, [server] or [account] is not the bound
+  /// one, [tokens] carries no refresh token, the lock is held past
+  /// `lockTimeout`, or the keystore cannot be read; [AdoptProblem.rollbackFailed]
+  /// when the rollback itself failed, which leaves the state as it is.
+  Future<String?> adoptWith(
+    TokenSet tokens,
+    SignedInAccount account, {
+    required Uri server,
+    required AdoptSteps steps,
     Duration? lockTimeout,
   }) async {
     final boundServer = _boundServer;
@@ -197,13 +225,59 @@ class TokenManager {
       throw const AdoptRefused(AdoptProblem.lockUnavailable);
     }
     try {
-      await _secrets.write(_refreshKey, refreshToken);
+      final String? prior;
+      try {
+        prior = await _secrets.read(_refreshKey);
+      } on Object {
+        throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
+      }
+      await steps.begin?.call();
+      try {
+        try {
+          await _secrets.write(_refreshKey, refreshToken);
+        } on Object {
+          throw const AdoptRefused(AdoptProblem.secretStoreUnavailable);
+        }
+        await steps.commit?.call();
+      } on Object {
+        if (!await _rollBack(prior, refreshToken)) {
+          // The journal stays: the state is not known to be consistent.
+          throw const AdoptRefused(AdoptProblem.rollbackFailed);
+        }
+        await _end(steps, committed: false);
+        rethrow;
+      }
+      await _end(steps, committed: true);
       _accessToken = tokens.accessToken;
       _expiresAt = tokens.expiresAt;
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+      return prior;
     } finally {
       await lock.release();
+    }
+  }
+
+  /// Puts the stored refresh token back as it was before an adopt wrote
+  /// [written]; false when that could not be done.
+  Future<bool> _rollBack(String? prior, String written) async {
+    try {
+      if (prior != null) {
+        await _secrets.write(_refreshKey, prior);
+      } else if (await _secrets.read(_refreshKey) == written) {
+        await _secrets.delete(_refreshKey);
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _end(AdoptSteps steps, {required bool committed}) async {
+    try {
+      await steps.end?.call(committed);
+    } on Object {
+      // The journal stays, which restore reports as a pending adopt.
     }
   }
 
@@ -458,6 +532,24 @@ class TokenManager {
       _json(response)?['error'] == 'invalid_grant';
 }
 
+/// What an adopt stores beside the refresh token, inside the account lock.
+class AdoptSteps {
+  /// Creates steps; each is optional.
+  const AdoptSteps({this.begin, this.commit, this.end});
+
+  /// Runs before the new token is written, for example to write a journal. A
+  /// failure aborts the adopt with nothing written to the keystore.
+  final Future<void> Function()? begin;
+
+  /// Runs after the new token is written, for example to save the record. A
+  /// failure rolls the token back.
+  final Future<void> Function()? commit;
+
+  /// Runs last, with whether the commit succeeded, to remove the journal.
+  /// Never runs after a failed rollback.
+  final Future<void> Function(bool committed)? end;
+}
+
 /// What a household switch did.
 enum HouseholdSwitch {
   /// The tokens now belong to the requested household.
@@ -473,6 +565,13 @@ enum HouseholdSwitch {
 
 /// Why [TokenManager.adopt] took nothing over.
 enum AdoptProblem {
+  /// The keystore could not be read or written; nothing was changed.
+  secretStoreUnavailable,
+
+  /// The adopt failed after the new token was written and the prior state
+  /// could not be put back; nothing was cleaned up.
+  rollbackFailed,
+
   /// The account lock could not be taken because of an I/O failure.
   lockUnavailable,
 

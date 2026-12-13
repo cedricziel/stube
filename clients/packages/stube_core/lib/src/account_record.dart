@@ -29,6 +29,7 @@ class AccountRecord {
     this.household,
     this.name,
     this.email,
+    this.sessionId,
   });
 
   /// Records [account], who signed in to [server].
@@ -39,6 +40,7 @@ class AccountRecord {
         household: account.household,
         name: account.name,
         email: account.email,
+        sessionId: account.sessionId.isEmpty ? null : account.sessionId,
       );
 
   /// Restores a persisted record.
@@ -48,6 +50,7 @@ class AccountRecord {
     household: json['household'] as String?,
     name: json['name'] as String?,
     email: json['email'] as String?,
+    sessionId: json['session_id'] as String?,
   );
 
   /// Restores one persisted entry, or null when it cannot be parsed.
@@ -77,6 +80,15 @@ class AccountRecord {
   /// The email address, when the `email` scope was granted.
   final String? email;
 
+  /// The server session (`sid`) the account's tokens belong to.
+  ///
+  /// Not a secret: it cannot mint or refresh a token. It stays on this device,
+  /// in the app-private account storage (which must be excluded from backups),
+  /// and is never sent anywhere, logged or put in an error. It is read for one
+  /// purpose: a re-sign-in revokes the previous refresh token only when that
+  /// token's session differs from the new one.
+  final String? sessionId;
+
   /// The key this account's secret and lock are stored under.
   String get accountKey => accountKeyFor(server, accountId);
 
@@ -87,6 +99,7 @@ class AccountRecord {
     if (household != null) 'household': household,
     if (name != null) 'name': name,
     if (email != null) 'email': email,
+    if (sessionId != null) 'session_id': sessionId,
   };
 
   @override

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,20 +9,38 @@ import 'package:test/test.dart';
 
 const _origin = 'https://x.example.test';
 const _subject = 'stube:identity:account:a';
+const _other = 'stube:identity:account:b';
 const _refresh = 'refresh-SECRET-1';
 const _access = 'access-SECRET-1';
 
+bool get _isRoot =>
+    Platform.isLinux &&
+    Process.runSync('id', ['-u']).stdout.toString().trim() == '0';
+
+/// A keystore that can fail, record what is read, and pause after a write.
 class _Store implements SecretStore {
   final values = <String, String>{};
-  final writes = <String, String>{};
+  final reads = <String>[];
+  bool failReads = false;
+  bool Function(String value)? failWriteOf;
+  Future<void> Function(String value)? afterWrite;
 
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<String?> read(String key) async {
+    reads.add(key);
+    if (failReads) {
+      throw StateError('keystore unavailable');
+    }
+    return values[key];
+  }
 
   @override
   Future<void> write(String key, String value) async {
+    if (failWriteOf?.call(value) ?? false) {
+      throw StateError('keystore write failed');
+    }
     values[key] = value;
-    writes[key] = value;
+    await afterWrite?.call(value);
   }
 
   @override
@@ -38,20 +57,22 @@ class _Hooks implements SignOutHooks {
   Future<void> cancelScheduledWork() async => calls.add('backup');
 }
 
-Server _server({String origin = _origin, String? issuer}) => Server(
-  origin: Uri.parse(origin),
+Server _server({String? issuer, String? revocation}) => Server(
+  origin: Uri.parse(_origin),
   info: ServerInfo(name: 'Home', version: '1.0.0', modules: const {}),
   metadata: OpenIdMetadata(
-    issuer: Uri.parse(issuer ?? origin),
-    authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),
-    tokenEndpoint: Uri.parse('$origin/oauth/token'),
-    jwksUri: Uri.parse('$origin/oauth/jwks'),
+    issuer: Uri.parse(issuer ?? _origin),
+    authorizationEndpoint: Uri.parse('$_origin/oauth/authorize'),
+    tokenEndpoint: Uri.parse('$_origin/oauth/token'),
+    jwksUri: Uri.parse('$_origin/oauth/jwks'),
+    revocationEndpoint: revocation == null ? null : Uri.parse(revocation),
   ),
 );
 
 SignInSucceeded _signedIn({
   String subject = _subject,
   String? refresh = _refresh,
+  String sid = 'session-1',
 }) => SignInSucceeded(
   tokens: TokenSet(
     accessToken: _access,
@@ -61,7 +82,7 @@ SignInSucceeded _signedIn({
   ),
   account: SignedInAccount(
     subject: subject,
-    sessionId: 'session-1',
+    sessionId: sid,
     name: 'Alex',
     household: 'stube:identity:household:h1',
   ),
@@ -70,25 +91,44 @@ SignInSucceeded _signedIn({
 Matcher _failed(AdoptFailure failure) =>
     isA<AdoptFailed>().having((r) => r.failure, 'failure', failure);
 
+String _lockName(String key) =>
+    base64Url.encode(utf8.encode(key)).replaceAll('=', '');
+
 void main() {
   late Directory base;
   late _Store store;
-  late List<Uri> revoked;
+  late _Hooks hooks;
+  late List<String> revoked;
+  late List<String> refreshed;
 
   setUp(() async {
     base = await Directory.systemTemp.createTemp('stube-sessions-test');
     store = _Store();
+    hooks = _Hooks();
     revoked = [];
+    refreshed = [];
   });
 
   tearDown(() async {
+    await Process.run('chmod', ['-R', 'u+rwx', base.path]);
     await base.delete(recursive: true);
   });
 
   http.Client client() => MockClient((request) async {
     if (request.url.path == '/oauth/revoke') {
-      revoked.add(request.url);
+      revoked.add(request.bodyFields['token']!);
       return http.Response('{}', 200);
+    }
+    if (request.url.path == '/oauth/token') {
+      refreshed.add(request.bodyFields['refresh_token']!);
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access-rotated',
+          'refresh_token': 'refresh-rotated-${refreshed.length}',
+          'expires_in': 3600,
+        }),
+        200,
+      );
     }
     return http.Response('{}', 404);
   });
@@ -99,48 +139,63 @@ void main() {
   }) => AccountSessions(
     base: base,
     secrets: store,
-    hooks: _Hooks(),
+    hooks: hooks,
     httpClient: client(),
     adoptLockTimeout: lock,
     storageLockTimeout: storageLock,
   );
 
   File accountsFile() => File('${base.path}/accounts.json');
+  String keyOf(String subject) => accountKeyFor(Uri.parse(_origin), subject);
+  Directory folderOf(String subject) =>
+      Directory('${base.path}/accounts/${keyOf(subject)}');
+  File markerOf(String subject) =>
+      File('${folderOf(subject).path}/${AccountSessions.pendingMarker}');
+  String secretOf(String subject) =>
+      store.values[refreshTokenKey(keyOf(subject))] ?? '';
+
+  /// Makes the accounts file busy: an upsert gives up after [storageLock].
+  File holdAccountsFileLock() =>
+      File('${accountsFile().path}.lock')..writeAsStringSync('another process');
 
   List<String> everythingOnDisk() => [
     for (final e in base.listSync(recursive: true))
       if (e is File) e.readAsStringSync(),
   ];
 
+  Future<SessionAdopted> adoptOk(
+    AccountSessions s, {
+    String subject = _subject,
+    String refresh = _refresh,
+    String sid = 'session-1',
+    Server? server,
+  }) async {
+    final result = await s.adopt(
+      server ?? _server(),
+      _signedIn(subject: subject, refresh: refresh, sid: sid),
+    );
+    return result as SessionAdopted;
+  }
+
   void expectNothingStored() {
     expect(store.values, isEmpty);
-    expect(store.writes, isEmpty);
     expect(accountsFile().existsSync(), isFalse);
-    expect(
-      base.listSync(recursive: true).whereType<File>(),
-      isEmpty,
-      reason: 'no record, lock or private file',
-    );
+    expect(base.listSync(recursive: true).whereType<File>(), isEmpty);
   }
 
   test('adopt_stores_secret_record_and_private_directory', () async {
-    final result = await sessions().adopt(_server(), _signedIn());
+    final session = (await adoptOk(sessions())).session;
 
-    final session = (result as SessionAdopted).session;
     expect(store.values, {
       refreshTokenKey(session.record.accountKey): _refresh,
     });
     expect(session.record.accountId, _subject);
     expect(session.record.household, 'stube:identity:household:h1');
+    expect(session.record.sessionId, 'session-1');
     expect(session.tokens.accessToken, _access);
-    expect(
-      Directory('${base.path}/accounts/${session.record.accountKey}')
-          .existsSync(),
-      isTrue,
-    );
-    final disk = everythingOnDisk().join('\n');
-    expect(disk, isNot(contains(_refresh)));
-    expect(disk, isNot(contains(_access)));
+    expect(folderOf(_subject).existsSync(), isTrue);
+    expect(markerOf(_subject).existsSync(), isFalse, reason: 'committed');
+    expect(hooks.calls, isEmpty);
   });
 
   test('adopt_refuses_an_issuer_that_is_not_the_server_origin', () async {
@@ -162,26 +217,22 @@ void main() {
     expect(result, isA<SessionAdopted>());
   });
 
-  test('adopt_without_refresh_token_writes_nothing', () async {
-    final result = await sessions().adopt(_server(), _signedIn(refresh: null));
-
-    expect(result, _failed(AdoptFailure.noRefreshToken));
-    expectNothingStored();
-  });
-
-  test('adopt_with_blank_subject_writes_nothing', () async {
-    final result = await sessions().adopt(_server(), _signedIn(subject: ' '));
-
-    expect(result, _failed(AdoptFailure.invalidAccount));
+  test('adopt_refusals_before_any_write_store_nothing', () async {
+    expect(
+      await sessions().adopt(_server(), _signedIn(refresh: null)),
+      _failed(AdoptFailure.noRefreshToken),
+    );
+    expect(
+      await sessions().adopt(_server(), _signedIn(subject: ' ')),
+      _failed(AdoptFailure.invalidAccount),
+    );
     expectNothingStored();
   });
 
   test('adopt_reports_account_locked_quickly', () async {
-    final key = accountKeyFor(Uri.parse(_origin), _subject);
     final locks = Directory('${base.path}/locks')..createSync();
-    File(
-      '${locks.path}/${base64Url.encode(utf8.encode(key)).replaceAll('=', '')}.lock',
-    ).writeAsStringSync('another sign-in');
+    File('${locks.path}/${_lockName(keyOf(_subject))}.lock')
+        .writeAsStringSync('another sign-in');
 
     final stopwatch = Stopwatch()..start();
     final result = await sessions(lock: const Duration(milliseconds: 150))
@@ -193,18 +244,318 @@ void main() {
     expect(accountsFile().existsSync(), isFalse);
   });
 
-  test('adopt_rolls_back_the_secret_when_the_record_write_fails', () async {
-    // A directory where the record file belongs: the final rename fails.
-    Directory(accountsFile().path).createSync();
+  test('adopt_storage_failures_are_typed_and_change_nothing', () async {
+    store.failReads = true;
+    expect(
+      await sessions().adopt(_server(), _signedIn()),
+      _failed(AdoptFailure.storageUnavailable),
+      reason: 'keystore',
+    );
+    store.failReads = false;
+    expectNothingStored();
 
-    final result = await sessions().adopt(_server(), _signedIn());
+    if (!_isRoot) {
+      Directory('${base.path}/locks').createSync();
+      Process.runSync('chmod', ['555', '${base.path}/locks']);
+      expect(
+        await sessions().adopt(_server(), _signedIn()),
+        _failed(AdoptFailure.storageUnavailable),
+        reason: 'lock directory',
+      );
+      Process.runSync('chmod', ['755', '${base.path}/locks']);
+      expect(store.values, isEmpty);
+    }
+  });
 
-    expect(result, _failed(AdoptFailure.accountNotSaved));
-    expect(store.values, isEmpty, reason: 'the new secret is rolled back');
-    expect(revoked, [
-      Uri.parse('$_origin/oauth/revoke'),
-    ], reason: 'the unsaved refresh token is revoked');
-    expect(Directory('${base.path}/accounts').listSync(), isEmpty);
+  test(
+    'adopt_rolls_back_a_first_sign_in_whose_record_cannot_be_saved',
+    () async {
+      holdAccountsFileLock();
+
+      final result = await sessions(
+        storageLock: const Duration(milliseconds: 100),
+      ).adopt(_server(), _signedIn());
+
+      expect(result, _failed(AdoptFailure.accountNotSaved));
+      expect(store.values, isEmpty, reason: 'the new secret is deleted');
+      expect(
+        folderOf(_subject).existsSync(),
+        isFalse,
+        reason: 'its new folder',
+      );
+      expect(hooks.calls, isEmpty);
+      expect(revoked, isEmpty);
+    },
+  );
+
+  group('a failed repeat sign-in', () {
+    Future<AccountSession> signedIn() async {
+      final s = (await adoptOk(sessions(), refresh: 'refresh-PRIOR')).session;
+      File('${folderOf(_subject).path}/cache.db').writeAsStringSync('cache');
+      return s;
+    }
+
+    void expectPriorStateIntact(AccountSession prior, String record) {
+      expect(secretOf(_subject), 'refresh-PRIOR');
+      expect(accountsFile().readAsStringSync(), record);
+      expect(
+        File('${folderOf(_subject).path}/cache.db').readAsStringSync(),
+        'cache',
+      );
+      expect(markerOf(_subject).existsSync(), isFalse);
+      expect(hooks.calls, isEmpty, reason: 'no sign-out hook ran');
+      expect(revoked, isEmpty);
+    }
+
+    test(
+      'record_write_failure_keeps_secret_record_folder_and_session',
+      () async {
+        final prior = await signedIn();
+        final record = accountsFile().readAsStringSync();
+        holdAccountsFileLock();
+
+        final result = await sessions(
+          storageLock: const Duration(milliseconds: 100),
+        ).adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
+
+        expect(result, _failed(AdoptFailure.accountNotSaved));
+        expectPriorStateIntact(prior, record);
+        expect(await prior.tokens.refresh(), 'access-rotated');
+        expect(refreshed, [
+          'refresh-PRIOR',
+        ], reason: 'the prior token still works');
+      },
+    );
+
+    test('begin_failure_writes_no_secret_and_keeps_the_prior_state', () async {
+      final prior = await signedIn();
+      final record = accountsFile().readAsStringSync();
+      // A directory where the journal marker belongs: writing it fails.
+      markerOf(_subject).createSync();
+      File(markerOf(_subject).path).deleteSync();
+      Directory(markerOf(_subject).path).createSync();
+
+      final result = await sessions().adopt(
+        _server(),
+        _signedIn(refresh: 'refresh-NEW'),
+      );
+
+      expect(result, _failed(AdoptFailure.accountNotSaved));
+      Directory(markerOf(_subject).path).deleteSync();
+      expectPriorStateIntact(prior, record);
+    });
+
+    test('another_accounts_failed_sign_in_never_touches_this_one', () async {
+      await signedIn();
+      final record = accountsFile().readAsStringSync();
+      holdAccountsFileLock();
+
+      final result = await sessions(
+        storageLock: const Duration(milliseconds: 100),
+      ).adopt(_server(), _signedIn(subject: _other, refresh: 'refresh-B'));
+
+      expect(result, _failed(AdoptFailure.accountNotSaved));
+      expect(secretOf(_subject), 'refresh-PRIOR');
+      expect(secretOf(_other), '');
+      expect(accountsFile().readAsStringSync(), record);
+      expect(folderOf(_other).existsSync(), isFalse);
+      expect(hooks.calls, isEmpty);
+    });
+
+    test('rollback_failure_is_inconsistent_and_keeps_everything', () async {
+      await signedIn();
+      final record = accountsFile().readAsStringSync();
+      holdAccountsFileLock();
+      store.failWriteOf = (value) => value == 'refresh-PRIOR';
+
+      final result = await sessions(
+        storageLock: const Duration(milliseconds: 100),
+      ).adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
+
+      expect(result, _failed(AdoptFailure.inconsistent));
+      expect(markerOf(_subject).existsSync(), isTrue, reason: 'journal stays');
+      expect(secretOf(_subject), 'refresh-NEW', reason: 'nothing cleaned up');
+      expect(accountsFile().readAsStringSync(), record);
+      expect(File('${folderOf(_subject).path}/cache.db').existsSync(), isTrue);
+      expect(hooks.calls, isEmpty);
+    });
+  });
+
+  test('overlapping_adopts_keep_the_later_winner', () async {
+    final loserWritten = Completer<void>();
+    final openGate = Completer<void>();
+    store.afterWrite = (value) async {
+      if (value == 'refresh-LOSER') {
+        loserWritten.complete();
+        await openGate.future;
+      }
+    };
+    final lock = holdAccountsFileLock();
+    final s = sessions(storageLock: const Duration(milliseconds: 100));
+
+    final loser = s.adopt(_server(), _signedIn(refresh: 'refresh-LOSER'));
+    await loserWritten.future;
+    final winner = s.adopt(
+      _server(),
+      _signedIn(refresh: 'refresh-WINNER', sid: 'session-2'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    openGate.complete();
+
+    expect(await loser, _failed(AdoptFailure.accountNotSaved));
+    lock.deleteSync();
+    expect(await winner, isA<SessionAdopted>());
+
+    expect(secretOf(_subject), 'refresh-WINNER');
+    final records = await FileAccountStorage(accountsFile()).load();
+    expect(records.single.sessionId, 'session-2');
+    expect(markerOf(_subject).existsSync(), isFalse);
+  });
+
+  test('a_refresh_racing_a_failed_adopt_never_sends_the_new_token', () async {
+    final prior = (await adoptOk(sessions(), refresh: 'refresh-PRIOR')).session;
+    final written = Completer<void>();
+    final openGate = Completer<void>();
+    store.afterWrite = (value) async {
+      if (value == 'refresh-NEW') {
+        written.complete();
+        await openGate.future;
+      }
+    };
+    holdAccountsFileLock();
+
+    final adopting = sessions(storageLock: const Duration(milliseconds: 100))
+        .adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
+    await written.future;
+    final refreshing = prior.tokens.refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      refreshed,
+      isEmpty,
+      reason: 'the refresh waits for the account lock',
+    );
+    openGate.complete();
+
+    expect(await adopting, _failed(AdoptFailure.accountNotSaved));
+    expect(await refreshing, 'access-rotated');
+    expect(refreshed, ['refresh-PRIOR']);
+    expect(refreshed, isNot(contains('refresh-NEW')));
+  });
+
+  group('revoking the replaced token', () {
+    const endpoint = '$_origin/oauth/revoke';
+
+    Future<void> repeatSignIn({
+      String? revocation = endpoint,
+      String firstSid = 'session-1',
+      String secondSid = 'session-2',
+    }) async {
+      final s = sessions();
+      await adoptOk(
+        s,
+        refresh: 'refresh-PRIOR',
+        sid: firstSid,
+        server: _server(revocation: revocation),
+      );
+      await adoptOk(
+        s,
+        refresh: 'refresh-NEW',
+        sid: secondSid,
+        server: _server(revocation: revocation),
+      );
+      await s.settled();
+    }
+
+    test('revokes_after_durable_success_with_a_different_session', () async {
+      await repeatSignIn();
+
+      expect(revoked, ['refresh-PRIOR']);
+      expect(secretOf(_subject), 'refresh-NEW');
+    });
+
+    test('does_not_revoke_the_same_session', () async {
+      await repeatSignIn(secondSid: 'session-1');
+      expect(revoked, isEmpty);
+    });
+
+    test('does_not_revoke_when_the_prior_session_is_unknown', () async {
+      await repeatSignIn(firstSid: '');
+      expect(revoked, isEmpty);
+    });
+
+    test('does_not_revoke_at_an_endpoint_on_another_origin', () async {
+      await repeatSignIn(revocation: 'https://evil.example.test/oauth/revoke');
+      expect(revoked, isEmpty);
+    });
+
+    test('does_not_revoke_without_an_advertised_endpoint', () async {
+      await repeatSignIn(revocation: null);
+      expect(revoked, isEmpty);
+    });
+
+    test('does_not_revoke_when_the_adopt_fails', () async {
+      final s = sessions(storageLock: const Duration(milliseconds: 100));
+      await adoptOk(
+        s,
+        refresh: 'refresh-PRIOR',
+        server: _server(revocation: endpoint),
+      );
+      holdAccountsFileLock();
+
+      final result = await s.adopt(
+        _server(revocation: endpoint),
+        _signedIn(refresh: 'refresh-NEW', sid: 'session-2'),
+      );
+      await s.settled();
+
+      expect(result, isA<AdoptFailed>());
+      expect(revoked, isEmpty);
+    });
+  });
+
+  test('no_secret_reaches_records_logs_or_errors', () async {
+    final logs = <String>[];
+    final texts = <String>[];
+    await runZoned(
+      () async {
+        final s = sessions(storageLock: const Duration(milliseconds: 100));
+        // success
+        final ok = await s.adopt(_server(), _signedIn());
+        texts.add('$ok ${(ok as SessionAdopted).session.record}');
+        // rollback
+        final lock = holdAccountsFileLock();
+        final failed = await s.adopt(
+          _server(),
+          _signedIn(refresh: 'refresh-SECRET-2', sid: 'session-2'),
+        );
+        texts.add('$failed');
+        // rollback failure, which leaves the marker behind
+        store.failWriteOf = (value) => value == _refresh;
+        final stuck = await s.adopt(
+          _server(),
+          _signedIn(refresh: 'refresh-SECRET-3', sid: 'session-3'),
+        );
+        texts.add('$stuck');
+        lock.deleteSync();
+        for (final line in texts) {
+          Zone.current.print(line);
+        }
+      },
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) => logs.add(line),
+      ),
+    );
+
+    expect(markerOf(_subject).existsSync(), isTrue);
+    final everything = [...everythingOnDisk(), ...logs, ...texts].join('\n');
+    for (final secret in [
+      _refresh,
+      'refresh-SECRET-2',
+      'refresh-SECRET-3',
+      _access,
+    ]) {
+      expect(everything, isNot(contains(secret)));
+    }
   });
 
   group('AccountDirectories', () {

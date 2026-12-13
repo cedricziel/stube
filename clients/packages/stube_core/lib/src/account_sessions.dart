@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
 import 'account_directory.dart';
 import 'account_record.dart';
+import 'atomic_file.dart';
 import 'canonical_origin.dart';
 import 'oauth_client.dart';
+import 'openid_metadata.dart';
 import 'secret_store.dart';
 import 'server.dart';
 import 'sign_out.dart';
@@ -72,31 +75,40 @@ enum AdoptFailure {
   /// Another sign-in of this account is in progress.
   accountLocked,
 
-  /// The tokens could not be saved with the account record; they were rolled
-  /// back and revoked.
+  /// The keystore, the account lock or the account files could not be used
+  /// before anything was stored. Nothing changed.
+  storageUnavailable,
+
+  /// The tokens could not be saved with the account record; the prior state
+  /// was put back.
   accountNotSaved,
 
-  /// The session did not match its own account or server; a bug, not a
-  /// condition the person can fix.
+  /// Something failed and the prior state could not be put back, or the
+  /// session did not match its own account or server. Nothing was cleaned up;
+  /// the account reads as having a pending sign-in until a later sign-in
+  /// succeeds.
   inconsistent,
 }
 
 /// The signed-in accounts of one app: adopting a sign-in.
 ///
 /// Secrets live in the [SecretStore] only; this class keeps everything else in
-/// `base`, which the caller passes in and which must be app-private:
-/// `accounts.json` (the [AccountRecord]s), `locks/` and `accounts/<key>/` (one
-/// owner-only folder per account). A sign-in is stored as a secret plus a
-/// record, and a failed save rolls the secret back.
+/// `base`, which the caller passes in and which must be app-private and
+/// excluded from device backups: `accounts.json` (the [AccountRecord]s),
+/// `locks/` and `accounts/<key>/` (one owner-only folder per account).
+///
+/// Lock order, everywhere: the account lock first, then the accounts-file
+/// lock.
 class AccountSessions {
   /// Creates the sessions under [base].
   ///
   /// `adoptLockTimeout` is how long a sign-in waits for another holder of the
-  /// account lock before it reports [AdoptFailure.accountLocked].
+  /// account lock before it reports [AdoptFailure.accountLocked]. [hooks] are
+  /// what an explicit sign-out clears; a failed sign-in never runs them.
   AccountSessions({
     required Directory base,
     required this._secrets,
-    required this._hooks,
+    required this.hooks,
     http.Client? httpClient,
     this._adoptLockTimeout = const Duration(seconds: 5),
     Duration storageLockTimeout = const Duration(seconds: 5),
@@ -109,21 +121,43 @@ class AccountSessions {
        );
 
   final SecretStore _secrets;
-  final SignOutHooks _hooks;
+
+  /// What an explicit sign-out clears besides the account's own data.
+  final SignOutHooks hooks;
+
   final http.Client _http;
   final Duration _adoptLockTimeout;
   final Directory _locks;
   final AccountDirectories _directories;
   final FileAccountStorage _accounts;
+  final _retiring = <Future<void>>[];
+
+  /// Completes when the best-effort revocations of replaced refresh tokens
+  /// that are in flight have finished.
+  Future<void> settled() => Future.wait(List.of(_retiring));
+
+  /// The file in an account's folder that says a sign-in was started and not
+  /// finished, for as long as it is not known to have committed or rolled back.
+  static const pendingMarker = 'adopt.pending';
 
   /// Stores a finished sign-in against [server].
   ///
   /// Refused, with nothing written, when [server] has no validated
   /// configuration or its issuer is not its origin, or when the token set
-  /// cannot be adopted. The refresh token and the account record are stored
-  /// together: when the record cannot be saved the secret is rolled back, the
-  /// new refresh token is revoked, and the result is
-  /// [AdoptFailure.accountNotSaved].
+  /// cannot be adopted. Otherwise the whole sign-in is one critical section
+  /// under the account lock: a journal marker, the new refresh token, the
+  /// account's folder and its record (which takes the accounts-file lock), and
+  /// the lock is held throughout. When any of it fails the prior refresh token
+  /// is written back and the prior record, folder and session are left alone;
+  /// no hook runs and nothing is signed out. When even that fails the result is
+  /// [AdoptFailure.inconsistent] and the journal marker stays.
+  ///
+  /// After the new state is durable, the previous refresh token is revoked at
+  /// the server's advertised `revocation_endpoint`, but only when that endpoint
+  /// is on the server's own origin and the previous session id is known and
+  /// differs from the new one (revoking a token also ends its session, which
+  /// a re-sign-in in the same browser session shares). A failed revocation
+  /// changes nothing locally.
   Future<AdoptResult> adopt(Server server, SignInSucceeded result) async {
     final metadata = server.metadata;
     if (metadata == null) {
@@ -134,36 +168,60 @@ class AccountSessions {
       return const AdoptFailed(AdoptFailure.issuerMismatch);
     }
     final account = result.account;
+    final record = AccountRecord.fromSignedIn(origin, account);
+    final directory = _directories.directoryFor(origin, account.subject);
+    var createdDirectory = false;
+    AccountRecord? previous;
     final TokenManager tokens;
+    final String? priorToken;
     try {
       tokens = _manager(origin, account.subject, metadata.tokenEndpoint);
-      await tokens.adopt(
+      priorToken = await tokens.adoptWith(
         result.tokens,
         account,
         server: origin,
         lockTimeout: _adoptLockTimeout,
+        steps: AdoptSteps(
+          begin: () async {
+            createdDirectory = !await directory.exists();
+            await _directories.create(origin, account.subject);
+            await writeFileAtomically(
+              File('${directory.path}/$pendingMarker'),
+              jsonEncode({
+                'account_key': record.accountKey,
+                'started_at': DateTime.now().toUtc().toIso8601String(),
+              }),
+            );
+          },
+          commit: () async => previous = await _accounts.upsert(record),
+          end: (committed) async {
+            await File('${directory.path}/$pendingMarker').delete();
+            if (!committed && createdDirectory) {
+              await directory.delete();
+            }
+          },
+        ),
       );
     } on AdoptRefused catch (refused) {
       return AdoptFailed(switch (refused.problem) {
         AdoptProblem.noRefreshToken => AdoptFailure.noRefreshToken,
         AdoptProblem.invalidAccount => AdoptFailure.invalidAccount,
         AdoptProblem.accountLocked => AdoptFailure.accountLocked,
+        AdoptProblem.lockUnavailable ||
+        AdoptProblem.secretStoreUnavailable => AdoptFailure.storageUnavailable,
         _ => AdoptFailure.inconsistent,
       });
+    } on Object {
+      return const AdoptFailed(AdoptFailure.accountNotSaved);
     }
-    final record = AccountRecord.fromSignedIn(origin, account);
     final session = AccountSession(
       record: record,
       server: server,
       tokens: tokens,
     );
-    try {
-      await _directories.create(origin, account.subject);
-      await _accounts.upsert(record);
-    } on Exception {
-      await _end(session);
-      return const AdoptFailed(AdoptFailure.accountNotSaved);
-    }
+    final retiring = _retire(priorToken, previous, record, metadata, origin);
+    _retiring.add(retiring);
+    unawaited(retiring.whenComplete(() => _retiring.remove(retiring)));
     return SessionAdopted(session);
   }
 
@@ -178,27 +236,42 @@ class AccountSessions {
         httpClient: _http,
       );
 
-  /// Ends [session]: revokes best effort, deletes the secret, runs the hooks,
-  /// and removes the record and the private folder.
-  Future<SignOutResult> _end(AccountSession session) async {
-    final origin = canonicalOrigin(session.server.origin);
-    final result =
-        await SignOut(
-          tokens: session.tokens,
-          revocationEndpoint: origin.replace(path: '/oauth/revoke'),
-          hooks: _hooks,
-          httpClient: _http,
-        ).signOut(
-          deleteCaches: _directories.directoryFor(
-            origin,
-            session.record.accountId,
-          ),
-        );
-    try {
-      await _accounts.remove(session.record.accountKey);
-    } on Exception {
-      // The secret is gone, so the next restore removes the record.
+  /// Revokes the refresh token a sign-in replaced, best effort.
+  Future<void> _retire(
+    String? prior,
+    AccountRecord? previous,
+    AccountRecord current,
+    OpenIdMetadata metadata,
+    Uri origin,
+  ) async {
+    final endpoint = metadata.revocationEndpoint;
+    final oldSession = previous?.sessionId;
+    final newSession = current.sessionId;
+    if (prior == null ||
+        endpoint == null ||
+        canonicalOrigin(endpoint) != origin ||
+        oldSession == null ||
+        newSession == null ||
+        oldSession == newSession) {
+      return;
     }
-    return result;
+    try {
+      await _http
+          .post(
+            endpoint,
+            headers: const {
+              'accept': 'application/json',
+              'content-type': 'application/x-www-form-urlencoded',
+            },
+            body: {
+              'token': prior,
+              'token_type_hint': 'refresh_token',
+              'client_id': appClientId,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+    } on Exception {
+      // The old token expires on the server; nothing changes locally.
+    }
   }
 }

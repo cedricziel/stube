@@ -185,7 +185,7 @@ Requires: client-architecture group 21 ("Desktop persistence, deep links and upd
 
 ## 27. Store readiness without release (scopes `app-photos`, `ui`)
 
-- [ ] 27.1 `PrivacyInfo.xcprivacy` (required-reason APIs), purpose strings, Android permission declarations, `allowBackup` exclusions, account deletion link; failing tests `privacy_manifest_declares_file_timestamp_and_user_defaults_reasons`, `android_backup_rules_exclude_auth_and_db`, `general_app_requests_no_media_permissions`.
+- [ ] 27.1 `PrivacyInfo.xcprivacy` (required-reason APIs), purpose strings, Android permission declarations, `allowBackup` exclusions (the app-private account storage, `accounts.json` and `accounts/<key>/`, is excluded from backups and iOS-excluded too: it holds each account's non-secret session id, which stays on the device), account deletion link; failing tests `privacy_manifest_declares_file_timestamp_and_user_defaults_reasons`, `android_backup_rules_exclude_auth_and_db`, `general_app_requests_no_media_permissions`.
 - [ ] 27.2 `clients/apps/photos/STORE.md` and `clients/apps/general/STORE.md`: guideline 4.7 checklist mapped to code (D13), Play photo and video permission declaration text, foreground service justification, Data safety answers, review demo account steps, for whoever submits a release later (signing and store release are a non-goal of the MVP); verified by review in the PR.
 
 ## 28. Device integration suites, CI and build artifacts (scope `ci`)
