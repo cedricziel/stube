@@ -13,6 +13,7 @@ import 'state_store.dart';
 import 'timeouts.dart';
 import 'upload_source.dart';
 import 'wire.dart';
+import 'within.dart';
 
 /// The upload draft's interop version the server implements.
 const _interopVersion = '11';
@@ -76,6 +77,9 @@ class ResumableUploader {
   /// connection. Run the client on [uploadHttpClient], whose connect timeout bounds the
   /// phase an abort cannot reach.
   ///
+  /// [timers] makes every timer the call waits on; a test passes its own to drive time by
+  /// hand.
+  ///
   /// [session] tells whether the account is still signed in. It is asked once, and only
   /// when a call ends in a `401 unauthenticated` (the client has then refreshed or given
   /// up, and a body is never replayed): [UploadSession.alive] is
@@ -92,6 +96,7 @@ class ResumableUploader {
     String Function()? newIdempotencyKey,
     this._session,
     UploadTimeouts? timeouts,
+    this._timers = Timer.new,
   }) : chunkBytes = _positive(chunkBytes),
        _timeouts = timeouts ?? UploadTimeouts(),
        _newKey = newIdempotencyKey ?? _randomKey;
@@ -105,6 +110,7 @@ class ResumableUploader {
   final String Function() _newKey;
   final Future<UploadSession> Function()? _session;
   final UploadTimeouts _timeouts;
+  final UploadTimerFactory _timers;
 
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] (64 lowercase hex
   /// digits), remembering its progress under [itemKey].
@@ -114,7 +120,13 @@ class ResumableUploader {
   /// A hash or size out of range is [UploadFailureKind.invalidInput], before any request.
   ///
   /// Completing [cancel] (normally) aborts the request in flight and returns
-  /// [UploadFailureKind.cancelled] with the saved state kept. No exception, message or
+  /// [UploadFailureKind.cancelled] with the saved state kept. The one exception is an
+  /// answer that reaches the call, within the abort grace, as a terminal success the
+  /// server confirmed (the blob is present, the upload is complete): a cancel does not turn
+  /// that into a failure, so it is returned as [UploadAlreadyPresent] or [UploadCompleted]
+  /// with [UploadResult.stateCleanupFailed] set, as the clear after it is not started.
+  /// Every other answer after the cancel, failures included, ends the call `cancelled`
+  /// and starts no store write and no further request. No exception, message or
   /// header value from the transport escapes: each is reported as a kind (an unauthenticated
   /// or step-up problem as [UploadFailureKind.authRetry], other problems as their status and
   /// type, connection and timeout errors as [UploadFailureKind.network]).
@@ -162,8 +174,13 @@ class ResumableUploader {
     if (cancel.fired) return const UploadFailed(UploadFailureKind.cancelled);
     final UploadSession session;
     try {
-      session = await _within(Future.sync(probe), _timeouts.probe, cancel);
-    } on _WaitCancelled {
+      session = await within(
+        Future.sync(probe),
+        _timeouts.probe,
+        cancel,
+        _timers,
+      );
+    } on WaitCancelled {
       return const UploadFailed(UploadFailureKind.cancelled);
     } on Object {
       return const UploadFailed(UploadFailureKind.sessionUnavailable);
@@ -288,6 +305,13 @@ class ResumableUploader {
           'stube-blake3': call.blake3,
           'idempotency-key': call.state.idempotencyKey,
         },
+        confirmsSuccess: (answer) => _confirms(() {
+          if (parseUploadComplete(answer.headers['upload-complete']) != true) {
+            return false;
+          }
+          verifyReplayedCompletion(answer, call.blake3, size);
+          return true;
+        }),
       );
       // A creation retried after the upload finished answers with its completion and
       // no limit, so it is verified as a completion before anything else.
@@ -326,6 +350,12 @@ class ResumableUploader {
         offset,
         length,
         last,
+        confirmsSuccess: last
+            ? (answer) => _confirms(() {
+                verifyCompleted(answer, call.blake3, size);
+                return true;
+              })
+            : null,
       );
       if (last) {
         final completion = verifyCompleted(response, call.blake3, size);
@@ -344,12 +374,13 @@ class ResumableUploader {
   /// first ([UploadFailureKind.cancelled]). Its error is not kept.
   Future<UploadState?> _load(String itemKey, CancelSignal cancel) async {
     try {
-      return await _within(
+      return await within(
         Future.sync(() => _store.load(itemKey)),
         _timeouts.store,
         cancel,
+        _timers,
       );
-    } on _WaitCancelled {
+    } on WaitCancelled {
       throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
     } on Object {
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
@@ -371,11 +402,11 @@ class ResumableUploader {
     cancel.check();
     final work = Future.sync(() => _store.save(itemKey, state));
     try {
-      await _within(work, _timeouts.store, cancel);
-    } on _WaitCancelled {
+      await within(work, _timeouts.store, cancel, _timers);
+    } on WaitCancelled {
       _abandon(itemKey, work);
       throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
-    } on _WaitTimedOut {
+    } on WaitTimedOut {
       _abandon(itemKey, work);
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     } on Object {
@@ -391,12 +422,12 @@ class ResumableUploader {
     if (cancel.fired) return false;
     final work = Future.sync(() => _store.clear(itemKey));
     try {
-      await _within(work, _timeouts.store, cancel);
+      await within(work, _timeouts.store, cancel, _timers);
       return true;
-    } on _WaitTimedOut {
+    } on WaitTimedOut {
       _abandon(itemKey, work);
       return false;
-    } on _WaitCancelled {
+    } on WaitCancelled {
       _abandon(itemKey, work);
       return false;
     } on Object {
@@ -456,8 +487,13 @@ class ResumableUploader {
     final pending = _abandoned[itemKey];
     if (pending == null || pending.isEmpty) return;
     try {
-      await _within(Future.wait(pending.toList()), _timeouts.store, cancel);
-    } on _WaitCancelled {
+      await within(
+        Future.wait(pending.toList()),
+        _timeouts.store,
+        cancel,
+        _timers,
+      );
+    } on WaitCancelled {
       throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
     } on Object {
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
@@ -498,6 +534,8 @@ class ResumableUploader {
         abortTrigger: abort.trigger,
       ),
       abort: abort,
+      confirmsSuccess: (answer) =>
+          _confirms(() => _presentIn(answer, blake3) != null),
     );
     return _presentIn(response, blake3);
   }
@@ -529,8 +567,9 @@ class ResumableUploader {
     UploadSource source,
     int offset,
     int length,
-    bool last,
-  ) {
+    bool last, {
+    bool Function(http.Response answer)? confirmsSuccess,
+  }) {
     final guard = SourceGuard();
     return _send(
       cancel,
@@ -544,6 +583,7 @@ class ResumableUploader {
       body: guard.bind(source, offset, length),
       contentLength: length,
       guard: guard,
+      confirmsSuccess: confirmsSuccess,
     );
   }
 
@@ -555,6 +595,7 @@ class ResumableUploader {
     Stream<List<int>>? body,
     int? contentLength,
     SourceGuard? guard,
+    bool Function(http.Response answer)? confirmsSuccess,
   }) {
     cancel.check();
     final abort = _abortFor(
@@ -578,7 +619,17 @@ class ResumableUploader {
       ),
       guard: guard,
       abort: abort,
+      confirmsSuccess: confirmsSuccess ?? (_) => false,
     );
+  }
+
+  /// Whether [verify] accepts an answer.
+  static bool _confirms(bool Function() verify) {
+    try {
+      return verify();
+    } on Object {
+      return false;
+    }
   }
 
   RequestAbort _abortFor(
@@ -590,6 +641,7 @@ class ResumableUploader {
     deadline: deadline,
     grace: _timeouts.abortGrace,
     noProgress: noProgress,
+    timers: _timers,
   );
 
   static int _positive(int chunkBytes) => chunkBytes > 0
@@ -686,42 +738,6 @@ final class _Progress {
     _sentTo = null;
     _rounds = 0;
   }
-}
-
-/// A wait that ran past its deadline.
-final class _WaitTimedOut implements Exception {
-  const _WaitTimedOut();
-}
-
-/// A wait that the caller's cancellation ended.
-final class _WaitCancelled implements Exception {
-  const _WaitCancelled();
-}
-
-/// The result of [work], waited for at most [limit] and not past [cancel].
-///
-/// Throws [_WaitTimedOut] or [_WaitCancelled] when the wait ends first; what [work] does
-/// after that is ignored, its error included.
-Future<T> _within<T>(Future<T> work, Duration limit, CancelSignal cancel) {
-  final done = Completer<T>();
-  void end(Object error) {
-    if (!done.isCompleted) done.completeError(error);
-  }
-
-  final timer = Timer(limit, () => end(const _WaitTimedOut()));
-  final unlisten = cancel.listen(() => end(const _WaitCancelled()));
-  work.then(
-    (value) {
-      if (!done.isCompleted) done.complete(value);
-    },
-    onError: (Object error, StackTrace stack) {
-      if (!done.isCompleted) done.completeError(error, stack);
-    },
-  );
-  return done.future.whenComplete(() {
-    timer.cancel();
-    unlisten();
-  });
 }
 
 /// Stops the call before a request when the caller already cancelled.

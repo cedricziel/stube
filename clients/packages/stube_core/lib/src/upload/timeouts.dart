@@ -1,3 +1,12 @@
+import 'dart:async';
+
+/// How the uploader makes the timers it waits on: [Timer.new] unless a test drives time by
+/// hand.
+typedef UploadTimerFactory = Timer Function(
+  Duration duration,
+  void Function() callback,
+);
+
 /// How long the uploader waits before it gives up on a request.
 ///
 /// A request that runs past its deadline is aborted (its socket closed and its source

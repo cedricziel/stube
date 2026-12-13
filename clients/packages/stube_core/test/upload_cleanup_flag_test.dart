@@ -16,8 +16,6 @@ final _bytes = Uint8List.fromList(List.generate(10, (i) => i + 1));
 
 String _route(int n) => '/api/v1/uploads/${uploadId(n)}';
 
-bool _check(Seen r) => r.path == '/api/v1/blobs/check';
-
 bool _creation(Seen r) => r.method == 'POST' && r.path.endsWith('/uploads');
 
 UploadState _saved({String? path, String? hash}) => UploadState(
@@ -107,8 +105,6 @@ void main() {
       test(
         'is_${expected}_for_a_stop_that_clears_when_the_clear_$outcome',
         () async {
-          server.intercept = (r) =>
-              r.method == 'POST' && !_check(r) ? null : null;
           await store.save('item', _saved(path: _route(1)));
           server.intercept = (r) => r.method == 'HEAD'
               ? _problem(422, 'urn:stube:problem:blobs:digest-mismatch')
