@@ -4,7 +4,8 @@
   import type { ApiAccess } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import { getAlbum, type AlbumDetail } from "./albums.ts";
+  import EditAlbumDialog from "./EditAlbumDialog.svelte";
+  import { getAlbum, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -18,6 +19,7 @@
     onback,
     openFile,
     onannounce,
+    onedited,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -27,12 +29,15 @@
     openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
+    /** The album was edited, whatever became of the dialog that did it. */
+    onedited: (album: AlbumDetailData) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
   let heading: HTMLElement | undefined = $state();
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
-  let album: AlbumDetail | null = $state(null);
+  let album: AlbumDetailData | null = $state(null);
+  let editing = $state(false);
   let problem: ProblemError | null = $state(null);
 
   /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
@@ -53,6 +58,7 @@
     controller?.abort();
     current += 1;
     const mine = current;
+    editing = false;
     album = null;
     problem = null;
     if (wanted === null) {
@@ -78,6 +84,32 @@
       }
     }
     await settle(mine);
+  }
+
+  /**
+   * Reads the album again after an edit was refused as stale, so the next save holds the revision it
+   * should and the header shows what is there now. An answer for an album the screen has left is
+   * dropped.
+   */
+  async function reread(): Promise<AlbumDetailData | null> {
+    const wanted = album?.id;
+    if (wanted === undefined) return null;
+    try {
+      const fresh = await getAlbum(api, wanted, signal);
+      if (album?.id !== wanted) return null;
+      album = fresh;
+      return fresh;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The edit's answer is the album now: its header, the list's entry and the status region. */
+  function saved(edited: AlbumDetailData, late: boolean): void {
+    onedited(edited);
+    if (late || album?.id !== edited.id) return;
+    album = edited;
+    onannounce("Album saved");
   }
 
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
@@ -111,12 +143,29 @@
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+    {#if status === "ready" && album?.role === "owner"}
+      <Button
+        onclick={() => {
+          editing = true;
+        }}
+      >
+        Edit album
+      </Button>
+    {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading album" /></div>
   {:else if status === "ready" && album}
     <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
     {#if album.description}<p class="description">{album.description}</p>{/if}
+    <EditAlbumDialog
+      bind:open={editing}
+      {api}
+      {signal}
+      {album}
+      onsaved={saved}
+      onrefresh={reread}
+    />
     {#key album.id}
       <AlbumPhotos
         {api}
@@ -160,16 +209,21 @@
   }
   .head {
     display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
     align-items: center;
+    justify-content: space-between;
   }
   .title {
     margin: 0;
+    overflow-wrap: anywhere;
     outline: none;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
   }
   .description {
     margin: 0;
+    overflow-wrap: anywhere;
     color: var(--ink-muted);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);

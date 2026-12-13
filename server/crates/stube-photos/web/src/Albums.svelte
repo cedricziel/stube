@@ -9,10 +9,11 @@
     countLabel,
     coverUrl,
     listAlbums,
+    type AlbumDetail,
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
-  import AlbumDetail from "./AlbumDetail.svelte";
+  import AlbumDetailScreen from "./AlbumDetail.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
 
   let {
@@ -153,6 +154,19 @@
     }
   }
 
+  /**
+   * An edit moves the album to the top of the list under its new words, as the server orders it by
+   * its last change. An album the list does not hold is left out: it is read with the list.
+   */
+  function edited(album: AlbumDetail): void {
+    const held = items.find((item) => item.id === album.id);
+    if (!held) return;
+    items = [
+      { ...held, title: album.title, description: album.description, updated_at: album.updated_at },
+      ...items.filter((item) => item.id !== album.id),
+    ];
+  }
+
   /** The album a create made while the list was in error; the list is read again for it. */
   let recovering: AlbumSummary | null = null;
 
@@ -204,7 +218,7 @@
 {/snippet}
 
 {#if route.kind !== "list"}
-  <AlbumDetail
+  <AlbumDetailScreen
     {api}
     {signal}
     id={route.kind === "detail" ? route.id : null}
@@ -213,6 +227,7 @@
     }}
     {openFile}
     {onannounce}
+    onedited={edited}
   />
 {:else}
 <section
