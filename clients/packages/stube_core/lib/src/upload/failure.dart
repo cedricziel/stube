@@ -67,6 +67,9 @@ enum UploadFailureKind {
   /// The server refused the request for good: the account may not do this.
   forbidden,
 
+  /// Another request holds the upload's append lock; try again shortly.
+  busy,
+
   /// The account is signed out.
   signInRequired,
 
@@ -142,6 +145,7 @@ final class UploadFailed extends UploadFailure {
     UploadFailureKind.sessionUnavailable ||
     UploadFailureKind.authRetry ||
     UploadFailureKind.stateUnavailable ||
+    UploadFailureKind.busy ||
     UploadFailureKind.timedOut => true,
     _ => false,
   };

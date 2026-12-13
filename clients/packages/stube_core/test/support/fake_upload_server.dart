@@ -83,6 +83,9 @@ class FakeUploadServer {
   List<Seen> requests(String method) =>
       seen.where((r) => r.method == method).toList();
 
+  /// How many uploads the server holds.
+  int get uploadCount => _uploads.length;
+
   List<int> stored(String id) => _uploads[id]!.data;
 
   /// An upload that exists already, as if an earlier call had created it.

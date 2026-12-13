@@ -29,14 +29,24 @@ final violation = _stop(UploadFailureKind.contractViolation);
 
 const _digestMismatchType = 'urn:stube:problem:blobs:digest-mismatch';
 
+const _conflictType = 'urn:stube:problem:conflict';
+
 /// Turns a response that is not the expected success into a failure.
-Never refuseAnswer(http.Response response) {
+///
+/// A `409` says what to do by its problem type: the append lock of the core
+/// (`urn:stube:problem:conflict`) is [UploadFailureKind.busy], and any other, such as a
+/// mismatching offset or a completed upload, is [UploadFailureKind.offsetMismatch], which
+/// a `HEAD` settles. A `409` for a [creation] has no upload to ask about, so it is the
+/// server's own failure.
+Never refuseAnswer(http.Response response, {bool creation = false}) {
   final status = response.statusCode;
   final problem = StubeProblem.fromResponse(response);
   final kind = switch (status) {
     >= 200 && < 300 => UploadFailureKind.contractViolation,
     401 => UploadFailureKind.authRetry,
     403 => UploadFailureKind.forbidden,
+    409 when creation => UploadFailureKind.server,
+    409 when problem.type == _conflictType => UploadFailureKind.busy,
     409 => UploadFailureKind.offsetMismatch,
     404 || 410 => UploadFailureKind.uploadGone,
     413 => UploadFailureKind.payloadTooLarge,
@@ -62,7 +72,7 @@ String verifyCreated(
   required int size,
   required bool trustOffset,
 }) {
-  if (response.statusCode != 201) refuseAnswer(response);
+  if (response.statusCode != 201) refuseAnswer(response, creation: true);
   final location = response.headers['location'];
   if (location == null || !isUploadRoute(location)) throw violation;
   if (trustOffset && parseUploadInt(response.headers['upload-offset']) != 0) {
@@ -81,10 +91,11 @@ String verifyCreated(
 
 /// The limits a `HEAD` answer advertises, held to what a creation must say: exactly one
 /// `max-size` that admits [size] bytes and consistent append sizes. An answer without
-/// `Upload-Limit` advertises none and is accepted.
-({int? min, int? max}) verifyHeadLimits(http.Response response, int size) {
+/// `Upload-Limit` advertises none and is accepted: the result is null, and the limits
+/// already known stay.
+({int? min, int? max})? verifyHeadLimits(http.Response response, int size) {
   final limit = response.headers['upload-limit'];
-  if (limit == null) return (min: null, max: null);
+  if (limit == null) return null;
   final maxSize = parseMaxSize(limit);
   if (maxSize == null || maxSize < size) throw violation;
   return verifyAppendSizes(response);
