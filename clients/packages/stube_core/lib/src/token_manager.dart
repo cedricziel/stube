@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 
 import 'jwt_claims.dart';
+import 'oauth_client.dart';
 import 'secret_store.dart';
 
 /// Refreshes one account's access token under an OS file lock.
@@ -97,6 +98,38 @@ class TokenManager {
       return token;
     }
     return refresh();
+  }
+
+  /// Takes over the tokens of a sign-in that just finished.
+  ///
+  /// Under the account lock, [refresh] uses, it stores only the refresh token
+  /// in the [SecretStore] under this account's key and keeps the access token
+  /// and its expiry in memory. The household comes from [account], or from the
+  /// access token's `hh` claim. It does not refresh: the adopted access token
+  /// is used as is until it nears its expiry.
+  ///
+  /// Throws [AdoptRefused], having written nothing, when [tokens] carries no
+  /// refresh token or another holder keeps the lock past `lockTimeout`.
+  Future<void> adopt(TokenSet tokens, SignedInAccount account) async {
+    final refreshToken = tokens.refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      throw const AdoptRefused(AdoptProblem.noRefreshToken);
+    }
+    final File lock;
+    try {
+      lock = await _lock();
+    } on _LockBusy {
+      throw const AdoptRefused(AdoptProblem.accountLocked);
+    }
+    try {
+      await _secrets.write(_refreshKey, refreshToken);
+      _accessToken = tokens.accessToken;
+      _expiresAt = tokens.expiresAt;
+      _household =
+          account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+    } finally {
+      await _release(lock);
+    }
   }
 
   /// Rotates the stored refresh token and returns the new access token.
@@ -393,6 +426,28 @@ enum HouseholdSwitch {
 
   /// The switch could not be completed; the current household stays active.
   failed,
+}
+
+/// Why [TokenManager.adopt] took nothing over.
+enum AdoptProblem {
+  /// The token set has no refresh token, so the account could not stay signed
+  /// in; the server did not grant `offline_access`.
+  noRefreshToken,
+
+  /// Another holder kept the account lock past the lock timeout.
+  accountLocked,
+}
+
+/// [TokenManager.adopt] refused the token set and stored nothing.
+final class AdoptRefused implements Exception {
+  /// Creates the refusal for [problem].
+  const AdoptRefused(this.problem);
+
+  /// Why nothing was adopted.
+  final AdoptProblem problem;
+
+  @override
+  String toString() => 'AdoptRefused(${problem.name})';
 }
 
 /// Another holder did not release the account lock in time.
