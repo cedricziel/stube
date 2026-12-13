@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
-import { json, open, problem } from "./albums-helpers.ts";
-import { A, heading } from "./album-edit-helpers.ts";
+import { album, detailOf, json, open, problem } from "./albums-helpers.ts";
+import { A, UUID_A, field, heading, openEdit } from "./album-edit-helpers.ts";
 import {
   gate,
   polyfillSortScreen,
@@ -18,6 +18,7 @@ beforeAll(polyfillSortScreen);
 
 const MORE = "Show more photos";
 const ORDER_CHANGED = "This album's order changed. Showing it from the start.";
+const FROM_START = "Showing this album from the start.";
 const more = () => fireEvent.click(screen.getByRole("button", { name: MORE }));
 const cursors = (server: { reads: readonly { cursor: string | null }[] }) =>
   server.reads.map((read) => read.cursor);
@@ -26,7 +27,9 @@ const sortedElsewhere = (state: { sort: string; revision: number }) => {
   Object.assign(state, { sort: "added_desc", revision: 2 });
 };
 /** A cursor refusal on the second read, with the album's sort as it was. */
-const staleOnce = { failRead: (_: unknown, count: number) => (count === 2 ? staleCursorProblem() : undefined) };
+const staleOnce = {
+  failRead: (_: unknown, count: number) => (count === 2 ? staleCursorProblem() : undefined),
+};
 
 async function onPageOne(server: ReturnType<typeof sortServer>, extra = {}) {
   const app = open(albumPath(A), { ...server.options, ...extra });
@@ -105,23 +108,30 @@ describe("Album photos after the sort changed on another device", () => {
   it.each([
     ["the sort that changed", true],
     ["the same sort", false],
-  ])("focus_on_show_more_goes_to_the_title_and_the_change_is_said_once_for_%s", async (_name, changed) => {
-    const server = sortServer({ pageSize: 2, ...(changed ? {} : staleOnce) });
-    await onPageOne(server);
-    if (changed) sortedElsewhere(server.state);
-    const button = screen.getByRole("button", { name: MORE });
-    button.focus();
-    const said = recordStatus(pageStatus());
+  ])(
+    "focus_on_show_more_goes_to_the_title_and_the_change_is_said_once_for_%s",
+    async (_name, changed) => {
+      const server = sortServer({ pageSize: 2, ...(changed ? {} : staleOnce) });
+      await onPageOne(server);
+      if (changed) sortedElsewhere(server.state);
+      const button = screen.getByRole("button", { name: MORE });
+      button.focus();
+      const said = recordStatus(pageStatus());
 
-    await fireEvent.click(button);
+      await fireEvent.click(button);
 
-    await waitFor(() => {
-      expect(cursors(server)).toHaveLength(3);
-    });
-    await shownAs(changed ? [3, 1] : [4, 3]);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    expect(said.stop().filter((text) => text === ORDER_CHANGED)).toHaveLength(1);
-  });
+      await waitFor(() => {
+        expect(cursors(server)).toHaveLength(3);
+      });
+      await shownAs(changed ? [3, 1] : [4, 3]);
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      const spoken = said.stop();
+      // Said once, and said for what happened: another sort, or the same one.
+      expect(spoken.filter((text) => text === ORDER_CHANGED || text === FROM_START)).toEqual([
+        changed ? ORDER_CHANGED : FROM_START,
+      ]);
+    },
+  );
 });
 
 describe("Album photos after a write meets a refused cursor", () => {
@@ -146,6 +156,7 @@ describe("Album photos after a write meets a refused cursor", () => {
     await more();
     await shownAs([4, 3, 2, 1]);
     sortedElsewhere(server.state);
+    const said = recordStatus(pageStatus());
 
     await archiveFirst();
 
@@ -155,6 +166,38 @@ describe("Album photos after a write meets a refused cursor", () => {
     await shownAs([3, 1]);
     await settle();
     expect(cursors(server)).toHaveLength(5);
+    // The viewer went with the old listing, and the title has the focus it left behind.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(said.stop().filter((text) => text.startsWith("This album's order"))).toEqual([
+      ORDER_CHANGED,
+    ]);
+  });
+
+  it("with_the_same_sort_an_open_viewer_stays_open_and_keeps_the_focus_while_the_grid_starts_over", async () => {
+    const server = sortServer({
+      pageSize: 2,
+      // The fourth read is the shown pages read again, at the first page's cursor.
+      failRead: (_, count) => (count === 4 ? staleCursorProblem() : undefined),
+    });
+    const wrapped = (url: URL, init?: RequestInit) =>
+      archive(url, init) ?? server.options.other(url, init);
+    await onPageOne(server, { other: wrapped });
+    await more();
+    await shownAs([4, 3, 2, 1]);
+    const said = recordStatus(pageStatus());
+
+    await archiveFirst();
+
+    await waitFor(() => {
+      expect(cursors(server)).toEqual([null, "cur:taken_desc:2", null, "cur:taken_desc:2", null]);
+    });
+    await settle();
+    // Photo 4 is on the first page again: the viewer has no reason to close.
+    const view = screen.getByRole("dialog");
+    expect(view.contains(document.activeElement)).toBe(true);
+    expect(shown()).toEqual([4, 3]);
+    expect(said.stop().filter((text) => text.includes("from the start"))).toEqual([FROM_START]);
   });
 
   it("a_late_page_asked_for_before_the_recovery_never_joins_the_new_listing", async () => {
@@ -223,21 +266,78 @@ describe("Album photos after a write meets a refused cursor", () => {
     reread.release();
 
     await waitFor(() => {
-      expect(cursors(server)).toEqual([
-        null,
-        "cur:taken_desc:1",
-        null,
-        "cur:taken_desc:1",
-        null,
-      ]);
+      expect(cursors(server)).toEqual([null, "cur:taken_desc:1", null, "cur:taken_desc:1", null]);
     });
     await shownAs([4]);
   });
 });
 
+describe("Album photos recovering while the member is somewhere else", () => {
+  it("a_reread_that_answers_after_the_member_came_back_to_the_album_takes_no_focus", async () => {
+    const reread = gate();
+    const server = sortServer({ pageSize: 2, ...staleOnce });
+    let reads = 0;
+    const app = open(albumPath(A), {
+      ...server.options,
+      detail: (url) =>
+        !url.pathname.endsWith(UUID_A)
+          ? json(detailOf(2))
+          : ++reads === 2
+            ? reread.promise.then(() => json(detailOf(1, { sort: "added_desc", revision: 2 })))
+            : server.options.detail(),
+    });
+    await heading("Album 1");
+    await shownAs([4, 3]);
+    // The cursor is refused and the album is read again, slowly; the member goes to another album
+    // and back, which reads this one afresh, and has focus on nothing.
+    await more();
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    app.ctx.navigate(albumPath(album(2).id));
+    await heading("Album 2");
+    app.ctx.navigate(albumPath(A));
+    await heading("Album 1");
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+
+    reread.release();
+    await settle();
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a_dialog_that_is_open_keeps_the_focus_when_the_grid_behind_it_is_replaced", async () => {
+    const server = sortServer({ pageSize: 2 });
+    await onPageOne(server);
+    const dialog = await openEdit();
+    field(dialog, "Title").focus();
+    sortedElsewhere(server.state);
+
+    await more();
+
+    await shownAs([3, 1]);
+    await settle();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(field(dialog, "Title"));
+  });
+});
+
 describe("Album photos after a failure that is not a refused cursor", () => {
   it.each([
-    ["a 400 for another field", () => new Response(JSON.stringify({ type: "urn:stube:problem:validation", title: "Bad limit", status: 400, errors: [{ pointer: "/limit", detail: "too big" }] }), { status: 400, headers: { "content-type": "application/problem+json" } })],
+    [
+      "a 400 for another field",
+      () =>
+        new Response(
+          JSON.stringify({
+            type: "urn:stube:problem:validation",
+            title: "Bad limit",
+            status: 400,
+            errors: [{ pointer: "/limit", detail: "too big" }],
+          }),
+          { status: 400, headers: { "content-type": "application/problem+json" } },
+        ),
+    ],
     ["a 5xx", () => problem("Photos broke", 500)],
   ])("show_more_keeps_its_cursor_and_its_retry_after_%s", async (_name, failure) => {
     const server = sortServer({

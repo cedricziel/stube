@@ -136,12 +136,35 @@
           new Response(null, { status: 500 }),
         );
 
+  /** Focus fell to the page: whatever held it is gone. */
+  const focusLost = (): boolean =>
+    document.activeElement === null || document.activeElement === document.body;
+
   /** The heading takes focus once there is something to read, unless the member went elsewhere. */
   async function settle(mine: number): Promise<void> {
     await tick();
     if (mine !== current || signal.aborted) return;
-    const held = document.activeElement;
-    if (held === null || held === document.body || section?.contains(held)) heading?.focus();
+    if (focusLost() || section?.contains(document.activeElement)) heading?.focus();
+  }
+
+  /**
+   * The photos met a cursor the album's new sort refused. The album is read again; if its sort is
+   * another, the photos are replaced by a listing for it, and whatever held focus in the old one,
+   * the viewer among it, is gone: the heading takes the focus the page was left with. Focus that is
+   * anywhere else (a dialog still open, another screen) stays where it is.
+   */
+  async function stale(): Promise<boolean> {
+    const mine = current;
+    const wanted = album?.id;
+    const before = album?.sort;
+    const fresh = await reread();
+    const changed = fresh !== null && before !== undefined && fresh.sort !== before;
+    if (changed) {
+      await tick();
+      if (mine === current && !signal.aborted && album?.id === wanted && focusLost())
+        heading?.focus();
+    }
+    return changed;
   }
 </script>
 
@@ -187,9 +210,7 @@
         ontitle={() => {
           heading?.focus();
         }}
-        onstale={async () => {
-          await reread();
-        }}
+        onstale={stale}
       />
     {/key}
   {:else if status === "unavailable"}

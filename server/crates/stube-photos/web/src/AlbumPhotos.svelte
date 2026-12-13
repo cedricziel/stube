@@ -33,9 +33,10 @@
     ontitle: () => void;
     /**
      * A cursor was refused: the album's sort changed elsewhere. The caller reads the album again;
-     * if the sort is another, it replaces this screen with one for that sort.
+     * if the sort is another, it replaces this screen with one for that sort, takes the focus this
+     * screen's removal leaves behind, and answers `true`.
      */
-    onstale: () => Promise<void>;
+    onstale: () => Promise<boolean>;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
@@ -151,11 +152,17 @@
     recovering = true;
     const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
     epoch += 1;
-    onannounce("This album's order changed. Showing it from the start.");
     try {
-      await onstale();
-      // The button focus was on is gone with the old pages: the title takes it, whatever follows.
-      if (holdsFocus) ontitle();
+      const changed = await onstale();
+      if (!signal.aborted)
+        onannounce(
+          changed
+            ? "This album's order changed. Showing it from the start."
+            : "Showing this album from the start.",
+        );
+      // This screen is read again, and the button focus is on goes with its pages: the title takes
+      // the focus if it is still there. A viewer that is open keeps it, and keeps open.
+      if (!changed && holdsFocus && moreArea?.contains(document.activeElement)) ontitle();
       await tick();
       if (controller.signal.aborted) return;
       await load();
