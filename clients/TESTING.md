@@ -51,6 +51,25 @@ a device. Everything below is manual and untested until someone does it:
 
 Do not change `android:allowBackup` until these have been done.
 
+## Screen readers on the start screens (mobile-apps group 17)
+
+Widget tests check the semantics the Photos start screens declare (headings,
+live regions, focus, labels, 48 dp targets). They do not run VoiceOver or
+TalkBack, so what a person hears is manual and untested until someone does it:
+
+- [ ] **VoiceOver (iOS) and TalkBack (Android): the retry screens** — force each
+      message (the exclusion refused, the keystore unreadable, another task using
+      the account) and confirm the message is read out when the screen appears,
+      focus starts on it, and "Try again" is reachable and announced as a button.
+      After a tap the loading state is announced, then the result.
+- [ ] **VoiceOver and TalkBack: the sign-in step** — with a signed-out account,
+      confirm the heading and the reason ("You were signed out. Sign in again.")
+      are read out on arrival, and "Sign in" and "Use a different address" are
+      reachable in order.
+- [ ] **VoiceOver and TalkBack: the address screen with a note** — with a saved
+      account whose server is gone, confirm the note is read out and the address
+      field is reachable after it.
+
 ## Sign-in (mobile-apps group 7)
 
 Blocked until the onboarding entrypoint (group 17) exists.

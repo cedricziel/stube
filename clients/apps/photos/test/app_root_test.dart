@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
@@ -26,31 +25,6 @@ void main() {
   tearDown(() async {
     await phone.dispose();
   });
-
-  /// Sets the platform for this test and puts it back before the framework
-  /// checks that a test left its debug variables alone.
-  void platform(TargetPlatform value) {
-    debugDefaultTargetPlatformOverride = value;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-  }
-
-  /// Real file and lock I/O does not run under the test clock; run it outside.
-  Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
-      (await tester.runAsync(action)) as T;
-
-  /// Lets the start's real I/O finish, one short real wait at a time.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 80; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-      if (find.byType(StubeLoading).evaluate().isEmpty) {
-        await tester.pump(const Duration(milliseconds: 400));
-        return;
-      }
-    }
-  }
 
   Future<void> pumpApp(
     WidgetTester tester, {
@@ -156,31 +130,30 @@ void main() {
       );
     });
 
-    testWidgets('a_saved_server_with_a_foreign_sign_in_setup_is_not_used', (
-      tester,
-    ) async {
-      await real(tester, () => phone.seed());
-      await real(
-        tester,
-        () =>
-            FileServerStorage(File('${phone.root.path}/servers.json'))
-                .save([serverAt(home, issuer: 'https://evil.example.org')]),
-      );
+    testWidgets(
+      'a_saved_server_with_a_foreign_sign_in_setup_cannot_be_checked',
+      (tester) async {
+        await real(tester, () => phone.seed());
+        await real(
+          tester,
+          () =>
+              FileServerStorage(File('${phone.root.path}/servers.json'))
+                  .save([serverAt(home, issuer: 'https://evil.example.org')]),
+        );
 
-      await pumpApp(tester);
+        await pumpApp(tester);
 
-      expect(text('Find your Stube'), findsOneWidget);
-      expect(
-        // The saved-servers list drops the entry, so the account's server is
-        // simply not configured; the issuer check behind it never sees it.
-        text(
-          "This account's server isn't saved on this phone. Enter its "
-          'address to sign in again.',
-        ),
-        findsOneWidget,
-      );
-      expect(button('Sign in'), findsNothing);
-    });
+        // The server list keeps the address but drops the sign-in setup it cannot trust, so the
+        // server is saved and cannot be checked: not "isn't saved".
+        expect(
+          text("Couldn't check $home right now. Try again."),
+          findsOneWidget,
+        );
+        expect(button('Try again'), findsOneWidget);
+        expect(text('Find your Stube'), findsNothing);
+        expect(button('Sign in'), findsNothing);
+      },
+    );
 
     testWidgets('an_unreadable_keystore_offers_try_again_and_changes_nothing', (
       tester,
