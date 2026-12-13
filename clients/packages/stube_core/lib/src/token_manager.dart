@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
 import 'account_record.dart';
 import 'canonical_origin.dart';
 import 'jwt_claims.dart';
+import 'lock_file.dart';
 import 'oauth_client.dart';
 import 'secret_store.dart';
 
@@ -188,11 +188,13 @@ class TokenManager {
     if (refreshToken == null || refreshToken.isEmpty) {
       throw const AdoptRefused(AdoptProblem.noRefreshToken);
     }
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock(lockTimeout);
     } on _LockBusy {
       throw const AdoptRefused(AdoptProblem.accountLocked);
+    } on LockFileIOError {
+      throw const AdoptRefused(AdoptProblem.lockUnavailable);
     }
     try {
       await _secrets.write(_refreshKey, refreshToken);
@@ -201,7 +203,7 @@ class TokenManager {
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
     } finally {
-      await _release(lock);
+      await lock.release();
     }
   }
 
@@ -210,10 +212,12 @@ class TokenManager {
   /// Returns null when the account is signed out or the request failed; a
   /// failed request keeps the stored token, so the next attempt uses it again.
   Future<String?> refresh() async {
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      return null;
+    } on LockFileIOError {
       return null;
     }
     try {
@@ -273,7 +277,7 @@ class TokenManager {
       _household = unverifiedClaim(access, 'hh') ?? _household;
       return access;
     } finally {
-      await _release(lock);
+      await lock.release();
     }
   }
 
@@ -283,10 +287,12 @@ class TokenManager {
   /// not (or no longer) a member of leaves everything as it was: the server
   /// spends no token, so the current household and tokens stay.
   Future<HouseholdSwitch> switchHousehold(String household) async {
-    final File lock;
+    final LockFile lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      return HouseholdSwitch.failed;
+    } on LockFileIOError {
       return HouseholdSwitch.failed;
     }
     try {
@@ -353,7 +359,7 @@ class TokenManager {
       _household = unverifiedClaim(access, 'hh') ?? _household;
       return HouseholdSwitch.switched;
     } finally {
-      await _release(lock);
+      await lock.release();
     }
   }
 
@@ -371,10 +377,12 @@ class TokenManager {
   Future<bool> signOut({
     Future<bool> Function(String refreshToken)? revoke,
   }) async {
-    File? lock;
+    LockFile? lock;
     try {
       lock = await _lock();
     } on _LockBusy {
+      lock = null;
+    } on LockFileIOError {
       lock = null;
     }
     try {
@@ -392,7 +400,7 @@ class TokenManager {
       return revoked;
     } finally {
       if (lock != null) {
-        await _release(lock);
+        await lock.release();
       }
     }
   }
@@ -407,73 +415,35 @@ class TokenManager {
 
   /// The exclusive account lock, held until the refresh is done.
   ///
-  /// The lock is a file created with `exclusive: true`: the OS makes that
-  /// atomic, and unlike `RandomAccessFile.lock` it also serialises isolates of
-  /// one process, which is where the UI and background engines run.
-  ///
-  /// A lock is never taken from its holder on a timer: a holder that was
-  /// suspended past a threshold may still resume and spend the token, so
-  /// stealing the lock would rotate twice and revoke the family. Waiting is
-  /// bounded instead, and a lock left by a dead process is cleared with
-  /// [clearLock] once at app start.
-  Future<File> _lock([Duration? timeout]) async {
-    await _lockDirectory.create(recursive: true);
-    final file = File('${_lockDirectory.path}/$_lockName.lock');
-    final owner = _randomOwner();
-    final deadline = DateTime.now().add(timeout ?? _lockTimeout);
-    while (true) {
-      try {
-        await file.create(exclusive: true);
-        await file.writeAsString(owner);
-        _owner = owner;
-        return file;
-      } on FileSystemException {
-        if (DateTime.now().isAfter(deadline)) {
-          // Someone else holds it; the caller gets no token this time.
-          throw const _LockBusy();
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
+  /// A [LockFile]: an exclusive-create file, which also serialises isolates of
+  /// one process (where the UI and background engines run). A lock is never
+  /// taken from its holder on a timer: a holder that was suspended past a
+  /// threshold may still resume and spend the token, so stealing the lock would
+  /// rotate twice and revoke the family. Waiting is bounded instead, and a lock
+  /// left by a dead process is removed by [recoverLock], only once its owner is
+  /// proven gone.
+  Future<LockFile> _lock([Duration? timeout]) async {
+    try {
+      return await LockFile.acquire(
+        File('${_lockDirectory.path}/$_lockName.lock'),
+        timeout: timeout ?? _lockTimeout,
+      );
+    } on LockFileTimeout {
+      // Someone else holds it; the caller gets no token this time.
+      throw const _LockBusy();
     }
   }
 
-  /// Deletes this account's lock file.
+  /// Removes this account's lock file when its owner process is proven dead.
   ///
-  /// Call once at app start, before any refresh: a lock file that survived a
-  /// previous process is dead, and this process has not taken one yet. Never
-  /// call it while a refresh may be in flight.
-  Future<void> clearLock() async {
-    try {
-      await File('${_lockDirectory.path}/$_lockName.lock').delete();
-    } on FileSystemException {
-      // No lock to clear.
-    }
-  }
+  /// Call it at app start, before any refresh. A lock that may still be held,
+  /// by another process or by an isolate of this one, is left alone: see
+  /// [LockFile.recover].
+  Future<LockRecovery> recoverLock() =>
+      LockFile.recover(File('${_lockDirectory.path}/$_lockName.lock'));
 
   String get _lockName =>
       base64Url.encode(utf8.encode(_accountKey)).replaceAll('=', '');
-
-  String? _owner;
-
-  static String _randomOwner() {
-    final random = Random.secure();
-    return [
-      for (var i = 0; i < 16; i++)
-        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ].join();
-  }
-
-  /// Deletes [file] only if this manager still owns it.
-  Future<void> _release(File file) async {
-    try {
-      if (await file.readAsString() != _owner) {
-        return;
-      }
-      await file.delete();
-    } on FileSystemException {
-      // Already gone.
-    }
-  }
 
   static Map<String, dynamic>? _json(http.Response response) {
     try {
@@ -503,6 +473,9 @@ enum HouseholdSwitch {
 
 /// Why [TokenManager.adopt] took nothing over.
 enum AdoptProblem {
+  /// The account lock could not be taken because of an I/O failure.
+  lockUnavailable,
+
   /// The account id (the verified `sub`) is empty or only whitespace, so no
   /// account can be told from another by it.
   invalidAccount,
