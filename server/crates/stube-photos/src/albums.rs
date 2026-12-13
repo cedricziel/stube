@@ -19,19 +19,26 @@ pub(crate) const ALBUM_CREATED: &str = "dev.stube.photos.album.created";
 /// A new album as its owner describes it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NewAlbum {
+    /// 1 to 200 characters, trimmed.
     pub(crate) title: String,
+    /// At most 2000 characters; empty when left out.
     pub(crate) description: Option<String>,
 }
 
 /// An album as its owner sees it.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Album {
+    /// The global album id, `stube:photos:album:<uuid>`.
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) description: String,
+    /// The global id of the cover asset, only while the caller holds it in their library.
     pub(crate) cover: Option<String>,
+    /// `taken_desc`, `taken_asc` or `added_desc`.
     pub(crate) sort: String,
+    /// Counts every change to the album.
     pub(crate) revision: i64,
+    /// The caller's role; `owner` while albums are owner-only.
     pub(crate) role: &'static str,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     pub(crate) created_at: OffsetDateTime,
@@ -53,7 +60,11 @@ pub(crate) async fn create(
 ) -> Result<Album, Problem> {
     let forbidden = || Problem::core(CoreProblem::Forbidden);
     crate::state::ensure_member(principal)?;
-    if principal.membership_role() == Some(Role::Guest) {
+    // An allowlist: a token that names no household role, or a guest's, cannot create.
+    if !matches!(
+        principal.membership_role(),
+        Some(Role::Owner | Role::Admin | Role::Member)
+    ) {
         return Err(forbidden());
     }
     let account = principal.account_id().ok_or_else(forbidden)?.uuid();
@@ -147,25 +158,45 @@ pub(crate) async fn get(
         return Err(not_found());
     }
     let row: Option<AlbumRow> = sqlx::query_as(
-        "SELECT title, description, cover_asset_id, sort, revision, created_at, updated_at \
-         FROM albums WHERE id = $1",
+        "SELECT a.owner_account, a.title, a.description, c.id AS cover_asset_id, a.sort, \
+                a.revision, a.created_at, a.updated_at \
+         FROM albums a LEFT JOIN assets c ON c.household_id = a.household_id \
+           AND c.id = a.cover_asset_id AND c.trashed_at IS NULL \
+         WHERE a.id = $1",
     )
     .bind(id)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let row = row.ok_or_else(not_found)?;
+    // Only the owner holds `view` in this phase; a row that names someone else is a fault.
+    if principal.account_id().map(|account| account.uuid()) != Some(row.owner_account) {
+        return Err(not_found());
+    }
+    let cover = match row.cover_asset_id {
+        Some(asset) => {
+            let object = ObjectRef::new("photos/asset", asset);
+            if ctx
+                .authz()?
+                .check(tx, principal, "library", &object)
+                .await?
+            {
+                Some(
+                    GlobalId::from_parts("photos", "asset", asset)
+                        .map_err(|error| Problem::internal(&error))?
+                        .to_string(),
+                )
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
     Ok(Album {
         id: global_id(id)?.to_string(),
         title: row.title,
         description: row.description,
-        cover: row
-            .cover_asset_id
-            .map(|asset| {
-                GlobalId::from_parts("photos", "asset", asset).map(|global| global.to_string())
-            })
-            .transpose()
-            .map_err(|error| Problem::internal(&error))?,
+        cover,
         sort: row.sort,
         revision: row.revision,
         role: "owner",
@@ -176,6 +207,7 @@ pub(crate) async fn get(
 
 #[derive(sqlx::FromRow)]
 struct AlbumRow {
+    owner_account: Uuid,
     title: String,
     description: String,
     cover_asset_id: Option<Uuid>,
@@ -215,6 +247,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{ALBUM_CREATED, Album, NewAlbum, create, get};
+    use crate::http::tests::asset;
     use crate::ingest::tests::EventRecorder;
     use crate::test_support::{begin, household, member, migrated};
 
@@ -586,16 +619,19 @@ mod tests {
         assert_eq!(status(&problem), 404);
     }
 
-    /// The activity and the change name the album's global id; the core filters both by
-    /// the viewer's `view` on that object at read time, and `view` is the owner's alone.
-    /// Photos has no dependency on the core feed, so this asserts that gate.
+    /// The permission gate behind the feed: the activity names the album, and the core
+    /// shows it only to a viewer who holds `view` on that object, which is the owner's
+    /// alone. This does not read the feed;
+    /// `album_create_activity_hidden_from_other_member_and_admin_in_feed` in
+    /// `server/crates/stube/tests/photos_albums.rs` will read the real feed (A1c).
     #[tokio::test]
-    async fn activity_hidden_from_other_member() {
+    async fn activity_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
         let owner = member(db, home, "member").await;
         let other = member(db, home, "member").await;
+        let admin = member(db, home, "admin").await;
         let h = harness(db);
         let id = made_by_owner(&h, db, home, &owner).await;
         let named = h.activity.0.lock().unwrap()[0].object.uuid();
@@ -609,16 +645,17 @@ mod tests {
                 .await
                 .unwrap()
         );
-        assert!(
-            !h.authz
-                .check(&mut tx, &other, "view", &object)
-                .await
-                .unwrap()
-        );
+        for who in [&other, &admin] {
+            assert!(!h.authz.check(&mut tx, who, "view", &object).await.unwrap());
+        }
     }
 
+    /// The permission gate behind `/changes`: the change names the album, and the core
+    /// folds it into a delta only for a viewer who holds `view` on that object. This does
+    /// not read `/changes`; `album_change_hidden_from_other_member_and_admin_in_changes` in
+    /// `server/crates/stube/tests/photos_albums.rs` will read the real delta (A1c).
     #[tokio::test]
-    async fn album_change_not_visible_to_other_member() {
+    async fn change_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
@@ -731,5 +768,144 @@ mod tests {
             )]
         );
         assert_eq!(in_album, 0);
+    }
+
+    /// R1: a token that names no household role is not a household member.
+    #[tokio::test]
+    async fn principal_without_membership_role_is_403_problem() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let account = member(db, home, "member").await.account_id().unwrap();
+        let roleless = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("roleless"),
+            ["photos:write"].into_iter().collect(),
+        )
+        .with_account_id(account)
+        .with_household_id(home);
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+
+        let problem = create(&h.ctx, &mut tx, &roleless, new_album("No"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(status(&problem), 403);
+        assert!(h.events.0.lock().unwrap().is_empty());
+    }
+
+    /// R2: a cover shows only while it is live and in the caller's library.
+    #[tokio::test]
+    async fn cover_hidden_without_library() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Covers"))
+                .await
+                .unwrap(),
+        );
+        let mine = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        let trashed = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 12:00:00").await;
+        sqlx::query("UPDATE assets SET trashed_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        for (cover, shown) in [(mine, true), (theirs, false), (trashed, false)] {
+            sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+                .bind(cover)
+                .bind(album)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+            let expected = shown.then(|| format!("stube:photos:asset:{cover}"));
+            assert_eq!(got.cover, expected, "cover {cover}");
+        }
+    }
+
+    /// A cover that was allowed and then revoked: losing the source file's `view` takes the
+    /// cover away on the next read, because the library check is live.
+    #[tokio::test]
+    async fn cover_hidden_after_library_revoked() {
+        use stube_sdk::authz::{SubjectRef, TupleKey};
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Covers"))
+                .await
+                .unwrap(),
+        );
+        let file = Uuid::now_v7();
+        let cover = asset(&mut tx, &owner, file, "2026-07-12 10:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(cover)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let shown = Some(format!("stube:photos:asset:{cover}"));
+        assert_eq!(
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+            shown
+        );
+
+        let viewer = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "viewer",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[], &[viewer])
+            .await
+            .unwrap();
+
+        let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+        assert_eq!(got.cover, None);
+        assert_eq!(got.title, "Covers");
+    }
+
+    /// R3: the role comes from the row, so a row that names another owner is not found.
+    #[tokio::test]
+    async fn role_derived_from_owner() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Mine"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().role,
+            "owner"
+        );
+        sqlx::query("UPDATE albums SET owner_account = $1 WHERE id = $2")
+            .bind(other.account_id().unwrap().uuid())
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let problem = get(&h.ctx, &mut tx, &owner, album).await.unwrap_err();
+
+        assert_eq!(status(&problem), 404);
     }
 }
