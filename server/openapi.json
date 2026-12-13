@@ -14160,6 +14160,29 @@
       "options": {
         "operationId": "uploadOptions",
         "responses": {
+          "200": {
+            "description": "What a client may create; no credential is needed",
+            "headers": {
+              "Allow": {
+                "description": "`POST, OPTIONS`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "`max-size=<bytes>, max-age=<seconds>`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -14201,8 +14224,110 @@
         ]
       },
       "post": {
+        "description": "Creates a resumable upload. The request body is empty and the upload stays open for appends; a client that sends the whole content here with `Upload-Complete: ?1` gets `201` with the completion as `application/json` (see `appendUpload`), and the `Content-Type` header names the media type. The Dart client always creates with an empty body. `Stube-Blake3` alone is enough to verify the content; `Repr-Digest` (`sha-256=:<base64>:`) adds the draft's digest.",
         "operationId": "createUpload",
+        "parameters": [
+          {
+            "description": "The total byte length, when known; at most the server's maximum size",
+            "in": "header",
+            "name": "Upload-Length",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`?1` when the request carries the whole content, else `?0` (default)",
+            "in": "header",
+            "name": "Upload-Complete",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The content's BLAKE3 hash (64 lowercase hex characters) the upload must produce",
+            "in": "header",
+            "name": "Stube-Blake3",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional expected digests (`sha-256=:<base64>:`); BLAKE3 alone is enough",
+            "in": "header",
+            "name": "Repr-Digest",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored creation of an earlier request with the same key; a different request with the key is `422`",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The upload draft's interop version this server implements",
+            "in": "header",
+            "name": "Upload-Draft-Interop-Version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "201": {
+            "description": "The upload exists; `Location` names it. Without `Upload-Complete: ?1` the body is empty; a single-request creation answers with the completion JSON",
+            "headers": {
+              "Location": {
+                "description": "The upload's path, `/api/v1/uploads/{upload_id}`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "`?0` while the upload is open, `?1` once it holds its content",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "`max-size=<bytes>, max-age=<seconds>`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "The bytes stored so far, `0` for a new upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: a malformed `Upload-Complete` or `Upload-Length`; `digest-mismatch`: a malformed `Stube-Blake3` or content that contradicts a digest; `inconsistent-upload-length`: a body that is not `Upload-Length` bytes long"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -14221,7 +14346,27 @@
                 }
               }
             },
-            "description": "Missing scope or permission"
+            "description": "`forbidden`: the token lacks `core:write` or the principal has no account"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: a cancel won the race against a single-request upload"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`payload-too-large`: the length or the body exceeds the maximum size"
           },
           "422": {
             "content": {
@@ -14231,7 +14376,7 @@
                 }
               }
             },
-            "description": "Invalid request"
+            "description": "`idempotency-key-reused`: the key belongs to a different creation"
           },
           "429": {
             "content": {
@@ -14242,6 +14387,16 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "507": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`insufficient-storage`: a quota level has no room for the upload"
           }
         },
         "security": [
@@ -14257,7 +14412,29 @@
     "/api/v1/uploads/{upload_id}": {
       "delete": {
         "operationId": "cancelUpload",
+        "parameters": [
+          {
+            "description": "The upload's id, the last segment of its `Location`",
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "204": {
+            "description": "The upload is cancelled and its reservation released",
+            "headers": {
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -14276,7 +14453,17 @@
                 }
               }
             },
-            "description": "Missing scope or permission"
+            "description": "`forbidden`: the token lacks `core:write`"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: an unknown or foreign upload, or one already finished"
           },
           "422": {
             "content": {
@@ -14310,7 +14497,59 @@
       },
       "head": {
         "operationId": "headUpload",
+        "parameters": [
+          {
+            "description": "The upload's id, the last segment of its `Location`",
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "204": {
+            "description": "The upload's state, to resume from `Upload-Offset`",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "`?1` once the upload holds its whole content, else `?0`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Draft-Interop-Version": {
+                "description": "The upload draft's interop version this server implements",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Length": {
+                "description": "The declared total, or the final size of a complete upload; absent when unknown",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "`max-size=<bytes>, max-age=<seconds>`; the age counts down",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "The bytes durably stored",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -14329,7 +14568,17 @@
                 }
               }
             },
-            "description": "Missing scope or permission"
+            "description": "`forbidden`: the token lacks `core:read`"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: an unknown, foreign, cancelled, failed or expired upload"
           },
           "429": {
             "content": {

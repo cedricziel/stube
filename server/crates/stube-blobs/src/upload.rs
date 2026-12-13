@@ -31,6 +31,9 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::api::BlobsApiHandle;
+use crate::declare::{
+    header_parameter, problem_response, response_with_headers, upload_id_parameter,
+};
 use crate::reservation::Reservation;
 use crate::staging::staging_path;
 use crate::store::BlobStore;
@@ -62,22 +65,10 @@ pub const CONTENT_DIGEST: HeaderName = HeaderName::from_static("content-digest")
 /// The upload creation routes, and the `OPTIONS` that advertises them.
 #[must_use]
 pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
-    let create_op = OperationBuilder::new()
-        .operation_id(Some("createUpload"))
-        .tag("uploads")
-        .build();
-    let options_op = OperationBuilder::new()
-        .operation_id(Some("uploadOptions"))
-        .tag("uploads")
-        .build();
-    let head_op = OperationBuilder::new()
-        .operation_id(Some("headUpload"))
-        .tag("uploads")
-        .build();
-    let cancel_op = OperationBuilder::new()
-        .operation_id(Some("cancelUpload"))
-        .tag("uploads")
-        .build();
+    let create_op = create_operation();
+    let options_op = options_operation();
+    let head_op = head_operation();
+    let cancel_op = cancel_operation();
     vec![
         RouteSpec::new(
             1,
@@ -132,6 +123,170 @@ pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
                 .streaming(),
         ),
     ]
+}
+
+const INTEROP_DESCRIPTION: &str = "The upload draft's interop version this server implements";
+
+/// `POST /uploads`: what the handler reads and answers.
+fn create_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut operation = OperationBuilder::new()
+        .operation_id(Some("createUpload"))
+        .tag("uploads")
+        .description(Some(
+            "Creates a resumable upload. The request body is empty and the upload stays open for \
+             appends; a client that sends the whole content here with `Upload-Complete: ?1` gets \
+             `201` with the completion as `application/json` (see `appendUpload`), and the \
+             `Content-Type` header names the media type. The Dart client always creates with an \
+             empty body. `Stube-Blake3` alone is enough to verify the content; `Repr-Digest` \
+             (`sha-256=:<base64>:`) adds the draft's digest.",
+        ));
+    for (name, description) in [
+        (
+            "Upload-Length",
+            "The total byte length, when known; at most the server's maximum size",
+        ),
+        (
+            "Upload-Complete",
+            "`?1` when the request carries the whole content, else `?0` (default)",
+        ),
+        (
+            "Stube-Blake3",
+            "The content's BLAKE3 hash (64 lowercase hex characters) the upload must produce",
+        ),
+        (
+            "Repr-Digest",
+            "Optional expected digests (`sha-256=:<base64>:`); BLAKE3 alone is enough",
+        ),
+        (
+            "Idempotency-Key",
+            "Replays the stored creation of an earlier request with the same key; a different request with the key is `422`",
+        ),
+        ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+    ] {
+        operation = operation.parameter(header_parameter(name, description));
+    }
+    operation
+        .response(
+            "201",
+            response_with_headers(
+                "The upload exists; `Location` names it. Without `Upload-Complete: ?1` the body is \
+                 empty; a single-request creation answers with the completion JSON",
+                &[
+                    ("Location", "The upload's path, `/api/v1/uploads/{upload_id}`"),
+                    ("Upload-Offset", "The bytes stored so far, `0` for a new upload"),
+                    ("Upload-Complete", "`?0` while the upload is open, `?1` once it holds its content"),
+                    ("Upload-Limit", "`max-size=<bytes>, max-age=<seconds>`"),
+                    ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+                ],
+            ),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: a malformed `Upload-Complete` or `Upload-Length`; `digest-mismatch`: \
+                 a malformed `Stube-Blake3` or content that contradicts a digest; \
+                 `inconsistent-upload-length`: a body that is not `Upload-Length` bytes long",
+            ),
+        )
+        .response(
+            "403",
+            problem_response(
+                "`forbidden`: the token lacks `core:write` or the principal has no account",
+            ),
+        )
+        .response(
+            "404",
+            problem_response("`not-found`: a cancel won the race against a single-request upload"),
+        )
+        .response(
+            "413",
+            problem_response("`payload-too-large`: the length or the body exceeds the maximum size"),
+        )
+        .response(
+            "422",
+            problem_response("`idempotency-key-reused`: the key belongs to a different creation"),
+        )
+        .response(
+            "507",
+            problem_response("`insufficient-storage`: a quota level has no room for the upload"),
+        )
+        .build()
+}
+
+/// `OPTIONS /uploads`: the capability advertisement.
+fn options_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("uploadOptions"))
+        .tag("uploads")
+        .response(
+            "200",
+            response_with_headers(
+                "What a client may create; no credential is needed",
+                &[
+                    ("Allow", "`POST, OPTIONS`"),
+                    ("Upload-Limit", "`max-size=<bytes>, max-age=<seconds>`"),
+                    ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+                ],
+            ),
+        )
+        .build()
+}
+
+/// `HEAD /uploads/{upload_id}`: the durable offset.
+fn head_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("headUpload"))
+        .tag("uploads")
+        .parameter(upload_id_parameter())
+        .response(
+            "204",
+            response_with_headers(
+                "The upload's state, to resume from `Upload-Offset`",
+                &[
+                    ("Upload-Offset", "The bytes durably stored"),
+                    ("Upload-Complete", "`?1` once the upload holds its whole content, else `?0`"),
+                    ("Upload-Limit", "`max-size=<bytes>, max-age=<seconds>`; the age counts down"),
+                    ("Upload-Length", "The declared total, or the final size of a complete upload; absent when unknown"),
+                    ("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION),
+                    ("Cache-Control", "`no-store`"),
+                ],
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: the token lacks `core:read`"),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: an unknown, foreign, cancelled, failed or expired upload",
+            ),
+        )
+        .build()
+}
+
+/// `DELETE /uploads/{upload_id}`: drops the staged bytes.
+fn cancel_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("cancelUpload"))
+        .tag("uploads")
+        .parameter(upload_id_parameter())
+        .response(
+            "204",
+            response_with_headers(
+                "The upload is cancelled and its reservation released",
+                &[("Upload-Draft-Interop-Version", INTEROP_DESCRIPTION)],
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: the token lacks `core:write`"),
+        )
+        .response(
+            "404",
+            problem_response("`not-found`: an unknown or foreign upload, or one already finished"),
+        )
+        .build()
 }
 
 /// The `OPTIONS /uploads` answer: what a client may create.
@@ -1310,4 +1465,119 @@ fn body_stream(body: Body) -> stube_sdk::ByteStream {
         body.into_data_stream()
             .map(|chunk| chunk.map_err(std::io::Error::other)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    fn operation(method: &Method, path: &str) -> Value {
+        let route = routes(&BlobsApiHandle::default(), 1 << 20)
+            .into_iter()
+            .find(|route| route.method == *method && route.path == path)
+            .unwrap();
+        serde_json::to_value(&route.op).unwrap()
+    }
+
+    fn parameters(op: &Value) -> Vec<(String, String, bool)> {
+        op["parameters"]
+            .as_array()
+            .map(|parameters| {
+                parameters
+                    .iter()
+                    .map(|parameter| {
+                        (
+                            parameter["in"].as_str().unwrap().to_owned(),
+                            parameter["name"].as_str().unwrap().to_owned(),
+                            parameter["required"].as_bool().unwrap_or(false),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn header_names(response: &Value) -> Vec<&str> {
+        let mut names: Vec<_> = response["headers"]
+            .as_object()
+            .map(|headers| headers.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        names.sort_unstable();
+        names
+    }
+
+    fn is_problem(response: &Value) -> bool {
+        response["content"]["application/problem+json"]["schema"]["$ref"]
+            == "#/components/schemas/Problem"
+    }
+
+    #[test]
+    fn upload_operations_declare_path_parameter_headers_and_statuses() {
+        let create = operation(&Method::POST, "/uploads");
+        let declared = parameters(&create);
+        for name in [
+            "Upload-Length",
+            "Upload-Complete",
+            "Stube-Blake3",
+            "Repr-Digest",
+            "Idempotency-Key",
+            "Upload-Draft-Interop-Version",
+        ] {
+            assert!(
+                declared.contains(&("header".to_owned(), name.to_owned(), false)),
+                "{name}: {declared:?}"
+            );
+        }
+        assert!(create.get("requestBody").is_none(), "{create}");
+        let created = &create["responses"]["201"];
+        assert!(created.get("content").is_none(), "{created}");
+        assert_eq!(
+            header_names(created),
+            [
+                "Location",
+                "Upload-Complete",
+                "Upload-Draft-Interop-Version",
+                "Upload-Limit",
+                "Upload-Offset",
+            ]
+        );
+        for status in ["400", "403", "404", "413", "422", "507"] {
+            assert!(is_problem(&create["responses"][status]), "{status}");
+        }
+
+        let options = operation(&Method::OPTIONS, "/uploads");
+        assert_eq!(
+            header_names(&options["responses"]["200"]),
+            ["Allow", "Upload-Draft-Interop-Version", "Upload-Limit"]
+        );
+        assert!(options["responses"]["200"].get("content").is_none());
+
+        let upload_id = ("path".to_owned(), "upload_id".to_owned(), true);
+        let head = operation(&Method::HEAD, "/uploads/{upload_id}");
+        assert_eq!(parameters(&head), std::slice::from_ref(&upload_id));
+        assert_eq!(
+            header_names(&head["responses"]["204"]),
+            [
+                "Cache-Control",
+                "Upload-Complete",
+                "Upload-Draft-Interop-Version",
+                "Upload-Length",
+                "Upload-Limit",
+                "Upload-Offset",
+            ]
+        );
+        assert!(is_problem(&head["responses"]["404"]));
+        assert!(is_problem(&head["responses"]["403"]));
+
+        let cancel = operation(&Method::DELETE, "/uploads/{upload_id}");
+        assert_eq!(parameters(&cancel), std::slice::from_ref(&upload_id));
+        assert_eq!(
+            header_names(&cancel["responses"]["204"]),
+            ["Upload-Draft-Interop-Version"]
+        );
+        assert!(is_problem(&cancel["responses"]["404"]));
+        assert!(is_problem(&cancel["responses"]["403"]));
+    }
 }
