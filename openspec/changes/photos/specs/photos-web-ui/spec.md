@@ -505,7 +505,7 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 #### Scenario: Swipe between assets
 
 - **WHEN** a member swipes left or right with one finger across the shown photo, by at least 48 px (24 px when quick) and further sideways than up or down
-- **THEN** the next or previous asset is shown as with the arrow keys, releasing a playing clip or an original and keeping focus in the dialog; shorter or vertical drags, a cancelled or two-finger gesture, a drag on the player's controls or a button, a drag at actual size (which pans) and a swipe past the first or last asset do nothing
+- **THEN** the next or previous asset is shown as with the arrow keys, releasing a playing clip or an original and keeping focus in the dialog; shorter or vertical drags, a cancelled, lost-capture or two-finger gesture, a swipe that starts anywhere on a player with controls (left to the player), a drag at actual size (which pans) and a swipe past the first or last asset do nothing; the browser keeps the vertical pan and the pinch zoom, and a finger left over from a release outside the stage does not block the next swipe. The tests drive this with synthetic touch-type `PointerEvent`s, in jsdom and dispatched in Chromium, not with real touch input on a device
 
 #### Scenario: HEIC original
 
