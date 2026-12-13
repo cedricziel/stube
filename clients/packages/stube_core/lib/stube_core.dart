@@ -2,6 +2,7 @@
 library;
 
 export 'src/account_record.dart';
+export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/household_scope.dart';
 export 'src/oauth_client.dart';
