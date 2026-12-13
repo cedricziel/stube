@@ -86,6 +86,8 @@ void main() {
       () => UploadTimeouts(request: Duration.zero),
       () => UploadTimeouts(chunkBase: const Duration(seconds: -1)),
       () => UploadTimeouts(abortGrace: Duration.zero),
+      () => UploadTimeouts(probe: Duration.zero),
+      () => UploadTimeouts(store: const Duration(seconds: -1)),
       () => UploadTimeouts(chunkBytesPerSecond: 0),
       () => UploadTimeouts(chunkBytesPerSecond: -5),
     ];
