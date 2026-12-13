@@ -2370,6 +2370,42 @@ mod tests {
         assert_eq!(updates, 1);
     }
 
+    /// `cover` is not part of the API until the API document and the tool name it: both
+    /// routes refuse it as the held field it was, whatever it holds.
+    #[tokio::test]
+    async fn patch_cover_is_refused_until_the_api_lands() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+
+        for cover in [
+            serde_json::json!(global_asset(Uuid::now_v7())),
+            serde_json::Value::Null,
+        ] {
+            let (status, _, problem) = patch_album(
+                &app,
+                &id,
+                Some("\"1\""),
+                serde_json::json!({"cover": cover}),
+                None,
+            )
+            .await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+            assert_eq!(problem["errors"][0]["pointer"], "/cover");
+            assert_eq!(
+                problem["errors"][0]["detail"],
+                "not a field an update can change"
+            );
+        }
+        assert_eq!(
+            album_row(db.db(), home, local(&album)).await,
+            ("Trip".to_owned(), 1)
+        );
+    }
+
     #[tokio::test]
     async fn same_key_with_another_body_is_refused() {
         let db = database().await;
