@@ -57,7 +57,7 @@ void main() {
     },
   );
 
-  test('the_upload_library_hashes_nothing_and_adds_no_package', () {
+  test('the_upload_library_imports_only_http_and_stube_api', () {
     final packages = <String>{};
     for (final file in Directory('lib/src/upload').listSync()) {
       if (file is! File || !file.path.endsWith('.dart')) continue;
