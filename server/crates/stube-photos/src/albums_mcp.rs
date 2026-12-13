@@ -1,8 +1,9 @@
 //! `photos_create_album`, `photos_list_albums`, `photos_get_album`, `photos_update_album`,
-//! `photos_list_album_assets` and `photos_add_to_album` (photo-albums, owner-only phase): the
+//! `photos_list_album_assets`, `photos_add_to_album` and `photos_remove_from_album`
+//! (photo-albums, owner-only phase): the
 //! same services and the same authorization as `POST /albums`, `GET /albums`,
 //! `GET /albums/{id}`, `PATCH /albums/{id}`, `GET /albums/{id}/assets` and
-//! `POST /albums/{id}/assets`.
+//! `POST /albums/{id}/assets` and `POST /albums/{id}/assets/remove`.
 
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
@@ -12,7 +13,8 @@ use uuid::Uuid;
 
 use crate::album_edit::{self, PhotosUpdateAlbum};
 use crate::album_items::{
-    self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
+    self, PhotosAddAssets, PhotosAddedAssets, PhotosRemoveAssets, PhotosRemoveSkipReason,
+    PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
 use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
@@ -20,7 +22,7 @@ use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
-pub(crate) fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
+pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
     let output = serde_json::to_value(Album::schema()).unwrap_or_default();
     let create = ToolSpec::builder(
         "create_album",
@@ -96,6 +98,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         update_tool()?,
         list_assets_tool()?,
         add_tool()?,
+        remove_tool()?,
     ])
 }
 
@@ -200,6 +203,42 @@ fn add_tool() -> Result<ToolSpec, IncompleteTool> {
     .build()
 }
 
+/// `photos_remove_from_album`.
+fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "remove_from_album",
+        "Remove photos from an album",
+        "Takes photos out of one of the caller's albums and says which it removed and which it \
+         skipped. Only what the album shows the caller can be removed; any other id, whatever \
+         the reason (in the trash, not in their library, hidden by them, a clip that belongs to \
+         a photo they hold, or not in the album), is skipped as `not-found` and left as it is. \
+         1 to 500 global asset ids; repeats count once. Removing a still also removes its paired \
+         clip from the album. Only the album's membership changes: the photos stay in the \
+         library, and nobody gains or loses access to one. An album that is unknown or not the \
+         caller's is `not-found`. Adding the photos again undoes it.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
+            "assets": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Global asset ids, `stube:photos:asset:<uuid>`, 1 to 500.",
+            },
+        },
+        "required": ["id", "assets"],
+        "additionalProperties": false,
+    }))
+    .output_schema(removed_schema())
+    // Destructive to the album's contents, idempotent in effect: a repeat is `not-found`. The
+    // host only reserves `idempotency_key` so far, as for `photos_add_to_album`.
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("POST", "/albums/{id}/assets/remove")
+    .build()
+}
+
 /// The schema of a page, with the album entry inlined: a tool schema has no components to
 /// resolve a `$ref` against.
 fn page_schema() -> serde_json::Value {
@@ -227,6 +266,19 @@ fn added_schema() -> serde_json::Value {
         *reason = serde_json::to_value(PhotosSkipReason::schema()).unwrap_or_default();
     }
     let mut root = serde_json::to_value(PhotosAddedAssets::schema()).unwrap_or_default();
+    if let Some(items) = root.pointer_mut("/properties/skipped/items") {
+        *items = skipped;
+    }
+    root
+}
+
+/// The schema of a removal's answer, with the skipped entry and its reason inlined.
+fn removed_schema() -> serde_json::Value {
+    let mut skipped = serde_json::to_value(PhotosRemoveSkipped::schema()).unwrap_or_default();
+    if let Some(reason) = skipped.pointer_mut("/properties/reason") {
+        *reason = serde_json::to_value(PhotosRemoveSkipReason::schema()).unwrap_or_default();
+    }
+    let mut root = serde_json::to_value(PhotosRemovedAssets::schema()).unwrap_or_default();
     if let Some(items) = root.pointer_mut("/properties/skipped/items") {
         *items = skipped;
     }
@@ -275,6 +327,19 @@ pub(crate) async fn call_tool(
                 album_items::add_assets(ctx, tool.scope(), tool.principal(), id, request, None)
                     .await?;
             return serde_json::to_value(added).map_err(|error| Problem::internal(&error));
+        }
+        "remove_from_album" => {
+            let id = album_id(&args, "id")?;
+            let mut body = args;
+            if let Some(map) = body.as_object_mut() {
+                map.remove("id");
+            }
+            let body = serde_json::to_vec(&body).map_err(|error| Problem::internal(&error))?;
+            let request = PhotosRemoveAssets::parse(&body)?;
+            let removed =
+                album_items::remove_assets(ctx, tool.scope(), tool.principal(), id, request, None)
+                    .await?;
+            return serde_json::to_value(removed).map_err(|error| Problem::internal(&error));
         }
         "get_album" => {
             let id = album_id(&args, "id")?;

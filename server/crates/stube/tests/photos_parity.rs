@@ -1736,6 +1736,83 @@ async fn photos_add_to_album_validation_matches_rest() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_remove_from_album_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let ((via_rest, rest_photos), (via_mcp, mcp_photos)) = (
+        album_with_photos(&f, &user, 3).await,
+        album_with_photos(&f, &user, 3).await,
+    );
+    let theirs = seed_asset(&f, f.home, friend(&f).await).await;
+    let ids = |photos: &[Uuid]| {
+        json!([
+            global_photo(photos[0]),
+            global_photo(theirs),
+            global_photo(photos[2]),
+            global_photo(photos[0])
+        ])
+    };
+
+    let rest = f.rest(
+        &user,
+        "POST",
+        &format!(
+            "/api/photos/v1/albums/{}/assets/remove",
+            album_uuid(&via_rest)
+        ),
+        Some(json!({"assets": ids(&rest_photos)})),
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_remove_from_album",
+        &json!({"id": via_mcp["id"], "assets": ids(&mcp_photos)}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    // The two albums hold different photos, so the answers differ only in the ids they name.
+    let named = |body: &Value, photos: &[Uuid]| {
+        body.to_string()
+            .replace(&photos[0].to_string(), "FIRST")
+            .replace(&photos[2].to_string(), "THIRD")
+    };
+    assert_eq!(
+        named(mcp.structured(), &mcp_photos),
+        named(&rest.body, &rest_photos)
+    );
+    assert_eq!(
+        rest.body,
+        json!({
+            "removed": [global_photo(rest_photos[0]), global_photo(rest_photos[2])],
+            "skipped": [{"id": global_photo(theirs), "reason": "not-found"}],
+        })
+    );
+    assert_eq!(album_rows(&f, &via_rest).await, 1);
+    assert_eq!(album_rows(&f, &via_mcp).await, 1);
+    // The same call again removes nothing, and says why the same way, on both surfaces.
+    let again = |photos: &[Uuid]| json!({"assets": [global_photo(photos[0])]});
+    let rest = f.rest(
+        &user,
+        "POST",
+        &format!(
+            "/api/photos/v1/albums/{}/assets/remove",
+            album_uuid(&via_rest)
+        ),
+        Some(again(&rest_photos)),
+    );
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_remove_from_album",
+        &json!({"id": via_mcp["id"], "assets": again(&mcp_photos)["assets"]}),
+    );
+    assert_eq!(rest.body["removed"], json!([]));
+    assert_eq!(rest.body["skipped"][0]["reason"], "not-found");
+    assert_eq!(mcp.structured()["skipped"][0]["reason"], "not-found");
+    f.stop().await;
+}
+
 /// The host only reserves `idempotency_key` (mcp-host 10.1 to 10.3 are open): it neither
 /// strips nor replays it, so the tool's schema refuses it and nothing is added. When 10.1 and
 /// 10.2 land, a retry with the same key replays the first answer and this test changes with
