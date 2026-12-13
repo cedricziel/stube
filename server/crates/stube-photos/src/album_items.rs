@@ -96,9 +96,9 @@ pub(crate) async fn add_assets(
 /// commit, so adds to one album run one after another and the limit holds.
 ///
 /// Each id is classified by what the caller may learn about it, in this order: not a live
-/// photo of the household, or one the caller cannot `view`, is `not-found`; one they can view
-/// but do not hold in their `library` is `forbidden`; only a held one can be `already-present`
-/// or added. A photo the album holds but the caller no longer sees therefore reports why it is
+/// photo of the household, one the caller has hidden, or one the caller cannot `view`, is
+/// `not-found`; one they can view but do not hold in their `library` is `forbidden`; only a
+/// held one can be `already-present` or added. A photo the album holds but the caller no longer sees therefore reports why it is
 /// invisible, never that the album holds it.
 ///
 /// Only a request that adds something changes anything: the revision, one `Add` activity,
@@ -114,7 +114,7 @@ pub(crate) async fn add(
 ) -> Result<PhotosAddedAssets, Problem> {
     let account = lock_own_album(ctx, tx, principal, album).await?;
     let ids = request.ids()?;
-    let (mut outcome, candidates) = classify(ctx, tx, principal, album, ids).await?;
+    let (mut outcome, candidates) = classify(ctx, tx, principal, album, account, ids).await?;
     if candidates.is_empty() {
         return Ok(outcome);
     }
@@ -187,6 +187,7 @@ async fn classify(
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
+    account: Uuid,
     ids: Vec<Uuid>,
 ) -> Result<(PhotosAddedAssets, Vec<Uuid>), Problem> {
     let authz = ctx.authz()?;
@@ -198,6 +199,19 @@ async fn classify(
             .map_err(|error| Problem::internal(&error))?
             .into_iter()
             .collect();
+    // The caller's own hidden photos are left out of albums (design D8): as a photo that is
+    // not there, whether or not the album holds it.
+    let hidden: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.asset_account_state \
+         WHERE asset_id = ANY($1) AND account_id = $2 AND hidden",
+    )
+    .bind(&ids)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .into_iter()
+    .collect();
     let present: HashSet<Uuid> = sqlx::query_scalar(
         "SELECT asset_id FROM album_items WHERE album_id = $1 AND asset_id = ANY($2)",
     )
@@ -212,7 +226,7 @@ async fn classify(
     let mut candidates = Vec::new();
     for id in ids {
         let object = ObjectRef::new("photos/asset", id);
-        let reason = if !live.contains(&id) {
+        let reason = if !live.contains(&id) || hidden.contains(&id) {
             Some(PhotosSkipReason::NotFound)
         } else if authz.check(tx, principal, "library", &object).await? {
             present
@@ -406,6 +420,13 @@ mod tests {
             let id = asset(&mut tx, who, file, "2026-07-12 10:00:00").await;
             tx.commit().await.unwrap();
             (id, file)
+        }
+
+        /// Hides `photo` for `who`, as their own state.
+        async fn hide(&self, photo: Uuid, who: &Principal) {
+            let mut tx = begin(self.db(), self.home).await;
+            crate::albums::tests::hide(&mut tx, photo, who).await;
+            tx.commit().await.unwrap();
         }
 
         async fn photo(&self) -> Uuid {
@@ -1111,5 +1132,18 @@ mod tests {
             .filter(|(kind, _, _)| *kind == ActivityType::Add)
             .count();
         assert_eq!(adds, 1);
+    }
+
+    #[tokio::test]
+    async fn adding_own_hidden_asset_is_not_found() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.hide(photo, &w.owner).await;
+
+        let result = w.add(album, &[photo]).await.unwrap();
+
+        assert_eq!(result.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
+        assert_eq!(w.rows(album).await, 0);
     }
 }
