@@ -1,8 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Nothing of this app is backed up: the refresh token lives in
-         Keystore-backed storage whose key never leaves the device (design D3). -->
+         Keystore-backed storage whose key never leaves the device (design D3).
+         allowBackup is off; the two rule files also name the app's own folder,
+         so it stays out if backup is ever turned on (Android 12+ uses
+         dataExtractionRules, older versions fullBackupContent). -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
         android:label="photos"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

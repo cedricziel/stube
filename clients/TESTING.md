@@ -13,6 +13,31 @@ arrives with the onboarding screen (mobile-apps group 17). Until that lands,
 both apps open a placeholder and the browser flow cannot be started from the
 UI; the automated tests cover the client and the platform declarations.
 
+## App storage and backups (mobile-apps design D3)
+
+The Photos app keeps its server list and the accounts' non-secret records in
+the application support directory's `stube/` folder. Automated tests check the
+Android rule files, the manifest and the iOS Runner source; none of them runs
+a real backup. These are manual and untested until someone does them:
+
+- [ ] **iOS: the exclusion flag is set** — run the app once on a device or
+      simulator, then check the folder's `NSURLIsExcludedFromBackupKey` (for
+      example with `xattr -l` on the simulator's data container, which shows
+      `com.apple.metadata:com_apple_backup_excludeItem`, or by reading the
+      resource value in a debug build). Also confirm the app starts and signs
+      in when the flag cannot be set: the app logs "Couldn't exclude the app's
+      folder from backups" and carries on.
+- [ ] **Android: cloud backup leaves the folder out** — on an Android 12+
+      device run `adb shell bmgr backupnow dev.stube.photos` (backup is off in
+      the manifest; temporarily set `allowBackup="true"` to exercise the rules)
+      and inspect the transport's archive, or use
+      `adb shell bmgr` with a local transport, and confirm nothing from
+      `files/stube/` appears. Repeat on an Android 11 or older device for
+      `full_backup_content.xml`.
+- [ ] **Android: device-to-device transfer leaves the folder out** — transfer
+      an installed Photos app to a second device (Android 12+) and confirm
+      `files/stube/` is empty or absent there, and the app asks to sign in.
+
 ## Sign-in (mobile-apps group 7)
 
 Blocked until the onboarding entrypoint (group 17) exists.
