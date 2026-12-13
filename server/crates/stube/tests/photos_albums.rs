@@ -1,6 +1,9 @@
 //! Albums stay private to their owner (photos task 13.1c): the real activity feed, the real
 //! change log with its production filter and the real `GET /albums/{id}` show another
-//! member, an admin, a guest and another household nothing, while the owner sees the album.
+//! member, an admin, a guest and another household nothing, while the owner sees the album;
+//! the same holds for the photos of an album (13.2a): the real route lists them, follows the
+//! owner's library and leaves hidden photos out, and an add shows in the feed and change log
+//! to its owner only.
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
 #[path = "common/inprocess.rs"]
@@ -229,9 +232,9 @@ async fn album_get_denied_variants() {
     f.stop().await;
 }
 
-/// Puts a photo the owner holds into every album, as the cover when `cover`; returns the
-/// asset and the file `viewer` tuple whose removal revokes the owner's hold on it.
-async fn seed_item(f: &Fixture, cover: bool) -> (Uuid, TupleKey) {
+/// A photo the owner holds, in no album; returns the asset and the file `viewer` tuple whose
+/// removal revokes the owner's hold on it.
+async fn seed_photo(f: &Fixture) -> (Uuid, TupleKey) {
     let (asset, file) = (Uuid::now_v7(), Uuid::now_v7());
     let owner = principal(f.account, f, Role::Owner);
     let mut tx = tx(f).await;
@@ -247,6 +250,27 @@ async fn seed_item(f: &Fixture, cover: bool) -> (Uuid, TupleKey) {
     .execute(tx.conn())
     .await
     .unwrap();
+    let me = SubjectRef::new("core/account", f.account.uuid());
+    let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
+    let source = TupleKey::new(
+        ObjectRef::new("photos/asset", asset),
+        "source",
+        SubjectRef::new("files/file", file),
+    );
+    let add = [
+        TupleWrite::permanent(source),
+        TupleWrite::permanent(viewer.clone()),
+    ];
+    engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    (asset, viewer)
+}
+
+/// Puts a photo the owner holds into every album, as the cover when `cover`; returns the
+/// asset and the file `viewer` tuple whose removal revokes the owner's hold on it.
+async fn seed_item(f: &Fixture, cover: bool) -> (Uuid, TupleKey) {
+    let (asset, viewer) = seed_photo(f).await;
+    let mut tx = tx(f).await;
     // The cover counts only as an item of the album.
     sqlx::query(
         "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
@@ -263,18 +287,6 @@ async fn seed_item(f: &Fixture, cover: bool) -> (Uuid, TupleKey) {
             .await
             .unwrap();
     }
-    let me = SubjectRef::new("core/account", f.account.uuid());
-    let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
-    let source = TupleKey::new(
-        ObjectRef::new("photos/asset", asset),
-        "source",
-        SubjectRef::new("files/file", file),
-    );
-    let add = [
-        TupleWrite::permanent(source),
-        TupleWrite::permanent(viewer.clone()),
-    ];
-    engine().write(&mut tx, &owner, &add, &[]).await.unwrap();
     tx.commit().await.unwrap();
     (asset, viewer)
 }
@@ -391,5 +403,219 @@ async fn album_list_denied_variants() {
     let orphan = token(&f, f.account);
     assert_eq!(f.rest(&orphan, "GET", list, None).body["items"], json!([]));
     assert_eq!(f.rest(&orphan, "GET", &path, None).status, 404);
+    f.stop().await;
+}
+
+/// The owner's `GET /albums/{id}/assets` ids.
+fn listed(f: &Fixture, token: &str, album: &Value, query: &str) -> Vec<String> {
+    let path = format!("{}/assets{query}", album_path(album));
+    let page = f.rest(token, "GET", &path, None);
+    assert_eq!(page.status, 200, "{}", page.text);
+    page.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Everyone but the owner gets `404` for the photos of an album, and the owner loses them when
+/// their role or their owner tuple goes, over the real route.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_assets_list_denied_variants() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let (asset, _) = seed_item(&f, false).await;
+    let path = format!("{}/assets", album_path(&album));
+    assert_eq!(
+        listed(&f, &token(&f, f.account), &album, ""),
+        [format!("stube:photos:asset:{asset}")]
+    );
+
+    f.join_other().await;
+    let elsewhere = f.token("user", SCOPES, "/api", f.other);
+    let people = [
+        ("another member", token(&f, member(&f, "member").await)),
+        ("an admin", token(&f, member(&f, "admin").await)),
+        ("a guest", token(&f, member(&f, "guest").await)),
+        ("another household", elsewhere),
+    ];
+    for (who, token) in people {
+        let denied = f.rest(&token, "GET", &path, None);
+        assert_eq!(denied.status, 404, "{who}: {}", denied.text);
+        assert_eq!(denied.problem(), "urn:stube:problem:not-found", "{who}");
+    }
+
+    // The owner, demoted to a guest, cannot list the photos.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let demoted = f.rest(&token(&f, f.account), "GET", &path, None);
+    assert_eq!(demoted.status, 404, "{}", demoted.text);
+
+    // Restored to an owner without the owner tuple, they cannot either.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'owner' WHERE account_id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let uuid: Uuid = album["id"]
+        .as_str()
+        .unwrap()
+        .parse::<GlobalId>()
+        .unwrap()
+        .uuid();
+    let tuple = TupleKey::new(
+        ObjectRef::new("photos/album", uuid),
+        "owner",
+        SubjectRef::new("core/account", f.account.uuid()),
+    );
+    remove_tuple(&f, tuple).await;
+    let orphan = f.rest(&token(&f, f.account), "GET", &path, None);
+    assert_eq!(orphan.status, 404, "{}", orphan.text);
+    f.stop().await;
+}
+
+/// The photos of an album are live: one the owner no longer holds leaves the page at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_assets_list_follows_library_revocation() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let (asset, viewer) = seed_item(&f, false).await;
+    let owner = token(&f, f.account);
+    assert_eq!(
+        listed(&f, &owner, &album, ""),
+        [format!("stube:photos:asset:{asset}")]
+    );
+
+    remove_tuple(&f, viewer).await;
+
+    assert_eq!(listed(&f, &owner, &album, ""), Vec::<String>::new());
+    f.stop().await;
+}
+
+/// A photo the owner hid is not listed, with or without `include_hidden`, over the real route.
+#[tokio::test(flavor = "multi_thread")]
+async fn hidden_asset_not_listed_over_real_stack() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let (asset, _) = seed_item(&f, false).await;
+    let owner = token(&f, f.account);
+    assert_eq!(listed(&f, &owner, &album, "").len(), 1);
+
+    let mut tx = tx(&f).await;
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+         VALUES (core.current_household(), $1, $2, true)",
+    )
+    .bind(asset)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for query in ["", "?include_hidden=true"] {
+        assert_eq!(
+            listed(&f, &owner, &album, query),
+            Vec::<String>::new(),
+            "{query}"
+        );
+    }
+    f.stop().await;
+}
+
+/// Adds `asset` to the album as the owner; returns the reply.
+fn add_to(f: &Fixture, album: &Value, asset: Uuid) -> parity::Reply {
+    let path = format!("{}/assets", album_path(album));
+    let body = json!({"assets": [format!("stube:photos:asset:{asset}")]});
+    f.rest(&token(f, f.account), "POST", &path, Some(body))
+}
+
+/// The ids of the objects the household feed shows `account` an `Add` to.
+fn added_in_feed(f: &Fixture, account: AccountId) -> Vec<String> {
+    let feed = f.rest(
+        &token(f, account),
+        "GET",
+        "/api/v1/activity?limit=100",
+        None,
+    );
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    feed.body["orderedItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["type"] == "Add")
+        .filter_map(|entry| entry["object"]["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn album_add_activity_hidden_from_other_member_and_admin_in_feed() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let id = album["id"].as_str().unwrap().to_owned();
+    let (asset, _) = seed_photo(&f).await;
+    let added = add_to(&f, &album, asset);
+    assert_eq!(added.status, 200, "{}", added.text);
+
+    let owner = added_in_feed(&f, f.account);
+    let other = added_in_feed(&f, member(&f, "member").await);
+    let admin = added_in_feed(&f, member(&f, "admin").await);
+
+    assert!(owner.contains(&id), "the owner sees the Add: {owner:?}");
+    assert!(!other.contains(&id), "{other:?}");
+    assert!(!admin.contains(&id), "{admin:?}");
+    f.stop().await;
+}
+
+/// As `album_change_hidden_from_other_member_and_admin_in_changes`, for an add: the change log
+/// the server wrote and the production filter tell the owner the album changed, and nobody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_add_change_hidden_from_other_member_and_admin_in_changes() {
+    let f = fixture().await;
+    let (ring, _) = KeyRing::generate(1).unwrap();
+    let changes = PgChanges::new(Arc::new(PgSealer::new(ring)), Arc::new(ZeroEpoch));
+    let people = [
+        principal(f.account, &f, Role::Owner),
+        principal(member(&f, "member").await, &f, Role::Member),
+        principal(member(&f, "admin").await, &f, Role::Admin),
+    ];
+    let album = create_album(&f);
+    let (asset, _) = seed_photo(&f).await;
+    let mut states = Vec::new();
+    for who in &people {
+        let mut tx = tx(&f).await;
+        states.push(changes.state(&mut tx, who, "photos/albums").await.unwrap());
+        tx.commit().await.unwrap();
+    }
+    let added = add_to(&f, &album, asset);
+    assert_eq!(added.status, 200, "{}", added.text);
+    let album: GlobalId = album["id"].as_str().unwrap().parse().unwrap();
+
+    let [owner, other, admin] = [0, 1, 2].map(|i| (&people[i], &states[i]));
+    let owner = created_since(&f, &changes, owner.0, owner.1).await;
+    let other = created_since(&f, &changes, other.0, other.1).await;
+    let admin = created_since(&f, &changes, admin.0, admin.1).await;
+
+    assert_eq!(
+        owner.updated,
+        [album],
+        "the owner sees the change: {owner:?}"
+    );
+    assert!(
+        other.created.is_empty() && other.updated.is_empty(),
+        "{other:?}"
+    );
+    assert!(
+        admin.created.is_empty() && admin.updated.is_empty(),
+        "{admin:?}"
+    );
     f.stop().await;
 }
