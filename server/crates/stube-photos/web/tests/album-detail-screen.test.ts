@@ -111,7 +111,7 @@ describe("Album detail screen", () => {
   });
 
   it("an_album_answer_after_leaving_the_album_is_ignored", async () => {
-    let release = () => {};
+    let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const app = open(albumPath(A), {
       detail: () => gate.then(() => json(detailOf(1))),
@@ -131,7 +131,7 @@ describe("Album detail screen", () => {
   });
 
   it("a_slow_answer_for_the_album_left_does_not_replace_the_one_on_screen", async () => {
-    let release = () => {};
+    let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const app = open(albumPath(A), {
       detail: (url) => (url.pathname.endsWith(UUID_A) ? gate.then(() => json(detailOf(1))) : json(detailOf(2))),
