@@ -39,6 +39,9 @@ class ServerConnectScreen extends StatefulWidget {
 
   /// Leaves for the page the person came from, without asking any server; null shows no back
   /// button (there is nowhere to go back to).
+  ///
+  /// While a server is being added, neither the button nor the system's back leaves: the save
+  /// cannot be called off once it is sent, so leaving would drop its result.
   final VoidCallback? onBack;
 
   /// What the address field starts with, so what was typed survives a trip away and back.
@@ -112,6 +115,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         }
         if (mounted) {
           widget.onAddressChanged?.call('');
+          _address.clear();
           setState(() {
             _connected = server;
             _addedNotice = said;
@@ -173,10 +177,34 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final connected = _connected;
     final onBack = widget.onBack;
+    return PopScope(
+      canPop: onBack == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) {
+          onBack?.call();
+        }
+      },
+      child: _scaffold(context, tokens, connected, onBack),
+    );
+  }
+
+  Widget _scaffold(
+    BuildContext context,
+    StubeTokens tokens,
+    Server? connected,
+    VoidCallback? onBack,
+  ) {
     return Scaffold(
       appBar: onBack == null
           ? null
-          : AppBar(leading: BackButton(onPressed: onBack)),
+          : AppBar(
+              leading: IconButton(
+                icon: const BackButtonIcon(),
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: _busy ? null : onBack,
+                style: touchTarget(),
+              ),
+            ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
