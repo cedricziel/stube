@@ -364,6 +364,107 @@ void main() {
     );
   });
 
+  Map<String, Object?> success(String status, {Object? body}) => {
+    'description': 'ok',
+    if (body != null)
+      'content': {
+        'application/json': {'schema': body},
+      },
+  };
+
+  Map<String, Object?> postWith(Map<String, Object?> responses) => _document({
+    'post': _operation('postThing', extra: {'responses': responses}),
+  });
+
+  test('unexcepted_mixed_success_responses_fail_generation', () {
+    final document = postWith({
+      '201': success('201', body: {'type': 'string'}),
+      '204': success('204'),
+    });
+
+    expect(
+      () => emitOperations(document),
+      throwsA(_unsupported('#/paths//things/{id}/post/responses', 'success')),
+    );
+  });
+
+  test('excepted_mixed_success_responses_keep_a_void_return', () {
+    final document = postWith({
+      '201': success('201', body: {'type': 'string'}),
+      '204': success('204'),
+    });
+    const exceptions = {
+      'postThing': GeneratorException(
+        {GeneratorGap.mixedSuccessResponses},
+        'The 201 body is read by hand.',
+        voidReturn: true,
+      ),
+    };
+
+    final source = emitOperations(
+      document,
+      exceptions: exceptions,
+      strict: true,
+    )['things.dart']!;
+
+    expect(source, contains('Future<void> postThing('));
+  });
+
+  test('excepted_mixed_success_responses_keep_the_first_type_by_default', () {
+    final document = postWith({
+      '201': success('201', body: {'type': 'string'}),
+      '204': success('204'),
+    });
+    const exceptions = {
+      'postThing': GeneratorException({
+        GeneratorGap.mixedSuccessResponses,
+      }, 'Typed by the 201.'),
+    };
+
+    expect(
+      emitOperations(document, exceptions: exceptions)['things.dart'],
+      contains('Future<String> postThing('),
+    );
+  });
+
+  test('a_single_typed_success_response_still_types_the_method', () {
+    final one = postWith({
+      '201': success('201', body: {'type': 'string'}),
+    });
+    final same = postWith({
+      '200': success('200', body: {'type': 'string'}),
+      '201': success('201', body: {'type': 'string'}),
+    });
+
+    for (final document in [one, same]) {
+      expect(
+        emitOperations(document)['things.dart'],
+        contains('Future<String> postThing('),
+      );
+    }
+  });
+
+  test('a_stale_mixed_success_exception_fails_generation', () {
+    final document = postWith({
+      '201': success('201', body: {'type': 'string'}),
+    });
+
+    expect(
+      () => emitOperations(
+        document,
+        strict: true,
+        exceptions: const {
+          'postThing': GeneratorException({
+            GeneratorGap.mixedSuccessResponses,
+          }, 'The responses were unified.'),
+        },
+      ),
+      throwsA(
+        _unsupported('generatorExceptions/postThing', 'mixedSuccessResponses'),
+      ),
+    );
+  });
+
   test('excepted_operation_keeps_current_output', () {
     final plain = _document({'get': _operation('getThing')});
     final withGaps = _document({

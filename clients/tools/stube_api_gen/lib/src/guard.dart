@@ -1,6 +1,7 @@
 import 'document.dart';
 import 'exceptions.dart';
 import 'headers.dart';
+import 'responses.dart';
 import 'unsupported.dart';
 
 /// Every HTTP method a path item may hold.
@@ -116,6 +117,15 @@ List<_Gap> _gaps(
         GeneratorGap.unemittedMethod,
         pointer,
         'the generator emits no ${method.toUpperCase()} method',
+      ),
+    );
+  }
+  if (hasMixedSuccessResponses(operation)) {
+    gaps.add(
+      _Gap(
+        GeneratorGap.mixedSuccessResponses,
+        '$pointer/responses',
+        'the success responses have different bodies, so no one return type fits',
       ),
     );
   }

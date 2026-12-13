@@ -10,18 +10,27 @@ enum GeneratorGap {
   /// A header parameter other than `Idempotency-Key` and `If-Match`: the client
   /// method declares no argument for it.
   unsupportedHeader,
+
+  /// More than one success response with a different body: one return type cannot
+  /// describe them. The method keeps the type of its first success response, or returns
+  /// nothing when its entry sets `voidReturn`.
+  mixedSuccessResponses,
 }
 
 /// Gaps a named operation may have, and why.
 class GeneratorException {
   /// An operation that may have [gaps] because of [reason].
-  const GeneratorException(this.gaps, this.reason);
+  const GeneratorException(this.gaps, this.reason, {this.voidReturn = false});
 
   /// The gaps the operation may have; it must have each of them.
   final Set<GeneratorGap> gaps;
 
   /// Why the generator may leave these constructs out for this operation.
   final String reason;
+
+  /// Whether an operation with [GeneratorGap.mixedSuccessResponses] returns nothing. When
+  /// false it keeps the type of its first success response, as before the guard.
+  final bool voidReturn;
 }
 
 /// The operations that may use constructs the generator cannot express, by `operationId`.
@@ -48,6 +57,14 @@ const Map<String, GeneratorException> generatorExceptions = {
   'createUpload': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     '2026-12-13: Upload-Length, Upload-Complete, Stube-Blake3, Repr-Digest and the interop header are not arguments; the Dart client always creates with an empty body.',
+  ),
+  'copyNode': GeneratorException(
+    {GeneratorGap.mixedSuccessResponses},
+    '2026-12-13: 201 (FilesNode) and 202 (FilesCopyAccepted) differ; the method is typed by the first success response only.',
+  ),
+  'deleteTrashNode': GeneratorException(
+    {GeneratorGap.mixedSuccessResponses},
+    '2026-12-13: 202 (PurgeAccepted) and 204 (no body) differ; the method is typed by the first success response only.',
   ),
   'updateNode': GeneratorException(
     {GeneratorGap.unsupportedHeader},
