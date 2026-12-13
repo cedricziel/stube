@@ -41,6 +41,16 @@ class SelectionWriteException implements Exception {
   String toString() => 'SelectionWriteException';
 }
 
+/// The selection file cannot be read right now, so a change would have to guess what it holds
+/// and could overwrite a saved account. Nothing was written. It carries no path or cause.
+class SelectionUnavailable implements Exception {
+  /// Creates the failure.
+  const SelectionUnavailable();
+
+  @override
+  String toString() => 'SelectionUnavailable';
+}
+
 /// Whether [value] is a canonical origin: an http(s) address with a host and nothing after it,
 /// spelled as [canonicalOrigin] spells it.
 bool isCanonicalOrigin(String value) {
@@ -92,19 +102,22 @@ Future<void> writeSelectionFile(File file, String contents) async {
 /// reads as nothing chosen, and each cause is logged once as a code with no path or value in it.
 class AccountSelection {
   /// Creates the store over [file]; [log] takes a code and is called once per code. A test passes
-  /// [writeFile] to make a write fail or to watch it.
+  /// [writeFile] to make a write fail or to watch it, and [readFile] to make a read fail.
   AccountSelection(
     this.file, {
     void Function(String code)? log,
     Future<void> Function(File file, String contents)? writeFile,
+    Future<String> Function(File file)? readFile,
   }) : _log = log ?? ((code) => debugPrint('photos.selection:$code')),
-       _writeFile = writeFile ?? writeSelectionFile;
+       _writeFile = writeFile ?? writeSelectionFile,
+       _readFile = readFile ?? ((file) => file.readAsString());
 
   /// The selection file.
   final File file;
 
   final void Function(String code) _log;
   final Future<void> Function(File file, String contents) _writeFile;
+  final Future<String> Function(File file) _readFile;
   final _logged = <String>{};
   Future<void> _queue = Future<void>.value();
   var _loaded = false;
@@ -115,7 +128,11 @@ class AccountSelection {
 
   void _note(String code) {
     if (_logged.add(code)) {
-      _log(code);
+      try {
+        _log(code);
+      } on Object {
+        // A logger that fails must never stop the selection from being read or changed.
+      }
     }
   }
 
@@ -129,20 +146,26 @@ class AccountSelection {
   /// unusable one is the same, said once in the log.
   Future<Selection> load() => _enqueue(_read);
 
+  /// A missing or invalid file is read, as nothing chosen, and may be written over. A file that
+  /// could not be read at all (an I/O error) is not: the store stays not loaded, so a change
+  /// reads it again first and is refused while it still cannot be read.
   Future<Selection> _read() async {
-    _loaded = true;
     final String text;
     try {
-      text = await file.readAsString();
+      text = await _readFile(file);
     } on PathNotFoundException {
+      _loaded = true;
       return _current = Selection.none;
     } on FormatException {
+      _loaded = true;
       _note('selection_invalid');
       return _current = Selection.none;
     } on Object {
+      _loaded = false;
       _note('selection_unreadable');
       return _current = Selection.none;
     }
+    _loaded = true;
     final Object? decoded;
     try {
       decoded = jsonDecode(text);
@@ -205,6 +228,9 @@ class AccountSelection {
     return _enqueue(() async {
       if (!_loaded) {
         await _read();
+        if (!_loaded) {
+          throw const SelectionUnavailable();
+        }
       }
       final next = transform(_current);
       try {
