@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,6 +99,38 @@ void main() {
       expect(c.logged.join('\n'), isNot(contains(leak)));
     }
   }
+
+  testWidgets('page_down_from_connected_back_uses_a_single_primary_scroll', (
+    tester,
+  ) async {
+    await c.followHomeWithDan(tester);
+    await c.pumpApp(tester);
+    await c.connectHome(tester);
+
+    final semantics = tester.ensureSemantics();
+    final back = find.byTooltip('Back');
+    for (var i = 0; i < 8; i++) {
+      if (tester
+              .getSemantics(back)
+              .getSemanticsData()
+              .flagsCollection
+              .isFocused ==
+          Tristate.isTrue) {
+        break;
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(
+      tester.getSemantics(back).getSemanticsData().flagsCollection.isFocused,
+      Tristate.isTrue,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
 
   group('a sign-in that could not be kept', () {
     testWidgets(
