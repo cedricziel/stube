@@ -9,10 +9,12 @@
     countLabel,
     coverUrl,
     listAlbums,
+    stamp,
+    type AlbumDetail,
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
-  import AlbumDetail from "./AlbumDetail.svelte";
+  import AlbumDetailScreen from "./AlbumDetail.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
 
   let {
@@ -117,6 +119,7 @@
     problem = null;
     try {
       const page = await listAlbums(api, null, controller.signal);
+      read(page.items);
       items = page.items;
       nextCursor = page.nextCursor;
       status = "ready";
@@ -137,7 +140,9 @@
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
-      items = [...items, ...page.items.filter((item) => !shown.has(item.id))];
+      const added = page.items.filter((item) => !shown.has(item.id));
+      read(added);
+      items = [...items, ...added];
       nextCursor = page.nextCursor;
       more = "idle";
       if (holdsFocus && page.nextCursor === null) {
@@ -153,6 +158,42 @@
     }
   }
 
+  /**
+   * What the list knows of how new each of its entries is. A list read carries no revision, so an
+   * entry starts with none and the point at which that read answered; an album answer then moves it
+   * on to its revision.
+   */
+  const seen: Record<string, { revision: number | null; readAt: number } | undefined> = {};
+
+  /** A read of the list answered: what it shows is the albums as they were before that moment. */
+  function read(listed: readonly AlbumSummary[]): void {
+    const readAt = stamp();
+    for (const item of listed) seen[item.id] = { revision: null, readAt };
+  }
+
+  /**
+   * An edit moves the album to the top of the list under its new words, as the server orders it by
+   * its last change. An album the list does not hold is left out: it is read with the list.
+   *
+   * An answer applies only if it is newer than what the list shows. Against an entry that came from
+   * an album answer, that is a higher revision. Against one that came from a list read, which has
+   * no revision, it is a request sent after that read answered: it was settled after the read's
+   * snapshot. Time stamps play no part: `now()` is the start of a transaction, which can be earlier
+   * for the edit that committed later. `sentAt` is when the request that brought `album` was sent.
+   */
+  function edited(album: AlbumDetail, sentAt: number): void {
+    const held = items.find((item) => item.id === album.id);
+    const entry = seen[album.id];
+    if (!held || !entry) return;
+    const newer = entry.revision === null ? sentAt > entry.readAt : album.revision > entry.revision;
+    if (!newer) return;
+    entry.revision = album.revision;
+    items = [
+      { ...held, title: album.title, description: album.description, updated_at: album.updated_at },
+      ...items.filter((item) => item.id !== album.id),
+    ];
+  }
+
   /** The album a create made while the list was in error; the list is read again for it. */
   let recovering: AlbumSummary | null = null;
 
@@ -166,6 +207,7 @@
       void recover(album);
       return;
     }
+    read([album]);
     items = [album, ...items.filter((item) => item.id !== album.id)];
     onannounce("Album created");
   }
@@ -204,7 +246,7 @@
 {/snippet}
 
 {#if route.kind !== "list"}
-  <AlbumDetail
+  <AlbumDetailScreen
     {api}
     {signal}
     id={route.kind === "detail" ? route.id : null}
@@ -213,6 +255,7 @@
     }}
     {openFile}
     {onannounce}
+    onedited={edited}
   />
 {:else}
 <section
