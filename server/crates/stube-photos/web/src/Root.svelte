@@ -782,15 +782,21 @@
   /** The month bubble beside the dragged thumb, kept for a moment after the release. */
   let bubble = $state(false);
   let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
-  function startScrub(): void {
+  /**
+   * Only a primary press of the main button starts a drag: not a right click or a context menu, not
+   * a second finger, and not a ctrl-click (the context menu on macOS, which is not tried there).
+   */
+  function startScrub(event: PointerEvent): void {
+    if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
     clearTimeout(bubbleTimer);
     scrubbing = true;
     bubble = true;
   }
-  function endScrub(index: number): void {
+  /** However a drag ends, even with no release on the thumb, it settles where the thumb is, once. */
+  function endScrub(): void {
     if (!scrubbing) return;
     scrubbing = false;
-    scrollToMonth(index);
+    scrollToMonth(activeIndex);
     clearTimeout(bubbleTimer);
     bubbleTimer = setTimeout(() => {
       bubble = false;
@@ -812,6 +818,8 @@
   });
   $effect(() => {
     placedCompact = compact;
+    // The thumb that was dragged is gone, and its release goes nowhere.
+    untrack(endScrub);
     if (!refocusScrubber) return;
     refocusScrubber = false;
     void tick().then(() => scrubberInput?.focus());
@@ -1003,7 +1011,12 @@
   });
 </script>
 
-<svelte:window onkeydown={onPageKeydown} />
+<svelte:window
+  onkeydown={onPageKeydown}
+  onpointerup={endScrub}
+  onpointercancel={endScrub}
+  onblur={endScrub}
+/>
 
 {#snippet scrubber()}
   <input
@@ -1019,16 +1032,10 @@
       scrollToMonth(Number(event.currentTarget.value), !scrubbing);
     }}
     onpointerdown={startScrub}
-    onpointerup={(event) => {
-      if (scrubbing) endScrub(Number(event.currentTarget.value));
-      else scrollToMonth(Number(event.currentTarget.value));
-    }}
-    onpointercancel={(event) => {
-      endScrub(Number(event.currentTarget.value));
-    }}
-    onchange={(event) => {
-      endScrub(Number(event.currentTarget.value));
-    }}
+    onchange={endScrub}
+    onlostpointercapture={endScrub}
+    onblur={endScrub}
+    oncontextmenu={endScrub}
     onkeydown={onGridKeydown}
   />
 {/snippet}
