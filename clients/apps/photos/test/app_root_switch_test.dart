@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -37,21 +38,24 @@ void main() {
   late Phone phone;
   late List<Uri> asked;
   var movedAnswers = true;
+  Completer<void>? gate;
   final runner = ExclusionRunner();
 
   setUp(() async {
     phone = await Phone.create();
     asked = [];
     movedAnswers = true;
+    gate = null;
   });
   tearDown(() => phone.dispose());
 
   /// The saved server says it lives at [_moved]; [_moved] answers while [movedAnswers].
   http.Client network() => MockClient((request) async {
     asked.add(request.url);
+    await gate?.future;
     final origin = request.url.origin;
     if (origin == _moved && !movedAnswers) {
-      return http.Response('', 404);
+      return http.Response('SENTINEL /data/user/0/secret.json', 404);
     }
     return switch (request.url.path) {
       '/.well-known/stube' => _json(
@@ -111,6 +115,21 @@ void main() {
       expect(text(_moved), findsOneWidget);
       expect(text('Use $_moved'), findsOneWidget);
       expect(text('Keep $home'), findsOneWidget);
+      expect(
+        text(
+          "$home says it's now at $_moved. Only continue if you expect this.",
+        ),
+        findsOneWidget,
+        reason: 'a claim, not a fact',
+      );
+      expect(find.textContaining("server's new address"), findsNothing);
+      for (final address in [_moved, home]) {
+        expect(
+          find.ancestor(of: text(address), matching: find.byType(InkWell)),
+          findsNothing,
+          reason: '$address is plain text, not a link',
+        );
+      }
       expect(movedRequests(), 0, reason: 'nothing goes there before "Use"');
       expect(homeRequests(), 1);
       for (final button in [
@@ -225,6 +244,57 @@ void main() {
 
       expect(homeRequests(), 2);
       expect(movedRequests(), 0);
+    });
+
+    testWidgets('a_second_tap_on_use_goes_to_the_new_address_once', (
+      tester,
+    ) async {
+      await pump(tester);
+      await askAgain(tester);
+      gate = Completer<void>();
+
+      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_moved'), warnIfMissed: false);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      gate!.complete();
+      await settle(
+        tester,
+        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+      );
+
+      expect(
+        asked.where(
+          (u) => u.origin == _moved && u.path == '/.well-known/stube',
+        ),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+      expect(text('Sign in to $_moved'), findsOneWidget);
+    });
+
+    testWidgets('a_second_tap_on_try_again_while_asking_asks_once', (
+      tester,
+    ) async {
+      await pump(tester);
+      gate = Completer<void>();
+
+      await tester.tap(retry());
+      await tester.tap(retry(), warnIfMissed: false);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      expect(homeRequests(), 1);
+      gate!.complete();
+      await settle(
+        tester,
+        done: () => text('Use $_moved').evaluate().isNotEmpty,
+      );
+      expect(homeRequests(), 1);
     });
 
     testWidgets('a_new_address_that_cannot_be_used_leaves_a_way_out', (

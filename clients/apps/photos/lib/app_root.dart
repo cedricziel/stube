@@ -253,16 +253,19 @@ class _AppRootState extends State<AppRoot> {
           case AddServerProblem.unreachable:
             return _unreachable(server);
           case AddServerProblem.notAStubeServer:
+            // A proxy's 404 or a captive portal's page looks the same as a server that is gone,
+            // so this is not said as if it were permanent.
             return _TryAgain(
-              "$name isn't a Stube server anymore.",
+              "$name didn't answer like a Stube server. If you're on a public "
+              'Wi-Fi or behind a proxy, sign in to the network and try again, '
+              'or use a different address.',
               refresh: server,
-              canRetry: false,
             );
           case AddServerProblem.signInConfigurationInvalid:
             return _TryAgain(
-              "$name's sign-in setup can't be used.",
+              "$name's sign-in setup didn't look right just now. Try again, "
+              'or use a different address.',
               refresh: server,
-              canRetry: false,
             );
           case AddServerProblem.httpsRequired:
             return _TryAgain(
@@ -295,9 +298,13 @@ class _AppRootState extends State<AppRoot> {
       builder: (context) => ServerSwitchDialog(
         proposal: proposal,
         enteredLabel: 'Saved on this phone:',
+        advertisedLabel: 'The server claims it is now at:',
         keepLabel: 'Keep $old',
+        claim:
+            "$old says it's now at $moved. Only continue if you expect this.",
         note:
-            'Your account on $old stays as it is. You sign in again on $moved.',
+            'Your account on $old stays as it is. You would sign in again on '
+            '$moved.',
       ),
     );
     if (confirmed != true) {

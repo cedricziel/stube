@@ -14,7 +14,9 @@ class ServerSwitchDialog extends StatelessWidget {
   const ServerSwitchDialog({
     required this.proposal,
     this.enteredLabel = 'You entered:',
+    this.advertisedLabel = 'The server says its public address is:',
     this.keepLabel = 'Cancel',
+    this.claim,
     this.note,
     super.key,
   });
@@ -25,8 +27,14 @@ class ServerSwitchDialog extends StatelessWidget {
   /// What the first address is called: typed by the person, or saved on the phone.
   final String enteredLabel;
 
+  /// What the second address is called; a saved server's is a claim, not a fact.
+  final String advertisedLabel;
+
   /// The label of the choice that changes nothing.
   final String keepLabel;
+
+  /// A line that says the new address is only claimed, shown first.
+  final String? claim;
 
   /// One more line of explanation, when the choice has consequences the person should know.
   final String? note;
@@ -37,6 +45,7 @@ class ServerSwitchDialog extends StatelessWidget {
     final entered = canonicalOrigin(proposal.enteredOrigin);
     final public = canonicalOrigin(proposal.publicUrl);
     final note = this.note;
+    final claim = this.claim;
     return AlertDialog(
       title: const Text('Use the server’s public address?'),
       scrollable: true,
@@ -46,13 +55,14 @@ class ServerSwitchDialog extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          if (claim != null) ...<Widget>[
+            Text(claim, style: Theme.of(context).textTheme.bodyLarge),
+            SizedBox(height: tokens.space3),
+          ],
           Text(enteredLabel, style: Theme.of(context).textTheme.bodySmall),
           Text('$entered'),
           SizedBox(height: tokens.space3),
-          Text(
-            'The server says its public address is:',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          Text(advertisedLabel, style: Theme.of(context).textTheme.bodySmall),
           Text('$public'),
           if (note != null) ...<Widget>[
             SizedBox(height: tokens.space3),
