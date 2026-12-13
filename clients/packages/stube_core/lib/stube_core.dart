@@ -4,6 +4,7 @@ library;
 export 'src/account_record.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
+export 'src/file_lock.dart';
 export 'src/household_scope.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';

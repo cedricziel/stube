@@ -63,6 +63,9 @@ class TokenManager {
     Duration leeway = const Duration(seconds: 60),
     Duration lockTimeout = const Duration(seconds: 40),
   }) {
+    if (accountId.trim().isEmpty) {
+      throw const AdoptRefused(AdoptProblem.invalidAccount);
+    }
     final origin = canonicalOrigin(server);
     if (origin.host.isEmpty) {
       throw ArgumentError.value(server, 'server', 'has no host');
@@ -165,11 +168,15 @@ class TokenManager {
     TokenSet tokens,
     SignedInAccount account, {
     required Uri server,
+    Duration? lockTimeout,
   }) async {
     final boundServer = _boundServer;
     final boundAccountId = _boundAccountId;
     if (boundServer == null || boundAccountId == null) {
       throw const AdoptRefused(AdoptProblem.notBound);
+    }
+    if (account.subject.trim().isEmpty) {
+      throw const AdoptRefused(AdoptProblem.invalidAccount);
     }
     if (canonicalOrigin(server) != boundServer) {
       throw const AdoptRefused(AdoptProblem.serverMismatch);
@@ -183,7 +190,7 @@ class TokenManager {
     }
     final File lock;
     try {
-      lock = await _lock();
+      lock = await _lock(lockTimeout);
     } on _LockBusy {
       throw const AdoptRefused(AdoptProblem.accountLocked);
     }
@@ -409,11 +416,11 @@ class TokenManager {
   /// stealing the lock would rotate twice and revoke the family. Waiting is
   /// bounded instead, and a lock left by a dead process is cleared with
   /// [clearLock] once at app start.
-  Future<File> _lock() async {
+  Future<File> _lock([Duration? timeout]) async {
     await _lockDirectory.create(recursive: true);
     final file = File('${_lockDirectory.path}/$_lockName.lock');
     final owner = _randomOwner();
-    final deadline = DateTime.now().add(_lockTimeout);
+    final deadline = DateTime.now().add(timeout ?? _lockTimeout);
     while (true) {
       try {
         await file.create(exclusive: true);
@@ -496,6 +503,10 @@ enum HouseholdSwitch {
 
 /// Why [TokenManager.adopt] took nothing over.
 enum AdoptProblem {
+  /// The account id (the verified `sub`) is empty or only whitespace, so no
+  /// account can be told from another by it.
+  invalidAccount,
+
   /// The manager is not bound to an account and server, so it cannot tell
   /// whose tokens these are; create it with [TokenManager.forAccount].
   notBound,
