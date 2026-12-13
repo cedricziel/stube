@@ -27,7 +27,7 @@ Each surface in the register of `docs/design/README.md` SHALL state three separa
 
 ### Requirement: An implementation label needs evidence
 
-A surface SHALL be labelled shipped or partly built only when its source exists on `main` and the tasks of its owning group are ticked for that part. A board, a spec or unticked tasks SHALL NOT count as evidence. A surface whose source is absent SHALL be labelled not built, even when its group is planned.
+A surface SHALL be labelled shipped or partly built only when its source exists on `main` and the tasks of its owning group, or of a supporting group, are ticked for that part. A board, a spec or unticked tasks SHALL NOT count as evidence. A surface whose source is absent SHALL be labelled not built, even when its group is planned.
 
 #### Scenario: A planned group
 
@@ -118,7 +118,7 @@ Every board and every screen built from one SHALL keep the invariants below, and
 #### Scenario: A sidecar with no known space
 
 - **WHEN** an XMP sidecar has no known Files space (`space_id` NULL) or sits in another space
-- **THEN** it pairs with nothing and its metadata is not shown (photos design D5, XMP space pairing SA-1 to SA-4)
+- **THEN** it pairs with nothing and its metadata is not shown (photos design D3, ingestion; XMP space pairing SA-1 to SA-4)
 
 #### Scenario: Sharing before its backend
 

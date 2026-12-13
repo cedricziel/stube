@@ -116,29 +116,30 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **A surface has three facts, kept apart, and any combination is allowed.** A shipped surface can have no board, and a board can exist for a surface that is not built.
 
-- **Implementation:** shipped, partly built (with the built part named) or not built. A label needs evidence: source on `main` and ticked tasks in the owning group. A board, a spec or unticked tasks are not evidence.
+- **Implementation:** shipped, partly built (with the built part named) or not built. A label needs evidence: source on `main` and ticked tasks in the owning group or in a supporting group. A board, a spec or unticked tasks are not evidence.
 - **Board:** a named board, the interactive journey, or none.
 - **Depends on:** references (groups the screen reads from, which do not block it) and blockers (what must land first).
 
 **No design gate applies to work that uses the existing `ui-components` and tokens.** A screen with no board can be built from those components without a README entry or a design review. A new motif (the arch motif, date chips, filled rows, the queue, Android variants) enters through the tokens, as in Change a token below, reusing the semantic colours and Atkinson Hyperlegible, and a shared mobile component moves into `stube_ui` on its second consumer. Widths of 320, 390 and 430 dp, 834 for tablet, and 1440, 1280, 712 and 390 px for the web are targets. VoiceOver and TalkBack are checked by hand at the milestones of the owning groups, not on every pull request.
 
-The rules and the privacy invariants are in the [design-process spec](../../openspec/changes/design-refresh/specs/design-process/spec.md). The task groups are in the [design-refresh change](../../openspec/changes/design-refresh/tasks.md), and its [proposal](../../openspec/changes/design-refresh/proposal.md) gives the reasons. Group numbers refer to each change's own `tasks.md` under `openspec/changes/`; counts are ticked tasks of the group.
+The rules and the privacy invariants are in the [design-process spec](../../openspec/changes/design-refresh/specs/design-process/spec.md). The task groups are in the [design-refresh change](../../openspec/changes/design-refresh/tasks.md), and its [proposal](../../openspec/changes/design-refresh/proposal.md) gives the reasons. Group numbers refer to each change's own `tasks.md` under `openspec/changes/`; counts are ticked tasks of the group and exclude nested subtasks.
 
 ### Register
 
 | Surface | Implementation | Board | References and blockers |
 | --- | --- | --- | --- |
-| Photos phone: connect, sign-in step, signed-in | Partly built: `clients/apps/photos/lib/`; the sign-in itself is not built; mobile-apps 17 has 0 of 2 | Journey; retrofit to it | Does not wait on mobile-apps 17 |
+| Photos phone: connect, restore routing, server switch, sign-in step, signed-in | Partly built: `clients/apps/photos/lib/` (`server_connect_screen.dart`, `app_root.dart`, `server_switch_dialog.dart`, `sign_in_step.dart`, `signed_in_screen.dart`). The SDK browser sign-in is built (stube_core `OAuthClient`, `AccountSessions`; supporting mobile-apps 5.1, 5.2, 7.1 to 7.3 and 8.4 to 8.7 are ticked). Wiring it into Photos onboarding (17.1) is not built; mobile-apps 17 has 0 of 2 | Journey; retrofit to it | Does not wait on mobile-apps 17 |
 | Photos phone: welcome, permissions, select, name | Not built (mobile-apps 17.1) | Journey | Reference: mobile-apps 17 |
 | Photos phone: start-date counts, continue on this device | Not built (17.1, 17.2) | None | Reference: mobile-apps 17 |
 | Photos phone: Library | Not built (mobile-apps 19) | "Library" | Reference: mobile-apps 19 |
 | Photos phone: backup status and interruption | Not built (mobile-apps 18) | "Backup", "Backup · interrupted" | Reference: mobile-apps 18 |
 | Photos phone: failed, retry, processing, not backed up, pause notification | Not built (mobile-apps 18) | None | Reference: mobile-apps 18 |
 | Photos phone: viewer, set cover | Not built (mobile-apps 20) | "Viewer · set cover" | Reference: mobile-apps 20 |
-| Photos phone: search, info | Not built (mobile-apps 19, 20) | None | |
+| Photos phone: search | Not built (mobile-apps 19.3) | None | References: mobile-apps 19.3, search-and-activity 10 |
+| Photos phone: info | Not built (mobile-apps 20.1) | None | References: mobile-apps 20.1, photos 10 |
 | Photos phone: share | Not built (mobile-apps 20) | None | Single-asset links use authorization 11 (2 of 2); albums are owner-only (photos D11), so no album sharing UI until sharing lands |
 | Photos phone: albums, compact and tablet | Not built (mobile-apps 21.1, 30) | "Album · compact", "Albums · tablet" | Reference: mobile-apps 21 and 30 |
-| General app: Home | Not built (mobile-apps 25.1) | "Home" | |
+| General app: Home | Not built (mobile-apps 25.1) | "Home" | Reference: mobile-apps 25.1 |
 | General app: module index, household switcher, More | Not built (mobile-apps 25.2) | None | |
 | General app: links and share intents | Not built (mobile-apps 26) | None | |
 | iPad: Photos grid and viewer, Music | Not built (mobile-apps 32, 33) | None | |
@@ -155,7 +156,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None | Retrofit once a board exists |
 | Public share page | Not built: client-architecture 38 (0 of 5) | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Not built: music 26 (0 of 2), music 27 (0 of 2); no web source in `stube-music` | None | |
-| Files web | Shipped: `server/crates/stube-files/web/src`; files 28 to 30 have 12 of 14 | "Files and search"; retrofit deferred, no starts | Not mobile-apps 31 (iPad Files) |
+| Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.3 and 30.1 to 30.5 (12 of 14); bundle embedding (28.4) and clipboard keys (29.4) are not | "Files and search"; retrofit deferred, no starts | Not mobile-apps 31 (iPad Files) |
 
 ### Scope gaps
 

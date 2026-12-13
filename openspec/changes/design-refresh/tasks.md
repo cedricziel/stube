@@ -1,6 +1,6 @@
 # Tasks
 
-Each group is one PR (< ~500 changed lines). This change adds no feature work: every group sequences work that an existing group owns and names the check that proves it. `Requires:` lines name blockers only; `References:` lines name groups a task reads from, which do not block it. Work from existing components needs no board (see the `design-process` spec).
+Each group is one PR (< ~500 changed lines). Task counts exclude nested subtasks. This change adds no feature work: every group sequences work that an existing group owns and names the check that proves it. `Requires:` lines name blockers only; `References:` lines name groups a task reads from, which do not block it. Work from existing components needs no board (see the `design-process` spec).
 
 ## 1. Register and boards section (scope `openspec`)
 
@@ -25,10 +25,10 @@ References: mobile-apps group 17 ("Photos app: onboarding (scope `app-photos`)")
 
 ## 4. Photos phone: boards and builds (scope `app-photos`)
 
-References: mobile-apps group 17 ("Photos app: onboarding (scope `app-photos`)"); mobile-apps group 18 ("Photos app: backup status, errors and notifications (scope `app-photos`)"); mobile-apps group 19 ("stube_photos: timeline and search (scope `app-photos`)"); mobile-apps group 20 ("stube_photos: viewer and share (scope `app-photos`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)")
+References: mobile-apps group 17 ("Photos app: onboarding (scope `app-photos`)"); mobile-apps group 18 ("Photos app: backup status, errors and notifications (scope `app-photos`)"); mobile-apps group 19 ("stube_photos: timeline and search (scope `app-photos`)"); mobile-apps group 20 ("stube_photos: viewer and share (scope `app-photos`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)"); photos group 10 ("Asset reads, originals and lookup"); search-and-activity group 10 ("Search REST, MCP and discovery")
 
 - [ ] 4.1 Build onboarding, "Library", "Backup", "Backup · interrupted", "Viewer · set cover" and "Album · compact" to their boards inside the owning groups; check: each owning group's own failing tests, plus no overflow at 320 dp with text scale 2x.
-- [ ] 4.2 Commission boards for start-date counts, continue on this device (reference 17), failed, retry, processing, not-backed-up and the pause notification (reference 18), search and info (references 19 and 20); check: each is a named board or the journey in the README before its screen is built.
+- [ ] 4.2 Commission boards for start-date counts, continue on this device (reference 17), failed, retry, processing, not-backed-up and the pause notification (reference 18), search (mobile-apps 19.3 and search-and-activity 10) and info (mobile-apps 20.1 and photos 10); check: each is a named board or the journey in the README before its screen is built.
 - [ ] 4.3 Backup copy states what each platform does (mobile-apps D7 and D8); check: a widget test per branch, covering Android 14 and later, Android 10 to 13, iOS 26 and later, and iOS 17 to 25.
 
 ## 5. Photos phone: sharing (scope `app-photos`)

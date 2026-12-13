@@ -14,12 +14,14 @@ Nothing records which surface is built, which has a board, and what each depends
 
 ## Roadmap
 
-The register has one row per surface and holds the evidence. In short:
+The register has one row per surface and holds the evidence. Labels are the README's, and task counts exclude nested subtasks. In short:
 
-- **Built in part:** Photos web timeline, viewer and albums; the shell's windows, dock and launcher; Settings and Admin web; the web login pages; Files web; and the Photos phone connect, sign-in step and signed-in screen.
-- **Boards for what is not built yet:** Photos phone Library, Backup, interrupted backup, set cover, compact and tablet albums; General app Home; phone Music playlist.
-- **No board yet:** the rest of the Photos phone and web surfaces, most of the shell, the public share page, and the General app's index, switcher and share intents.
-- **Deferred:** Files web retrofit, with no starts.
+- **Shipped:** Photos web timeline; web login pages.
+- **Partly built:** the Photos phone connect, restore routing, server switch, sign-in step and signed-in screen (the SDK browser sign-in is built, the onboarding wiring is not); Photos web viewer and albums; the shell's windows, dock, launcher, compact mode and keyboard model; Settings and Admin web; Files web, with its retrofit deferred and no starts.
+- **Not built, with a board:** Photos phone Library, Backup, interrupted backup, set cover, compact and tablet albums; General app Home; phone Music playlist.
+- **Not built, no board yet:** the rest of the Photos phone and web surfaces, most of the shell, the public share page, Music web, and the General app's index, switcher and share intents.
+
+References that the register adds for phone search (mobile-apps 19.3, search-and-activity 10), phone info (mobile-apps 20.1, photos 10) and General Home (mobile-apps 25.1) do not block those screens.
 
 The groups named here exist in their own changes; this change does not renumber or amend them.
 
