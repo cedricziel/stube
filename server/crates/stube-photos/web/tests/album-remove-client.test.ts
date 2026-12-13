@@ -6,7 +6,9 @@ import {
   createRemoveKeyHolder,
   removeAnswer,
   removeFailure,
+  bulkRemoveFailure,
   removeFromAlbum,
+  removeSummary,
 } from "../src/albums.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
@@ -33,7 +35,9 @@ describe("removeFromAlbum", () => {
     expect(url).toBe("/api/photos/v1/albums/00000000-0000-7000-8000-000000000001/assets/remove");
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("idempotency-key")).toBe('"k1"');
-    expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({ assets: [P(1), P(2)] });
+    expect(JSON.parse(typeof init?.body === "string" ? init.body : "")).toEqual({
+      assets: [P(1), P(2)],
+    });
     expect(result.removed).toEqual([P(1)]);
   });
 
@@ -92,5 +96,42 @@ describe("createRemoveKeyHolder", () => {
     expect(keys.keyFor(ID, [P(1)])).toBe("k2");
     keys.release("k2");
     expect(keys.keyFor(ID, [P(1)])).toBe("k3");
+  });
+});
+
+describe("removeSummary", () => {
+  const skipped = (n: number) => ({ id: P(n), reason: "not-found" });
+
+  it("is_made_only_from_what_the_server_answered", () => {
+    expect(removeSummary({ removed: [P(1)], skipped: [] })).toBe(
+      "Removed 1 photo from this album. It's still in your library.",
+    );
+    expect(removeSummary({ removed: [P(1), P(2), P(3)], skipped: [skipped(4)] })).toBe(
+      "Removed 3 photos from this album. 1 photo was no longer in it. They're still in your library.",
+    );
+    expect(removeSummary({ removed: [], skipped: [skipped(1), skipped(2)] })).toBe(
+      "2 photos were no longer in it.",
+    );
+    expect(removeSummary({ removed: [P(1)], skipped: [] }, 2)).toBe(
+      "Removed 1 photo from this album. 2 photos already being removed were left out. It's still in your library.",
+    );
+    expect(removeSummary({ removed: [], skipped: [] })).toBe(
+      "No photos were removed from this album.",
+    );
+  });
+});
+
+describe("bulkRemoveFailure", () => {
+  it("says_the_servers_title_unless_the_album_is_gone_or_there_is_none", () => {
+    const titled = (status: number, type = "urn:stube:problem:internal") =>
+      new ProblemError({ type, title: "Down for now", status }, new Response(null, { status }));
+    expect(bulkRemoveFailure(titled(503))).toBe("Down for now");
+    expect(bulkRemoveFailure(titled(404))).toBe("This album isn't available any more");
+    expect(bulkRemoveFailure(titled(500, "about:blank"))).toBe(
+      "The photo couldn't be removed from the album",
+    );
+    expect(bulkRemoveFailure(new Error("offline"))).toBe(
+      "The photo couldn't be removed from the album",
+    );
   });
 });
