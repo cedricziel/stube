@@ -346,10 +346,14 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                     ),
               error: _error == null
                   ? null
-                  : _MessageBlock(
-                      icon: 'error',
-                      message: _error!,
-                      isError: true,
+                  // Visual only: the field itself carries the message as its hint and says it is
+                  // invalid, so a screen reader reads it once, where focus lands.
+                  : ExcludeSemantics(
+                      child: _MessageBlock(
+                        icon: 'error',
+                        message: _error!,
+                        isError: true,
+                      ),
                     ),
             ),
           ),

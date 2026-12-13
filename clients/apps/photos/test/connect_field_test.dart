@@ -65,6 +65,20 @@ void main() {
     );
   }
 
+  /// Runs [body] with semantics on and releases them however it ends: the test framework checks
+  /// for open handles before any tear-down runs.
+  Future<void> withSemantics(
+    WidgetTester tester,
+    Future<void> Function() body,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await body();
+    } finally {
+      handle.dispose();
+    }
+  }
+
   Finder field() => find.byType(TextField);
   Finder connectButton() => find.widgetWithText(FilledButton, 'Connect');
   Finder prefix() => find.text('https://');
@@ -128,41 +142,41 @@ void main() {
     testWidgets('field_value_and_semantics_are_exactly_what_was_typed', (
       tester,
     ) async {
-      final semantics = tester.ensureSemantics();
-      await pumpScreen(tester);
-      await enter(tester, 'home.example.org');
-      expect(prefix(), findsOneWidget);
+      await withSemantics(tester, () async {
+        await pumpScreen(tester);
+        await enter(tester, 'home.example.org');
+        expect(prefix(), findsOneWidget);
 
-      expect(
-        tester.widget<TextField>(field()).controller!.text,
-        'home.example.org',
-      );
-      final data = fieldSemantics(tester);
-      expect(data.value, 'home.example.org');
-      expect(data.label, 'Server address');
-      void walk(SemanticsNode node) {
-        final said = [node.label, node.value, node.hint];
         expect(
-          said.where((s) => s.contains('https://')),
-          isEmpty,
-          reason: 'the prefix is decoration, not part of any value',
+          tester.widget<TextField>(field()).controller!.text,
+          'home.example.org',
         );
-        node.visitChildren((child) {
-          walk(child);
-          return true;
-        });
-      }
+        final data = fieldSemantics(tester);
+        expect(data.value, 'home.example.org');
+        expect(data.label, 'Server address');
+        void walk(SemanticsNode node) {
+          final said = [node.label, node.value, node.hint];
+          expect(
+            said.where((s) => s.contains('https://')),
+            isEmpty,
+            reason: 'the prefix is decoration, not part of any value',
+          );
+          node.visitChildren((child) {
+            walk(child);
+            return true;
+          });
+        }
 
-      walk(
-        tester
-            .binding
-            .renderViews
-            .first
-            .owner!
-            .semanticsOwner!
-            .rootSemanticsNode!,
-      );
-      semantics.dispose();
+        walk(
+          tester
+              .binding
+              .renderViews
+              .first
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+      });
     });
   });
 
@@ -170,55 +184,118 @@ void main() {
     testWidgets('error_block_is_announced_once_and_names_the_field_invalid', (
       tester,
     ) async {
-      final semantics = tester.ensureSemantics();
-      await pumpScreen(tester);
-      expect(
-        fieldSemantics(tester).validationResult,
-        SemanticsValidationResult.none,
-      );
-      expect(icon('error'), findsNothing);
+      await withSemantics(tester, () async {
+        await pumpScreen(tester);
+        expect(
+          fieldSemantics(tester).validationResult,
+          SemanticsValidationResult.none,
+        );
+        expect(icon('error'), findsNothing);
 
-      await refuse(tester);
+        await refuse(tester);
 
-      expect(find.text(_refused), findsOneWidget);
-      expect(
-        icon('error'),
-        findsOneWidget,
-        reason: 'an icon, not colour alone',
-      );
-      expect(announcements, [_refused], reason: 'announced exactly once');
-      final data = fieldSemantics(tester);
-      expect(data.validationResult, SemanticsValidationResult.invalid);
-      expect(data.hint, _refused, reason: 'the field carries the message');
-      expect(
-        tester
-            .state<EditableTextState>(find.byType(EditableText))
-            .widget
-            .focusNode
-            .hasFocus,
-        isTrue,
-        reason: 'focus is back on the field',
-      );
+        expect(find.text(_refused), findsOneWidget);
+        expect(
+          icon('error'),
+          findsOneWidget,
+          reason: 'an icon, not colour alone',
+        );
+        expect(announcements, [_refused], reason: 'announced exactly once');
+        final data = fieldSemantics(tester);
+        expect(data.validationResult, SemanticsValidationResult.invalid);
+        expect(data.hint, _refused, reason: 'the field carries the message');
+        expect(
+          tester
+              .state<EditableTextState>(find.byType(EditableText))
+              .widget
+              .focusNode
+              .hasFocus,
+          isTrue,
+          reason: 'focus is back on the field',
+        );
 
-      await enter(tester, 'home.example.org2');
-      expect(icon('error'), findsNothing, reason: 'typing clears it');
-      expect(
-        fieldSemantics(tester).validationResult,
-        SemanticsValidationResult.none,
-      );
-      semantics.dispose();
+        await enter(tester, 'home.example.org2');
+        expect(icon('error'), findsNothing, reason: 'typing clears it');
+        expect(
+          fieldSemantics(tester).validationResult,
+          SemanticsValidationResult.none,
+        );
+      });
+    });
+
+    testWidgets('a_refusal_is_in_one_semantics_node_the_invalid_field', (
+      tester,
+    ) async {
+      await withSemantics(tester, () async {
+        await pumpScreen(tester, notice: _notice);
+
+        await refuse(tester);
+
+        final said = <SemanticsNode>[];
+        final notices = <SemanticsNode>[];
+        void walk(SemanticsNode node) {
+          final text = [node.label, node.value, node.hint, node.tooltip];
+          if (text.any((t) => t.contains(_refused))) {
+            said.add(node);
+          }
+          if (text.any((t) => t.contains(_notice))) {
+            notices.add(node);
+          }
+          node.visitChildren((child) {
+            walk(child);
+            return true;
+          });
+        }
+
+        walk(
+          tester
+              .binding
+              .renderViews
+              .first
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+        expect(said, hasLength(1), reason: 'the refusal is read from one node');
+        final data = said.single.getSemanticsData();
+        expect(
+          data.label,
+          'Server address',
+          reason: 'and that node is the field',
+        );
+        expect(data.hint, _refused);
+        expect(data.validationResult, SemanticsValidationResult.invalid);
+        expect(find.text(_refused), findsOneWidget, reason: 'still on screen');
+        expect(announcements, [
+          _refused,
+        ], reason: 'one announcement, as before');
+        expect(
+          tester
+              .state<EditableTextState>(find.byType(EditableText))
+              .widget
+              .focusNode
+              .hasFocus,
+          isTrue,
+          reason: 'focus is on the field',
+        );
+        expect(notices, hasLength(1), reason: 'the notice keeps its own node');
+        expect(
+          notices.single.getSemanticsData().flagsCollection.isLiveRegion,
+          isTrue,
+        );
+      });
     });
 
     testWidgets('the_notice_has_the_same_block_and_stays_a_live_region', (
       tester,
     ) async {
-      final semantics = tester.ensureSemantics();
-      await pumpScreen(tester, notice: _notice);
+      await withSemantics(tester, () async {
+        await pumpScreen(tester, notice: _notice);
 
-      expect(icon('info'), findsOneWidget);
-      final node = tester.getSemantics(find.text(_notice));
-      expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
-      semantics.dispose();
+        expect(icon('info'), findsOneWidget);
+        final node = tester.getSemantics(find.text(_notice));
+        expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+      });
     });
 
     testWidgets('error_and_notice_fit_320dp_at_2x', (tester) async {
