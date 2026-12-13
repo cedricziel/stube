@@ -40,6 +40,7 @@ void guardOperations(
   required bool strict,
 }) {
   final found = <String, Set<GeneratorGap>>{};
+  final counts = <String, int>{};
   final paths = document.paths.keys.toList()..sort();
   for (final path in paths) {
     final item = document.paths[path]!;
@@ -67,6 +68,7 @@ void guardOperations(
         }
       }
       if (id is String) {
+        counts[id] = (counts[id] ?? 0) + 1;
         found.putIfAbsent(id, () => {}).addAll(gaps.map((gap) => gap.kind));
       }
     }
@@ -79,6 +81,13 @@ void guardOperations(
       throw UnsupportedSchema(
         pointer,
         'stale exception: no operation has this id; remove the entry',
+      );
+    }
+    final operations = counts[entry.key]!;
+    if (operations > 1) {
+      throw UnsupportedSchema(
+        pointer,
+        'ambiguous exception: $operations operations share this id',
       );
     }
     for (final gap in entry.value.gaps) {
@@ -112,9 +121,27 @@ List<_Gap> _gaps(
   }
   final requestBody = operation['requestBody'];
   if (requestBody is Map) {
+    if (requestBody.containsKey(r'$ref')) {
+      throw UnsupportedSchema(
+        '$pointer/requestBody',
+        r'a request body given as $ref is not supported; write it inline',
+      );
+    }
     final content = requestBody['content'];
-    final media = content is Map ? content.keys.map((k) => '$k') : <String>[];
-    if (!media.any(_jsonMedia.contains)) {
+    final media = content is Map
+        ? [for (final key in content.keys) '$key']
+        : <String>[];
+    final json = _jsonMedia.where(media.contains).firstOrNull;
+    if (json != null) {
+      final entry = (content! as Map)[json];
+      if (entry is! Map || entry['schema'] == null) {
+        throw UnsupportedSchema(
+          '$pointer/requestBody/content/${json.replaceAll('/', '~1')}',
+          'a JSON request body needs a schema',
+        );
+      }
+    }
+    if (json == null) {
       gaps.add(
         _Gap(
           GeneratorGap.nonJsonRequestBody,
@@ -143,7 +170,20 @@ void _headerGaps(
 ) {
   for (var index = 0; index < parameters.length; index++) {
     final parameter = parameters[index];
-    if (parameter is! Map || parameter['in'] != 'header') continue;
+    if (parameter is! Map) continue;
+    if (parameter.containsKey(r'$ref')) {
+      throw UnsupportedSchema(
+        '$pointer/$index',
+        r'a parameter given as $ref is not supported; write it inline',
+      );
+    }
+    if (parameter['in'] == 'cookie') {
+      throw UnsupportedSchema(
+        '$pointer/$index',
+        'a cookie parameter is not supported',
+      );
+    }
+    if (parameter['in'] != 'header') continue;
     final name = '${parameter['name']}';
     if (supportsHeader(method, operation, name)) continue;
     gaps.add(
