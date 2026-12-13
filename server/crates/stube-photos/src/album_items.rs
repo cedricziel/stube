@@ -392,6 +392,8 @@ impl PhotosAddAssets {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use stube_db::Db;
     use stube_db::testing::TestDb;
     use stube_sdk::activity::ActivityType;
@@ -402,7 +404,7 @@ mod tests {
     use super::*;
     use crate::albums::tests::{Harness, album_of, global_asset, harness, status};
     use crate::http::tests::asset;
-    use crate::test_support::{begin, household, member, migrated};
+    use crate::test_support::{begin, household, member, migrated, wait_for_lock_waiter};
 
     const LIMIT: usize = MAX_ALBUM_ITEMS;
 
@@ -1053,7 +1055,8 @@ mod tests {
     }
 
     /// The first add runs but has not committed; the second starts meanwhile and must wait
-    /// for the album row, which the first holds until its commit. Returns what each answered.
+    /// for the album row (`FOR UPDATE`), which the first holds until its commit, rather than
+    /// reach the items. Returns what each answered.
     async fn overlapping(
         w: &World,
         album: Uuid,
@@ -1067,10 +1070,19 @@ mod tests {
             .unwrap();
         let after = w.add_with(&w.owner, album, body(second), limit);
         tokio::pin!(after);
-        let waited = tokio::time::timeout(std::time::Duration::from_millis(400), &mut after).await;
-        assert!(waited.is_err(), "the second add ran past the first's lock");
+        let waiter = wait_for_lock_waiter(w.db(), "FOR UPDATE");
+        tokio::pin!(waiter);
+        // The second add must reach the album row and wait there, not run to the end and not
+        // wait later on an item.
+        tokio::select! {
+            () = &mut waiter => {}
+            done = &mut after => panic!("the second add finished without waiting: {done:?}"),
+        }
         open.commit().await.unwrap();
-        (before, after.await)
+        let after = tokio::time::timeout(Duration::from_secs(10), after)
+            .await
+            .expect("the second add did not finish after the first committed");
+        (before, after)
     }
 
     #[tokio::test]
@@ -1113,6 +1125,35 @@ mod tests {
             [
                 skipped(a, PhotosSkipReason::AlreadyPresent),
                 skipped(b, PhotosSkipReason::AlreadyPresent)
+            ]
+        );
+        assert_eq!(w.rows(album).await, 2);
+        assert_eq!(w.revision(album).await, 2);
+        assert_eq!(w.updates().len(), 1);
+        let adds = w
+            .activities()
+            .iter()
+            .filter(|(kind, _, _)| *kind == ActivityType::Add)
+            .count();
+        assert_eq!(adds, 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_adds_in_opposite_order_add_once() {
+        let w = world().await;
+        let album = w.album().await;
+        let (first, second) = (w.photo().await, w.photo().await);
+
+        let (won, lost) = overlapping(&w, album, &[first, second], &[second, first], LIMIT).await;
+
+        let lost = lost.unwrap();
+        assert_eq!(won.added.len(), 2);
+        assert_eq!(lost.added, Vec::<String>::new());
+        assert_eq!(
+            lost.skipped,
+            [
+                skipped(second, PhotosSkipReason::AlreadyPresent),
+                skipped(first, PhotosSkipReason::AlreadyPresent)
             ]
         );
         assert_eq!(w.rows(album).await, 2);

@@ -347,6 +347,7 @@ async fn add_route(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use axum::Router;
     use stube_sdk::principal::{Jti, PrincipalKind};
@@ -356,7 +357,9 @@ mod tests {
 
     use crate::albums::tests::harness;
     use crate::http::tests::{asset, gateway_app_in};
-    use crate::test_support::{begin, household, member, migrated};
+    use crate::test_support::{
+        begin, household, member, migrated, wait_for_in_flight_key, wait_for_lock_waiter,
+    };
 
     type Reply = (http::StatusCode, http::HeaderMap, serde_json::Value);
 
@@ -1081,5 +1084,79 @@ mod tests {
         assert_eq!(status, http::StatusCode::CONFLICT, "{problem}");
         assert_eq!(problem["type"], "urn:stube:problem:photos:album-limit");
         assert_eq!(rows(db.db(), home, album).await, 50_000);
+    }
+
+    #[tokio::test]
+    async fn add_validation_is_400_problem() {
+        let db = database().await;
+        let (_, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let app = app(db.db(), owner);
+
+        for (body, pointer) in [
+            (serde_json::json!({"assets": []}), "/assets"),
+            (serde_json::json!({}), "/assets"),
+            (serde_json::json!({"assets": ["junk"]}), "/assets/0"),
+            (
+                serde_json::json!({"assets": [global_asset(photos[0])], "extra": 1}),
+                "",
+            ),
+        ] {
+            let (status, _, problem) = add(&app, &album.to_string(), body, None).await;
+            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:validation");
+            assert_eq!(problem["errors"][0]["pointer"], pointer, "{problem}");
+        }
+    }
+
+    /// A request that is still running holds its key: a second one with the same key is a
+    /// `409 conflict` that stores nothing, and a retry after the first finishes replays it.
+    #[tokio::test]
+    async fn concurrent_same_key_add_is_conflict_then_replays() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let h = harness(db.db());
+        let app = app_over(db.db(), owner, &h);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+        // Holding the album row keeps the first request inside the handler.
+        let mut holder = begin(db.db(), home).await;
+        sqlx::query("SELECT id FROM albums WHERE id = $1 FOR UPDATE")
+            .bind(album)
+            .fetch_one(holder.conn())
+            .await
+            .unwrap();
+        let running = {
+            let (app, body) = (app.clone(), body.clone());
+            tokio::spawn(async move { add(&app, &album.to_string(), body, Some("k1")).await })
+        };
+        // The first request holds its key and waits on the album row inside the handler.
+        wait_for_in_flight_key(db.db(), "k1").await;
+        wait_for_lock_waiter(db.db(), "FOR UPDATE").await;
+
+        let second = tokio::time::timeout(
+            Duration::from_secs(10),
+            add(&app, &album.to_string(), body.clone(), Some("k1")),
+        )
+        .await;
+        let Ok(second) = second else {
+            running.abort();
+            holder.rollback().await.unwrap();
+            panic!(
+                "the second request with the same key did not answer; it never saw the key held"
+            );
+        };
+
+        assert_eq!(second.0, http::StatusCode::CONFLICT, "{}", second.2);
+        assert_eq!(second.2["type"], "urn:stube:problem:conflict");
+        holder.commit().await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("the first request did not finish after the album row was released")
+            .unwrap();
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        let replay = add(&app, &album.to_string(), body, Some("k1")).await;
+        assert_eq!((replay.0, &replay.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(replay.1["idempotency-replayed"], "true");
+        assert_eq!(adds(&h), 1);
+        assert_eq!(rows(db.db(), home, album).await, 1);
     }
 }
