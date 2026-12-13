@@ -1,7 +1,8 @@
-//! `POST /albums`, `GET /albums`, `GET /albums/{id}` and `POST /albums/{id}/assets`
-//! (photo-albums, owner-only phase): the routes over the album services, which the MCP tools
-//! `photos_create_album`, `photos_list_albums` and `photos_get_album` share; the tool
-//! `photos_add_to_album` will share the add service in a later layer (A3d).
+//! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `POST /albums/{id}/assets` and
+//! `GET /albums/{id}/assets` (photo-albums, owner-only phase): the routes over the album
+//! services, which the MCP tools `photos_create_album`, `photos_list_albums` and
+//! `photos_get_album` share; the tools `photos_add_to_album` and `photos_list_album_assets` will
+//! share the add and listing services in a later layer (A3d).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -21,15 +22,18 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::problem::Problem;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page};
+use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page, PageRequest};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
+use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
-use crate::http::{json_response, problem_response, query_parameter, string_schema};
+use crate::http::{
+    PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
+};
 
 /// The album routes of `/api/photos/v1`.
 #[must_use]
@@ -65,6 +69,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/albums/{id}/assets",
+            get(list_assets_route),
+            list_assets_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
     ]
 }
 
@@ -76,6 +89,11 @@ pub(crate) fn components() -> Components {
         ("PhotosNewAlbum", NewAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
+        ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
+        (
+            "PhotosTimelineBucketItem",
+            PhotosTimelineBucketItem::schema(),
+        ),
         ("PhotosAddAssets", PhotosAddAssets::schema()),
         ("PhotosAddedAssets", PhotosAddedAssets::schema()),
         ("PhotosSkippedAsset", PhotosSkippedAsset::schema()),
@@ -140,6 +158,24 @@ pub(crate) struct PhotosAlbumPage {
 
 impl From<Page<PhotosAlbumSummary>> for PhotosAlbumPage {
     fn from(page: Page<PhotosAlbumSummary>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+/// One page of the photos of an album.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumAssetPage {
+    /// The photos, in the album's sort order.
+    items: Vec<PhotosTimelineBucketItem>,
+    /// The cursor of the next page; `null` on the last page.
+    next_cursor: Option<String>,
+}
+
+impl From<Page<PhotosTimelineBucketItem>> for PhotosAlbumAssetPage {
+    fn from(page: Page<PhotosTimelineBucketItem>) -> Self {
         Self {
             items: page.items,
             next_cursor: page.next_cursor,
@@ -218,6 +254,59 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "404",
             problem_response(
                 "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .build()
+}
+
+fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut limit = query_parameter("limit", "The page size, 1 to 200 (default 50)");
+    limit.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Integer).build()).into());
+    OperationBuilder::new()
+        .operation_id(Some("listAlbumAssets"))
+        .tag("photos")
+        .description(Some(
+            "Lists the photos of the caller's own album in the album's `sort`. It lists only \
+             photos the caller holds in their library that are not in the trash and that they \
+             have not hidden; a clip that belongs to a listed still is not an entry of its own.",
+        ))
+        .parameter(id)
+        .parameter(query_parameter(
+            "cursor",
+            "The `next_cursor` of the previous page",
+        ))
+        .parameter(limit)
+        .response(
+            "200",
+            json_response("A page of the album's photos", "PhotosAlbumAssetPage"),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: the album id is not a UUID, or a `cursor` not issued for this \
+                 caller, album and sort",
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: share links and principals without an account"),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "503",
+            problem_response(
+                "`library-too-large`: the caller's library exceeds the configured limit",
             ),
         )
         .build()
@@ -325,6 +414,20 @@ async fn get_route(
     albums::get_album(&ctx, &scope, &principal, id)
         .await
         .map(Json)
+}
+
+/// `GET /albums/{id}/assets`; the counterpart, `photos_list_album_assets`, comes in a later layer
+/// (A3d).
+async fn list_assets_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(page): Query<PageRequest>,
+) -> Result<Json<PhotosAlbumAssetPage>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page)
+        .await
+        .map(|page| Json(page.into()))
 }
 
 /// `POST /albums/{id}/assets`; its MCP counterpart, `photos_add_to_album`, comes in a later
