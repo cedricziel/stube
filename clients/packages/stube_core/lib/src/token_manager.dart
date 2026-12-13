@@ -481,23 +481,25 @@ class TokenManager {
   /// the stored refresh token under the account lock, then forgets the access
   /// token this isolate holds.
   ///
-  /// Holding the lock keeps an in-flight [refresh] from writing a rotation
-  /// after the secret is gone. If the lock stays busy past [lockTimeout] the
-  /// secret is still deleted: leaving the device signed in is worse than the
-  /// small window in which that refresh could store its rotation.
+  /// Holding the lock keeps an in-flight [refresh] or sign-in from writing a
+  /// token after the secret is gone, and keeps this from deleting a token a
+  /// sign-in is in the middle of storing. Without the lock nothing is touched:
+  /// it throws [SignOutBlocked] when another holder keeps the lock past
+  /// [lockTimeout] or the lock cannot be taken, and the caller reports that
+  /// the person can try again.
   ///
   /// Returns whether [revoke] reported success; signing out works offline
   /// either way.
   Future<bool> signOut({
     Future<bool> Function(String refreshToken)? revoke,
   }) async {
-    LockFile? lock;
+    final LockFile lock;
     try {
       lock = await _lock();
     } on _LockBusy {
-      lock = null;
+      throw const SignOutBlocked(SignOutBlock.accountLocked);
     } on LockFileIOError {
-      lock = null;
+      throw const SignOutBlocked(SignOutBlock.lockUnavailable);
     }
     try {
       final stored = await _secrets.read(_refreshKey);
@@ -513,9 +515,7 @@ class TokenManager {
       _forget();
       return revoked;
     } finally {
-      if (lock != null) {
-        await lock.release();
-      }
+      await lock.release();
     }
   }
 
@@ -588,6 +588,28 @@ class AdoptSteps {
   /// Runs last, with whether the commit succeeded, to remove the journal.
   /// Never runs after a failed rollback.
   final Future<void> Function(bool committed)? end;
+}
+
+/// Why a sign-out did nothing.
+enum SignOutBlock {
+  /// Another holder has the account lock.
+  accountLocked,
+
+  /// The account lock could not be taken because of an I/O failure.
+  lockUnavailable,
+}
+
+/// A sign-out that could not take the account lock and so changed nothing:
+/// the secret, the record, the folder and the hooks are all as they were.
+final class SignOutBlocked implements Exception {
+  /// Creates the error.
+  const SignOutBlocked(this.reason);
+
+  /// Why the lock was not taken.
+  final SignOutBlock reason;
+
+  @override
+  String toString() => 'SignOutBlocked(${reason.name})';
 }
 
 /// What [TokenManager.presence] found.

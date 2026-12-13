@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
@@ -181,5 +183,90 @@ void main() {
       hooks: _RecordingHooks(),
     ).signOut();
     expect(kept.existsSync(), isTrue);
+  });
+
+  group('without the account lock', () {
+    late List<String> revokes;
+    late _RecordingHooks hooks;
+    late Directory caches;
+
+    setUp(() {
+      revokes = [];
+      hooks = _RecordingHooks();
+      caches = Directory('${temp.path}/caches')..createSync();
+      File('${caches.path}/objects.db').writeAsStringSync('cache');
+    });
+
+    SignOut signOutOf(TokenManager tokens) => SignOut(
+      tokens: tokens,
+      revocationEndpoint: Uri.parse('https://x.example.test/oauth/revoke'),
+      hooks: hooks,
+      httpClient: MockClient((request) async {
+        revokes.add(request.bodyFields['token']!);
+        return http.Response('{}', 200);
+      }),
+    );
+
+    void expectNothingDone(_RecordingStore store, TokenManager tokens) {
+      expect(store.values, {_key: 'refresh-0'}, reason: 'secret kept');
+      expect(revokes, isEmpty, reason: 'nothing revoked');
+      expect(hooks.calls, isEmpty, reason: 'no hook ran');
+      expect(File('${caches.path}/objects.db').existsSync(), isTrue);
+    }
+
+    test('sign_out_while_the_lock_is_held_keeps_everything', () async {
+      final store = _RecordingStore({_key: 'refresh-0'});
+      final tokens = TokenManager(
+        secrets: store,
+        accountKey: 'account-1',
+        tokenEndpoint: Uri.parse('https://x.example.test/oauth/token'),
+        clientId: 'stube-app',
+        lockDirectory: temp,
+        lockTimeout: const Duration(milliseconds: 100),
+      );
+      final holder = await LockFile.acquire(
+        File(
+          '${temp.path}/${base64Url.encode(utf8.encode('account-1')).replaceAll('=', '')}.lock',
+        ),
+        timeout: const Duration(seconds: 1),
+      );
+      addTearDown(holder.release);
+
+      final result = await signOutOf(tokens).signOut(deleteCaches: caches);
+
+      expect(result.blocked, SignOutBlock.accountLocked);
+      expect(result.revoked, isFalse);
+      expect(result.cachesDeleted, isFalse);
+      expectNothingDone(store, tokens);
+      await expectLater(
+        tokens.signOut(),
+        throwsA(
+          isA<SignOutBlocked>().having(
+            (e) => e.reason,
+            'reason',
+            SignOutBlock.accountLocked,
+          ),
+        ),
+      );
+    });
+
+    test('sign_out_when_the_lock_cannot_be_taken_keeps_everything', () async {
+      final blocker = File('${temp.path}/not-a-directory')
+        ..writeAsStringSync('x');
+      final store = _RecordingStore({_key: 'refresh-0'});
+      final tokens = TokenManager(
+        secrets: store,
+        accountKey: 'account-1',
+        tokenEndpoint: Uri.parse('https://x.example.test/oauth/token'),
+        clientId: 'stube-app',
+        lockDirectory: Directory('${blocker.path}/locks'),
+        lockTimeout: const Duration(milliseconds: 100),
+      );
+
+      final result = await signOutOf(tokens).signOut(deleteCaches: caches);
+
+      expect(result.blocked, SignOutBlock.lockUnavailable);
+      expectNothingDone(store, tokens);
+    });
   });
 }
