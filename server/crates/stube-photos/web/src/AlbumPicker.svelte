@@ -32,8 +32,13 @@
   let message: string | null = $state(null);
   let retrying = $state(false);
   let creating = $state(false);
-  /** The album a create made in this opening, kept in the list a later read brings. */
-  let made: AlbumSummary | null = null;
+  /**
+   * The album a create made in this opening, with the number of list reads started by then. A read
+   * that started before it may not know the album, so it is added to that list; a read that started
+   * after it is the truth, and an album it omits is gone.
+   */
+  let made: { readonly album: AlbumSummary; readonly after: number } | null = null;
+  let reads = 0;
   /**
    * Counts the New album dialogs opened or dismissed. Each dialog's callbacks carry the count they
    * were made for, so a create that answers after its dialog was replaced is dropped.
@@ -119,14 +124,19 @@
 
   async function load(refocus: boolean): Promise<void> {
     const mine = session;
+    const read = ++reads;
     status = "loading";
     problem = null;
     more = "idle";
     try {
       const page = await listAlbums(api, null, signal);
       if (mine !== session) return;
-      const extra = made !== null && !page.items.some((item) => item.id === made?.id);
-      items = made !== null && extra ? [made, ...page.items] : page.items;
+      const known = made !== null && read <= made.after ? made.album : null;
+      if (made !== null && known === null) made = null;
+      items =
+        known !== null && !page.items.some((item) => item.id === known.id)
+          ? [known, ...page.items]
+          : page.items;
       nextCursor = page.nextCursor;
       status = "ready";
     } catch (error) {
@@ -223,7 +233,7 @@
   function created(album: AlbumSummary, token: number): void {
     if (!current(token)) return;
     deliveredSeq = token;
-    made = album;
+    made = { album, after: reads };
     items = [album, ...items.filter((item) => item.id !== album.id)];
     choose(album);
     void submit(album);
@@ -337,7 +347,11 @@
       created(album, token);
     }}
     onfocus={(album: AlbumSummary) => {
-      if (current(token)) focusAlbum(album.id);
+      if (!current(token)) return;
+      // An add that already failed has put focus on Retry, where the member is; the dialog that
+      // just closed took it to New album, and it goes back instead of to the new album.
+      if (retrying || message !== null) void focusAdd(session);
+      else focusAlbum(album.id);
     }}
     onfailed={(text: string) => {
       if (current(token)) message = text;
