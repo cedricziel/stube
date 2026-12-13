@@ -5,12 +5,29 @@
 /// usual round bound. The defaults suit a phone on a slow link; tests pass tiny values.
 final class UploadTimeouts {
   /// Deadlines; each is the default when omitted.
-  const UploadTimeouts({
-    this.request = const Duration(seconds: 60),
-    this.chunkBase = const Duration(seconds: 60),
-    this.chunkBytesPerSecond = 32 * 1024,
-    this.abortGrace = const Duration(seconds: 15),
-  }) : assert(chunkBytesPerSecond > 0, 'a rate is positive');
+  ///
+  /// Every duration and the rate must be positive, or this throws an [ArgumentError], also
+  /// in a release build.
+  UploadTimeouts({
+    Duration request = const Duration(seconds: 60),
+    Duration chunkBase = const Duration(seconds: 60),
+    int chunkBytesPerSecond = 32 * 1024,
+    Duration abortGrace = const Duration(seconds: 15),
+  }) : request = _positive('request', request),
+       chunkBase = _positive('chunkBase', chunkBase),
+       chunkBytesPerSecond = chunkBytesPerSecond > 0
+           ? chunkBytesPerSecond
+           : throw ArgumentError.value(
+               chunkBytesPerSecond,
+               'chunkBytesPerSecond',
+               'a rate is positive',
+             ),
+       abortGrace = _positive('abortGrace', abortGrace);
+
+  static Duration _positive(String name, Duration value) =>
+      value > Duration.zero
+      ? value
+      : throw ArgumentError.value(value, name, 'a duration is positive');
 
   /// The deadline of the presence check, a creation and a `HEAD`.
   final Duration request;
