@@ -16,7 +16,12 @@ export 'ledger_errors.dart';
 /// The caller supplies the [QueryExecutor] and so chooses the file, normally
 /// inside the account's own folder; wiring that path is the app's job. A ledger
 /// never answers for another account: a device row must match [scope], and
-/// there is no query across scopes.
+/// there is no query across scopes. Every asset write first checks that its
+/// device is registered here, so an asset row always belongs to this account.
+///
+/// Drift's generated row classes (`DeviceRow`, `AssetRow`, `RunRow`) print their
+/// field values in `toString`; do not log them. The ledger's own exceptions and
+/// keys print fixed codes only.
 final class BackupLedger {
   BackupLedger._(this.scope, this._db);
 
@@ -45,13 +50,7 @@ final class BackupLedger {
                 ..limit(1))
               .getSingleOrNull();
       if (foreign != null) {
-        throw LedgerScopeMismatch(
-          expected: scope,
-          actual: AccountScope(
-            server: foreign.server,
-            account: foreign.account,
-          ),
-        );
+        throw const LedgerScopeMismatch();
       }
     } on Object {
       await db.close();
@@ -73,7 +72,7 @@ final class BackupLedger {
     String? rootFolderId,
   }) async {
     if (owner != scope) {
-      throw LedgerScopeMismatch(expected: scope, actual: owner);
+      throw const LedgerScopeMismatch();
     }
     final row = DevicesCompanion.insert(
       id: id,
@@ -295,14 +294,19 @@ final class BackupLedger {
             a.resource.equals(key.resource),
       );
 
-  Future<AssetRow> _require(AssetKey key) async =>
-      await _byKey(key).getSingleOrNull() ?? (throw LedgerUnknownAsset(key));
+  // Every asset write starts here, inside its transaction, so a row never
+  // names a device this ledger does not hold (the schema has no foreign key).
+  Future<AssetRow> _require(AssetKey key) async {
+    await _requireDevice(key.deviceId);
+    return await _byKey(key).getSingleOrNull() ??
+        (throw const LedgerUnknownAsset());
+  }
 
   Future<void> _requireDevice(String deviceId) async {
     final device = await (_db.select(
       _db.devices,
     )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
-    if (device == null) throw LedgerUnknownDevice(deviceId);
+    if (device == null) throw const LedgerUnknownDevice();
   }
 
   Future<void> _update(AssetKey key, AssetsCompanion values) =>

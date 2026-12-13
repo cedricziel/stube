@@ -117,11 +117,7 @@ void main() {
         name: 'Pixel',
         createdAt: DateTime.utc(2026, 1, 1),
       ),
-      throwsA(
-        isA<LedgerScopeMismatch>()
-            .having((e) => e.expected, 'expected', _scope)
-            .having((e) => e.actual, 'actual', _other),
-      ),
+      throwsA(isA<LedgerScopeMismatch>()),
     );
     await expectLater(
       ledger.registerDevice(

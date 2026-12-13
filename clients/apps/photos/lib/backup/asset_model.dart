@@ -35,7 +35,7 @@ final class AssetKey {
   int get hashCode => Object.hash(deviceId, localId, resource);
 
   @override
-  String toString() => 'AssetKey($deviceId, $localId, $resource)';
+  String toString() => 'AssetKey(…)';
 }
 
 /// What a library scan saw for one resource.
@@ -48,7 +48,7 @@ final class ScannedResource {
     this.takenAt,
   }) {
     if (!ledgerResources.contains(resource)) {
-      throw ArgumentError.value(resource, 'resource', 'not a ledger resource');
+      throw ArgumentError('resource is not a ledger resource');
     }
   }
 
@@ -92,7 +92,7 @@ final RegExp _problemCode = RegExp(r'^[a-z0-9][a-z0-9._:-]{0,63}$');
 /// row can never carry a secret or a path a platform error happened to hold.
 String requireProblemCode(String code) {
   if (!_problemCode.hasMatch(code)) {
-    throw ArgumentError.value(code, 'problem', 'not a problem code');
+    throw ArgumentError('problem is not a problem code');
   }
   return code;
 }
