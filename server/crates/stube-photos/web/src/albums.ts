@@ -276,12 +276,15 @@ export function editBody(
 }
 
 /**
- * What choosing `photo` as the cover of an album that shows `album.cover` sends: the cover alone, or
- * nothing when that photo is the cover already. The cover is chosen by the photo's global id, never
- * cleared from here.
+ * What choosing `photo` as the cover of an album that shows `album.cover` sends: the cover alone,
+ * or nothing when the album shows that choice already. The cover is chosen by the photo's global
+ * id; `null` clears the choice and goes out as an explicit `null`, a key left out leaves the cover
+ * as it is.
  */
-export const coverEdit = (album: { readonly cover: string | null }, photo: string): AlbumEdit =>
-  album.cover === photo ? {} : { cover: photo };
+export const coverEdit = (
+  album: { readonly cover: string | null },
+  photo: string | null,
+): AlbumEdit => (album.cover === photo ? {} : { cover: photo });
 
 /** What the viewer says once the cover is chosen. */
 export const COVER_SET_MESSAGE = "Album cover set.";
@@ -290,10 +293,10 @@ export const COVER_SET_MESSAGE = "Album cover set.";
 export const COVER_ALREADY_MESSAGE = "This photo is already the album cover.";
 
 /**
- * What the viewer says when another device chose a cover meanwhile. The choice is not sent: the
- * member decides again, with the album as it is now.
+ * What the viewer says when the album changed elsewhere before the choice arrived. The choice is
+ * not sent again: the member decides once more, with the album as it is now.
  */
-export const COVER_CHANGED_MESSAGE = "Cover was changed elsewhere. Choose again to replace it.";
+export const COVER_CONFLICT_MESSAGE = "The album was changed elsewhere. Choose the cover again.";
 
 /** What a failed cover change means for the screen that asked. */
 export type CoverFailure =
