@@ -122,7 +122,7 @@
     border-radius: var(--radius-md);
     pointer-events: none;
   }
-  :global(.timeline:focus-visible) .tile.active::after {
+  :global([role="listbox"]:focus-visible) .tile.active::after {
     box-shadow: var(--focus-ring);
   }
   .tile img,
