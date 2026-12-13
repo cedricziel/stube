@@ -782,6 +782,8 @@
   /** The month bubble beside the dragged thumb, kept for a moment after the release. */
   let bubble = $state(false);
   let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The pointer that drags: another pointer's release or cancel is not the end of the drag. */
+  let scrubPointer: number | undefined;
   /**
    * Only a primary press of the main button starts a drag: not a right click or a context menu, not
    * a second finger, and not a ctrl-click (the context menu on macOS, which is not tried there).
@@ -789,13 +791,19 @@
   function startScrub(event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
     clearTimeout(bubbleTimer);
+    scrubPointer = event.pointerId;
     scrubbing = true;
     bubble = true;
+  }
+  /** The end of the dragging pointer, by release, cancel or lost capture, ends the drag; no other pointer's. */
+  function endScrubFor(event: PointerEvent): void {
+    if (event.pointerId === scrubPointer) endScrub();
   }
   /** However a drag ends, even with no release on the thumb, it settles where the thumb is, once. */
   function endScrub(): void {
     if (!scrubbing) return;
     scrubbing = false;
+    scrubPointer = undefined;
     scrollToMonth(activeIndex);
     clearTimeout(bubbleTimer);
     bubbleTimer = setTimeout(() => {
@@ -1013,8 +1021,8 @@
 
 <svelte:window
   onkeydown={onPageKeydown}
-  onpointerup={endScrub}
-  onpointercancel={endScrub}
+  onpointerup={endScrubFor}
+  onpointercancel={endScrubFor}
   onblur={endScrub}
 />
 
@@ -1033,7 +1041,7 @@
     }}
     onpointerdown={startScrub}
     onchange={endScrub}
-    onlostpointercapture={endScrub}
+    onlostpointercapture={endScrubFor}
     onblur={endScrub}
     oncontextmenu={endScrub}
     onkeydown={onGridKeydown}
