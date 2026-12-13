@@ -245,11 +245,18 @@ export async function listAlbumAssets(
   return { items: body.items, nextCursor: body.next_cursor };
 }
 
-
 /** What `POST /albums/{id}/assets` answers. */
 export interface AddResult {
   readonly added: readonly string[];
   readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+}
+
+/**
+ * The photos of one add, each once and in a fixed order. The gateway hashes the raw body against the
+ * `Idempotency-Key`, so the key and the bytes sent must come from the same set the same way.
+ */
+export function canonicalAssetIds(ids: readonly string[]): string[] {
+  return [...new Set(ids)].sort();
 }
 
 /**
@@ -266,7 +273,7 @@ export async function addToAlbum(
   const response = await api.fetch(`${restPath(id)}/assets`, {
     method: "POST",
     headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
-    body: JSON.stringify({ assets: assetIds }),
+    body: JSON.stringify({ assets: canonicalAssetIds(assetIds) }),
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) return throwProblem(response, "The photos could not be added");
@@ -283,7 +290,7 @@ export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUI
   let held: { readonly request: string; readonly key: string } | null = null;
   return {
     keyFor(album, assetIds) {
-      const request = JSON.stringify([album, [...new Set(assetIds)].sort()]);
+      const request = JSON.stringify([album, canonicalAssetIds(assetIds)]);
       if (held?.request !== request) held = { request, key: newKey() };
       return held.key;
     },
