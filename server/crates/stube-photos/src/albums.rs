@@ -2,31 +2,35 @@
 //! collection. Membership lives in `album_items` alone; the album's only authorization
 //! tuple is its `owner`, so an album gives nobody access to a photo (design D11).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use stube_sdk::activity::{ActivityType, NewActivity};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::events::{EventType, NewEvent};
 use stube_sdk::principal::Role;
+use stube_sdk::scope::TxScope;
 use stube_sdk::{
     ChangeKind, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
     Principal, Problem, time::OffsetDateTime,
 };
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// The event type published when an album is created.
 pub(crate) const ALBUM_CREATED: &str = "dev.stube.photos.album.created";
 
 /// A new album as its owner describes it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewAlbum {
     /// 1 to 200 characters, trimmed.
     pub(crate) title: String,
     /// At most 2000 characters; empty when left out.
+    #[serde(default)]
     pub(crate) description: Option<String>,
 }
 
 /// An album as its owner sees it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct Album {
     /// The global album id, `stube:photos:album:<uuid>`.
     pub(crate) id: String,
@@ -41,9 +45,37 @@ pub(crate) struct Album {
     /// The caller's role; `owner` while albums are owner-only.
     pub(crate) role: &'static str,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub(crate) created_at: OffsetDateTime,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     pub(crate) updated_at: OffsetDateTime,
+}
+
+/// [`create`] in its own household transaction, as the routes and tools call it.
+pub(crate) async fn create_album(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    new: NewAlbum,
+) -> Result<Album, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let album = create(ctx, &mut tx, principal, new).await?;
+    tx.commit().await?;
+    Ok(album)
+}
+
+/// [`get`] in its own household transaction, as the routes and tools call it.
+pub(crate) async fn get_album(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<Album, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let album = get(ctx, &mut tx, principal, id).await?;
+    tx.commit().await?;
+    Ok(album)
 }
 
 const MAX_TITLE: usize = 200;
@@ -227,7 +259,7 @@ pub(crate) fn contribute(contributions: &mut Contributions) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex};
 
@@ -252,7 +284,7 @@ mod tests {
     use crate::test_support::{begin, household, member, migrated};
 
     #[derive(Debug, Default)]
-    struct ActivityRecorder(Mutex<Vec<NewActivity>>);
+    pub(crate) struct ActivityRecorder(Mutex<Vec<NewActivity>>);
 
     impl Activity for ActivityRecorder {
         fn record<'a>(
@@ -278,7 +310,7 @@ mod tests {
     type Recorded = Vec<(String, Vec<(GlobalId, ChangeKind)>)>;
 
     #[derive(Debug, Default)]
-    struct ChangesRecorder(Mutex<Recorded>);
+    pub(crate) struct ChangesRecorder(Mutex<Recorded>);
 
     impl Changes for ChangesRecorder {
         fn record<'a>(
@@ -335,15 +367,15 @@ mod tests {
         }
     }
 
-    struct Harness {
-        ctx: ModuleCtx,
+    pub(crate) struct Harness {
+        pub(crate) ctx: ModuleCtx,
         authz: Arc<dyn Authz>,
         events: Arc<EventRecorder>,
         activity: Arc<ActivityRecorder>,
         changes: Arc<ChangesRecorder>,
     }
 
-    fn harness(db: &stube_db::Db) -> Harness {
+    pub(crate) fn harness(db: &stube_db::Db) -> Harness {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Events,
