@@ -77,7 +77,7 @@ References: client-architecture group 30 ("Settings app"); client-architecture g
 
 References: mobile-apps group 31 ("iPad Files browser and operations (scope `ui`)")
 
-- [ ] 11.1 No starts in this change. Files web (files groups 28 to 30) stays shipped with its retrofit deferred and gates nothing; it is distinct from the iPad Files work in mobile-apps group 31; check: the README lists it so.
+- [ ] 11.1 No starts in this change. Files web is partly built (files groups 28 to 30, 12 of 14 ticked: 28.1 to 28.3, 28.5, 29.1 to 29.3 and 30.1 to 30.5, with the source named in the README) and its retrofit is deferred; it gates nothing and is distinct from the iPad Files work in mobile-apps group 31; check: the README lists Files web as partly built and deferred, and no Files retrofit is started here.
 
 ## 12. Verify
 
