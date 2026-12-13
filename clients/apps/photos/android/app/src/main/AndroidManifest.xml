@@ -5,7 +5,9 @@
          share a selection instead of everything (partial access, listed as
          limited); READ_EXTERNAL_STORAGE covers Android 12 and older. Not asked
          for here: ACCESS_MEDIA_LOCATION (location, mobile-apps 12.2 and 15.2),
-         READ_MEDIA_AUDIO, MANAGE_MEDIA and any write access. -->
+         READ_MEDIA_AUDIO, MANAGE_MEDIA and any write access. Whether the
+         prompts and partial access behave is a manual device check, pending in
+         clients/TESTING.md under "Photos library access". -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>

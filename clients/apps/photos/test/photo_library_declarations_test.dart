@@ -1,7 +1,8 @@
 // What the app declares so the OS lets it read the photo library for backup
 // (mobile-apps design D7, D8): read access only, partial access on Android 14,
 // and an iOS usage string that says why. These check what is declared; that the
-// system prompt and limited access behave is a device check (clients/TESTING.md).
+// system prompt and limited access behave is a manual device check, listed as
+// pending in clients/TESTING.md under "Photos library access".
 
 import 'dart:io';
 
@@ -80,5 +81,47 @@ void main() {
     expect(reason, contains('back up'));
     expect(reason, contains('never changes'));
     expect(plist, isNot(contains('NSPhotoLibraryAddUsageDescription')));
+  });
+
+  test('info_plist_stops_the_automatic_limited_access_alert', () {
+    // A scan, in the foreground or not, must never raise a system prompt;
+    // managing the selection is an explicit action later (mobile-apps 17.x,
+    // 18.x).
+    expect(
+      _read('ios/Runner/Info.plist'),
+      matches(
+        RegExp(
+          r'<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>\s*<true/>',
+        ),
+      ),
+    );
+  });
+
+  test('device_proof_is_listed_as_pending_where_the_files_point', () {
+    final testing = _read('../../TESTING.md');
+    final start = testing.indexOf('## Photos library access');
+    final end = testing.indexOf('\n## ', start + 1);
+    final section = start < 0
+        ? null
+        : testing.substring(start, end < 0 ? testing.length : end);
+
+    expect(section, isNotNull);
+    for (final item in [
+      'limited',
+      'denied',
+      'automatic limited-access alert',
+      'Live Photo',
+      '.MOV',
+      'newest first',
+      'Hidden',
+      'Activity',
+    ]) {
+      expect(section, contains(item), reason: item);
+    }
+    expect(section, contains('PENDING'));
+    expect(
+      _read('android/app/src/main/AndroidManifest.xml'),
+      contains('Photos library access'),
+    );
   });
 }
