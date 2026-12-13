@@ -109,6 +109,51 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **Imagery.** People's own photos and album art are the imagery. There are no stock photos or illustrations. Empty states use one icon in a soft tile. The mockups use gradient stand-ins for photos.
 
+## Boards
+
+**The designer's round 4 delivery is Stube-Journey.html (round 4: an interactive journey plus 10 boards).** It follows the Principles above and adds boards for surfaces the earlier rounds left open. Boards are the reference for screens built after them. They are not a claim that a screen exists.
+
+**Every surface carries one status.** A status says what work may start, so the register below changes only when the facts change.
+
+- **Designed.** A board exists. Build the screen to it.
+- **Shipped, needs retrofit.** The screen exists in an older look and a board is available. The retrofit is tracked and does not block a pull request for another surface.
+- **Needs design.** No board yet. UI work on the surface starts only after its board exists.
+- **Blocked on an implementation prerequisite.** A board exists, but a named task group has to land first.
+
+New motifs (the arch motif, date chips, filled rows, the queue and the Android variants) enter through the tokens, as described in Change a token below. They reuse the semantic colours and Atkinson Hyperlegible. A shared mobile component moves into `stube_ui` when a second screen needs it.
+
+The rules, the acceptance matrix and the privacy invariants are in the [design-process spec](../../openspec/changes/design-refresh/specs/design-process/spec.md). The task groups that order the work are in the [design-refresh change](../../openspec/changes/design-refresh/tasks.md), and its [proposal](../../openspec/changes/design-refresh/proposal.md) gives the reasons. The group numbers below refer to each change's own `tasks.md` under `openspec/changes/`.
+
+### Roadmap by status
+
+**Photos phone**
+
+- Shipped, needs retrofit: connect, sign-in, signed-in.
+- Designed: welcome and permissions, backup interruption, library, select, name and album. Build in the order of mobile-apps groups 17, 18, 19, 21, 20.
+- Needs design: start-date counts, continue on this device, failed, retry, processing and not-backed-up states, the pause notification, search, info and share. Share is also blocked on the sharing backend, because albums are private to their owner until then.
+
+**Photos web**
+
+- Designed: the desktop album and the cover menu, with photos groups 22 and 23.
+- Needs design: map, people, mobile web and share.
+
+**Shell**
+
+- Designed: the window manager, keyboard model, compact mode and background surfaces (client-architecture groups 19, 23, 26 and 25), the Music mini-player (music group 27) and the command palette search board (command-palette group 4). Some of these groups are partly built; the screens follow the boards when their groups next change.
+- Needs design: a desktop-shell round.
+
+**General app and tablet**
+
+- Designed: Home and Music in the General app, and Albums and Music on the tablet. The exact groups are listed as open references in task 1.3 of the change.
+
+**Settings, admin, sign-in and share web**
+
+- Needs design and then a retrofit: Settings, the Admin apps, web sign-in and the public share page (client-architecture groups 30, 31, 32, 38, 40 and 41).
+
+**Files**
+
+- Shipped, needs retrofit, deferred: no starts.
+
 ## Tokens
 
 `tokens.json` follows the [W3C Design Tokens Community Group Format Module](https://www.designtokens.org/), version 2025.10.
