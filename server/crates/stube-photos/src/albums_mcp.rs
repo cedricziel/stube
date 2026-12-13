@@ -68,7 +68,7 @@ pub(crate) async fn call_tool(
         "create_album" => {
             let body = serde_json::to_vec(&args).map_err(|error| Problem::internal(&error))?;
             let new = NewAlbum::parse(&body)?;
-            albums::create_album(ctx, tool.scope(), tool.principal(), new).await?
+            albums::create_album(ctx, tool.scope(), tool.principal(), new, None).await?
         }
         "get_album" => {
             let id = album_id(&args)?;
