@@ -112,12 +112,42 @@ void main() {
       expect(rect.top, greaterThanOrEqualTo(0));
       expect(rect.top, lessThan(640));
       if (whole) expect(rect.bottom, lessThanOrEqualTo(640));
+      final viewport = tester.getRect(
+        find
+            .ancestor(of: exit, matching: find.byType(SingleChildScrollView))
+            .first,
+      );
+      expect(viewport.contains(tester.getCenter(exit)), isTrue);
       expect(
         tester.getSize(exit).height,
         greaterThanOrEqualTo(kMinInteractiveDimension),
       );
+      expect(
+        exit.hitTestable(),
+        findsOneWidget,
+        reason: 'the center of each choice can be tapped after scrolling',
+      );
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('account_choices_do_not_compete_for_primary_scroll_actions', (
+    tester,
+  ) async {
+    await c.followHomeWithDan(tester);
+    await real(
+      tester,
+      () => c.phone.sessions().adopt(
+        serverAt(home),
+        signedIn(account: carlSubject, name: 'Carl', sid: 'sid-carl'),
+      ),
+    );
+    await c.pumpApp(tester);
+
+    final controller = PrimaryScrollController.of(
+      tester.element(find.byType(SignInStep)),
+    );
+    expect(controller.positions, hasLength(1));
   });
 
   testWidgets('sign_in_is_full_width_and_at_least_48dp', (tester) async {

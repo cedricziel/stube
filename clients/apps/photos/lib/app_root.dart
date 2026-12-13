@@ -1025,6 +1025,7 @@ class AppRootState extends State<AppRoot> {
                 maxHeight: MediaQuery.sizeOf(context).height * 0.4,
               ),
               child: SingleChildScrollView(
+                primary: false,
                 padding: EdgeInsets.only(
                   left: tokens.space6,
                   right: tokens.space6,
