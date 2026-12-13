@@ -15,6 +15,11 @@ use http::Method;
 use serde::{Deserialize, Serialize};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::response::Response as ApiResponse;
+use stube_sdk::openapi::openapi::schema::{ArrayBuilder, Object, ObjectBuilder, Schema, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::problem::FieldError;
 use stube_sdk::{BlobError, BlobHash, Problem, RouteMeta, RouteSpec, TxScope};
 use time::OffsetDateTime;
@@ -37,9 +42,48 @@ pub struct Held {
 /// The `POST /blobs/check` route.
 #[must_use]
 pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.description = Some("The hashes to look up, at most 1000".to_owned());
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("BlobCheckRequest")))).into(),
+    );
     let operation = OperationBuilder::new()
         .operation_id(Some("checkBlobs"))
         .tag("blobs")
+        .request_body(Some(body))
+        .response(
+            "200",
+            ApiResponse::builder()
+                .description(
+                    "Which hashes the caller's account holds and which it does not, each in \
+                     request order",
+                )
+                .content(
+                    "application/json",
+                    Content::new(Some(RefOr::Ref(Ref::from_schema_name("BlobCheckResponse")))),
+                )
+                .build(),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: more than 1000 hashes, or a hash that is not 64 lowercase hex \
+                 characters",
+            ),
+        )
+        .response(
+            "401",
+            problem_response("`unauthenticated`: missing or invalid credentials"),
+        )
+        .response(
+            "403",
+            problem_response(
+                "`forbidden`: the token lacks the `core:write` scope; only the caller's \
+                 own references and live claims count, so another account's blobs read as absent",
+            ),
+        )
         .build();
     vec![
         RouteSpec::new(
@@ -49,28 +93,97 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             post(check).layer(Extension(handle.clone())),
             operation,
         )
+        .with_components(components())
         .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:write")),
     ]
 }
 
+/// The `OpenAPI` components of the check route.
+fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("BlobCheckRequest", BlobCheckRequest::schema()),
+        ("BlobCheckResponse", BlobCheckResponse::schema()),
+        ("BlobPresent", BlobPresent::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// A problem response (`application/problem+json`) for `description`.
+fn problem_response(description: &str) -> ApiResponse {
+    ApiResponse::builder()
+        .description(description)
+        .content(
+            "application/problem+json",
+            Content::new(Some(RefOr::Ref(Ref::from_schema_name("Problem")))),
+        )
+        .build()
+}
+
+/// A blob hash: 64 lowercase hex characters.
+fn hash_object() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .pattern(Some("^[0-9a-f]{64}$"))
+        .build()
+}
+
+fn hash_schema() -> Schema {
+    Schema::Object(hash_object())
+}
+
+/// The request's hashes: at most [`MAX_HASHES`].
+fn request_hashes_schema() -> Schema {
+    Schema::Array(
+        ArrayBuilder::new()
+            .description(Some("Lowercase hex BLAKE3 hashes, at most 1000"))
+            .items(hash_object())
+            .max_items(Some(MAX_HASHES))
+            .build(),
+    )
+}
+
+/// The hashes the account does not hold.
+fn absent_hashes_schema() -> Schema {
+    Schema::Array(
+        ArrayBuilder::new()
+            .description(Some(
+                "The requested hashes the account does not hold, in request order",
+            ))
+            .items(hash_object())
+            .build(),
+    )
+}
+
 /// `{ "hashes": ["<blake3>", …] }`.
-#[derive(Debug, Deserialize)]
-struct CheckRequest {
+#[derive(Debug, Deserialize, ToSchema)]
+struct BlobCheckRequest {
+    /// Lowercase hex BLAKE3 hashes, at most 1000.
+    #[schema(schema_with = request_hashes_schema)]
     hashes: Vec<String>,
 }
 
 /// Which hashes the caller's account holds, and which it does not.
-#[derive(Debug, Serialize)]
-struct CheckResponse {
-    present: Vec<Present>,
+#[derive(Debug, Serialize, ToSchema)]
+struct BlobCheckResponse {
+    /// The requested hashes the account holds, in request order.
+    present: Vec<BlobPresent>,
+    /// The requested hashes it does not hold, in request order.
+    #[schema(schema_with = absent_hashes_schema)]
     absent: Vec<String>,
 }
 
 /// A hash the caller's account holds.
-#[derive(Debug, Serialize)]
-struct Present {
+#[derive(Debug, Serialize, ToSchema)]
+struct BlobPresent {
+    /// The blob's BLAKE3 hash.
+    #[schema(schema_with = hash_schema)]
     blake3: String,
+    /// When the account's claim on the blob lapses.
     #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
     expires_at: OffsetDateTime,
 }
 
@@ -78,8 +191,8 @@ struct Present {
 async fn check(
     Extension(handle): Extension<BlobsApiHandle>,
     principal: HouseholdPrincipal,
-    Json(request): Json<CheckRequest>,
-) -> Result<Json<CheckResponse>, Problem> {
+    Json(request): Json<BlobCheckRequest>,
+) -> Result<Json<BlobCheckResponse>, Problem> {
     let hashes = parse_hashes(&request.hashes)?;
     let scope = TxScope::from_principal(&principal)?;
     let store = handle.get()?;
@@ -98,14 +211,14 @@ async fn check(
     let mut absent = Vec::new();
     for hash in hashes {
         match held.get(&hash) {
-            Some(expires_at) => present.push(Present {
+            Some(expires_at) => present.push(BlobPresent {
                 blake3: hash.to_string(),
                 expires_at: *expires_at,
             }),
             None => absent.push(hash.to_string()),
         }
     }
-    Ok(Json(CheckResponse { present, absent }))
+    Ok(Json(BlobCheckResponse { present, absent }))
 }
 
 /// The request's hashes, refusing more than [`MAX_HASHES`] or a malformed one.
@@ -212,5 +325,98 @@ impl BlobStore {
                 })
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn route() -> RouteSpec {
+        routes(&BlobsApiHandle::default()).remove(0)
+    }
+
+    #[test]
+    fn check_operation_declares_typed_request_and_response() {
+        let route = route();
+        let op = serde_json::to_value(&route.op).unwrap();
+        let schemas = serde_json::to_value(&route.components.schemas).unwrap();
+
+        assert_eq!(
+            op["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/BlobCheckRequest"
+        );
+        assert_eq!(op["requestBody"]["required"], true);
+        assert_eq!(
+            op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/BlobCheckResponse"
+        );
+        assert_eq!(
+            op["responses"]["400"]["content"]["application/problem+json"]["schema"]["$ref"],
+            "#/components/schemas/Problem"
+        );
+        assert!(op["responses"]["401"].is_object(), "{op}");
+        assert!(op["responses"]["403"].is_object(), "{op}");
+
+        let mut names: Vec<_> = schemas.as_object().unwrap().keys().cloned().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["BlobCheckRequest", "BlobCheckResponse", "BlobPresent"]
+        );
+
+        let request = &schemas["BlobCheckRequest"];
+        assert_eq!(request["required"], json!(["hashes"]));
+        let hashes = &request["properties"]["hashes"];
+        assert_eq!(hashes["type"], "array");
+        assert_eq!(hashes["maxItems"], MAX_HASHES);
+        assert_eq!(hashes["items"]["type"], "string");
+        assert_eq!(hashes["items"]["pattern"], "^[0-9a-f]{64}$");
+
+        let response = &schemas["BlobCheckResponse"];
+        assert_eq!(required(response), ["absent", "present"]);
+        assert_eq!(
+            response["properties"]["present"]["items"]["$ref"],
+            "#/components/schemas/BlobPresent"
+        );
+        assert_eq!(
+            response["properties"]["absent"]["items"]["pattern"],
+            "^[0-9a-f]{64}$"
+        );
+
+        let present = &schemas["BlobPresent"];
+        assert_eq!(required(present), ["blake3", "expires_at"]);
+        assert_eq!(present["properties"]["blake3"]["pattern"], "^[0-9a-f]{64}$");
+        assert_eq!(present["properties"]["expires_at"]["format"], "date-time");
+    }
+
+    fn required(schema: &Value) -> Vec<&str> {
+        let mut required: Vec<_> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        required.sort_unstable();
+        required
+    }
+
+    #[test]
+    fn check_wire_shape_is_unchanged() {
+        let request: BlobCheckRequest = serde_json::from_value(json!({"hashes": ["a"]})).unwrap();
+        assert_eq!(request.hashes, ["a"]);
+        let response = BlobCheckResponse {
+            present: vec![BlobPresent {
+                blake3: "b".to_owned(),
+                expires_at: OffsetDateTime::UNIX_EPOCH,
+            }],
+            absent: vec!["c".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_string(&response).unwrap(),
+            r#"{"present":[{"blake3":"b","expires_at":"1970-01-01T00:00:00Z"}],"absent":["c"]}"#
+        );
     }
 }

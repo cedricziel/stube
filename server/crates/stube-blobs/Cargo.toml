@@ -12,8 +12,9 @@ publish.workspace = true
 kind = "core"
 
 # reqwest enables TLS for object_store and is used through that crate's transport.
+# `utoipa` is used only by the derive expansion of `stube_sdk::openapi::ToSchema`.
 [package.metadata.cargo-machete]
-ignored = ["reqwest"]
+ignored = ["reqwest", "utoipa"]
 
 [features]
 # Test-only constructors (`Backend::from_parts`, `Backend::in_memory`).
@@ -44,6 +45,7 @@ thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "rt", "time"] }
 tracing = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
