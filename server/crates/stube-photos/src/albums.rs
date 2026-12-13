@@ -13,7 +13,7 @@ use stube_sdk::events::{EventType, NewEvent};
 use stube_sdk::principal::Role;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    ChangeKind, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
+    ChangeKind, Contributions, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, ModuleCtx,
     Principal, Problem, time::OffsetDateTime,
 };
 use stube_sdk::{IdempotencyCompletion, Page, PageRequest, StoredResponse, query_fingerprint};
@@ -68,6 +68,20 @@ pub(crate) struct Album {
 }
 
 impl Album {
+    /// The strong entity tag of this revision, `"<revision>"`.
+    pub(crate) fn etag(&self) -> ETag {
+        ETag::strong(u64::try_from(self.revision).unwrap_or_default())
+    }
+
+    /// [`Self::etag`] as a header value, for a stored replay.
+    pub(crate) fn etag_text(&self) -> String {
+        self.etag()
+            .header_value()
+            .to_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     /// The REST path that names the album, which `201 Location` carries.
     pub(crate) fn location(&self) -> String {
         let id = self.id.rsplit(':').next().unwrap_or_default();
@@ -94,6 +108,7 @@ pub(crate) async fn create_album(
             headers: vec![
                 ("content-type".to_owned(), "application/json".to_owned()),
                 ("location".to_owned(), album.location()),
+                ("etag".to_owned(), album.etag_text()),
             ],
             body: body.into(),
         };

@@ -2697,6 +2697,24 @@
         ],
         "type": "object"
       },
+      "PhotosUpdateAlbum": {
+        "description": "What an owner changes about an album; a field left out stays as it is.",
+        "properties": {
+          "description": {
+            "description": "At most 2000 characters; empty clears it. Never `null`.",
+            "type": "string"
+          },
+          "sort": {
+            "description": "`taken_desc`, `taken_asc` or `added_desc`. Never `null`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "1 to 200 characters, trimmed. Never `null`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": true,
         "description": "An RFC 9457 problem document; extension members vary by type.",
@@ -6507,6 +6525,12 @@
             },
             "description": "The new album, private to the caller; `Location` names it",
             "headers": {
+              "ETag": {
+                "description": "The album's revision, `\"<revision>\"`, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Location": {
                 "description": "The album's path, `/api/photos/v1/albums/{id}`",
                 "schema": {
@@ -6601,7 +6625,15 @@
                 }
               }
             },
-            "description": "The album, with its cover only while the caller holds it"
+            "description": "The album, with its cover only while the caller holds it",
+            "headers": {
+              "ETag": {
+                "description": "The album's revision, `\"<revision>\"`, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -6658,6 +6690,169 @@
           {
             "oidc": [
               "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      },
+      "patch": {
+        "description": "Changes the title, description and sort of the caller's own album and answers it with its new `ETag`. A field left out is kept; a request that changes no value changes nothing and answers the album as it is. Changing `sort` ends the paging cursors of the album's photos. Retried with the same `Idempotency-Key` it replays.",
+        "operationId": "updateAlbum",
+        "parameters": [
+          {
+            "description": "The local Photos album UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The album's `ETag` as the caller last read it, `\"<revision>\"`; `*` matches any revision and skips the check, a weak tag (`W/\"<revision>\"`) never matches",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosUpdateAlbum"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosAlbum"
+                }
+              }
+            },
+            "description": "The album after the edit",
+            "headers": {
+              "ETag": {
+                "description": "The album's revision, `\"<revision>\"`, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the album id is not a UUID, the body names no field, a title blank or over 200 characters, a description over 2000, an unknown sort, or a field that cannot be edited, which the pointer names"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: a share link or a principal without an account; an album that is not the caller's is `404`, never `403`"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: a request with the same `Idempotency-Key` is still running"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`precondition-failed`: `If-Match` is not the album's current `ETag`"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`photos:precondition-required`: the request has no `If-Match`"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
             ]
           }
         ],
