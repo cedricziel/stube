@@ -42,7 +42,9 @@ Never refuseAnswer(http.Response response) {
       : _stop(kind);
 }
 
-/// The `Location` of a created upload; the server's limit must admit [size] bytes.
+/// The `Location` of a created upload, which must be the server's upload route; the
+/// response must carry exactly one `max-size` and it must admit [size] bytes, or no byte
+/// is sent.
 ///
 /// A fresh creation starts at offset 0 ([trustOffset]); the replay of an earlier one
 /// says nothing about where the upload is now.
@@ -53,14 +55,13 @@ String verifyCreated(
 }) {
   if (response.statusCode != 201) refuseAnswer(response);
   final location = response.headers['location'];
-  if (location == null || !isServerPath(location)) throw violation;
+  if (location == null || !isUploadRoute(location)) throw violation;
   if (trustOffset && parseUploadInt(response.headers['upload-offset']) != 0) {
     throw violation;
   }
   final maxSize = parseMaxSize(response.headers['upload-limit']);
-  if (maxSize != null && maxSize < size) {
-    throw _stop(UploadFailureKind.payloadTooLarge);
-  }
+  if (maxSize == null) throw violation;
+  if (maxSize < size) throw _stop(UploadFailureKind.payloadTooLarge);
   return location;
 }
 

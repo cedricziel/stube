@@ -59,7 +59,7 @@ class _Source implements UploadSource {
 void main() {
   group('created', () {
     final ok = {
-      'location': '/api/v1/uploads/u1',
+      'location': '/api/v1/uploads/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
       'upload-offset': '0',
       'upload-limit': 'max-size=10, max-age=60',
     };
@@ -67,7 +67,7 @@ void main() {
     test('a_created_upload_yields_its_server_path', () {
       expect(
         verifyCreated(_answer(201, headers: ok), size: 10, trustOffset: true),
-        '/api/v1/uploads/u1',
+        '/api/v1/uploads/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
       );
     });
 

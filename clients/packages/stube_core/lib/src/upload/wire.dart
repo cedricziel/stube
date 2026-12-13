@@ -14,12 +14,35 @@ bool? parseUploadComplete(String? value) => switch (value) {
   _ => null,
 };
 
-/// The `max-size` member of an `Upload-Limit` dictionary, or null.
+/// The `max-size` member of an `Upload-Limit` dictionary, or null when there is not exactly
+/// one such member with a plain integer value (a repeated header line is joined by
+/// `, `, so a repeat shows up as a second member).
 int? parseMaxSize(String? value) {
-  final match = RegExp(r'(?:^|,)\s*max-size=([0-9]{1,15})\s*(?:,|$)')
-      .firstMatch(value ?? '');
-  return match == null ? null : int.parse(match.group(1)!);
+  int? found;
+  var members = 0;
+  for (final member in (value ?? '').split(',')) {
+    final parts = member.trim().split('=');
+    if (parts.first != 'max-size') continue;
+    members++;
+    found = parts.length == 2 ? parseUploadInt(parts[1]) : null;
+  }
+  return members == 1 ? found : null;
 }
+
+/// The largest size the client declares: what [parseUploadInt] reads back.
+const maxUploadSize = 999999999999999;
+
+/// Whether [blake3] is 64 lowercase hex digits and [size] is within `0..maxUploadSize`.
+bool isValidUploadInput(String blake3, int size) =>
+    RegExp(r'^[0-9a-f]{64}$').hasMatch(blake3) &&
+    size >= 0 &&
+    size <= maxUploadSize;
+
+/// Whether [value] is the route the server gives an upload: `/api/v1/uploads/` and a
+/// lowercase hyphenated UUID, nothing before, after or encoded in it.
+bool isUploadRoute(String value) => RegExp(
+  r'^/api/v1/uploads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+).hasMatch(value);
 
 /// Whether [value] is one server path: a single leading `/`, no scheme or authority.
 bool isServerPath(String value) => RegExp(r'^/(?!/)[^\s\\]*$').hasMatch(value);
