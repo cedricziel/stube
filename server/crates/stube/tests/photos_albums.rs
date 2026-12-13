@@ -256,6 +256,15 @@ async fn album_cover_hidden_after_library_revoked_over_http() {
         .execute(tx.conn())
         .await
         .unwrap();
+    // The cover counts only as an item of the album.
+    sqlx::query(
+        "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+         SELECT household_id, id, $1, owner_account FROM m_photos.albums",
+    )
+    .bind(asset)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
     let source = TupleKey::new(
         ObjectRef::new("photos/asset", asset),
