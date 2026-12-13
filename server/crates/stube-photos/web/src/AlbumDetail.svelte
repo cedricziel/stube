@@ -29,7 +29,7 @@
     openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
-    /** The album was edited, whatever became of the dialog that did it. */
+    /** The album's words changed, by an edit or on being read again: whatever became of the dialog. */
     onedited: (album: AlbumDetailData) => void;
   } = $props();
 
@@ -98,6 +98,8 @@
       const fresh = await getAlbum(api, wanted, signal);
       if (album?.id !== wanted) return null;
       album = fresh;
+      // The list's entry says what the album says now, whether or not the dialog is kept.
+      onedited(fresh);
       return fresh;
     } catch {
       return null;

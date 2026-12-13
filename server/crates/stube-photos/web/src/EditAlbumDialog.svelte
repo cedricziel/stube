@@ -40,6 +40,10 @@
   let title = $state("");
   let description = $state("");
   let errors: DraftErrors = $state({});
+  /** The words the draft started from, or from the album as last read: what "untouched" means. */
+  let base = { title: "", description: "" };
+  /** What the album now says in a field the member also changed, shown beside that field. */
+  let elsewhere: DraftErrors = $state({});
   let message: string | null = $state(null);
   /** Counts the openings and closings: a save belongs to the session it started in. */
   let session = $state(0);
@@ -62,6 +66,8 @@
           // Every opening is a session of its own: the fields start from the album as it is.
           title = album.title;
           description = album.description;
+          base = { title: album.title, description: album.description };
+          elsewhere = {};
           errors = {};
           message = null;
           keys.reset();
@@ -90,6 +96,24 @@
       dialog.removeEventListener("keydown", keepKey);
     };
   });
+
+  const shown = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+
+  /**
+   * Takes a fresh album into the draft after a refusal as stale. A field the member did not touch
+   * shows what the album says now, so the next save cannot put the old words back; one they changed
+   * keeps their words, and says what is there now when that is something else.
+   */
+  function rebase(fresh: AlbumDetail): void {
+    const next: DraftErrors = {};
+    if (title.trim() === base.title) title = fresh.title;
+    else if (fresh.title !== base.title && fresh.title !== title.trim()) next.title = fresh.title;
+    if (description === base.description) description = fresh.description;
+    else if (fresh.description !== base.description && fresh.description !== description)
+      next.description = fresh.description;
+    elsewhere = next;
+    base = { title: fresh.title, description: fresh.description };
+  }
 
   const focusFault = async (): Promise<void> => {
     await tick();
@@ -133,6 +157,7 @@
         const fresh = await onrefresh();
         if (left()) return;
         if (fresh === null) message = "This album changed and couldn't be reloaded. Try again.";
+        else rebase(fresh);
       } else if (failure.kind === "gone") {
         message = "That album isn't available any more";
       } else if (failure.kind === "fields") {
@@ -157,19 +182,27 @@
       label="Title"
       bind:value={title}
       error={errors.title}
+      description={elsewhere.title === undefined
+        ? undefined
+        : `Changed elsewhere to “${shown(elsewhere.title)}”`}
       required
       autocomplete="off"
       oninput={() => {
         errors = { ...errors, title: undefined };
+        elsewhere = { ...elsewhere, title: undefined };
       }}
     />
     <TextField
       label="Description"
       bind:value={description}
       error={errors.description}
+      description={elsewhere.description === undefined
+        ? undefined
+        : `Changed elsewhere to “${shown(elsewhere.description)}”`}
       autocomplete="off"
       oninput={() => {
         errors = { ...errors, description: undefined };
+        elsewhere = { ...elsewhere, description: undefined };
       }}
     />
     <div role="alert">
