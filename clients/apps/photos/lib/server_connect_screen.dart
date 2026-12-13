@@ -193,7 +193,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final connected = _connected;
     final onBack = widget.onBack;
     return PopScope(
-      canPop: onBack == null,
+      canPop: onBack == null && !_busy && !widget.holdBack,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_busy && !widget.holdBack) {
           onBack?.call();

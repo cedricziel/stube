@@ -234,7 +234,11 @@ class AppRootState extends State<AppRoot> {
   @visibleForTesting
   String get addressDraft => _draft;
 
-  /// An Open is saving its choice; no other action starts until it is done.
+  /// Whether one explicit action is in flight: an Open or a Don't follow saving its choice, or a
+  /// sign-in being kept. They share this flag, so only one runs at a time. While it is set the
+  /// page's competing controls are disabled, and the system's Back is held by the sign-in page's
+  /// own pop scope and by the address screen's `holdBack`, on first run too. Whoever sets it
+  /// clears it when the action ends, however it ends.
   bool _saving = false;
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
@@ -1069,17 +1073,20 @@ class AppRootState extends State<AppRoot> {
           initialAddress: _draft,
           onAddressChanged: (value) => _draft = value,
         ),
-      final _SignIn page => _Centered(
-        child: _panel(
-          services!,
-          page.server,
-          'Sign in to ${canonicalOrigin(page.server.origin)}',
-          page.notice,
-          () => _useAnotherAddress(page),
-          declineLabel: page.pending == null
-              ? null
-              : "Don't follow ${canonicalOrigin(page.server.origin)}",
-          onDecline: page.pending == null ? null : () => _dontFollow(page),
+      final _SignIn page => PopScope(
+        canPop: !_saving,
+        child: _Centered(
+          child: _panel(
+            services!,
+            page.server,
+            'Sign in to ${canonicalOrigin(page.server.origin)}',
+            page.notice,
+            () => _useAnotherAddress(page),
+            declineLabel: page.pending == null
+                ? null
+                : "Don't follow ${canonicalOrigin(page.server.origin)}",
+            onDecline: page.pending == null ? null : () => _dontFollow(page),
+          ),
         ),
       ),
       _SignedIn(:final session, :final notice) => SignedInScreen(
