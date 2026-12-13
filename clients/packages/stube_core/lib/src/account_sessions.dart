@@ -171,6 +171,7 @@ class AccountSessions {
     final record = AccountRecord.fromSignedIn(origin, account);
     final directory = _directories.directoryFor(origin, account.subject);
     var createdDirectory = false;
+    var earlierMarker = false;
     AccountRecord? previous;
     final TokenManager tokens;
     final String? priorToken;
@@ -185,6 +186,8 @@ class AccountSessions {
           begin: () async {
             createdDirectory = !await directory.exists();
             await _directories.create(origin, account.subject);
+            earlierMarker = await File('${directory.path}/$pendingMarker')
+                .exists();
             await writeFileAtomically(
               File('${directory.path}/$pendingMarker'),
               jsonEncode({
@@ -195,7 +198,12 @@ class AccountSessions {
           },
           commit: () async => previous = await _accounts.upsert(record),
           end: (committed) async {
-            await File('${directory.path}/$pendingMarker').delete();
+            if (committed || !earlierMarker) {
+              // A marker an earlier sign-in left says the stored token and
+              // record may disagree; rolling back to that state does not
+              // settle it, only a commit does.
+              await File('${directory.path}/$pendingMarker').delete();
+            }
             if (!committed && createdDirectory) {
               await directory.delete();
             }
