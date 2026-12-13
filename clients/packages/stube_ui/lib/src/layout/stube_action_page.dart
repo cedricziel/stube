@@ -51,6 +51,7 @@ class StubeActionPage extends StatelessWidget {
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: page.maxHeight / 2),
               child: SingleChildScrollView(
+                primary: false,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     tokens.space6,

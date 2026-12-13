@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -77,6 +78,20 @@ void main() {
       );
     }
   }
+
+  testWidgets('only_the_body_is_attached_to_the_primary_scroll_controller', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    phone(tester);
+    await pumpPage(tester, paragraphs: 8);
+
+    final controller = PrimaryScrollController.of(
+      tester.element(find.byType(StubeActionPage)),
+    );
+    expect(controller.positions, hasLength(1));
+  });
 
   testWidgets('actions_stay_above_the_keyboard_and_the_body_scrolls', (
     tester,
