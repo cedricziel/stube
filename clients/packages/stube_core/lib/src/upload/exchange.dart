@@ -208,10 +208,15 @@ Future<T> callUpload<T>(
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
     // An abort that fired ends the request, whatever shape the transport gives its error.
+    // So does any failure that reaches the call after the caller cancelled, whether the
+    // transport or the auth handler's path (a refused token, a step-up, a sign-out) threw
+    // it: the caller asked to stop, and no answer after that is acted on.
     final aborted =
         error is http.RequestAbortedException ||
         ((abort?.fired ?? false) &&
-            (error is http.ClientException || error is IOException));
+            (abort!.byCaller ||
+                error is http.ClientException ||
+                error is IOException));
     if (aborted) {
       // The caller's cancellation may still be on its way to the flag that tells it apart.
       await Future<void>.delayed(Duration.zero);
