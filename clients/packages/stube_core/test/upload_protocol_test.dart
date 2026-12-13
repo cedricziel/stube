@@ -583,6 +583,8 @@ void main() {
           ', max-append-size=3, max-append-size=3',
           ', min-append-size=x',
           ', min-append-size=5, max-append-size=4',
+          ', max-append-size=0',
+          ', min-append-size=0, max-append-size=0',
         ]) {
           server = FakeUploadServer(events: events)..limitExtra = bad;
           await store.clear('item');

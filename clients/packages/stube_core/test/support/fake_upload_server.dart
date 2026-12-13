@@ -103,6 +103,8 @@ class FakeUploadServer {
       'upload-offset': '${u.data.length}',
       'upload-complete': u.complete ? '?1' : '?0',
       'upload-length': '${u.length}',
+      'upload-limit': 'max-size=${u.length}, max-age=3600$limitExtra',
+      if (status == 204 || status == 200) 'cache-control': 'no-store',
     },
   );
 

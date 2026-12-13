@@ -39,11 +39,13 @@ int? parseMaxSize(String? value) {
 }
 
 /// The `min-append-size` and `max-append-size` members (each null when absent), or null
-/// when one is malformed or repeated, or the minimum exceeds the maximum.
+/// when one is malformed or repeated, the maximum is zero, or the minimum exceeds it.
 ({int? min, int? max})? parseAppendSizes(String? value) {
   final min = _member(value, 'min-append-size');
   final max = _member(value, 'max-append-size');
   if (!min.valid || !max.valid) return null;
+  // An append of at most nothing can never finish, so it is not a limit.
+  if (max.value == 0) return null;
   if (min.value != null && max.value != null && min.value! > max.value!) {
     return null;
   }

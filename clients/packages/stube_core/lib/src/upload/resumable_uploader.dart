@@ -25,6 +25,9 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// discarded, and the upload starts again under a new key. A body is never replayed. A
 /// failure is returned with the saved key and path kept; recovering from one inside a call
 /// is the job of the layers that follow.
+///
+/// The store is trusted with nothing: an error from it never escapes, and no request is
+/// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
@@ -82,7 +85,9 @@ class ResumableUploader {
         UploadFailureKind.digestMismatch,
         UploadFailureKind.payloadTooLarge,
       }.contains(stop.failure.kind)) {
-        await _store.clear(itemKey);
+        if (!await _clear(itemKey)) {
+          return stop.failure.withStateCleanupFailed();
+        }
       }
       return stop.failure;
     }
@@ -98,14 +103,18 @@ class ResumableUploader {
     // Lets a cancellation that is already complete be seen before the first request.
     await Future<void>.microtask(() {});
     cancel.check();
+    // Nothing is sent before the store is known to work.
+    var state = await _load(itemKey);
     final claimExpiresAt = await _checkPresent(blake3);
     if (claimExpiresAt != null) {
-      await _store.clear(itemKey);
-      return UploadAlreadyPresent(claimExpiresAt);
+      return UploadAlreadyPresent(
+        claimExpiresAt,
+        stateCleanupFailed: !await _clear(itemKey),
+      );
     }
-    var state = await _store.load(itemKey);
     if (state != null && !_reusable(state, blake3, size)) {
-      await _store.clear(itemKey);
+      // A failure to clear is harmless here: the new state replaces it, or is not made.
+      await _clear(itemKey);
       state = null;
     }
     final resumed = state != null;
@@ -115,7 +124,7 @@ class ResumableUploader {
         size: size,
         idempotencyKey: _newKey(),
       );
-      await _store.save(itemKey, state);
+      await _save(itemKey, state);
     }
     var path = state.uploadPath;
     var limits = (min: null as int?, max: null as int?);
@@ -134,18 +143,20 @@ class ResumableUploader {
       // no limit, so it is verified as a completion before anything else.
       if (parseUploadComplete(answer.headers['upload-complete']) == true) {
         final completion = verifyReplayedCompletion(answer, blake3, size);
-        await _store.clear(itemKey);
-        return UploadCompleted(completion);
+        return UploadCompleted(
+          completion,
+          stateCleanupFailed: !await _clear(itemKey),
+        );
       }
       path = verifyCreated(answer, size: size, trustOffset: !resumed);
       limits = verifyAppendSizes(answer);
-      await _store.save(itemKey, state.withUploadPath(path));
+      await _save(itemKey, state.withUploadPath(path));
     }
     var offset = 0;
     if (resumed) {
       final answer = await _send(cancel, 'HEAD', path);
       offset = verifyHead(answer, size);
-      limits = verifyAppendSizes(answer);
+      limits = verifyHeadLimits(answer, size);
     }
     while (true) {
       final length = min(_chunk(limits), size - offset);
@@ -160,10 +171,40 @@ class ResumableUploader {
       );
       if (last) {
         final completion = verifyCompleted(response, blake3, size);
-        await _store.clear(itemKey);
-        return UploadCompleted(completion);
+        return UploadCompleted(
+          completion,
+          stateCleanupFailed: !await _clear(itemKey),
+        );
       }
       offset = verifyAppended(response, offset + length);
+    }
+  }
+
+  /// The saved state, or a stop when the store cannot say; its error is not kept.
+  Future<UploadState?> _load(String itemKey) async {
+    try {
+      return await _store.load(itemKey);
+    } on Object {
+      throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
+    }
+  }
+
+  /// Saves [state], or stops before the request it guards when the store cannot.
+  Future<void> _save(String itemKey, UploadState state) async {
+    try {
+      await _store.save(itemKey, state);
+    } on Object {
+      throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
+    }
+  }
+
+  /// Clears the saved state; whether the store managed to. Its error is not kept.
+  Future<bool> _clear(String itemKey) async {
+    try {
+      await _store.clear(itemKey);
+      return true;
+    } on Object {
+      return false;
     }
   }
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
@@ -72,6 +73,15 @@ String verifyCreated(
 /// contract violation, so no byte is sent under it.
 ({int? min, int? max}) verifyAppendSizes(http.Response response) =>
     parseAppendSizes(response.headers['upload-limit']) ?? (throw violation);
+
+/// The limits a `HEAD` answer advertises, held to what a creation must say: exactly one
+/// `max-size` that admits [size] bytes and consistent append sizes. The server sends them
+/// on every `HEAD`, so an upload resumed from saved state is checked as a new one is.
+({int? min, int? max}) verifyHeadLimits(http.Response response, int size) {
+  final maxSize = parseMaxSize(response.headers['upload-limit']);
+  if (maxSize == null || maxSize < size) throw violation;
+  return verifyAppendSizes(response);
+}
 
 /// The offset the server holds, from a `HEAD` answer.
 int verifyHead(http.Response response, int size) {
@@ -172,8 +182,12 @@ Future<T> callUpload<T>(
         (cancelled?.call() ?? false)
             ? _stop(UploadFailureKind.cancelled)
             : _stop(UploadFailureKind.timedOut),
+      // `IOClient` wraps socket and HTTP errors in a `ClientException`, but a failed
+      // handshake or certificate check passes through as it is.
+      TlsException() => _stop(UploadFailureKind.transportSecurity),
       http.ClientException() ||
-      TimeoutException() => _stop(UploadFailureKind.network),
+      TimeoutException() ||
+      IOException() => _stop(UploadFailureKind.network),
       _ => violation,
     };
   }
