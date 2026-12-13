@@ -100,6 +100,102 @@ enum AdoptFailure {
   inconsistent,
 }
 
+/// Why [AccountSessions.restore] could not restore an account right now.
+///
+/// Nothing is deleted or changed for any of these: the account's record,
+/// folder and refresh token stay as they are, so the account can come back
+/// once the cause is gone.
+enum UnavailableReason {
+  /// The record's server is not in the list given to restore, or has no
+  /// validated OpenID configuration.
+  serverNotConfigured,
+
+  /// The record cannot be bound to an account (no usable account id).
+  recordInvalid,
+
+  /// The server's issuer is not the origin the account signed in to; no
+  /// credential was read.
+  issuerMismatch,
+
+  /// The server's token endpoint is not on the origin the account signed in
+  /// to; no credential was read.
+  endpointMismatch,
+
+  /// A sign-in of this account was started and not known to have finished
+  /// (`adopt.pending`): the stored token may not belong to the record, so it
+  /// was not read or used. The next sign-in that commits clears it.
+  pendingAdopt,
+
+  /// Another holder has the account lock.
+  accountLocked,
+
+  /// The account lock could not be taken because of an I/O failure.
+  lockUnavailable,
+
+  /// The keystore could not be read.
+  keystoreUnavailable,
+
+  /// The account file could not be read while checking this account.
+  storageUnavailable,
+}
+
+/// An account [AccountSessions.restore] kept but could not use right now.
+class UnavailableAccount {
+  /// Creates the entry.
+  const UnavailableAccount(this.record, this.reason);
+
+  /// What the app remembers about the account.
+  final AccountRecord record;
+
+  /// Why it is unavailable.
+  final UnavailableReason reason;
+
+  @override
+  String toString() =>
+      'UnavailableAccount(${record.accountKey}, ${reason.name})';
+}
+
+/// Whether [AccountSessions.restore] could read the account file.
+enum RestoreStorage {
+  /// The file was read (a missing file reads as no accounts).
+  ok,
+
+  /// Another process holds the account file; nothing was restored.
+  busy,
+
+  /// The account file or its lock could not be read; nothing was restored and
+  /// nothing was changed.
+  unreadable,
+}
+
+/// The outcome of [AccountSessions.restore].
+class RestoreResult {
+  /// Creates a result.
+  const RestoreResult({
+    this.sessions = const [],
+    this.signedOut = const [],
+    this.unavailable = const [],
+    this.storage = RestoreStorage.ok,
+    this.unreadableEntries = 0,
+  });
+
+  /// The accounts that are signed in.
+  final List<AccountSession> sessions;
+
+  /// Accounts whose refresh token is gone: they have to sign in again. Their
+  /// records and folders are kept.
+  final List<AccountRecord> signedOut;
+
+  /// Accounts that could not be checked or used, each with why.
+  final List<UnavailableAccount> unavailable;
+
+  /// Whether the account file could be read.
+  final RestoreStorage storage;
+
+  /// How many stored entries could not be decoded; they stay in the file.
+  final int unreadableEntries;
+}
+
 /// The signed-in accounts of one app: adopting a sign-in.
 ///
 /// Secrets live in the [SecretStore] only; this class keeps everything else in
@@ -113,7 +209,9 @@ class AccountSessions {
   /// Creates the sessions under [base].
   ///
   /// `adoptLockTimeout` is how long a sign-in waits for another holder of the
-  /// account lock before it reports [AdoptFailure.accountLocked]. [hooks] are
+  /// account lock before it reports [AdoptFailure.accountLocked];
+  /// `restoreLockTimeout` is how long [restore] waits for an account's lock
+  /// before it reports that account as [UnavailableReason.accountLocked]. [hooks] are
   /// what an explicit sign-out clears; a failed sign-in never runs them.
   AccountSessions({
     required Directory base,
@@ -121,6 +219,7 @@ class AccountSessions {
     required this.hooks,
     http.Client? httpClient,
     this._adoptLockTimeout = const Duration(seconds: 5),
+    this._restoreLockTimeout = const Duration(seconds: 5),
     Duration storageLockTimeout = const Duration(seconds: 5),
   }) : _http = httpClient ?? http.Client(),
        _locks = Directory('${base.path}/locks'),
@@ -137,6 +236,7 @@ class AccountSessions {
 
   final http.Client _http;
   final Duration _adoptLockTimeout;
+  final Duration _restoreLockTimeout;
   final Directory _locks;
   final AccountDirectories _directories;
   final FileAccountStorage _accounts;
@@ -263,6 +363,144 @@ class AccountSessions {
       unawaited(retiring.whenComplete(() => _retiring.remove(retiring)));
     }
     return SessionAdopted(session, pendingMarkerLeft: markerLeft);
+  }
+
+  /// The accounts of a previous run, for the app start.
+  ///
+  /// Reads only. It never deletes or rewrites a record, a folder or a secret,
+  /// and nothing is inferred from a record without a secret, a secret without
+  /// a record, or an unreadable file: those are reported, and kept for when the
+  /// cause is gone. A lock is removed only when its owner is proven dead
+  /// ([TokenManager.recoverLock], [FileAccountStorage.recoverLock]).
+  ///
+  /// Each account is checked, in this order, before any credential is read:
+  /// its server must be in [servers] with a validated configuration, the
+  /// configuration's issuer and token endpoint must be on the origin the
+  /// account signed in to, and no sign-in of it may be pending. A mismatch
+  /// leaves the account in [RestoreResult.unavailable]. The accounts file is
+  /// read first and its lock released; then each account's lock is taken
+  /// briefly (never the file lock before the account lock), the marker and the
+  /// refresh token's presence are checked and the record is read again under
+  /// it, so a sign-in in progress is waited for and its token is never seen
+  /// without its record. A missing token is [RestoreResult.signedOut].
+  Future<RestoreResult> restore(List<Server> servers) async {
+    try {
+      await _accounts.recoverLock();
+    } on Object {
+      // Recovery is only ever a convenience; reading reports the failure.
+    }
+    final AccountLoad load;
+    try {
+      load = await _accounts.loadResult();
+    } on AccountStorageBusy {
+      return const RestoreResult(storage: RestoreStorage.busy);
+    } on AccountStorageReadError {
+      return const RestoreResult(storage: RestoreStorage.unreadable);
+    }
+    final sessions = <AccountSession>[];
+    final signedOut = <AccountRecord>[];
+    final unavailable = <UnavailableAccount>[];
+    for (final record in load.records) {
+      final outcome = await _restoreOne(record, servers);
+      switch (outcome) {
+        case AccountSession():
+          sessions.add(outcome);
+        case final UnavailableAccount account:
+          unavailable.add(account);
+        case final AccountRecord gone:
+          signedOut.add(gone);
+        case null:
+          break;
+      }
+    }
+    return RestoreResult(
+      sessions: sessions,
+      signedOut: signedOut,
+      unavailable: unavailable,
+      unreadableEntries: load.unreadable,
+    );
+  }
+
+  /// An [AccountSession], an [UnavailableAccount], an [AccountRecord] for a
+  /// signed-out account, or null when the record went away meanwhile.
+  Future<Object?> _restoreOne(
+    AccountRecord record,
+    List<Server> servers,
+  ) async {
+    UnavailableAccount unusable(UnavailableReason reason) =>
+        UnavailableAccount(record, reason);
+    final server = _serverOf(record, servers);
+    final metadata = server?.metadata;
+    if (server == null || metadata == null) {
+      return unusable(UnavailableReason.serverNotConfigured);
+    }
+    final origin = canonicalOrigin(server.origin);
+    if (canonicalOrigin(metadata.issuer) != origin) {
+      return unusable(UnavailableReason.issuerMismatch);
+    }
+    if (canonicalOrigin(metadata.tokenEndpoint) != origin) {
+      return unusable(UnavailableReason.endpointMismatch);
+    }
+    final TokenManager tokens;
+    try {
+      tokens = _manager(origin, record.accountId, metadata.tokenEndpoint);
+    } on AdoptRefused {
+      return unusable(UnavailableReason.recordInvalid);
+    }
+    try {
+      await tokens.recoverLock();
+    } on Object {
+      // The presence check below reports a lock that cannot be used.
+    }
+    final marker =
+        '${_directories.directoryFor(origin, record.accountId).path}'
+        '/$pendingMarker';
+    AccountRecord? fresh;
+    final TokenPresence presence;
+    try {
+      presence = await tokens.presence(
+        lockTimeout: _restoreLockTimeout,
+        pending: () async =>
+            await FileSystemEntity.type(marker) !=
+            FileSystemEntityType.notFound,
+        whileLocked: () async {
+          for (final stored in await _accounts.load()) {
+            if (stored.accountKey == record.accountKey) {
+              fresh = stored;
+            }
+          }
+        },
+      );
+    } on Object {
+      return unusable(UnavailableReason.storageUnavailable);
+    }
+    switch (presence) {
+      case TokenPresence.pendingAdopt:
+        return unusable(UnavailableReason.pendingAdopt);
+      case TokenPresence.locked:
+        return unusable(UnavailableReason.accountLocked);
+      case TokenPresence.lockUnavailable:
+        return unusable(UnavailableReason.lockUnavailable);
+      case TokenPresence.keystoreUnavailable:
+        return unusable(UnavailableReason.keystoreUnavailable);
+      case TokenPresence.absent:
+        return fresh;
+      case TokenPresence.stored:
+        final current = fresh;
+        return current == null
+            ? null
+            : AccountSession(record: current, server: server, tokens: tokens);
+    }
+  }
+
+  static Server? _serverOf(AccountRecord record, List<Server> servers) {
+    final origin = canonicalOrigin(record.server);
+    for (final server in servers) {
+      if (canonicalOrigin(server.origin) == origin) {
+        return server;
+      }
+    }
+    return null;
   }
 
   TokenManager _manager(Uri origin, String accountId, Uri tokenEndpoint) =>
