@@ -2759,6 +2759,13 @@
       "PhotosUpdateAlbum": {
         "description": "What an owner changes about an album; a field left out stays as it is.",
         "properties": {
+          "cover": {
+            "description": "A global photo id (`stube:photos:asset:<uuid>`) sets the cover, a photo the album shows\nthe caller; `null` clears the chosen one, so the album falls back to its newest photo;\nleft out, the cover stays. The one field that may be `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "description": "At most 2000 characters; empty clears it. Never `null`.",
             "type": "string"
@@ -6757,7 +6764,7 @@
         ]
       },
       "patch": {
-        "description": "Changes the title, description and sort of the caller's own album and answers it with its new `ETag`. A field left out is kept; a request that changes no value changes nothing and answers the album as it is. Changing `sort` ends the paging cursors of the album's photos. Retried with the same `Idempotency-Key` it replays.",
+        "description": "Changes the title, description, sort and cover of the caller's own album and answers it with its new `ETag`. A field left out is kept; a request that changes no value changes nothing and answers the album as it is. `cover` is a photo the album shows the caller, or `null` to drop the chosen cover so the album shows its newest photo again; any other photo is refused alike, with no reason. Changing `sort` ends the paging cursors of the album's photos. Retried with the same `Idempotency-Key` it replays.",
         "operationId": "updateAlbum",
         "parameters": [
           {
@@ -6825,7 +6832,7 @@
                 }
               }
             },
-            "description": "`validation`: the album id is not a UUID, the body names no field, a title blank or over 200 characters, a description over 2000, an unknown sort, or a field that cannot be edited, which the pointer names"
+            "description": "`validation`: the album id is not a UUID, the body names no field, a title blank or over 200 characters, a description over 2000, an unknown sort, a cover that is not a photo the album shows the caller (`/cover`), or a field that cannot be edited, which the pointer names"
           },
           "401": {
             "content": {

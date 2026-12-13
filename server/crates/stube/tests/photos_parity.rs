@@ -2466,3 +2466,168 @@ async fn photos_update_album_needs_write_scope() {
     assert_eq!(read.body["title"], "Trip");
     f.stop().await;
 }
+
+/// What `GET /albums/{id}` shows of the album: its cover and revision.
+fn cover_and_revision(f: &Fixture, user: &str, album: &Value) -> (Value, Value) {
+    let read = f.rest(
+        user,
+        "GET",
+        &format!("/api/photos/v1/albums/{}", album_uuid(album)),
+        None,
+    );
+    assert_eq!(read.status, 200, "{}", read.text);
+    (read.body["cover"].clone(), read.body["revision"].clone())
+}
+
+/// The cover a tool call and a `PATCH` choose, clear and keep alike: a photo id chooses, an
+/// explicit `null` clears, and a body that leaves `cover` out keeps it.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_cover_matches_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (via_rest, assets) = album_with_photos(&f, &user, 2).await;
+    let via_mcp = new_album(&f, &user, "Trip");
+    for asset in &assets {
+        add_album_item(&f, &via_mcp, *asset).await;
+    }
+    // The cover an album shows before anyone chooses; the other photo is a real choice.
+    let (fallback, _) = cover_and_revision(&f, &user, &via_rest);
+    let chosen = assets
+        .iter()
+        .map(|asset| global_photo(*asset))
+        .find(|id| json!(id) != fallback)
+        .unwrap();
+
+    let set = json!({"cover": chosen});
+    let rest = patch_album(&f, &user, &via_rest, Some(1), &set);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 1, &set),
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert!(mcp.tool_problem().is_null(), "{}", mcp.text);
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(
+        (rest.body["cover"].as_str(), rest.body["revision"].as_i64()),
+        (Some(chosen.as_str()), Some(2))
+    );
+    assert_eq!(rest.headers["etag"], "\"2\"");
+    for album in [&via_rest, &via_mcp] {
+        assert_eq!(
+            cover_and_revision(&f, &user, album),
+            (json!(chosen), json!(2))
+        );
+    }
+
+    // Left out, the cover stays; the edit is a real one, so the revision moves.
+    let title = json!({"title": "Alps"});
+    let rest = patch_album(&f, &user, &via_rest, Some(2), &title);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 2, &title),
+    );
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(rest.body["cover"], json!(chosen));
+
+    // An explicit `null` is a request of its own: it clears the choice and the album falls back.
+    let clear = json!({"cover": null});
+    let rest = patch_album(&f, &user, &via_rest, Some(3), &clear);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 3, &clear),
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
+    assert_eq!(
+        (rest.body["cover"].clone(), rest.body["revision"].as_i64()),
+        (fallback.clone(), Some(4))
+    );
+
+    // Clearing again changes nothing, on both surfaces.
+    let rest = patch_album(&f, &user, &via_rest, Some(4), &clear);
+    let mcp = f.mcp_call(
+        &agent,
+        "photos_update_album",
+        &update_args(&via_mcp, 4, &clear),
+    );
+    assert_eq!(rest.headers["etag"], "\"4\"");
+    assert_eq!(mcp.structured()["revision"], 4);
+    f.stop().await;
+}
+
+/// Every cover the owner's listing does not show is the same refusal, and it is judged after
+/// the caller is authorized and the revision is compared, on both surfaces.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_update_album_cover_refusals_match_rest() {
+    let f = fixture().await;
+    let (user, agent) = album_tokens(&f, f.account);
+    let (album, assets) = album_with_photos(&f, &user, 1).await;
+    // One photo the owner holds but the album does not, one that no one has, and a text that
+    // is not a photo id. A cover of the wrong type is the host's own fault, as for any field.
+    let outside = seed_asset(&f, f.home, f.account).await;
+    let refused = [
+        json!({"cover": global_photo(outside)}),
+        json!({"cover": global_photo(Uuid::now_v7())}),
+        json!({"cover": "nonsense"}),
+    ];
+    let other = friend(&f).await;
+    let (other_user, other_agent) = album_tokens(&f, other);
+    let moved = patch_album(&f, &user, &album, Some(1), &json!({"title": "Alps"}));
+    assert_eq!(moved.status, 200, "{}", moved.text);
+
+    let mut details = Vec::new();
+    for body in &refused {
+        // A stale revision with a bad cover is the stale revision.
+        let rest = patch_album(&f, &user, &album, Some(1), body);
+        let mcp = f.mcp_call(&agent, "photos_update_album", &update_args(&album, 1, body));
+        assert_eq!(rest.status, 412, "{body}: {}", rest.text);
+        let (rest_fault, mcp_fault) = refusals(&rest, &mcp);
+        assert_eq!(mcp_fault, rest_fault, "stale, {body}: {}", mcp.text);
+
+        // Another member is told the album is not there, whatever they choose.
+        let surfaces = Surfaces {
+            rest: patch_album(&f, &other_user, &album, Some(2), body),
+            mcp: f.mcp_call(
+                &other_agent,
+                "photos_update_album",
+                &update_args(&album, 2, body),
+            ),
+        };
+        assert_both_not_found(&surfaces, "another member with a bad cover");
+
+        // The owner at the current revision: the same 400, pointing at `/cover`.
+        let rest = patch_album(&f, &user, &album, Some(2), body);
+        let mcp = f.mcp_call(&agent, "photos_update_album", &update_args(&album, 2, body));
+        assert_eq!(rest.status, 400, "{body}: {}", rest.text);
+        let (rest_fault, mcp_fault) = refusals(&rest, &mcp);
+        assert_eq!(mcp_fault, rest_fault, "current, {body}: {}", mcp.text);
+        assert_eq!(rest_fault.2, [json!("/cover")], "{body}");
+        details.push(rest.body["errors"][0]["detail"].clone());
+    }
+    // A photo the album does not hold and one that does not exist are told apart by no one.
+    assert_eq!(details[0], details[1]);
+    assert!(!details[0].to_string().contains(&outside.to_string()));
+    // The refusals changed nothing; a held photo is still a fine choice.
+    assert_eq!(cover_and_revision(&f, &user, &album).1, json!(2));
+    let ok = patch_album(
+        &f,
+        &user,
+        &album,
+        Some(2),
+        &json!({"cover": global_photo(assets[0])}),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.text);
+    f.stop().await;
+}

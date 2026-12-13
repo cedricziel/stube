@@ -12,6 +12,8 @@ void main() {
     'internally_tagged_enum': internallyTaggedEnum,
     'nullable_primitive': nullablePrimitive,
     'string_enum': stringEnum,
+    'patch_tristate': patchTristate,
+    'no_patch': noPatch,
   };
   final formatter = DartFormatter(
     languageVersion: DartFormatter.latestLanguageVersion,

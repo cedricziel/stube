@@ -32,10 +32,11 @@ pub(crate) struct PhotosUpdateAlbum {
     /// `taken_desc`, `taken_asc` or `added_desc`. Never `null`.
     #[schema(nullable = false)]
     pub(crate) sort: Option<String>,
-    /// A global photo id sets the cover; `null` clears the chosen one, so the album falls back
-    /// to its newest photo; left out, the cover stays. The one field that may be `null`.
+    /// A global photo id (`stube:photos:asset:<uuid>`) sets the cover, a photo the album shows
+    /// the caller; `null` clears the chosen one, so the album falls back to its newest photo;
+    /// left out, the cover stays. The one field that may be `null`.
     #[serde(default, deserialize_with = "present")]
-    #[schema(ignore)]
+    #[schema(value_type = Option<String>)]
     pub(crate) cover: Option<CoverChange>,
 }
 
@@ -61,30 +62,16 @@ const COVER_REFUSED: &str = "a cover is a photo this album shows you";
 
 impl PhotosUpdateAlbum {
     /// Reads a request body, as the route and the tool both do: a JSON object that names at
-    /// least one of `title`, `description` and `sort`, each a string. Any other field, a
-    /// cover or a share link among them, is a fault of its own, pointing at it. The cover is
-    /// held back until the API names it: see [`Self::parse_with_cover`].
+    /// least one of `title`, `description`, `sort` and `cover`. The first three are strings;
+    /// `cover` is a string or `null`. Any other field, a share link among them, is a fault of
+    /// its own, pointing at it.
     pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
-        Self::read(body, false)
-    }
-
-    /// [`Self::parse`] that also reads `cover`, a string or `null`; the service tests use it
-    /// until a route and a tool do.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no route reads a cover until S4b")
-    )]
-    pub(crate) fn parse_with_cover(body: &[u8]) -> Result<Self, Problem> {
-        Self::read(body, true)
-    }
-
-    fn read(body: &[u8], with_cover: bool) -> Result<Self, Problem> {
         let fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         let mut update = Self::default();
         let mut faults = Vec::new();
         for (name, value) in fields {
-            if with_cover && name == "cover" {
+            if name == "cover" {
                 match value {
                     serde_json::Value::Null => update.cover = Some(CoverChange::Clear),
                     serde_json::Value::String(id) => update.cover = Some(CoverChange::Set(id)),
@@ -113,14 +100,9 @@ impl PhotosUpdateAlbum {
             }
         }
         if faults.is_empty() && update == Self::default() {
-            let cover = if with_cover {
-                ", `sort` and `cover`"
-            } else {
-                " and `sort`"
-            };
             faults.push(FieldError::new(
                 "",
-                format!("name at least one of `title`, `description`{cover}"),
+                "name at least one of `title`, `description`, `sort` and `cover`",
             ));
         }
         if faults.is_empty() {
@@ -652,10 +634,6 @@ mod tests {
                 r#"{"cover_asset_id":"stube:photos:asset:x"}"#,
                 "/cover_asset_id",
             ),
-            // Until a route and a tool name it, the cover is a held field like any other.
-            (r#"{"cover":"stube:photos:asset:x"}"#, "/cover"),
-            (r#"{"cover":null}"#, "/cover"),
-            (r#"{"title":"a","cover":null}"#, "/cover"),
             (r#"{"title":"a","link_token":"x"}"#, "/link_token"),
             (r#"{"role":"owner"}"#, "/role"),
             (r#"{"title":7}"#, "/title"),
@@ -1491,15 +1469,14 @@ mod tests {
     #[test]
     fn parse_reads_cover_as_id_null_or_left_out() {
         let id = global_asset(Uuid::now_v7());
-        let set = PhotosUpdateAlbum::parse_with_cover(format!(r#"{{"cover":"{id}"}}"#).as_bytes())
-            .unwrap();
+        let set = PhotosUpdateAlbum::parse(format!(r#"{{"cover":"{id}"}}"#).as_bytes()).unwrap();
         assert_eq!(set.cover, Some(CoverChange::Set(id)));
         // `null` alone is a request: it is told apart from a body that names nothing.
-        let cleared = PhotosUpdateAlbum::parse_with_cover(br#"{"cover":null}"#).unwrap();
+        let cleared = PhotosUpdateAlbum::parse(br#"{"cover":null}"#).unwrap();
         assert_eq!(cleared.cover, Some(CoverChange::Clear));
-        let left_out = PhotosUpdateAlbum::parse_with_cover(br#"{"title":"a"}"#).unwrap();
+        let left_out = PhotosUpdateAlbum::parse(br#"{"title":"a"}"#).unwrap();
         assert_eq!(left_out.cover, None);
-        let both = PhotosUpdateAlbum::parse_with_cover(br#"{"title":"a","cover":null}"#).unwrap();
+        let both = PhotosUpdateAlbum::parse(br#"{"title":"a","cover":null}"#).unwrap();
         assert_eq!(
             (both.title.as_deref(), both.cover),
             (Some("a"), Some(CoverChange::Clear))
@@ -1513,7 +1490,7 @@ mod tests {
             (r#"{"cover":null,"cover_asset_id":null}"#, "/cover_asset_id"),
             (r#"{"cover":null,"title":null}"#, "/title"),
         ] {
-            let problem = PhotosUpdateAlbum::parse_with_cover(body.as_bytes()).unwrap_err();
+            let problem = PhotosUpdateAlbum::parse(body.as_bytes()).unwrap_err();
             let text = serde_json::to_string(&problem).unwrap();
             assert!(
                 text.contains(&format!("\"pointer\":\"{pointer}\"")),

@@ -330,3 +330,77 @@ final pagedWithoutParametersDocument = {
     },
   },
 };
+
+Map<String, Object?> _bodyOf(String operation, String schema) => {
+  'operationId': operation,
+  'tags': ['albums'],
+  'requestBody': {
+    'required': true,
+    'content': {
+      'application/json': {
+        'schema': {r'$ref': '#/components/schemas/$schema'},
+      },
+    },
+  },
+  'responses': {
+    '200': {
+      'content': {
+        'application/json': {
+          'schema': {r'$ref': '#/components/schemas/AlbumView'},
+        },
+      },
+    },
+  },
+};
+
+/// The shape of an album as a request body and as a response: a required name, a title that may be
+/// left out, and a cover that may be left out and may be `null`.
+Map<String, Object?> _albumShape() => _object(
+  {
+    'name': {'type': 'string'},
+    'title': {'type': 'string'},
+    'cover': {
+      'type': ['string', 'null'],
+    },
+  },
+  required: ['name'],
+);
+
+/// A `PATCH` body with an optional nullable field, which is a tri-state: left out, set or cleared.
+/// The same field of a `POST` body and of a response keeps the omit-when-null output.
+final patchTristate = {
+  'openapi': '3.1.0',
+  'info': {'title': 'test', 'version': '0.0.0'},
+  'paths': {
+    '/api/albums/v1/albums': {'post': _bodyOf('createAlbum', 'AlbumCreate')},
+    '/api/albums/v1/albums/{id}': {
+      'patch': _bodyOf('updateAlbum', 'AlbumPatch'),
+    },
+  },
+  'components': {
+    'schemas': {
+      'AlbumCreate': _albumShape(),
+      'AlbumPatch': _albumShape(),
+      'AlbumView': _albumShape(),
+    },
+  },
+};
+
+/// The same schemas with no `PATCH` operation: every optional nullable field is left out when null.
+final noPatch = {
+  'openapi': '3.1.0',
+  'info': {'title': 'test', 'version': '0.0.0'},
+  'paths': {
+    '/api/albums/v1/albums': {'post': _bodyOf('createAlbum', 'AlbumCreate')},
+    '/api/albums/v1/albums/{id}': {
+      'put': _bodyOf('replaceAlbum', 'AlbumPatch'),
+    },
+  },
+  'components': {
+    'schemas': {
+      'AlbumCreate': _albumShape(),
+      'AlbumPatch': _albumShape(),
+      'AlbumView': _albumShape(),
+    },
+  },
+};

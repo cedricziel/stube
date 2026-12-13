@@ -371,10 +371,13 @@ fn update_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("updateAlbum"))
         .tag("photos")
         .description(Some(
-            "Changes the title, description and sort of the caller's own album and answers it \
-             with its new `ETag`. A field left out is kept; a request that changes no value \
-             changes nothing and answers the album as it is. Changing `sort` ends the paging \
-             cursors of the album's photos. Retried with the same `Idempotency-Key` it replays.",
+            "Changes the title, description, sort and cover of the caller's own album and \
+             answers it with its new `ETag`. A field left out is kept; a request that changes \
+             no value changes nothing and answers the album as it is. `cover` is a photo the \
+             album shows the caller, or `null` to drop the chosen cover so the album shows its \
+             newest photo again; any other photo is refused alike, with no reason. Changing \
+             `sort` ends the paging cursors of the album's photos. Retried with the same \
+             `Idempotency-Key` it replays.",
         ))
         .parameter(id)
         .parameter(if_match)
@@ -387,8 +390,9 @@ fn update_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "400",
             problem_response(
                 "`validation`: the album id is not a UUID, the body names no field, a title \
-                 blank or over 200 characters, a description over 2000, an unknown sort, or a \
-                 field that cannot be edited, which the pointer names",
+                 blank or over 200 characters, a description over 2000, an unknown sort, a cover \
+                 that is not a photo the album shows the caller (`/cover`), or a field that \
+                 cannot be edited, which the pointer names",
             ),
         )
         .response(
@@ -2029,15 +2033,20 @@ mod tests {
         assert_eq!((etag(&read), &again), ("\"2\"", &edited));
     }
 
-    /// `parse` refuses a `null`, so the schema must not offer one; the fields stay optional.
+    /// `parse` refuses a `null` for every field but the cover, so the schema offers one only
+    /// there; the fields stay optional.
     #[test]
-    fn the_update_schema_offers_no_null_and_requires_nothing() {
+    fn the_update_schema_offers_null_only_for_the_cover_and_requires_nothing() {
         let components = serde_json::to_value(super::components()).unwrap();
         let schema = &components["schemas"]["PhotosUpdateAlbum"];
 
         for field in ["title", "description", "sort"] {
             assert_eq!(schema["properties"][field]["type"], "string", "{field}");
         }
+        assert_eq!(
+            schema["properties"]["cover"]["type"],
+            serde_json::json!(["string", "null"])
+        );
         assert_eq!(schema["required"], serde_json::Value::Null);
     }
 
@@ -2370,40 +2379,75 @@ mod tests {
         assert_eq!(updates, 1);
     }
 
-    /// `cover` is not part of the API until the API document and the tool name it: both
-    /// routes refuse it as the held field it was, whatever it holds.
+    /// A cover edit replays like any edit: the retry names the revision the first call read,
+    /// which is stale by now, and only the stored answer can serve it. A `null` cover is part
+    /// of the replayed body, so the clearing is one edit too.
     #[tokio::test]
-    async fn patch_cover_is_refused_until_the_api_lands() {
+    async fn retried_cover_patch_with_same_key_replays_one_edit() {
         let db = database().await;
         let home = household(db.db(), "A").await;
-        let app = app(db.db(), member(db.db(), home, "member").await);
+        let harness = harness(db.db());
+        let owner = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let older = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-10 10:00:00").await;
+        let newer = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        tx.commit().await.unwrap();
+        let app = app_over(db.db(), owner, &harness);
         let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
         let id = local(&album).to_string();
-
-        for cover in [
-            serde_json::json!(global_asset(Uuid::now_v7())),
-            serde_json::Value::Null,
-        ] {
-            let (status, _, problem) = patch_album(
-                &app,
-                &id,
-                Some("\"1\""),
-                serde_json::json!({"cover": cover}),
-                None,
+        for photo in [older, newer] {
+            exec(
+                db.db(),
+                home,
+                "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+                 SELECT household_id, id, $1, owner_account FROM albums WHERE id = $2",
+                photo,
+                local(&album),
             )
             .await;
-            assert_eq!(status, http::StatusCode::BAD_REQUEST, "{problem}");
-            assert_eq!(problem["type"], "urn:stube:problem:validation");
-            assert_eq!(problem["errors"][0]["pointer"], "/cover");
-            assert_eq!(
-                problem["errors"][0]["detail"],
-                "not a field an update can change"
-            );
         }
+        let choose = serde_json::json!({"cover": global_asset(older)});
+
+        let first = patch_album(&app, &id, Some("\"1\""), choose.clone(), Some("k1")).await;
+        let again = patch_album(&app, &id, Some("\"1\""), choose, Some("k1")).await;
+        let clear = patch_album(
+            &app,
+            &id,
+            Some("\"2\""),
+            serde_json::json!({"cover": null}),
+            Some("k2"),
+        )
+        .await;
+        let clear_again = patch_album(
+            &app,
+            &id,
+            Some("\"2\""),
+            serde_json::json!({"cover": null}),
+            Some("k2"),
+        )
+        .await;
+
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        assert_eq!(first.2["cover"], serde_json::json!(global_asset(older)));
+        assert_eq!((again.0, &again.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(clear.0, http::StatusCode::OK, "{}", clear.2);
+        assert_eq!(clear.2["cover"], serde_json::json!(global_asset(newer)));
         assert_eq!(
-            album_row(db.db(), home, local(&album)).await,
-            ("Trip".to_owned(), 1)
+            (clear_again.0, &clear_again.2),
+            (http::StatusCode::OK, &clear.2)
         );
+        assert_eq!(clear_again.1["idempotency-replayed"], "true");
+        assert_eq!(album_row(db.db(), home, local(&album)).await.1, 3);
+        let updates = harness
+            .activity
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.kind == stube_sdk::activity::ActivityType::Update)
+            .count();
+        assert_eq!(updates, 2);
     }
 
     #[tokio::test]
