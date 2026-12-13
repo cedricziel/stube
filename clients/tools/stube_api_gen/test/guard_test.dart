@@ -236,6 +236,134 @@ void main() {
     }
   });
 
+  test('a_parameter_given_as_ref_fails_generation', () {
+    const reference = {r'$ref': '#/components/parameters/Page'};
+    final operationLevel = _document({
+      'get': _operation(
+        'getThing',
+        extra: {
+          'parameters': [_id, reference],
+        },
+      ),
+    });
+    final pathLevel = _document(
+      {'get': _operation('getThing')},
+      pathParameters: [reference],
+    );
+
+    expect(
+      () => emitOperations(operationLevel),
+      throwsA(_unsupported('#/paths//things/{id}/get/parameters/1', r'$ref')),
+    );
+    expect(
+      () => emitOperations(pathLevel),
+      throwsA(_unsupported('#/paths//things/{id}/parameters/0', r'$ref')),
+    );
+  });
+
+  test('a_cookie_parameter_fails_generation', () {
+    final document = _document({
+      'get': _operation(
+        'getThing',
+        extra: {
+          'parameters': [
+            _id,
+            {
+              'name': 'session',
+              'in': 'cookie',
+              'schema': {'type': 'string'},
+            },
+          ],
+        },
+      ),
+    });
+
+    expect(
+      () => emitOperations(document),
+      throwsA(_unsupported('#/paths//things/{id}/get/parameters/1', 'cookie')),
+    );
+  });
+
+  test('a_json_request_body_without_a_schema_fails_generation', () {
+    final document = _document({
+      'post': _operation(
+        'postThing',
+        extra: {
+          'requestBody': {
+            'content': {'application/json': <String, Object?>{}},
+          },
+        },
+      ),
+    });
+
+    expect(
+      () => emitOperations(document),
+      throwsA(
+        _unsupported(
+          '#/paths//things/{id}/post/requestBody/content/application~1json',
+          'schema',
+        ),
+      ),
+    );
+  });
+
+  test('a_request_body_given_as_ref_fails_generation', () {
+    final document = _document({
+      'post': _operation(
+        'postThing',
+        extra: {
+          'requestBody': {r'$ref': '#/components/requestBodies/Thing'},
+        },
+      ),
+    });
+
+    expect(
+      () => emitOperations(document),
+      throwsA(_unsupported('#/paths//things/{id}/post/requestBody', r'$ref')),
+    );
+  });
+
+  test('an_exception_matching_two_operations_is_ambiguous', () {
+    Map<String, Object?> twice({required bool range}) {
+      Map<String, Object?> get() => _operation(
+        'getThing',
+        extra: range
+            ? {
+                'parameters': [
+                  _id,
+                  {
+                    'name': 'Range',
+                    'in': 'header',
+                    'schema': {'type': 'string'},
+                  },
+                ],
+              }
+            : null,
+      );
+      final document = _document({'get': get()});
+      (document['paths']! as Map<String, Object?>)['/other/{id}'] = {
+        'get': get(),
+      };
+      return document;
+    }
+
+    const exceptions = {
+      'getThing': GeneratorException({
+        GeneratorGap.unsupportedHeader,
+      }, 'Range is not an argument.'),
+    };
+
+    expect(emitOperations(twice(range: false)), contains('things.dart'));
+    expect(
+      () => emitOperations(
+        twice(range: true),
+        strict: true,
+        exceptions: exceptions,
+      ),
+      throwsA(_unsupported('generatorExceptions/getThing', 'ambiguous')),
+    );
+  });
+
   test('excepted_operation_keeps_current_output', () {
     final plain = _document({'get': _operation('getThing')});
     final withGaps = _document({
