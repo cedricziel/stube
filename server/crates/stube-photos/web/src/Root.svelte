@@ -376,14 +376,18 @@
   const view = $derived(route.query.get("view") ?? "timeline");
   /** What the selection offers: the assets as the grid shows them decide the labels. */
   const labels = $derived(bulkLabels(loadedItems.filter((item) => selection.ids.has(item.id)), view));
-  const kind = $derived(route.query.get("kind"));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
   let views: HTMLElement | undefined = $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
-  const mediaKind = $derived(kind === "video" || kind === "photo" ? kind : "all");
+  const mediaKind = $derived.by(() => {
+    const raw = route.query.get("kind");
+    return raw === "video" || raw === "photo" ? raw : "all";
+  });
+  /** What the requests carry: no `kind` for every kind, never a value the route holds unchecked. */
+  const kind = $derived(mediaKind === "all" ? null : mediaKind);
   const emptyText = $derived(emptyState(view, mediaKind));
 
   function showKind(next: string): void {
