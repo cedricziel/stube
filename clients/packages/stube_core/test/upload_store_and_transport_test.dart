@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -166,31 +167,28 @@ void main() {
     );
 
     test('a_failed_clear_on_a_stop_path_keeps_the_original_failure', () async {
-      final store = _FailingStore(failClear: true);
-      await InMemoryUploadStateStore().save(
-        'item',
-        UploadState(
-          blake3: _hash,
-          size: 10,
-          idempotencyKey: 'k',
-          uploadPath: _route(7),
-        ),
-      );
-      await store.save(
-        'item',
-        UploadState(
-          blake3: _hash,
-          size: 10,
-          idempotencyKey: 'k',
-          uploadPath: _route(7),
-        ),
-      );
+      server.intercept = (r) =>
+          r.method == 'POST' && r.path.endsWith('/uploads')
+          ? http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  jsonEncode({
+                    'type': 'about:blank',
+                    'title': 't',
+                    'status': 413,
+                  }),
+                ),
+              ),
+              413,
+              headers: {'content-type': 'application/problem+json'},
+            )
+          : null;
 
-      final result = await run(store);
+      final result = await run(_FailingStore(failClear: true));
 
-      expect((result as UploadFailure).kind, UploadFailureKind.uploadGone);
+      expect((result as UploadFailure).kind, UploadFailureKind.payloadTooLarge);
       expect(result.stateCleanupFailed, isTrue);
-      expect(result.retryable, isTrue);
+      expect(result.retryable, isFalse);
       expectNoLeak(result);
     });
   });

@@ -28,8 +28,12 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// the server with `HEAD` where the upload is and resuming from that offset; the creation
 /// is re-sent only under the same stored key. After three such rounds in a row that bring
 /// the server's offset no further the failure is returned, retryable. An upload the server
-/// no longer has (404 or 410) is started again once per call under a new key. Any other
-/// failure is returned with the saved key and path kept.
+/// no longer has (404 or 410) is started again once per call under a new key, once the old
+/// state is cleared (when it cannot be, the call stops with
+/// [UploadFailureKind.stateUnavailable]); a second gone in one call is returned. Any other
+/// failure is returned with the saved key and path kept, except one the server would only
+/// repeat (digest mismatch, a size over its limit, a stored creation failure), which clears
+/// them.
 ///
 /// The store is trusted with nothing: an error from it never escapes, and no request is
 /// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
@@ -135,8 +139,34 @@ class ResumableUploader {
       try {
         return await _attempt(call);
       } on UploadStop catch (stop) {
-        final kind = stop.failure.kind;
+        final failure = stop.failure;
+        final kind = failure.kind;
+        if (kind == UploadFailureKind.uploadGone &&
+            call.state.uploadPath != null &&
+            !call.restarted) {
+          // The upload is gone: forget it, then start over once under a new key. When it
+          // cannot be forgotten the old key and path would come back, so stop instead.
+          if (!await _clear(itemKey)) {
+            throw const UploadStop(
+              UploadFailed(
+                UploadFailureKind.stateUnavailable,
+                cause: UploadFailureKind.uploadGone,
+                stateCleanupFailed: true,
+              ),
+            );
+          }
+          call.restart(await _begin(call));
+          continue;
+        }
         if (_recoverable.contains(kind) && call.progress.failed()) continue;
+        if (failure is UploadServerFailure &&
+            !failure.retryable &&
+            call.state.uploadPath == null) {
+          // The server answered the creation with a failure it stored for this key.
+          if (!await _clear(itemKey)) {
+            throw UploadStop(failure.withStateCleanupFailed());
+          }
+        }
         rethrow;
       }
     }
@@ -366,10 +396,20 @@ final class _Call {
 
   /// Whether a creation may be believed to start at offset 0: not when the key was
   /// saved by an earlier call, whose creation may have been appended to.
-  final bool trustCreate;
+  bool trustCreate;
   late UploadState state;
   var limits = (min: null as int?, max: null as int?);
+  var restarted = false;
   final progress = _Progress();
+
+  /// Starts over under the new [fresh] state, once per call.
+  void restart(UploadState fresh) {
+    state = fresh;
+    restarted = true;
+    trustCreate = true;
+    limits = (min: null, max: null);
+    progress.reset();
+  }
 }
 
 /// Counts recoveries that bring no new offset, so a dead server is not asked forever.
@@ -397,6 +437,12 @@ final class _Progress {
 
   /// Notes a recoverable failure; whether another round is allowed.
   bool failed() => ++_rounds <= _maxRoundsWithoutProgress;
+
+  void reset() {
+    _best = -1;
+    _sentTo = null;
+    _rounds = 0;
+  }
 }
 
 /// The caller's cancellation for one call.

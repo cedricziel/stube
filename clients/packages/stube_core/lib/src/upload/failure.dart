@@ -119,13 +119,20 @@ sealed class UploadFailure extends UploadResult {
 final class UploadFailed extends UploadFailure {
   /// A failure of [kind]; [UploadFailureKind.server] needs a status and a type, so it is
   /// reported as a [UploadFailureKind.contractViolation] here (use [UploadServerFailure]).
-  const UploadFailed(UploadFailureKind kind, {super.stateCleanupFailed})
-    : kind = kind == UploadFailureKind.server
-          ? UploadFailureKind.contractViolation
-          : kind;
+  const UploadFailed(
+    UploadFailureKind kind, {
+    this.cause,
+    super.stateCleanupFailed,
+  }) : kind = kind == UploadFailureKind.server
+           ? UploadFailureKind.contractViolation
+           : kind;
 
   @override
   final UploadFailureKind kind;
+
+  /// What led to this failure when it is not the whole story, such as
+  /// [UploadFailureKind.uploadGone] behind a [UploadFailureKind.stateUnavailable].
+  final UploadFailureKind? cause;
 
   @override
   bool get retryable => switch (kind) {
@@ -141,10 +148,11 @@ final class UploadFailed extends UploadFailure {
 
   @override
   UploadFailure withStateCleanupFailed() =>
-      UploadFailed(kind, stateCleanupFailed: true);
+      UploadFailed(kind, cause: cause, stateCleanupFailed: true);
 
   @override
-  String toString() => 'UploadFailure(${kind.name}$_flag)';
+  String toString() =>
+      'UploadFailure(${kind.name}${cause == null ? '' : ', cause: ${cause!.name}'}$_flag)';
 }
 
 /// The server answered with an error status.

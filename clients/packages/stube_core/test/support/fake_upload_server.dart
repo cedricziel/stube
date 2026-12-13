@@ -47,6 +47,7 @@ class _Upload {
 ///   `Upload-Limit`; the replay of an unfinished one answers the same with the current offset;
 /// - the replay of a finished creation answers 201 with `Upload-Complete: ?1`, `Location`
 ///   and the stored completion, and no `Upload-Limit`;
+/// - a creation that failed replays its stored problem (see [failCreation]);
 /// - a finished upload replays its completion for any `PATCH` with `Upload-Complete: ?1`
 ///   at its own offset, whatever the body, and answers any other `PATCH` with the 409
 ///   `upload-completed` problem;
@@ -75,6 +76,7 @@ class FakeUploadServer {
   final _uploads = <String, _Upload>{};
   final _byKey = <String, String>{};
   final _gone = <String, int>{};
+  final _failed = <String, http.StreamedResponse>{};
 
   late final http.Client client = MockClient.streaming(_handle);
 
@@ -119,6 +121,10 @@ class FakeUploadServer {
     409,
     'https://iana.org/assignments/http-problem-types#mismatching-upload-offset',
   );
+
+  /// Makes a creation with [key] replay a stored failure, as a failed upload does.
+  void failCreation(String key, int status, String type) =>
+      _failed[key] = _problem(status, type);
 
   /// Forgets an upload, as when it expired: later requests for it answer [status].
   void forget(String id, {int status = 404}) {
@@ -189,6 +195,8 @@ class FakeUploadServer {
       );
     }
     if (s.method == 'POST') {
+      final failed = _failed[s.headers['idempotency-key']];
+      if (failed != null) return failed;
       final length = int.parse(s.headers['upload-length']!);
       final id = _byKey[s.headers['idempotency-key']!] ??= uploadId(
         _uploads.length + _gone.length + 1,
