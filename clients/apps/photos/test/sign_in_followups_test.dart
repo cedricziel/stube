@@ -210,6 +210,65 @@ void main() {
     });
   });
 
+  group('the system Back on the first-run address screen', () {
+    /// First run: no server and no account saved, so the screen has nowhere to go back to.
+    Future<void> typeAndConnect(WidgetTester tester) async {
+      await tester.enterText(find.byType(TextField), 'home.example.org');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+    }
+
+    testWidgets('first_run_system_back_is_held_while_a_sign_in_is_kept', (
+      tester,
+    ) async {
+      await c.pumpApp(tester);
+      await typeAndConnect(tester);
+      await settle(
+        tester,
+        done: () => c.text('Connected to $home').evaluate().isNotEmpty,
+      );
+      final gate = await c.keeping(tester);
+
+      expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
+      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(c.sessions.adopted, ['$home $subject']);
+
+      gate.complete();
+      await settle(tester, done: () => signedInAs('Alex'));
+      await elapse(tester);
+      expect(c.selection['account'], c.alexKey.toString());
+    });
+
+    testWidgets('first_run_system_back_is_held_while_a_server_is_added', (
+      tester,
+    ) async {
+      await c.pumpApp(tester);
+      c.server.discoveryGate = Completer<void>();
+      await typeAndConnect(tester);
+      await tester.pump();
+
+      expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
+      expect(c.text('Connected to $home'), findsNothing);
+
+      c.server.discoveryGate!.complete();
+      await settle(
+        tester,
+        done: () => c.text('Connected to $home').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+      expect(c.text('Connected to $home'), findsOneWidget);
+      expect(await pressBack(tester), hasLength(1), reason: 'held no longer');
+    });
+
+    testWidgets('first_run_system_back_still_leaves_when_nothing_is_running', (
+      tester,
+    ) async {
+      await c.pumpApp(tester);
+
+      expect(await pressBack(tester), hasLength(1));
+    });
+  });
+
   group('a Don\'t follow that could not be saved', () {
     testWidgets('says only that, keeps the server and offers it again', (
       tester,

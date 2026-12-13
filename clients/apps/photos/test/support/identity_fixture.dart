@@ -103,8 +103,15 @@ class FakeServer {
   /// Puts another attempt's nonce in the ID token, so the app must refuse it.
   bool wrongNonce = false;
 
+  /// Holds the answer to the server's own discovery until it completes, when set: an address
+  /// being added is then in flight for as long as a test needs.
+  Completer<void>? discoveryGate;
+
   http.Client get client => MockClient((request) async {
     paths.add(request.url.path);
+    if (request.url.path == '/.well-known/stube') {
+      await discoveryGate?.future;
+    }
     final origin = request.url.origin;
     switch (request.url.path) {
       case '/.well-known/stube':

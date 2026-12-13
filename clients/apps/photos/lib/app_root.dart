@@ -235,9 +235,10 @@ class AppRootState extends State<AppRoot> {
   String get addressDraft => _draft;
 
   /// Whether one explicit action is in flight: an Open or a Don't follow saving its choice, or a
-  /// sign-in being kept. They share this flag, so only one runs at a time, and while it is set
-  /// every competing control, the visible Back and the system's Back included, does nothing.
-  /// Whoever sets it clears it when the action ends, however it ends.
+  /// sign-in being kept. They share this flag, so only one runs at a time. While it is set the
+  /// page's competing controls are disabled, and the system's Back is held by the sign-in page's
+  /// own pop scope and by the address screen's `holdBack`, on first run too. Whoever sets it
+  /// clears it when the action ends, however it ends.
   bool _saving = false;
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
