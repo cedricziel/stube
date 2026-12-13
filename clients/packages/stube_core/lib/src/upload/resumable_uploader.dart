@@ -50,7 +50,9 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// sent that its key or path was not saved for ([UploadFailureKind.stateUnavailable]).
 ///
 /// Neither the store nor the session probe can hold a call: each is waited for at most its
-/// deadline in [UploadTimeouts] and not past the caller's cancellation.
+/// deadline in [UploadTimeouts] and not past the caller's cancellation. A store write that is
+/// given up on may still land; the next call for the item waits for it first, so a late
+/// write never overwrites what that call saved.
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
@@ -176,6 +178,7 @@ class ResumableUploader {
     // Lets a cancellation that is already complete be seen before the first request.
     await Future<void>.microtask(() {});
     cancel.check();
+    await _settleAbandoned(itemKey, cancel);
     // Nothing is sent before the store is known to work.
     var state = await _load(itemKey, cancel);
     final claimExpiresAt = await _checkPresent(blake3, cancel);
@@ -348,32 +351,74 @@ class ResumableUploader {
 
   /// Saves [state], or stops before the request it guards when the store cannot, as
   /// [_load] does.
+  ///
+  /// A save that is given up on may still land later. It is remembered, and the next call
+  /// for the item waits for it before touching the store ([_settleAbandoned]), so that it
+  /// cannot overwrite what that call writes.
   Future<void> _save(String itemKey, UploadState state, _Cancel cancel) async {
+    final work = Future.sync(() => _store.save(itemKey, state));
     try {
-      await _within(
-        Future.sync(() => _store.save(itemKey, state)),
-        _timeouts.store,
-        cancel,
-      );
+      await _within(work, _timeouts.store, cancel);
     } on _WaitCancelled {
+      _abandon(itemKey, work);
       throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
+    } on _WaitTimedOut {
+      _abandon(itemKey, work);
+      throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     } on Object {
       throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     }
   }
 
   /// Clears the saved state; whether the store managed to within [UploadTimeouts.store] and
-  /// before the caller cancelled. Its error is not kept.
+  /// before the caller cancelled. Its error is not kept. A clear that was given up on is
+  /// remembered like a save.
   Future<bool> _clear(String itemKey, _Cancel cancel) async {
+    final work = Future.sync(() => _store.clear(itemKey));
     try {
-      await _within(
-        Future.sync(() => _store.clear(itemKey)),
-        _timeouts.store,
-        cancel,
-      );
+      await _within(work, _timeouts.store, cancel);
       return true;
+    } on _WaitTimedOut {
+      _abandon(itemKey, work);
+      return false;
+    } on _WaitCancelled {
+      _abandon(itemKey, work);
+      return false;
     } on Object {
       return false;
+    }
+  }
+
+  /// The writes given up on, by store: every uploader over the same store sees them.
+  static final _abandonedBy = Expando<Map<String, Set<Future<void>>>>();
+
+  Map<String, Set<Future<void>>> get _abandoned => _abandonedBy[_store] ??= {};
+
+  void _abandon(String itemKey, Future<void> work) {
+    final settled = work.then<void>((_) {}, onError: (Object _) {});
+    final pending = _abandoned.putIfAbsent(itemKey, () => {})..add(settled);
+    unawaited(
+      settled.whenComplete(() {
+        pending.remove(settled);
+        if (pending.isEmpty && identical(_abandoned[itemKey], pending)) {
+          _abandoned.remove(itemKey);
+        }
+      }),
+    );
+  }
+
+  /// Waits for the writes of an earlier call for [itemKey] that were given up on, so that
+  /// none of them can land after this call's own. When one is still pending after
+  /// [UploadTimeouts.store], nothing is sent ([UploadFailureKind.stateUnavailable]).
+  Future<void> _settleAbandoned(String itemKey, _Cancel cancel) async {
+    final pending = _abandoned[itemKey];
+    if (pending == null || pending.isEmpty) return;
+    try {
+      await _within(Future.wait(pending.toList()), _timeouts.store, cancel);
+    } on _WaitCancelled {
+      throw const UploadStop(UploadFailed(UploadFailureKind.cancelled));
+    } on Object {
+      throw const UploadStop(UploadFailed(UploadFailureKind.stateUnavailable));
     }
   }
 

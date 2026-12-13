@@ -307,4 +307,91 @@ void main() {
       );
     }
   });
+
+  group('a write that was given up on', () {
+    test('a_save_that_lands_late_is_awaited_by_the_next_call_and_no_unsaved_key_is_sent', () async {
+      store.held.add('save-key');
+
+      final first = await run();
+      expect((first as UploadFailure).kind, UploadFailureKind.stateUnavailable);
+      expect(store.entered.where((o) => o == 'save-key').length, 1);
+      // The save is still pending: the next call sends nothing, not even a check.
+      final before = server.seen.length;
+
+      final second = await run();
+
+      expect(
+        (second as UploadFailure).kind,
+        UploadFailureKind.stateUnavailable,
+      );
+      expect(server.seen, hasLength(before));
+      expect(server.seen.where(_creation), isEmpty);
+
+      // The save lands; the next call finds it as ordinary saved state and sends under it.
+      store.release('save-key');
+      await Future<void>.delayed(Duration.zero);
+      final third = await run(timeouts: UploadTimeouts());
+
+      expect(third, isA<UploadCompleted>());
+      final creations = server.seen.where(_creation).toList();
+      expect(creations, hasLength(1));
+      expect(creations.single.headers['idempotency-key'], 'key-1');
+      expect(
+        keys,
+        1,
+        reason: 'no second key was made: the late save was the saved state',
+      );
+    });
+
+    test('a_clear_that_lands_late_cannot_erase_the_next_calls_state', () async {
+      store.held.add('clear');
+      final first = await run();
+      expect(first, isA<UploadCompleted>());
+      expect(first.stateCleanupFailed, isTrue);
+
+      final second = await run();
+      expect(
+        (second as UploadFailure).kind,
+        UploadFailureKind.stateUnavailable,
+      );
+
+      store.release('clear');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        await store.load('item'),
+        isNull,
+        reason: 'the clear landed before any new write',
+      );
+      final third = await run(timeouts: UploadTimeouts());
+      expect(third, isA<UploadCompleted>());
+      expect(keys, 2, reason: 'the new call made its own key and kept it');
+    });
+
+    test(
+      'abandoned_writes_are_seen_by_another_uploader_over_the_same_store',
+      () async {
+        store.held.add('save-key');
+        await run();
+        final before = server.seen.length;
+
+        final other = await uploader().upload(
+          itemKey: 'item',
+          blake3: _hash,
+          size: 10,
+          source: source,
+        );
+
+        expect(
+          (other as UploadFailure).kind,
+          UploadFailureKind.stateUnavailable,
+        );
+        expect(
+          server.seen,
+          hasLength(before),
+          reason: 'not even a check is sent',
+        );
+        expect(server.seen.where(_creation), isEmpty);
+      },
+    );
+  });
 }
