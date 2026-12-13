@@ -3,6 +3,7 @@ import 'exceptions.dart';
 import 'guard.dart';
 import 'headers.dart';
 import 'models.dart' show className;
+import 'responses.dart';
 import 'unsupported.dart';
 
 /// Emits one Dart source per tag: typed methods over the runtime client.
@@ -38,6 +39,8 @@ Map<String, String> emitOperations(
         operation,
         pathParameters,
         '#/paths/$path/$method',
+        voidWhenMixed:
+            exceptions[operation['operationId']]?.voidReturn ?? false,
       );
       operations
           .putIfAbsent(parsedOperation.tag, () => [])
@@ -128,8 +131,9 @@ _Operation _parse(
   String path,
   Map<String, Object?> operation,
   List<Map<String, Object?>> pathParameters,
-  String pointer,
-) {
+  String pointer, {
+  required bool voidWhenMixed,
+}) {
   final id = operation['operationId'];
   if (id is! String || id.isEmpty) {
     throw UnsupportedSchema('$pointer/operationId', 'an operation needs an id');
@@ -191,7 +195,12 @@ _Operation _parse(
       ),
     );
   }
-  final response = _response(document, operation, pointer);
+  final response = _response(
+    document,
+    operation,
+    pointer,
+    voidWhenMixed: voidWhenMixed,
+  );
   if (response.isBinary && method.toUpperCase() != 'GET') {
     throw UnsupportedSchema(
       '$pointer/responses',
@@ -290,8 +299,12 @@ _TypeName _bodyType(
 _Response _response(
   ApiDocument document,
   Map<String, Object?> operation,
-  String pointer,
-) {
+  String pointer, {
+  required bool voidWhenMixed,
+}) {
+  if (voidWhenMixed && hasMixedSuccessResponses(operation)) {
+    return const _Response(isVoid: true);
+  }
   final responses = objectAt(operation, 'responses');
   final statuses = responses.keys.toList()..sort();
   for (final status in statuses) {
