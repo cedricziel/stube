@@ -1,10 +1,12 @@
 import 'package:drift/drift.dart';
 
 import 'account_scope.dart';
+import 'asset_model.dart';
 import 'ledger_database.dart';
 import 'ledger_errors.dart';
 
 export 'account_scope.dart';
+export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
 
@@ -90,6 +92,238 @@ final class BackupLedger {
   Future<List<DeviceRow>> devices() => (_db.select(
     _db.devices,
   )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get();
+
+  /// Records what a scan of the library saw on [deviceId], newest first.
+  ///
+  /// A new resource becomes `pending`. A changed `modified_at` makes the
+  /// resource `pending` again and clears everything derived from the old
+  /// content (hash, size, upload URL and key, attempts, problem) but keeps the
+  /// Files link, the evidence of an earlier backup. An unchanged resource is
+  /// not written at all.
+  Future<ScanSummary> recordScan(
+    String deviceId,
+    Iterable<ScannedResource> resources,
+  ) => _db.transaction(() async {
+    await _requireDevice(deviceId);
+    var added = 0, changed = 0, unchanged = 0;
+    for (final r in resources) {
+      final key = AssetKey(
+        deviceId: deviceId,
+        localId: r.localId,
+        resource: r.resource,
+      );
+      final modifiedAt = r.modifiedAt.toUtc().millisecondsSinceEpoch;
+      final takenAt = r.takenAt?.toUtc().millisecondsSinceEpoch;
+      final row = await asset(key);
+      if (row == null) {
+        await _db
+            .into(_db.assets)
+            .insert(
+              AssetsCompanion.insert(
+                localId: r.localId,
+                resource: r.resource,
+                deviceId: deviceId,
+                modifiedAt: modifiedAt,
+                status: 'pending',
+                takenAt: Value(takenAt),
+              ),
+            );
+        added++;
+      } else if (row.modifiedAt == modifiedAt) {
+        unchanged++;
+      } else {
+        await _update(
+          key,
+          AssetsCompanion(
+            status: const Value('pending'),
+            modifiedAt: Value(modifiedAt),
+            takenAt: Value(takenAt),
+            size: const Value(null),
+            blake3: const Value(null),
+            uploadUrl: const Value(null),
+            idemKey: const Value(null),
+            attempts: const Value(0),
+            lastProblem: const Value(null),
+          ),
+        );
+        changed++;
+      }
+    }
+    return ScanSummary(added: added, changed: changed, unchanged: unchanged);
+  });
+
+  /// The row for [key], or null.
+  Future<AssetRow?> asset(AssetKey key) => _byKey(key).getSingleOrNull();
+
+  /// `pending` to `hashing`.
+  Future<void> markHashing(AssetKey key) =>
+      _transition(key, 'hashing', const AssetsCompanion());
+
+  /// Stores the hash and size of the content read while `hashing`.
+  Future<void> recordHash(
+    AssetKey key, {
+    required String blake3,
+    required int size,
+  }) => _db.transaction(() async {
+    final row = await _require(key);
+    if (row.status != 'hashing') {
+      throw LedgerInvalidTransition(from: row.status, to: 'hashing');
+    }
+    await _update(
+      key,
+      AssetsCompanion(blake3: Value(blake3), size: Value(size)),
+    );
+  });
+
+  /// `hashing` to `uploading`; the content must have been hashed.
+  Future<void> markUploading(AssetKey key) =>
+      _transition(key, 'uploading', const AssetsCompanion());
+
+  /// `hashing` (the server already has the content) or `uploading` to
+  /// `linking`.
+  Future<void> markLinking(AssetKey key) =>
+      _transition(key, 'linking', const AssetsCompanion());
+
+  /// `linking` to `done`, recording the Files entry and clearing the upload
+  /// state and any earlier problem.
+  Future<void> markDone(
+    AssetKey key, {
+    required String fileId,
+    required String fileName,
+  }) => _transition(
+    key,
+    'done',
+    AssetsCompanion(
+      fileId: Value(fileId),
+      fileName: Value(fileName),
+      uploadUrl: const Value(null),
+      idemKey: const Value(null),
+      lastProblem: const Value(null),
+    ),
+  );
+
+  /// Gives up on a resource without failing it, keeping the reason code.
+  Future<void> markSkipped(AssetKey key, {required String problem}) async =>
+      _transition(
+        key,
+        'skipped',
+        AssetsCompanion(lastProblem: Value(requireProblemCode(problem))),
+      );
+
+  /// Counts an item-level failure with its [problem] code. The resource goes
+  /// back to `pending`; the third failure makes it `failed`, which only a
+  /// manual retry leaves.
+  Future<void> recordFailure(AssetKey key, {required String problem}) async {
+    final code = requireProblemCode(problem);
+    return _db.transaction(() async {
+      final row = await _require(key);
+      if (!_inFlight.contains(row.status)) {
+        throw LedgerInvalidTransition(from: row.status, to: 'failed');
+      }
+      final attempts = row.attempts + 1;
+      await _update(
+        key,
+        AssetsCompanion(
+          status: Value(attempts >= maxAttempts ? 'failed' : 'pending'),
+          attempts: Value(attempts),
+          lastProblem: Value(code),
+        ),
+      );
+    });
+  }
+
+  /// Opens a run and returns its id.
+  Future<int> startRun({required String trigger, required DateTime at}) async =>
+      _db
+          .into(_db.runs)
+          .insert(
+            RunsCompanion.insert(
+              startedAt: Value(at.toUtc().millisecondsSinceEpoch),
+              trigger: Value(requireProblemCode(trigger)),
+            ),
+          );
+
+  /// Closes the open run [id] with its counts and, if it stopped early, why.
+  Future<void> endRun(
+    int id, {
+    required DateTime at,
+    required int uploaded,
+    required int skipped,
+    required int failed,
+    required int bytes,
+    String? stopReason,
+  }) async {
+    final changed =
+        await (_db.update(
+          _db.runs,
+        )..where((r) => r.id.equals(id) & r.endedAt.isNull())).write(
+          RunsCompanion(
+            endedAt: Value(at.toUtc().millisecondsSinceEpoch),
+            uploaded: Value(uploaded),
+            skipped: Value(skipped),
+            failed: Value(failed),
+            bytes: Value(bytes),
+            stopReason: Value(
+              stopReason == null ? null : requireProblemCode(stopReason),
+            ),
+          ),
+        );
+    if (changed == 0) throw StateError('run $id is not open');
+  }
+
+  /// The run [id], or null.
+  Future<RunRow?> run(int id) =>
+      (_db.select(_db.runs)..where((r) => r.id.equals(id))).getSingleOrNull();
+
+  /// Item-level failures after which a resource is `failed`.
+  static const int maxAttempts = 3;
+
+  static const Set<String> _inFlight = {'hashing', 'uploading', 'linking'};
+
+  static const Map<String, Set<String>> _allowed = {
+    'pending': {'hashing', 'skipped'},
+    'hashing': {'uploading', 'linking', 'skipped'},
+    'uploading': {'linking'},
+    'linking': {'done'},
+  };
+
+  SimpleSelectStatement<$AssetsTable, AssetRow> _byKey(AssetKey key) =>
+      _db.select(_db.assets)..where(
+        (a) =>
+            a.deviceId.equals(key.deviceId) &
+            a.localId.equals(key.localId) &
+            a.resource.equals(key.resource),
+      );
+
+  Future<AssetRow> _require(AssetKey key) async =>
+      await _byKey(key).getSingleOrNull() ?? (throw LedgerUnknownAsset(key));
+
+  Future<void> _requireDevice(String deviceId) async {
+    final device = await (_db.select(
+      _db.devices,
+    )..where((d) => d.id.equals(deviceId))).getSingleOrNull();
+    if (device == null) throw LedgerUnknownDevice(deviceId);
+  }
+
+  Future<void> _update(AssetKey key, AssetsCompanion values) =>
+      (_db.update(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(key.deviceId) &
+                a.localId.equals(key.localId) &
+                a.resource.equals(key.resource),
+          ))
+          .write(values);
+
+  Future<void> _transition(AssetKey key, String to, AssetsCompanion values) =>
+      _db.transaction(() async {
+        final row = await _require(key);
+        final needsHash = to == 'uploading' || to == 'linking';
+        if (!(_allowed[row.status]?.contains(to) ?? false) ||
+            (needsHash && (row.blake3 == null || row.size == null))) {
+          throw LedgerInvalidTransition(from: row.status, to: to);
+        }
+        await _update(key, values.copyWith(status: Value(to)));
+      });
 
   /// Closes the database.
   Future<void> close() => _db.close();

@@ -1,4 +1,5 @@
 import 'account_scope.dart';
+import 'asset_model.dart';
 
 /// A ledger refused an operation; callers branch on the subtype.
 sealed class LedgerException implements Exception {
@@ -41,4 +42,44 @@ final class LedgerScopeMismatch extends LedgerException {
   @override
   String toString() =>
       'LedgerScopeMismatch(expected: $expected, actual: $actual)';
+}
+
+/// A status change the pipeline does not allow, or one that lacks the hashed
+/// content it depends on.
+final class LedgerInvalidTransition extends LedgerException {
+  /// The row was at [from] when [to] was asked for.
+  const LedgerInvalidTransition({required this.from, required this.to});
+
+  /// The status the row was in.
+  final String from;
+
+  /// The status that was asked for.
+  final String to;
+
+  @override
+  String toString() => 'LedgerInvalidTransition($from -> $to)';
+}
+
+/// The asset or resource is not in the ledger.
+final class LedgerUnknownAsset extends LedgerException {
+  /// The row for [key] does not exist.
+  const LedgerUnknownAsset(this.key);
+
+  /// What was asked for.
+  final AssetKey key;
+
+  @override
+  String toString() => 'LedgerUnknownAsset($key)';
+}
+
+/// The device is not registered in this ledger.
+final class LedgerUnknownDevice extends LedgerException {
+  /// No device [deviceId] exists.
+  const LedgerUnknownDevice(this.deviceId);
+
+  /// The id that was asked for.
+  final String deviceId;
+
+  @override
+  String toString() => 'LedgerUnknownDevice($deviceId)';
 }
