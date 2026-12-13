@@ -938,6 +938,7 @@
   // Esc is its own.
   let page: HTMLElement | undefined = $state();
   function onPageKeydown(event: KeyboardEvent): void {
+    if (onAlbums) return;
     if (event.key !== "Escape" || !selecting || viewerOpen) return;
     const target = event.target as Element;
     if (target.closest("dialog") || !page?.contains(target)) return;
@@ -1019,7 +1020,13 @@
       const cameFromAlbums = onAlbums;
       current = next;
       if (leaveAlbumsWithoutAccess(next)) return;
-      if (albumsAllowed && next.path === ALBUMS_PATH) return;
+      if (albumsAllowed && next.path === ALBUMS_PATH) {
+        // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
+        // open viewer is a modal dialog, which would leave the visible page inert.
+        viewerOpen = false;
+        endScrub();
+        return;
+      }
       if (next.query.toString() !== route.query.toString()) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
@@ -1104,7 +1111,13 @@
     />
   {/if}
   {#if onAlbums}
-    <Albums api={ctx.api} signal={ctx.signal} />
+    <Albums
+      api={ctx.api}
+      signal={ctx.signal}
+      onannounce={(message: string) => {
+        void announce(message);
+      }}
+    />
   {/if}
   <div class="pane" hidden={onAlbums}>
   <header class="topbar">
@@ -1337,7 +1350,11 @@
         void announce(message);
       }}
       signal={ctx.signal}
-      onclose={revealActive}
+      onclose={() => {
+        // A viewer left behind by a move to Albums puts focus there, not on a tile that is hidden.
+        if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
+        else revealActive();
+      }}
     />
   {/if}
   </div>
