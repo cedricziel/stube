@@ -116,7 +116,9 @@
     try {
       const next = await listAlbumAssets(api, id, nextCursor, controller.signal);
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
-      items = [...items, ...next.items];
+      // A page can repeat a photo that a write moved across the cursor; it is listed once.
+      const shown = new Set(items.map((item) => item.id));
+      items = [...items, ...next.items.filter((item) => !shown.has(item.id))];
       nextCursor = next.nextCursor;
       more = "idle";
       if (holdsFocus && next.nextCursor === null) {

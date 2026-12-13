@@ -88,7 +88,7 @@ describe.each([
     expect(showMore()).toBeUndefined();
   });
 
-  it("the_final_show_more_hands_focus_to_the_title_and_says_so", async () => {
+  it("album_final_show_more_keeps_focus_in_album", async () => {
     await openAlbum(width, 4, 3);
     await waitFor(() => {
       expect(showMore()).not.toBeUndefined();
@@ -107,7 +107,7 @@ describe.each([
     expect(status()).toBe("All photos shown");
   });
 
-  it("a_show_more_that_ends_after_focus_moved_away_neither_moves_focus_nor_speaks", async () => {
+  it("album_final_show_more_does_not_steal_focus_after_moving_away", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     await openAlbum(width, 4, 3, gate);
