@@ -6,7 +6,6 @@
   import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
   import {
     bulkRemoveFailure,
-    COVER_ALREADY_MESSAGE,
     COVER_CONFLICT_MESSAGE,
     COVER_SET_MESSAGE,
     coverEdit,
@@ -55,7 +54,6 @@
     onremoved,
     canSetCover = false,
     albumRevision = 0,
-    albumCover = null,
     onrefresh,
     oncovered,
   }: {
@@ -80,9 +78,8 @@
     onremoved?: () => void;
     /** Whether the viewer offers "Set as album cover": the album is the member's own. */
     canSetCover?: boolean;
-    /** The revision and the cover of the album as the screen last read them. */
+    /** The revision of the album as the screen last read it. */
     albumRevision?: number;
-    albumCover?: string | null;
     /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
     onrefresh?: () => Promise<AlbumDetail | null>;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
@@ -369,11 +366,7 @@
   }
 
   async function sendCover(photo: string): Promise<void> {
-    const edit = coverEdit({ cover: albumCover }, photo);
-    if (edit.cover === undefined) {
-      say(COVER_ALREADY_MESSAGE);
-      return;
-    }
+    const edit = coverEdit(photo);
     const key = coverKeys.keyFor(id, albumRevision, edit);
     const sentAt = stamp();
     try {

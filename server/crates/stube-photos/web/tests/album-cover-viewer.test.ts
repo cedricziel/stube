@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import {
   ALBUMS_PATH,
-  COVER_ALREADY_MESSAGE,
   COVER_CONFLICT_MESSAGE,
   COVER_SET_MESSAGE,
 } from "../src/albums.ts";
@@ -73,15 +72,30 @@ describe("Set as album cover in the viewer", () => {
     expect(listCover()).toContain(id(2).slice(id(2).lastIndexOf(":") + 1));
   });
 
-  it("the_photo_that_is_the_cover_already_sends_nothing_and_says_so_once", async () => {
-    const s = server();
+  it("choosing_the_cover_again_is_sent_once_and_said_truthfully_with_the_same_revision", async () => {
+    const gate = held();
+    const s = server({ script: (_, count) => (count === 1 ? gate.promise : undefined) });
     const view = await viewer(1);
+    coverButton(view).focus();
+    const heard = recordStatus(viewerStatus());
 
+    // A double click is one request: the second press finds the change pending.
     await fireEvent.click(coverButton(view));
+    await fireEvent.click(coverButton(view));
+    gate.resolve(s.answer({ cover: id(1) }));
+    await waitFor(() => {
+      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+    });
     await settle();
 
-    expect(s.patches).toHaveLength(0);
-    expect(viewerStatusText()).toBe(COVER_ALREADY_MESSAGE);
+    expect(s.patches).toHaveLength(1);
+    expect(s.patches[0]?.ifMatch).toBe('"1"');
+    expect(s.patches[0]?.raw).toBe(JSON.stringify({ cover: id(1) }));
+    // The server stored a no-op: the album did not move on, and nothing says otherwise.
+    expect(s.state).toMatchObject({ cover: id(1), revision: 1 });
+    expect(said(heard)).toEqual([COVER_SET_MESSAGE]);
+    expect(document.activeElement).toBe(coverButton(view));
+    expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
   });
 
   it("pressing_again_while_pending_sends_nothing_and_the_button_says_it_is_busy", async () => {
@@ -156,11 +170,13 @@ describe("Set as album cover in the viewer", () => {
       expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
     });
 
-    // The album is now at revision 2 with photo 2 as its cover: no stale round trip, no resend.
+    // The album is now at revision 2 with photo 2 as its cover: choosing it again is sent too, at
+    // that revision, and the server keeps the revision; no stale round trip, no resend.
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_ALREADY_MESSAGE);
+      expect(s.patches).toHaveLength(2);
     });
+    await settle();
     await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
     await screen.findByRole("dialog", { name: label(3) });
     await fireEvent.click(coverButton(view));
@@ -168,7 +184,7 @@ describe("Set as album cover in the viewer", () => {
       expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
     });
 
-    expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
+    expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"', '"2"']);
     expect(s.state).toMatchObject({ cover: id(3), revision: 3 });
   });
 
@@ -204,6 +220,61 @@ describe("Set as album cover in the viewer", () => {
 
     expect(said(page)).toEqual([]);
     expect(document.activeElement).toBe(focused);
+  });
+});
+
+describe("An album whose cover is only the newest photo", () => {
+  const backToList = async (view: HTMLElement): Promise<void> => {
+    await fireEvent.click(within(view).getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await screen.findAllByRole("listitem");
+  };
+  const shown = (n: number): string => id(n).slice(id(n).lastIndexOf(":") + 1);
+
+  it("the_fake_tells_a_chosen_cover_from_the_newest_photo", () => {
+    const s = server({ cover: null });
+    expect(s.state).toMatchObject({ chosen: null, cover: id(3) });
+    s.addNewerPhoto();
+    expect(s.state.cover).toBe(id(4));
+    s.elsewhere({ cover: id(2) });
+    s.addNewerPhoto();
+    expect(s.state).toMatchObject({ chosen: id(2), cover: id(2) });
+  });
+
+  it("choosing_the_newest_while_it_is_only_the_fallback_is_sent_and_survives_a_newer_photo", async () => {
+    const s = server({ cover: null });
+    const view = await viewer(3);
+
+    await fireEvent.click(coverButton(view));
+    await waitFor(() => {
+      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+    });
+    expect(s.patches).toHaveLength(1);
+    expect(s.patches[0]?.ifMatch).toBe('"1"');
+    expect(s.patches[0]?.raw).toBe(JSON.stringify({ cover: id(3) }));
+    expect(s.state.chosen).toBe(id(3));
+
+    s.addNewerPhoto();
+    await backToList(view);
+
+    expect(s.state.cover).toBe(id(3));
+    expect(listCover()).toContain(shown(3));
+    expect(listCover()).not.toContain(shown(4));
+  });
+
+  it("without_a_choice_the_cover_moves_to_a_newer_photo", async () => {
+    const s = server({ cover: null });
+    const view = await viewer(3);
+    s.addNewerPhoto();
+
+    await backToList(view);
+
+    expect(s.patches).toHaveLength(0);
+    expect(s.state.cover).toBe(id(4));
+    expect(listCover()).toContain(shown(4));
   });
 });
 
