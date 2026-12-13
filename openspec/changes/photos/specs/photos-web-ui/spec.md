@@ -114,7 +114,12 @@ A member session SHALL offer a "Media type" choice of "All", "Photos" and "Video
 #### Scenario: Choose a media type
 
 - **WHEN** a member chooses "Videos" in the Favourites view, then "All"
-- **THEN** the route becomes `?kind=video&view=favourites`, the buckets and months are requested with `kind=video`, and choosing "All" removes `kind` and keeps `view`
+- **THEN** the route has `kind=video` and `view=favourites`, the buckets and months are requested with `kind=video`, and choosing "All" removes `kind` and keeps `view`
+
+#### Scenario: A kind the filter does not know
+
+- **WHEN** the route has another `kind` value, such as `kind=foo`
+- **THEN** "All" is shown, the buckets and months are requested without `kind` (keeping `view`) and Retry after a failed read recovers; the route is left as it is
 
 #### Scenario: A change resets the timeline
 
