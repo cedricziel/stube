@@ -11,6 +11,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 const _home = 'https://home.example.org';
+const _entered = 'https://entered.example.org';
+const _public = 'https://public.example.org';
 
 http.Response _json(Object body) => http.Response(
   jsonEncode(body),
@@ -146,6 +148,19 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
 
+  /// Shows the address, then the switch prompt it leads to.
+  Future<void> openPrompt(WidgetTester tester, _Network network) async {
+    await pumpScreen(tester, network);
+    await connect(tester, 'entered.example.org');
+  }
+
+  _Network switching() => _Network(
+    discovery: {
+      _entered: _discovery(_entered, publicUrl: _public),
+      _public: _discovery(_public, name: 'Public home'),
+    },
+  );
+
   group('the address field', () {
     testWidgets('empty_field_disables_connect', (tester) async {
       await pumpScreen(tester, _Network());
@@ -256,6 +271,122 @@ void main() {
     });
   });
 
+  group('the public address prompt', () {
+    testWidgets('shows_both_origins_and_the_two_choices', (tester) async {
+      await openPrompt(tester, switching());
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text(_entered), findsOneWidget);
+      expect(find.text(_public), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Use $_public'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+      expect(
+        await storage.load(),
+        isEmpty,
+        reason: 'nothing before the choice',
+      );
+    });
+
+    testWidgets('use_connects_to_the_public_origin', (tester) async {
+      final network = switching();
+      await openPrompt(tester, network);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Connected to $_public'), findsOneWidget);
+      expect(find.text('Public home'), findsOneWidget);
+      expect((await storage.load()).single.origin, Uri.parse(_public));
+      expect(
+        network.requests.map((url) => url.origin),
+        contains(_public),
+        reason: 'fetched again from the public address',
+      );
+    });
+
+    testWidgets('cancel_keeps_the_field_and_saves_nothing', (tester) async {
+      final network = switching();
+      await openPrompt(tester, network);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        tester.widget<TextField>(field()).controller!.text,
+        'entered.example.org',
+      );
+      expect(find.textContaining('Connected'), findsNothing);
+      expect(disabled(tester, connectButton()), isFalse, reason: 'not busy');
+      expect(await storage.load(), isEmpty);
+      expect(
+        network.requests.map((url) => url.origin),
+        isNot(contains(_public)),
+        reason: 'the public address was never contacted',
+      );
+    });
+  });
+
+  group('a connected server', () {
+    testWidgets('shows_the_origin_and_name_and_offers_no_sign_in', (
+      tester,
+    ) async {
+      await pumpScreen(tester, _Network());
+
+      await connect(tester, 'HOME.example.org:443');
+
+      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Sign-in comes in the next update.'), findsOneWidget);
+      final signIn = find.widgetWithText(FilledButton, 'Sign in');
+      expect(tester.widget<FilledButton>(signIn).onPressed, isNull);
+      expect(field(), findsNothing);
+      expect((await storage.load()).single.origin, Uri.parse(_home));
+    });
+
+    testWidgets('a_server_without_a_name_shows_only_its_origin', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        _Network(discovery: {_home: _discovery(_home, name: ' ')}),
+      );
+
+      await connect(tester, 'home.example.org');
+
+      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text(' '), findsNothing);
+    });
+
+    testWidgets('focus_moves_to_the_result_and_back_to_the_field', (
+      tester,
+    ) async {
+      await pumpScreen(tester, _Network());
+      await connect(tester, 'home.example.org');
+      final focused = tester.binding.focusManager.primaryFocus!;
+      expect(
+        find.descendant(
+          of: find.byWidget(focused.context!.widget),
+          matching: find.textContaining('Connected to'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Use a different address'));
+      await tester.pumpAndSettle();
+
+      expect(field(), findsOneWidget);
+      expect(
+        tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .widget
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+    });
+  });
+
   group('while a request runs', () {
     testWidgets('a_double_tap_sends_one_request', (tester) async {
       final network = _Network(gate: Completer<void>());
@@ -276,7 +407,7 @@ void main() {
       network.gate!.complete();
       await tester.pumpAndSettle();
       expect(network.discoveryRequests, 1);
-      expect(disabled(tester, connectButton()), isFalse, reason: 'idle again');
+      expect(find.text('Connected to $_home'), findsOneWidget);
     });
   });
 
@@ -285,6 +416,11 @@ void main() {
       'empty': (tester) => pumpScreen(tester, _Network()),
       'error': (tester) async {
         await pumpScreen(tester, _Network(status: 404));
+        await connect(tester, 'home.example.org');
+      },
+      'prompt': (tester) => openPrompt(tester, switching()),
+      'connected': (tester) async {
+        await pumpScreen(tester, _Network());
         await connect(tester, 'home.example.org');
       },
     };
