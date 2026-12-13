@@ -4,6 +4,7 @@ import {
   type AlbumDraft,
   canUseAlbums,
   countLabel,
+  coverUrl,
   createAlbum,
   createKeyHolder,
   listAlbums,
@@ -213,5 +214,15 @@ describe("canUseAlbums", () => {
     for (const role of ["owner", "admin", "member"]) expect(canUseAlbums(session("user", role))).toBe(true);
     for (const role of ["guest", "", "viewer", "OWNER"]) expect(canUseAlbums(session("user", role))).toBe(false);
     expect(canUseAlbums(session("link", "member"))).toBe(false);
+  });
+});
+
+describe("coverUrl", () => {
+  it("cover_thumbnail_url_has_no_version", () => {
+    const access = api(() => reply({}));
+
+    expect(coverUrl(access, ASSET)).toBe(
+      "/api/photos/v1/assets/00000000-0000-7000-8000-000000000002/thumbnail/thumb",
+    );
   });
 });

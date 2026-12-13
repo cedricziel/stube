@@ -1,0 +1,247 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/svelte";
+import { page, userEvent } from "vitest/browser";
+import { createTestContext } from "@stube/sdk/testing";
+import { mount } from "../../src/index.ts";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+
+const album = (n: number) => ({
+  id: `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  title: `Album ${String(n)}`,
+  description: "",
+  count: n,
+  cover: null,
+  role: "owner",
+  shared: false,
+  updated_at: "2026-07-12T10:00:00Z",
+});
+
+const tile = (n: number) => ({
+  id: `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  taken_local: `2026-07-12T10:00:0${String(n)}`,
+  w: 1200,
+  h: 800,
+  kind: "photo",
+  favourite: false,
+  archived: false,
+  thumbhash: null,
+  thumb_v: "v1",
+});
+
+const mounted: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of mounted.splice(0)) cleanup();
+  document.body.replaceChildren();
+  await page.viewport(414, 896);
+});
+
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
+
+/** Opens this route at this width: three photos and two pages of albums behind the Albums tab. */
+async function openAt(width: number, route = "/", finalPage?: Promise<void>) {
+  await page.viewport(width, 844);
+  const element = document.createElement("div");
+  element.style.height = "100vh";
+  document.body.append(element);
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const requests: string[] = [];
+  ctx.api.fetch = (path) => {
+    const url = new URL(path, location.origin);
+    requests.push(url.pathname);
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
+      return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
+    if (url.pathname === "/api/photos/v1/albums") {
+      if (url.searchParams.get("cursor") !== "c2")
+        return Promise.resolve(json({ items: [album(1), album(2)], next_cursor: "c2" }));
+      const last = json({ items: [album(3), album(4)], next_cursor: null });
+      return finalPage ? finalPage.then(() => last) : Promise.resolve(last);
+    }
+    return Promise.resolve(json({}));
+  };
+  const handle = mount(element, ctx);
+  mounted.push(() => void handle.unmount());
+  return { ctx, element, requests };
+}
+
+/** Lets the work the page queued after its last render run, so "nothing moved" is not read too early. */
+const settled = async () => {
+  for (let frame = 0; frame < 3; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+};
+
+const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+const optionAt = (index: number): HTMLElement => {
+  const found = options()[index];
+  if (!found) throw new Error(`no tile ${String(index)}`);
+  return found;
+};
+const timeline = () => document.querySelector('[aria-label="Photo timeline"]');
+const albumsRegion = () => document.querySelector<HTMLElement>('section[aria-label="Albums"]');
+const navButton = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Photos sections"] button')].find(
+    (candidate) => candidate.textContent === label,
+  );
+
+describe("Albums at desktop width", () => {
+  it("keyboard_reaches_nav_and_show_more", async () => {
+    await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+
+    await userEvent.tab();
+    expect(document.activeElement).toBe(navButton("Timeline"));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(navButton("Albums"));
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 4");
+    });
+    expect(document.body.textContent).toContain("Album 1");
+  });
+
+  it("final_show_more_keeps_focus_in_albums", async () => {
+    await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 4");
+    });
+    expect(document.querySelector(".more")).toBeNull();
+    const heading = document.querySelector("[data-albums-heading]");
+    expect(heading).not.toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(document.body.textContent).toContain("All albums shown");
+
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+  });
+
+  it("final_show_more_does_not_steal_focus_after_moving_away", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAt(1280, "/albums", held);
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+
+    release();
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 4");
+    });
+    await settled();
+    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.body.textContent).not.toContain("All albums shown");
+  });
+
+  it("back_to_albums_closes_viewer_and_page_is_interactive", async () => {
+    const { ctx, requests } = await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.click(page.getByRole("button", { name: "Timeline" }));
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(optionAt(0));
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    const active = timeline()?.getAttribute("aria-activedescendant");
+    const fetched = requests.length;
+
+    ctx.navigate("/albums");
+
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    const region = albumsRegion();
+    expect(region).not.toBeNull();
+    expect(region?.closest("[inert]")).toBeNull();
+    await waitFor(() => {
+      expect(region?.contains(document.activeElement)).toBe(true);
+    });
+    await userEvent.keyboard("{ArrowRight}");
+    expect(timeline()?.getAttribute("aria-activedescendant")).toBe(active);
+    expect(requests.slice(fetched).filter((path) => path.includes("/assets/"))).toEqual([]);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+    await userEvent.click(page.getByRole("button", { name: "Timeline" }));
+    expect(ctx.calls.navigate.at(-1)?.path).toBe("/");
+    expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("escape_on_albums_keeps_timeline_selection", async () => {
+    const { ctx } = await openAt(1280);
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(page.getByRole("button", { name: "Select", exact: true }));
+    await userEvent.click(optionAt(0));
+    await userEvent.click(optionAt(1));
+    const picked = () => document.querySelectorAll('[role="option"][aria-selected="true"]').length;
+    expect(picked()).toBe(2);
+
+    ctx.navigate("/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.keyboard("{Escape}");
+    expect(timeline()?.contains(document.activeElement)).toBe(false);
+
+    ctx.navigate("/");
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    expect(picked()).toBe(2);
+  });
+
+  it("albums_to_changed_view_loads_the_new_timeline", async () => {
+    const { ctx, requests } = await openAt(1280);
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+
+    ctx.navigate("/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    ctx.navigate("/?view=favourites");
+
+    const buckets = () => requests.filter((path) => path === "/api/photos/v1/timeline/buckets");
+    await waitFor(() => {
+      expect(buckets()).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(document.querySelector('[aria-label="Loading Photos timeline"]')).toBeNull();
+      expect(options()).toHaveLength(3);
+    });
+  });
+});

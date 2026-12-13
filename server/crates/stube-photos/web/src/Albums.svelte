@@ -1,0 +1,209 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import type { ApiAccess } from "@stube/sdk";
+  import { ProblemError } from "@stube/sdk";
+  import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { countLabel, coverUrl, listAlbums, type AlbumSummary } from "./albums.ts";
+
+  let {
+    api,
+    signal,
+    onannounce,
+  }: {
+    api: ApiAccess;
+    signal: AbortSignal;
+    /** Says something through the page's status region. */
+    onannounce: (message: string) => void;
+  } = $props();
+
+
+  let items: readonly AlbumSummary[] = $state([]);
+  let nextCursor: string | null = $state(null);
+  let status: "loading" | "ready" | "error" = $state("loading");
+  let problem: ProblemError | null = $state(null);
+  let more: "idle" | "loading" | "error" = $state("idle");
+  let moreProblem: ProblemError | null = $state(null);
+  let heading: HTMLElement | undefined = $state();
+  let moreArea: HTMLElement | undefined = $state();
+
+  const controller = new AbortController();
+  const stop = () => {
+    controller.abort();
+  };
+  onMount(() => {
+    signal.addEventListener("abort", stop);
+    void load();
+    return () => {
+      signal.removeEventListener("abort", stop);
+      stop();
+    };
+  });
+
+  /** A failure without a problem type of its own is an internal one, which offers "Try again". */
+  const asProblem = (error: unknown): ProblemError => {
+    if (error instanceof ProblemError && error.type !== "about:blank") return error;
+    const failure = error instanceof ProblemError ? error : null;
+    return new ProblemError(
+      {
+        type: "urn:stube:problem:internal",
+        title: failure?.title ?? "The albums could not be loaded",
+        status: failure?.status ?? 500,
+        detail: failure?.detail,
+      },
+      new Response(null, { status: failure?.status ?? 500 }),
+    );
+  };
+
+  async function load(): Promise<void> {
+    status = "loading";
+    problem = null;
+    try {
+      const page = await listAlbums(api, null, controller.signal);
+      items = page.items;
+      nextCursor = page.nextCursor;
+      status = "ready";
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      problem = asProblem(error);
+      status = "error";
+    }
+  }
+
+  async function showMore(): Promise<void> {
+    if (more === "loading" || nextCursor === null) return;
+    more = "loading";
+    moreProblem = null;
+    try {
+      const page = await listAlbums(api, nextCursor, controller.signal);
+      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+      items = [...items, ...page.items];
+      nextCursor = page.nextCursor;
+      more = "idle";
+      if (holdsFocus && page.nextCursor === null) {
+        await tick();
+        heading?.focus();
+        onannounce("All albums shown");
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      moreProblem = asProblem(error);
+      more = "error";
+      onannounce("Couldn't load more albums");
+    }
+  }
+</script>
+
+<section class="albums" aria-label="Albums" aria-busy={status === "loading" || undefined}>
+  <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
+  {#if status === "loading"}
+    <div class="state"><Spinner label="Loading albums" /></div>
+  {:else if status === "error" && problem}
+    <div class="state"><ProblemView {problem} onretry={load} /></div>
+  {:else if items.length === 0}
+    <div class="state">
+      <EmptyState
+        icon="photos"
+        title="No albums yet"
+        description="Albums you create show up here."
+      />
+    </div>
+  {:else}
+    <ul class="grid">
+      {#each items as album (album.id)}
+        <li class="tile">
+          <div class="cover">
+            {#if album.cover}
+              <img src={coverUrl(api, album.cover)} alt="" loading="lazy" />
+            {:else}
+              <span class="placeholder"><Icon name="photos" size="lg" /></span>
+            {/if}
+          </div>
+          <span class="title">{album.title}</span>
+          <span class="count">{countLabel(album.count)}</span>
+        </li>
+      {/each}
+    </ul>
+    {#if more === "error" && moreProblem}
+      <p class="more-problem">{moreProblem.title}</p>
+    {/if}
+    {#if nextCursor !== null}
+      <div class="more" bind:this={moreArea}>
+        <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
+      </div>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .albums {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-height: 0;
+    padding: var(--space-4) var(--space-6);
+    overflow-y: auto;
+  }
+  .heading {
+    margin: 0;
+    outline: none;
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  .state {
+    display: grid;
+    place-items: center;
+    flex: 1;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-16) * 2), 1fr));
+    gap: var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .cover {
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+  }
+  .cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .placeholder {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--ink-muted);
+  }
+  .title {
+    overflow: hidden;
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .count,
+  .more-problem {
+    margin: 0;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+  }
+</style>

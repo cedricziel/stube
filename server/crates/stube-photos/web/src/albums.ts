@@ -1,5 +1,5 @@
 import type { ApiAccess, ProblemError, SessionInfo } from "@stube/sdk";
-import { throwProblem } from "./timeline.ts";
+import { localId, throwProblem } from "./timeline.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
 export interface AlbumSummary {
@@ -56,6 +56,16 @@ export async function listAlbums(
   };
   return { items: body.items, nextCursor: body.next_cursor };
 }
+
+/**
+ * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
+ * the browser revalidates it by its ETag.
+ */
+export const coverUrl = (api: ApiAccess, cover: string): string =>
+  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/thumb`);
+
+/** The module-relative route of the Albums screen. */
+export const ALBUMS_PATH = "/albums";
 
 /** The album as `POST /albums` answers it. */
 interface CreatedAlbum {
