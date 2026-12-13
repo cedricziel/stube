@@ -480,6 +480,18 @@ impl<'a> Change<'a> {
     }
 }
 
+/// The activity of a `kind` of change to the album's items: the album is its object and its
+/// target, and, for a kind that leaves something (`Remove`), the album is also its origin. An
+/// add has no origin.
+fn activity(kind: ActivityType, actor: GlobalId, album: &GlobalId) -> NewActivity {
+    let activity = NewActivity::new(kind, actor, album.clone()).target(album.clone());
+    if kind.requires_origin() {
+        activity.origin(album.clone())
+    } else {
+        activity
+    }
+}
+
 /// What a change to the album's items leaves behind: the revision (and a cover that is gone),
 /// one activity, the event and the change, the change last so the collection's counter stays
 /// locked until commit.
@@ -505,12 +517,7 @@ async fn record(
         .map_err(|error| Problem::internal(&error))?;
     ctx.activity()
         .map_err(|error| Problem::internal(&error))?
-        .record(
-            tx,
-            NewActivity::new(change.kind, actor, global.clone())
-                .target(global.clone())
-                .origin(global.clone()),
-        )
+        .record(tx, activity(change.kind, actor, &global))
         .await
         .map_err(|error| Problem::internal(&error))?;
     let data = serde_json::json!({
@@ -729,6 +736,25 @@ mod tests {
                 .collect()
         }
 
+        /// What each recorded activity names as the object, the target and the origin.
+        fn shapes(&self) -> Vec<(ActivityType, Uuid, Option<Uuid>, Option<Uuid>)> {
+            self.h
+                .activity
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|a| {
+                    (
+                        a.kind,
+                        a.object.uuid(),
+                        a.target.as_ref().map(GlobalId::uuid),
+                        a.origin.as_ref().map(GlobalId::uuid),
+                    )
+                })
+                .collect()
+        }
+
         fn updates(&self) -> Vec<NewEvent> {
             self.h
                 .events
@@ -898,6 +924,13 @@ mod tests {
             .filter(|(kind, _, _)| *kind == ActivityType::Add)
             .collect();
         assert_eq!(adds, [(ActivityType::Add, album, Some(album))]);
+        // An add has a target and no origin: a feed that read one would be reading a removal.
+        let added: Vec<_> = w
+            .shapes()
+            .into_iter()
+            .filter(|(kind, ..)| *kind == ActivityType::Add)
+            .collect();
+        assert_eq!(added, [(ActivityType::Add, album, Some(album), None)]);
         let updates = w.updates();
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].subject.uuid(), album);
@@ -1607,6 +1640,16 @@ mod tests {
         assert_eq!(w.rows(album).await, 1);
         assert_eq!(w.revision(album).await, 3);
         assert_eq!(w.removals(), [(ActivityType::Remove, album, Some(album))]);
+        // A removal names the album as the object, the target and the origin it left.
+        let removed: Vec<_> = w
+            .shapes()
+            .into_iter()
+            .filter(|(kind, ..)| *kind == ActivityType::Remove)
+            .collect();
+        assert_eq!(
+            removed,
+            [(ActivityType::Remove, album, Some(album), Some(album))]
+        );
         assert_eq!(w.updates().len(), 2);
     }
 
