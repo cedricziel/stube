@@ -116,6 +116,7 @@ void main() {
       tester,
       done: () => find.textContaining('Signed in as').evaluate().isNotEmpty,
     );
+    await elapse(tester);
   }
 
   final openAlex = 'Open Alex on $home';

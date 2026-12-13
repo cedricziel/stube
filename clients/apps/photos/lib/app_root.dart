@@ -81,15 +81,19 @@ class _TryAgain extends _Page {
 }
 
 class _Connect extends _Page {
-  const _Connect([this.notice, this.openable = const []]);
+  const _Connect([this.notice, this.openable = const [], this.back]);
 
   final String? notice;
+
+  /// The page the person left for this one; the system's back goes there, and nothing is asked
+  /// of any server on the way.
+  final _Page? back;
 
   @override
   final List<_Open> openable;
 
   @override
-  _Page withOpenable(List<_Open> openable) => _Connect(notice, openable);
+  _Page withOpenable(List<_Open> openable) => _Connect(notice, openable, back);
 }
 
 class _SignIn extends _Page {
@@ -106,9 +110,12 @@ class _SignIn extends _Page {
 }
 
 class _SignedIn extends _Page {
-  const _SignedIn(this.session);
+  const _SignedIn(this.session, [this.notice]);
 
   final AccountSession session;
+
+  /// Said quietly under the greeting, for example that the choice could not be saved.
+  final String? notice;
 }
 
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
@@ -167,6 +174,14 @@ class _AppRootState extends State<AppRoot> {
   _Services? _services;
   _Page _page = const _Opening();
   bool _checking = false;
+
+  /// Counts the person's explicit actions: Try again, Use a different address, Open. What an
+  /// action started (a restore, a save) shows nothing once a later action happened, so the last
+  /// action wins and a late answer is never seen, not even for a frame.
+  int _choice = 0;
+
+  /// An Open is saving its choice; no other action starts until it is done.
+  bool _saving = false;
 
   @override
   void initState() {
@@ -229,9 +244,10 @@ class _AppRootState extends State<AppRoot> {
   /// second call while one is running does nothing. Nothing account-related exists before the
   /// folder is granted.
   Future<void> _start({bool retryGrant = false, Server? refresh}) async {
-    if (_checking) {
+    if (_checking || _saving) {
       return;
     }
+    _choice++;
     _checking = true;
     try {
       await _run(retryGrant: retryGrant, refresh: refresh);
@@ -240,7 +256,15 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Shows [page] unless the person made a choice after the start whose [turn] this is.
+  void _show(int turn, _Page page) {
+    if (mounted && turn == _choice) {
+      setState(() => _page = page);
+    }
+  }
+
   Future<void> _run({required bool retryGrant, Server? refresh}) async {
+    final turn = _choice;
     setState(() => _page = const _Opening());
     final _Services services;
     try {
@@ -254,50 +278,40 @@ class _AppRootState extends State<AppRoot> {
       _storage = storage;
       final folder = storage.accounts;
       if (folder is! AccountFolderGranted) {
-        if (mounted) {
-          setState(() => _page = const _NotPrivate());
-        }
+        _show(turn, const _NotPrivate());
         return;
       }
       services = _services ??= await _build(storage, folder.base);
       if (refresh != null) {
         final answer = await _refresh(services.registry, refresh);
         if (answer != null) {
-          if (mounted) {
-            setState(() => _page = answer);
-          }
+          _show(turn, answer);
           return;
         }
       }
     } on Object {
-      if (mounted) {
-        setState(
-          () => _page = const _TryAgain(
-            "Photos can't use this phone's storage. Try again.",
-          ),
-        );
-      }
+      _show(
+        turn,
+        const _TryAgain("Photos can't use this phone's storage. Try again."),
+      );
       return;
     }
     final RestoreResult result;
     try {
       result = await services.sessions.restore(services.registry.servers);
     } on Object {
-      if (mounted) {
-        setState(
-          () => _page = const _TryAgain(
-            "Couldn't read your saved sign-in from this phone. Try again.",
-          ),
-        );
-      }
+      _show(
+        turn,
+        const _TryAgain(
+          "Couldn't read your saved sign-in from this phone. Try again.",
+        ),
+      );
       return;
     }
     final selection = result.storage == RestoreStorage.ok
         ? await _usableSelection(services, result)
         : Selection.none;
-    if (mounted) {
-      setState(() => _page = _route(result, services.registry, selection));
-    }
+    _show(turn, _route(result, services.registry, selection));
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
@@ -734,28 +748,54 @@ class _AppRootState extends State<AppRoot> {
     return null;
   }
 
-  var _opening = false;
-
-  /// Opens an account the person chose from a page. The choice is saved best effort: a failed
-  /// write never stops the person from getting in, and says so in the log with its own code.
+  /// Opens an account the person chose from a page, straight away. The choice is saved after
+  /// that, best effort: a failed save never stops the person or sends them anywhere, says so
+  /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
+  /// the save runs.
   Future<void> _openAccount(AccountSession session) async {
-    if (_opening) {
+    if (_saving) {
       return;
     }
-    _opening = true;
+    _saving = true;
+    final turn = ++_choice;
+    setState(() => _page = _SignedIn(session));
+    final store = _services!.selection;
+    var saved = true;
     try {
-      final store = _services!.selection;
-      try {
-        await store.select(session.record.accountKey);
-      } on Object {
-        store.noteUnusable('selection_write_failed');
-      }
-      if (mounted) {
-        setState(() => _page = _SignedIn(session));
-      }
+      await store.select(session.record.accountKey);
+    } on Object {
+      store.noteUnusable('selection_write_failed');
+      saved = false;
     } finally {
-      _opening = false;
+      _saving = false;
     }
+    if (!saved) {
+      _show(
+        turn,
+        _SignedIn(
+          session,
+          "Signed in. This phone couldn't save which account to open next "
+          'time.',
+        ),
+      );
+    }
+  }
+
+  /// Leaves [from] for the address screen; the system's back comes back to it.
+  void _useAnotherAddress(_Page from) {
+    if (_saving) {
+      return;
+    }
+    _choice++;
+    setState(() => _page = _Connect(null, const [], from));
+  }
+
+  void _backFromConnect(_Page back) {
+    if (_saving) {
+      return;
+    }
+    _choice++;
+    setState(() => _page = back);
   }
 
   @override
@@ -803,7 +843,8 @@ class _AppRootState extends State<AppRoot> {
 
   Widget _body(BuildContext context) {
     final services = _services;
-    return switch (_page) {
+    final page = _page;
+    return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
         message: "Can't keep your account private on this device right now. Try again.",
@@ -814,11 +855,19 @@ class _AppRootState extends State<AppRoot> {
         onRetry: canRetry ? () => _start(refresh: refresh) : null,
         onUseAnotherAddress: refresh == null
             ? null
-            : () => setState(() => _page = const _Connect()),
+            : () => _useAnotherAddress(page),
       ),
-      _Connect(:final notice) => ServerConnectScreen(
-        registry: services!.registry,
-        notice: notice,
+      _Connect(:final notice, :final back) => PopScope(
+        canPop: back == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && back != null) {
+            _backFromConnect(back);
+          }
+        },
+        child: ServerConnectScreen(
+          registry: services!.registry,
+          notice: notice,
+        ),
       ),
       _SignIn(:final server, :final notice) => _Centered(
         child: SignInStep(
@@ -826,10 +875,13 @@ class _AppRootState extends State<AppRoot> {
           title: 'Sign in to ${canonicalOrigin(server.origin)}',
           notice: notice,
           signInHint: 'Sign-in comes in the next update.',
-          onUseAnotherAddress: () => setState(() => _page = const _Connect()),
+          onUseAnotherAddress: () => _useAnotherAddress(page),
         ),
       ),
-      _SignedIn(:final session) => SignedInScreen(session: session),
+      _SignedIn(:final session, :final notice) => SignedInScreen(
+        session: session,
+        notice: notice,
+      ),
     };
   }
 }

@@ -5,10 +5,13 @@ import 'package:stube_ui/stube_ui.dart';
 /// Where a signed-in person lands.
 class SignedInScreen extends StatelessWidget {
   /// Creates the screen for [session].
-  const SignedInScreen({required this.session, super.key});
+  const SignedInScreen({required this.session, this.notice, super.key});
 
   /// The signed-in account.
   final AccountSession session;
+
+  /// Said quietly under the greeting, for example that a choice could not be saved.
+  final String? notice;
 
   @override
   Widget build(BuildContext context) {
@@ -22,14 +25,27 @@ class SignedInScreen extends StatelessWidget {
             padding: EdgeInsets.all(tokens.space6),
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  name == null || name.isEmpty
-                      ? 'Signed in'
-                      : 'Signed in as $name',
-                  style: text.titleLarge,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      name == null || name.isEmpty
+                          ? 'Signed in'
+                          : 'Signed in as $name',
+                      style: text.titleLarge,
+                    ),
+                  ),
+                  if (notice case final said?) ...<Widget>[
+                    SizedBox(height: tokens.space4),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(said, style: text.bodyMedium),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
