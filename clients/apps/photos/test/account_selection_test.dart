@@ -1,0 +1,360 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/account_selection.dart';
+
+const _origin = 'https://new.example.org';
+const _sentinel = 'SENTINEL /data/user/0/secret.json';
+
+void main() {
+  late Directory dir;
+  late File file;
+  late List<String> logged;
+  late AccountSelection store;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('stube-selection');
+    file = File('${dir.path}/selection.json');
+    logged = [];
+    store = AccountSelection(file, log: logged.add);
+  });
+  tearDown(() => dir.delete(recursive: true));
+
+  Map<String, Object?> stored() =>
+      jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+
+  void seed({Object? account, Object? pending}) => file.writeAsStringSync(
+    jsonEncode({'account': account, 'pendingServer': pending}),
+  );
+
+  List<String> temps() => [
+    for (final e in dir.listSync(recursive: true))
+      if (e.path.endsWith('.tmp')) e.path,
+  ];
+
+  group('reading', () {
+    test('a_missing_file_is_nothing_chosen_and_says_nothing', () async {
+      expect(await store.load(), Selection.none);
+      expect(logged, isEmpty);
+      expect(file.existsSync(), isFalse, reason: 'reading never creates it');
+    });
+
+    test('a_valid_file_is_read_as_it_is', () async {
+      seed(account: 'k', pending: _origin);
+
+      expect(
+        await store.load(),
+        const Selection(account: 'k', pendingServer: _origin),
+      );
+      expect(logged, isEmpty);
+    });
+
+    test(
+      'a_blank_account_reads_as_none_and_keeps_the_pending_server',
+      () async {
+        for (final blank in ['', '  ']) {
+          seed(account: blank, pending: _origin);
+          expect(
+            await store.load(),
+            const Selection(pendingServer: _origin),
+            reason: 'blank "$blank"',
+          );
+        }
+        expect(logged, ['selection_account_invalid']);
+      },
+    );
+
+    test(
+      'a_pending_server_that_is_not_a_canonical_origin_reads_as_none',
+      () async {
+        for (final bad in <Object>[
+          '',
+          'nonsense',
+          'ftp://new.example.org',
+          'https://new.example.org/',
+          'https://new.example.org/path',
+          'https://new.example.org?q=1',
+          'https://new.example.org#x',
+          'HTTPS://New.example.org',
+          'https://new.example.org:443',
+          3,
+        ]) {
+          seed(account: 'k', pending: bad);
+          expect(
+            await store.load(),
+            const Selection(account: 'k'),
+            reason: 'pending $bad',
+          );
+        }
+        expect(logged, ['selection_pending_invalid']);
+      },
+    );
+
+    test(
+      'a_file_that_is_not_an_object_reads_as_nothing_and_is_logged_once',
+      () async {
+        for (final body in ['not json', 'null', '[]', '"text"', '3']) {
+          file.writeAsStringSync(body);
+          expect(await store.load(), Selection.none, reason: body);
+        }
+        expect(logged, ['selection_invalid']);
+        expect(file.readAsStringSync(), '3', reason: 'reading never rewrites');
+      },
+    );
+
+    test('a_wrongly_typed_account_reads_as_none_for_that_field', () async {
+      seed(account: 3, pending: _origin);
+
+      expect(await store.load(), const Selection(pendingServer: _origin));
+      expect(logged, ['selection_account_invalid']);
+    });
+
+    test(
+      'an_unreadable_file_reads_as_nothing_with_a_code_and_no_path',
+      () async {
+        Directory('${file.path}/inner').createSync(recursive: true);
+
+        expect(await store.load(), Selection.none);
+        expect(logged, ['selection_unreadable']);
+        expect(logged.join(), isNot(contains(dir.path)));
+      },
+    );
+
+    test('an_unusable_selection_is_logged_once_per_code', () {
+      store
+        ..noteUnusable('selection_account_unknown')
+        ..noteUnusable('selection_account_unknown')
+        ..noteUnusable('selection_pending_unknown');
+
+      expect(logged, [
+        'selection_account_unknown',
+        'selection_pending_unknown',
+      ]);
+    });
+  });
+
+  group('changing', () {
+    test('select_writes_the_account_and_no_pending_server', () async {
+      await store.select('key-1');
+
+      expect(stored(), {'account': 'key-1', 'pendingServer': null});
+      expect(store.current, const Selection(account: 'key-1'));
+      expect(temps(), isEmpty);
+      expect(
+        await AccountSelection(file, log: logged.add).load(),
+        const Selection(account: 'key-1'),
+      );
+    });
+
+    test('select_ends_a_pending_server', () async {
+      seed(account: 'old', pending: _origin);
+
+      await store.select('key-2');
+
+      expect(stored(), {'account': 'key-2', 'pendingServer': null});
+    });
+
+    test('follow_pending_sets_the_server_and_keeps_the_account', () async {
+      seed(account: 'old');
+
+      await store.followPending(_origin);
+
+      expect(stored(), {'account': 'old', 'pendingServer': _origin});
+      expect(
+        store.current,
+        const Selection(account: 'old', pendingServer: _origin),
+      );
+    });
+
+    test('drop_pending_keeps_the_account', () async {
+      seed(account: 'old', pending: _origin);
+
+      await store.dropPending();
+
+      expect(stored(), {'account': 'old', 'pendingServer': null});
+    });
+
+    test(
+      'select_then_drop_pending_without_waiting_keeps_the_new_account',
+      () async {
+        seed(account: 'old', pending: _origin);
+
+        final select = store.select('k');
+        final drop = store.dropPending();
+        await Future.wait([select, drop]);
+
+        expect(stored(), {'account': 'k', 'pendingServer': null});
+        expect(store.current, const Selection(account: 'k'));
+      },
+    );
+
+    test('drop_pending_before_load_keeps_the_stored_account', () async {
+      seed(account: 'k', pending: _origin);
+
+      await store.dropPending();
+
+      expect(stored(), {'account': 'k', 'pendingServer': null});
+      expect(store.current, const Selection(account: 'k'));
+    });
+
+    test('two_selects_without_waiting_end_in_the_last_one', () async {
+      final writes = [for (var i = 0; i < 6; i++) store.select('key-$i')];
+      await Future.wait(writes);
+
+      expect(stored()['account'], 'key-5');
+      expect(store.current.account, 'key-5');
+    });
+
+    test(
+      'a_load_during_a_write_sees_the_write_and_current_never_goes_back',
+      () async {
+        final gate = Completer<void>();
+        final slow = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (f, contents) async {
+            await gate.future;
+            await writeSelectionFile(f, contents);
+          },
+        );
+        seed(account: 'old');
+
+        final write = slow.select('new');
+        final read = slow.load();
+        gate.complete();
+
+        expect(await read, const Selection(account: 'new'));
+        await write;
+        expect(slow.current, const Selection(account: 'new'));
+      },
+    );
+
+    test(
+      'inputs_that_are_not_valid_are_refused_and_nothing_is_written',
+      () async {
+        seed(account: 'k', pending: _origin);
+        await store.load();
+        final before = file.readAsStringSync();
+
+        for (final call in <Future<void> Function()>[
+          () => store.select(''),
+          () => store.select('  '),
+          () => store.followPending(''),
+          () => store.followPending('https://x.org/'),
+          () => store.followPending('https://x.org/path'),
+          () => store.followPending('https://x.org?q=1'),
+          () => store.followPending('HTTPS://X.org'),
+          () => store.followPending('https://x.org:443'),
+          () => store.followPending('ftp://x.org'),
+        ]) {
+          await expectLater(call(), throwsArgumentError);
+        }
+
+        expect(file.readAsStringSync(), before);
+        expect(
+          store.current,
+          const Selection(account: 'k', pendingServer: _origin),
+        );
+      },
+    );
+  });
+
+  group('a failed write', () {
+    test('leaves_the_bytes_the_state_and_the_folder_as_they_were_and_the_next_write_works', () async {
+      var fail = true;
+      final flaky = AccountSelection(
+        file,
+        log: logged.add,
+        writeFile: (f, contents) async {
+          if (fail) {
+            throw FileSystemException(_sentinel, f.path);
+          }
+          await writeSelectionFile(f, contents);
+        },
+      );
+      seed(account: 'old', pending: _origin);
+      await flaky.load();
+      final before = file.readAsStringSync();
+
+      final failure = await flaky
+          .select('new')
+          .then<Object?>((_) => null, onError: (Object e) => e);
+
+      expect(failure, isA<SelectionWriteException>());
+      expect('$failure', isNot(contains(_sentinel)));
+      expect('$failure', isNot(contains(dir.path)));
+      expect(file.readAsStringSync(), before);
+      expect(
+        flaky.current,
+        const Selection(account: 'old', pendingServer: _origin),
+      );
+      expect(temps(), isEmpty);
+      expect(
+        logged,
+        isEmpty,
+        reason: 'a write failure is the caller\'s to tell',
+      );
+
+      fail = false;
+      await flaky.select('next');
+
+      expect(stored(), {'account': 'next', 'pendingServer': null});
+      expect(flaky.current, const Selection(account: 'next'));
+    });
+
+    test('a_rename_that_fails_removes_its_temporary_file', () async {
+      Directory('${file.path}/inner').createSync(recursive: true);
+
+      await expectLater(
+        writeSelectionFile(file, '{}'),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect(temps(), isEmpty);
+      expect(Directory('${file.path}/inner').existsSync(), isTrue);
+    });
+
+    test(
+      'a_store_over_a_blocked_path_reports_without_the_path_and_keeps_working',
+      () async {
+        Directory('${file.path}/inner').createSync(recursive: true);
+
+        final failure = await store
+            .select('k')
+            .then<Object?>((_) => null, onError: (Object e) => e);
+
+        expect(failure, isA<SelectionWriteException>());
+        expect('$failure', isNot(contains(dir.path)));
+        expect(temps(), isEmpty);
+        expect(store.current, Selection.none);
+      },
+    );
+  });
+
+  group('the temporary file', () {
+    test(
+      'two_writers_of_one_file_never_collide_and_leave_nothing_behind',
+      () async {
+        for (var i = 0; i < 20; i++) {
+          await Future.wait([
+            writeSelectionFile(file, jsonEncode({'account': 'a$i'})),
+            writeSelectionFile(file, jsonEncode({'account': 'b$i'})),
+          ]);
+          expect(stored()['account'], anyOf('a$i', 'b$i'));
+        }
+        expect(temps(), isEmpty);
+      },
+    );
+
+    test('two_stores_over_one_file_both_finish', () async {
+      final other = AccountSelection(file, log: logged.add);
+
+      await Future.wait([store.select('a'), other.select('b')]);
+
+      expect(stored()['account'], anyOf('a', 'b'));
+      expect(temps(), isEmpty);
+    });
+  });
+}
