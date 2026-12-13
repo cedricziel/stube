@@ -2,6 +2,11 @@
 //! bytes Files holds. It stores metadata, never originals, and reads every original
 //! through the core's content service (design D2).
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the album routes arrive in a later group")
+)]
+mod albums;
 mod assets;
 pub mod authz;
 pub mod config;
@@ -54,6 +59,7 @@ impl Module for Photos {
         for route in http::routes() {
             contributions.add(route);
         }
+        albums::contribute(contributions);
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
