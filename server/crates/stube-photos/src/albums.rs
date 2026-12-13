@@ -118,7 +118,7 @@ pub(crate) async fn get_album(
 
 const MAX_TITLE: usize = 200;
 const MAX_DESCRIPTION: usize = 2000;
-const COLLECTION: &str = "photos/albums";
+pub(crate) const COLLECTION: &str = "photos/albums";
 
 /// Creates an album owned by `principal`: the row, its owner tuple, the `Create` activity,
 /// the change and the event, in the caller's household transaction.
@@ -600,6 +600,7 @@ pub(crate) fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
 /// Declares the album event type.
 pub(crate) fn contribute(contributions: &mut Contributions) {
     contributions.add(EventType::new(ALBUM_CREATED));
+    contributions.add(EventType::new(crate::album_items::ALBUM_UPDATED));
 }
 
 #[cfg(test)]
