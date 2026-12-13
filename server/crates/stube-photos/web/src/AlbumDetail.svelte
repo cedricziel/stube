@@ -20,6 +20,7 @@
     openFile,
     onannounce,
     onedited,
+    onremovalsettled,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -34,6 +35,8 @@
      * `sentAt` is when the request that brought them was sent, on the clock of `stamp`.
      */
     onedited: (album: AlbumDetailData, sentAt: number) => void;
+    /** A removal from the album settled; `changed` when it may have taken photos out. */
+    onremovalsettled?: (albumId: string, changed: boolean) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -231,6 +234,7 @@
           heading?.focus();
         }}
         onstale={stale}
+        {onremovalsettled}
         canRemove={album.role === "owner"}
         onremoved={() => {
           void reread();
