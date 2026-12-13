@@ -17,10 +17,14 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 
 /// An upload over [StubeClient.send]: check first, create, append in chunks.
 ///
-/// [upload] checks first and sends nothing when the server holds the content; otherwise it
-/// creates an upload, appends [chunkBytes] at a time and verifies every answer. Every request
-/// is sent once and a body is never replayed: a failure is returned with the key and the
-/// path saved in the store, and recovering from it is the job of the layers that follow.
+/// [upload] checks first and sends nothing when the server holds the content. Otherwise it
+/// continues the upload saved in the store, or creates one, and appends [chunkBytes] at a
+/// time, verifying every answer. The creation is re-sent only with the key saved before it;
+/// a saved upload is continued only from the offset an authenticated `HEAD` reports; saved
+/// state for other content or with a path that is not the server's upload route is
+/// discarded, and the upload starts again under a new key. A body is never replayed. A
+/// failure is returned with the saved key and path kept; recovering from one inside a call
+/// is the job of the layers that follow.
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
@@ -87,14 +91,23 @@ class ResumableUploader {
       await _store.clear(itemKey);
       return UploadAlreadyPresent(claimExpiresAt);
     }
-    final state = UploadState(
-      blake3: blake3,
-      size: size,
-      idempotencyKey: _newKey(),
-    );
-    await _store.save(itemKey, state);
-    final path = verifyCreated(
-      await _send(
+    var state = await _store.load(itemKey);
+    if (state != null && !_reusable(state, blake3, size)) {
+      await _store.clear(itemKey);
+      state = null;
+    }
+    final resumed = state != null;
+    if (state == null) {
+      state = UploadState(
+        blake3: blake3,
+        size: size,
+        idempotencyKey: _newKey(),
+      );
+      await _store.save(itemKey, state);
+    }
+    var path = state.uploadPath;
+    if (path == null) {
+      final answer = await _send(
         'POST',
         '/api/v1/uploads',
         headers: {
@@ -102,12 +115,18 @@ class ResumableUploader {
           'stube-blake3': blake3,
           'idempotency-key': state.idempotencyKey,
         },
-      ),
-      size: size,
-      trustOffset: true,
-    );
-    await _store.save(itemKey, state.withUploadPath(path));
-    var offset = 0;
+      );
+      // A creation retried after the upload finished answers with its completion and
+      // no limit, so it is verified as a completion before anything else.
+      if (parseUploadComplete(answer.headers['upload-complete']) == true) {
+        final completion = verifyReplayedCompletion(answer, blake3, size);
+        await _store.clear(itemKey);
+        return UploadCompleted(completion);
+      }
+      path = verifyCreated(answer, size: size, trustOffset: !resumed);
+      await _store.save(itemKey, state.withUploadPath(path));
+    }
+    var offset = resumed ? verifyHead(await _send('HEAD', path), size) : 0;
     while (true) {
       final length = min(chunkBytes, size - offset);
       final last = offset + length == size;
@@ -120,6 +139,13 @@ class ResumableUploader {
       offset = verifyAppended(response, offset + length);
     }
   }
+
+  /// Whether saved [state] is for this content and, when it has a path, that is a real
+  /// upload route; anything else is discarded rather than sent to.
+  bool _reusable(UploadState state, String blake3, int size) =>
+      state.blake3 == blake3 &&
+      state.size == size &&
+      (state.uploadPath == null || isUploadRoute(state.uploadPath!));
 
   Future<DateTime?> _checkPresent(String blake3) async {
     final answer = await callUpload(

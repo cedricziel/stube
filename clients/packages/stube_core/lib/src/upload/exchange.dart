@@ -22,6 +22,8 @@ UploadStop _stop(UploadFailureKind kind) => UploadStop(UploadFailed(kind));
 /// The server answered outside the protocol.
 final violation = _stop(UploadFailureKind.contractViolation);
 
+const _digestMismatchType = 'urn:stube:problem:blobs:digest-mismatch';
+
 /// Turns a response that is not the expected success into a failure.
 Never refuseAnswer(http.Response response) {
   final status = response.statusCode;
@@ -31,7 +33,7 @@ Never refuseAnswer(http.Response response) {
     409 => UploadFailureKind.offsetMismatch,
     404 || 410 => UploadFailureKind.uploadGone,
     413 => UploadFailureKind.payloadTooLarge,
-    _ when problem.type.endsWith('digest-mismatch') =>
+    _ when problem.type == _digestMismatchType =>
       UploadFailureKind.digestMismatch,
     _ => UploadFailureKind.server,
   };
@@ -116,6 +118,21 @@ BlobUploadCompletion verifyCompleted(
   }
   if (completion.size != size) throw violation;
   return completion;
+}
+
+/// The completion that the server replays for a creation retried after the upload finished:
+/// a `201` that names the upload route and describes the content the caller asked for.
+BlobUploadCompletion verifyReplayedCompletion(
+  http.Response response,
+  String blake3,
+  int size,
+) {
+  final location = response.headers['location'];
+  if (response.statusCode == 201 &&
+      (location == null || !isUploadRoute(location))) {
+    throw violation;
+  }
+  return verifyCompleted(response, blake3, size);
 }
 
 /// Runs [request], reporting what goes wrong as a stop that carries no exception text.

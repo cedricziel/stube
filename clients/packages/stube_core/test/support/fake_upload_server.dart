@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -47,6 +48,9 @@ class FakeUploadServer {
 
   final List<String>? events;
   final seen = <Seen>[];
+
+  /// Answers a request itself when it returns a response; null lets the server act.
+  FutureOr<http.StreamedResponse?> Function(Seen request)? intercept;
   final present = <String>{};
   final _uploads = <String, _Upload>{};
   final _byKey = <String, String>{};
@@ -57,6 +61,21 @@ class FakeUploadServer {
       seen.where((r) => r.method == method).toList();
 
   List<int> stored(String id) => _uploads[id]!.data;
+
+  /// An upload that exists already, as if an earlier call had created it.
+  void seed(
+    String id, {
+    required String key,
+    required String blake3,
+    required int length,
+    List<int> stored = const [],
+    bool complete = false,
+  }) {
+    _uploads[id] = _Upload(id, length, blake3)
+      ..data.addAll(stored)
+      ..complete = complete;
+    _byKey[key] = id;
+  }
 
   http.StreamedResponse _respond(
     int status, {
@@ -86,7 +105,11 @@ class FakeUploadServer {
 
   http.StreamedResponse _completion(_Upload u) => _respond(
     201,
-    headers: {'upload-offset': '${u.data.length}', 'upload-complete': '?1'},
+    headers: {
+      'location': '/api/v1/uploads/${u.id}',
+      'upload-offset': '${u.data.length}',
+      'upload-complete': '?1',
+    },
     json: {
       'upload_id': u.id,
       'blake3': u.blake3,
@@ -109,6 +132,8 @@ class FakeUploadServer {
     );
     seen.add(s);
     events?.add('${s.method} ${s.path}');
+    final custom = await intercept?.call(s);
+    if (custom != null) return custom;
     if (s.path == '/api/v1/blobs/check') {
       final sent = jsonDecode(utf8.decode(s.body)) as Map<String, dynamic>;
       final hashes = (sent['hashes'] as List<dynamic>).cast<String>();
@@ -132,6 +157,7 @@ class FakeUploadServer {
         id,
         () => _Upload(id, length, s.headers['stube-blake3']!),
       );
+      if (u.complete) return _completion(u);
       return _respond(
         201,
         headers: {
