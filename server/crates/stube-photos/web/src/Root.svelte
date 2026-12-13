@@ -4,7 +4,10 @@
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
+  import Albums from "./Albums.svelte";
+  import PhotosNav from "./PhotosNav.svelte";
   import Viewer from "./Viewer.svelte";
+  import { ALBUMS_PATH, canUseAlbums } from "./albums.ts";
   import {
     bulkBody,
     bulkFailure,
@@ -61,7 +64,22 @@
     month?.status === "ready" || (month?.status === "loading" && month.refreshing === true);
 
   let { ctx }: { ctx: ModuleContext } = $props();
-  let route: Route = $state(untrack(() => ctx.route));
+  /**
+   * The route of the timeline: the last one that was not the Albums screen. The timeline keeps
+   * working from it while the Albums screen is on top, so it is neither reset nor reloaded.
+   */
+  let route: Route = $state(
+    untrack(() => (ctx.route.path === ALBUMS_PATH ? { path: "/", query: new URLSearchParams() } : ctx.route)),
+  );
+  /** The route on screen. */
+  let current: Route = $state(untrack(() => ctx.route));
+  /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
+  const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
+  const onAlbums = $derived(albumsAllowed && current.path === ALBUMS_PATH);
+  /** The timeline's own query, which the Timeline tab goes back to. */
+  const timelineQuery = $derived(route.query.toString());
+  /** Whether the timeline has been read; a visit that starts on Albums leaves it for later. */
+  let timelineStarted = false;
   let buckets: readonly TimelineBucket[] = $state([]);
   let contents: Record<string, MonthState> = $state({});
   let listEtag: string | null = $state(null);
@@ -973,15 +991,35 @@
     }
   }
 
+  /** A link or a guest that opens the Albums screen directly is sent to the timeline, once. */
+  function leaveAlbumsWithoutAccess(at: Route): boolean {
+    if (albumsAllowed || at.path !== ALBUMS_PATH) return false;
+    redirected = { path: "/", query: new URLSearchParams() };
+    current = redirected;
+    ctx.navigate("/", { replace: true });
+    return true;
+  }
+  let redirected: Route | null = null;
+
   onMount(() => {
     const focus = () => {
-      void revalidate();
+      if (timelineStarted) void revalidate();
     };
     window.addEventListener("focus", focus);
     const stopEvents = ctx.events.subscribe(["photos/asset"], () => {
-      void revalidate();
+      if (timelineStarted) void revalidate();
     });
     const stopRoute = ctx.onRouteChange((next) => {
+      if (redirected) {
+        // The shell tells of the move that left the Albums screen; the timeline is already there.
+        const mine = redirected;
+        redirected = null;
+        if (next.path === mine.path && next.query.toString() === "") return;
+      }
+      const cameFromAlbums = onAlbums;
+      current = next;
+      if (leaveAlbumsWithoutAccess(next)) return;
+      if (albumsAllowed && next.path === ALBUMS_PATH) return;
       if (next.query.toString() !== route.query.toString()) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
@@ -1000,6 +1038,9 @@
         leaveSelecting();
       }
       route = next;
+      // Back from Albums the timeline is as it was left.
+      if (cameFromAlbums && timelineStarted) return;
+      timelineStarted = true;
       void initialize();
     });
     const rowToken = Number.parseFloat(
@@ -1010,7 +1051,11 @@
       getComputedStyle(document.documentElement).getPropertyValue("--touch-target"),
     );
     if (Number.isFinite(touchToken) && touchToken > 0) touchTarget = touchToken;
-    void initialize();
+    if (!onAlbums) {
+      timelineStarted = true;
+      void initialize();
+    }
+    leaveAlbumsWithoutAccess(current);
     return () => {
       window.removeEventListener("focus", focus);
       stopEvents();
@@ -1048,7 +1093,20 @@
   />
 {/snippet}
 
-<main class="photos" aria-label="Photos" data-route={route.path} bind:this={page}>
+<main class="photos" aria-label="Photos" data-route={current.path} bind:this={page}>
+  {#if albumsAllowed}
+    <PhotosNav
+      current={onAlbums ? "albums" : "timeline"}
+      onselect={(section) => {
+        if (section === "albums") ctx.navigate(ALBUMS_PATH);
+        else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
+      }}
+    />
+  {/if}
+  {#if onAlbums}
+    <Albums api={ctx.api} signal={ctx.signal} />
+  {/if}
+  <div class="pane" hidden={onAlbums}>
   <header class="topbar">
     <h1>Photos</h1>
     {#if members}
@@ -1282,6 +1340,7 @@
       onclose={revealActive}
     />
   {/if}
+  </div>
   <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
        inserted together with its message may not be announced. -->
   <p class="announcement" role="status">{announcement}</p>
@@ -1297,6 +1356,15 @@
     background: var(--surface);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  .pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .pane[hidden] {
+    display: none;
   }
   .topbar {
     display: flex;
