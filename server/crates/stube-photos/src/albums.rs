@@ -258,7 +258,7 @@ pub(crate) async fn get(
 const COVER_PROBE: usize = 64;
 
 /// The cover of one album for `principal`, without listing the library: the explicit cover
-/// if it is a live item, then the newest live items by `taken_local`, the greater id first on
+/// if it is a live item that `principal` has not hidden (design D8), then the newest live items by `taken_local`, the greater id first on
 /// a tie, each checked for `library` in turn, up to [`COVER_PROBE`] items. Past that, the
 /// library is listed and the cover chosen as [`held_items`] does.
 ///
@@ -273,16 +273,24 @@ async fn cover_of(
     album: Uuid,
 ) -> Result<Option<Uuid>, Problem> {
     let authz = ctx.authz()?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?
+        .uuid();
     let items: Vec<Uuid> = sqlx::query_scalar(
         "SELECT x.id FROM album_items i JOIN albums a \
            ON a.household_id = i.household_id AND a.id = i.album_id \
          JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
          WHERE i.album_id = $1 AND x.trashed_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                            WHERE s.household_id = x.household_id AND s.asset_id = x.id \
+                              AND s.account_id = $3 AND s.hidden) \
          ORDER BY COALESCE(x.id = a.cover_asset_id, false) DESC, x.taken_local DESC, x.id DESC \
          LIMIT $2",
     )
     .bind(album)
     .bind(i64::try_from(COVER_PROBE).unwrap_or(i64::MAX))
+    .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -296,7 +304,7 @@ async fn cover_of(
         return Ok(None);
     }
     match library_ids(tx, authz, principal, library_limit(ctx)?).await {
-        Ok(library) => Ok(held_items(tx, &[album], &library)
+        Ok(library) => Ok(held_items(tx, &[album], &library, account)
             .await?
             .remove(&album)
             .and_then(|held| held.cover)),
@@ -465,7 +473,7 @@ pub(crate) async fn list(
     }
     let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let mut held = held_items(tx, &ids, &library).await?;
+    let mut held = held_items(tx, &ids, &library, account).await?;
     let items = rows
         .into_iter()
         .map(|row| {
@@ -536,19 +544,23 @@ struct Held {
 }
 
 /// The count and cover of each of `albums` over the photos in `library`. Only items that
-/// are held and not in the trash count. The cover is the explicit `cover_asset_id` when it
+/// are held, not in the trash and not hidden by `account` (design D8) count. The cover is the explicit `cover_asset_id` when it
 /// is one of those items, and otherwise the one with the latest `taken_local`, the greater
 /// id breaking a tie; an album with none has no cover.
 async fn held_items(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
     library: &[Uuid],
+    account: Uuid,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
     let rows: Vec<Held> = sqlx::query_as(
         "WITH held AS (SELECT i.album_id, x.id AS asset_id, x.taken_local \
                          FROM album_items i JOIN assets x \
                            ON x.household_id = i.household_id AND x.id = i.asset_id \
-                        WHERE i.album_id = ANY($1) AND x.id = ANY($2) AND x.trashed_at IS NULL) \
+                        WHERE i.album_id = ANY($1) AND x.id = ANY($2) AND x.trashed_at IS NULL \
+                          AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                                           WHERE s.household_id = x.household_id AND s.asset_id = x.id \
+                                             AND s.account_id = $3 AND s.hidden)) \
          SELECT a.id, count(h.asset_id) AS count, \
                 (array_agg(h.asset_id ORDER BY COALESCE(h.asset_id = a.cover_asset_id, false) DESC, \
                                                h.taken_local DESC, h.asset_id DESC) \
@@ -558,6 +570,7 @@ async fn held_items(
     )
     .bind(albums)
     .bind(library)
+    .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -2081,5 +2094,112 @@ pub(crate) mod tests {
 
         ids.sort_unstable_by(|a, b| b.cmp(a));
         assert_eq!(seen, ids);
+    }
+
+    /// Marks `photo` hidden for `who`: their own state, which no other account shares.
+    pub(crate) async fn hide(tx: &mut HouseholdTx, photo: Uuid, who: &Principal) {
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+             VALUES (core.current_household(), $1, $2, true) \
+             ON CONFLICT (household_id, asset_id, account_id) DO UPDATE SET hidden = true",
+        )
+        .bind(photo)
+        .bind(who.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    async fn summary(h: &Harness, tx: &mut HouseholdTx, who: &Principal) -> (i64, Option<String>) {
+        let page = list(&h.ctx, tx, who, &query(None), MAX_SET).await.unwrap();
+        (page.items[0].count, page.items[0].cover.clone())
+    }
+
+    #[tokio::test]
+    async fn hidden_item_not_counted() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Counts").await;
+        held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let hidden = held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        assert_eq!(summary(&h, &mut tx, &owner).await.0, 2);
+
+        hide(&mut tx, hidden, &owner).await;
+
+        assert_eq!(summary(&h, &mut tx, &owner).await.0, 1);
+    }
+
+    #[tokio::test]
+    async fn hidden_cover_falls_back_to_next_visible() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Covers").await;
+        let oldest = held(&mut tx, album, &owner, "2026-07-12 09:00:00").await;
+        let middle = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let newest = held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+            .bind(middle)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        hide(&mut tx, middle, &owner).await;
+        let explicit = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+        hide(&mut tx, newest, &owner).await;
+        let fallback = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+        hide(&mut tx, oldest, &owner).await;
+        let none = (
+            summary(&h, &mut tx, &owner).await.1,
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().cover,
+        );
+
+        // The hidden explicit cover gives way to the newest visible photo, then the next.
+        assert_eq!(
+            explicit,
+            (Some(global_asset(newest)), Some(global_asset(newest)))
+        );
+        assert_eq!(
+            fallback,
+            (Some(global_asset(oldest)), Some(global_asset(oldest)))
+        );
+        assert_eq!(none, (None, None));
+    }
+
+    #[tokio::test]
+    async fn get_probe_skips_hidden() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        // A library limit of 2 keeps `get` from listing the library past the probe.
+        let tight = harness_with(db, serde_json::from_str(TIGHT).unwrap(), |authz| authz);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&tight, &mut tx, &owner, "Shy").await;
+        let visible = held(&mut tx, album, &owner, "2026-07-01 10:00:00").await;
+        for minute in 0..super::COVER_PROBE + 2 {
+            let taken = format!("2026-07-02 10:{:02}:{:02}", minute / 60, minute % 60);
+            let photo = held(&mut tx, album, &owner, &taken).await;
+            hide(&mut tx, photo, &owner).await;
+        }
+
+        // More hidden, newer photos than the probe checks must not hide the visible one.
+        let got = get(&tight.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(got.cover, Some(global_asset(visible)));
     }
 }
