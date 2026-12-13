@@ -502,6 +502,11 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** a member opens a photo, presses `→` twice and `Esc`
 - **THEN** the third photo was shown and focus returns to its tile
 
+#### Scenario: Swipe between assets
+
+- **WHEN** a member swipes left or right with one finger across the shown photo, by at least 48 px (24 px when quick) and further sideways than up or down
+- **THEN** the next or previous asset is shown as with the arrow keys, releasing a playing clip or an original and keeping focus in the dialog; shorter or vertical drags, a cancelled or two-finger gesture, a drag on the player's controls or a button, a drag at actual size (which pans) and a swipe past the first or last asset do nothing
+
 #### Scenario: HEIC original
 
 - **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
