@@ -444,14 +444,21 @@
     });
   });
 
-  // A resize that changes the columns or the row height keeps the member where they were: the active
-  // tile stays in view when it was, else the scroll stays on the same part of the same month.
-  let laidOut: { columns: number; rowHeight: number; layouts: typeof monthLayouts } | undefined;
+  // A resize keeps the member where they were: the active tile stays in view when it was (judged by
+  // the viewport as it was before the resize), else the scroll stays on the same part of the same
+  // month. A change of the height alone moves no month, so it only reveals a tile that fell out.
+  let laidOut:
+    | { columns: number; rowHeight: number; height: number; layouts: typeof monthLayouts }
+    | undefined;
   $effect(() => {
-    const now = { columns, rowHeight, layouts: monthLayouts };
+    const now = { columns, rowHeight, height: viewportHeight, layouts: monthLayouts };
     const before = laidOut;
     laidOut = now;
-    if (!before || (before.columns === columns && before.rowHeight === rowHeight)) return;
+    if (
+      !before ||
+      (before.columns === columns && before.rowHeight === rowHeight && before.height === viewportHeight)
+    )
+      return;
     untrack(() => {
       const node = viewport;
       if (!node || before.layouts.length !== now.layouts.length) return;
@@ -463,12 +470,12 @@
         gridActive !== undefined &&
         was !== undefined &&
         was.top + headerHeight + Math.floor(gridActive.offset / before.columns) * before.rowHeight <
-          scrollTop + viewportHeight &&
+          scrollTop + before.height &&
         was.top + headerHeight + (Math.floor(gridActive.offset / before.columns) + 1) * before.rowHeight >
           scrollTop;
       const layout = now.layouts[from];
       const earlier = before.layouts[from];
-      if (!wasShown && layout && earlier) {
+      if (!wasShown && layout && earlier && before.layouts !== now.layouts) {
         const next = layout.top + ((scrollTop - earlier.top) / earlier.height) * layout.height;
         node.scrollTop = next;
         scrollTop = next;
