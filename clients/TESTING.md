@@ -61,6 +61,65 @@ system then does needs a device. **Every item here is PENDING: nothing below is
 claimed to work until a person has run it.** Use a library with a few hundred
 items, including a Live Photo, a video and an edited photo.
 
+### iOS limited-library validation target
+
+This test-only entry point calls `PhotoManagerLibrarySource` with the real
+`PhotoManagerPlatform`. It reads the existing permission state and enumerates
+only when that state is already `limited`. It does not request permission,
+invoke `PhotoManager.requestPermission*`, call `scanLibrary`, open media, access
+the backup ledger, or make network requests. It compares the enumerated local
+IDs against an operator-supplied exact fixture set using SHA-256 fingerprints;
+matching only the count is insufficient. The validation target rechecks that
+access is still limited immediately before each page request and once more
+after enumeration; success requires the final check to remain limited. It fails
+closed if a page-boundary check changes. The test's own validation line reports
+only aggregate permission state, count, exact-set match and pass/fail; it does
+not print IDs, hashes, names, contents, paths or exception messages. Flutter,
+Xcode, IDEs and device diagnostics may expose `--dart-define` values or other
+build details. Treat the command, build settings and all diagnostic logs as
+sensitive: enter fingerprints without echo, avoid verbose logging, and do not
+capture or share those logs.
+
+The permission check and PhotoKit query cannot be made atomic by this Dart
+adapter. The operating system may change access after the boundary check; its
+own authorization at query time determines what PhotoKit returns. A passing
+run proves the observed limited state and exact returned fixture set for that
+run, not an atomic guarantee against a concurrent Settings change.
+
+Prerequisites:
+
+- A physical iOS device with a development build/install path available.
+- In iOS Settings, grant Photos access as **Limited Access** and select the
+  known fixture items. Keep a private trusted inventory of those exact items'
+  PhotoKit local identifiers; prepare their lowercase SHA-256 fingerprints
+  locally. Do not put identifiers or fingerprints in source control or logs.
+- Enter the comma-separated fingerprint list when prompted below. An empty or
+  malformed list cannot pass. Do not type the values in a shell command or
+  export statement, which may be saved in shell history.
+
+From `clients/apps/photos`, run on a Mac with Flutter on `PATH` (replace the
+device UDID and use the prepared private fingerprint value):
+
+```sh
+printf 'Enter private fixture fingerprints: '
+stty -echo
+IFS= read -r STUBE_IOS_LIMITED_FIXTURE_SHA256
+stty echo
+printf '\n'
+export STUBE_IOS_LIMITED_FIXTURE_SHA256
+flutter test integration_test/ios_limited_library_validation_test.dart \
+  -d '<ios-device-udid>' \
+  --dart-define="STUBE_IOS_LIMITED_FIXTURE_SHA256=$STUBE_IOS_LIMITED_FIXTURE_SHA256"
+unset STUBE_IOS_LIMITED_FIXTURE_SHA256
+```
+
+The entry point fails unless iOS reports `limited` before enumeration, every
+page boundary remains limited, the complete enumerated ID set equals the known
+fixture set, and the final permission read is still `limited`. A matching count
+or fixture set alone is not proof of success. Do not run this target with full
+access to a personal library. It has not been run on a device; device
+verification remains **PENDING**.
+
 - **Permission states, without prompts.** With access never asked, denied,
   restricted (iOS, with a Screen Time restriction), limited and full, the app
   reports each state and a scan raises no system prompt. On Android, check
