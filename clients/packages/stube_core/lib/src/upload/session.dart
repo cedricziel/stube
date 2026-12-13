@@ -16,6 +16,8 @@ enum UploadSession {
 ///
 /// [revoked] is a revocation the app already knows of (`onSignedOut`). It wins over the
 /// presence: a dead token whose deletion failed stays stored, and is still signed out.
+/// The app must reset it when a sign-in for the account stores a new token; otherwise a
+/// re-signed-in account keeps mapping to [UploadSession.signedOut].
 UploadSession uploadSessionFrom(
   TokenPresence presence, {
   required bool revoked,

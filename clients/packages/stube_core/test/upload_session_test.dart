@@ -57,6 +57,25 @@ class _Auth implements AuthHandler {
   }
 }
 
+/// An `AuthHandler` whose refresh works and whose sign-out fails as the account's can.
+class _SignOutFails implements AuthHandler {
+  _SignOutFails(this.error);
+
+  final Object error;
+
+  @override
+  String? get accessToken => 'access-0';
+
+  @override
+  Future<String?> refresh() async => 'access-1';
+
+  @override
+  Future<void> startStepUp() async {}
+
+  @override
+  Future<void> signOut() async => throw error;
+}
+
 http.StreamedResponse _problem(int status, String type) =>
     http.StreamedResponse(
       Stream.value(
@@ -308,5 +327,129 @@ void main() {
       }
       expect(auth.stepUps, 1);
     });
+  });
+
+  group('a sign-out that fails after a second 401', () {
+    Future<UploadResult> runWith(
+      AuthHandler handler, {
+      Future<UploadSession> Function()? session,
+    }) => ResumableUploader(
+      client: StubeClient(
+        baseUrl: Uri.parse('https://home.example.org'),
+        auth: handler,
+        httpClient: server.client,
+      ),
+      store: store,
+      chunkBytes: 4,
+      newIdempotencyKey: () => 'key',
+      session: session,
+    ).upload(itemKey: 'item', blake3: _hash, size: 10, source: source);
+
+    bool creation(Seen r) => r.method == 'POST' && r.path.endsWith('/uploads');
+
+    test(
+      'a_sign_out_that_fails_is_decided_by_the_probe_or_the_revocation',
+      () async {
+        // The server answers 401 twice, so the client replays the body-less creation, then
+        // signs out; a body is never replayed, so no PATCH is ever sent.
+        for (final (error, revokedKnown) in <(Object, bool)>[
+          (const SignOutBlocked(SignOutBlock.accountLocked), false),
+          (const SignOutBlocked(SignOutBlock.lockUnavailable), false),
+          (const SignOutSecretFailure(revoked: false), false),
+          (const SignOutSecretFailure(revoked: true), true),
+        ]) {
+          for (final (session, kind) in <(UploadSession?, UploadFailureKind)>[
+            (
+              null,
+              revokedKnown
+                  ? UploadFailureKind.signInRequired
+                  : UploadFailureKind.authRetry,
+            ),
+            (
+              UploadSession.alive,
+              revokedKnown
+                  ? UploadFailureKind.signInRequired
+                  : UploadFailureKind.authRetry,
+            ),
+            (
+              UploadSession.indeterminate,
+              revokedKnown
+                  ? UploadFailureKind.signInRequired
+                  : UploadFailureKind.sessionUnavailable,
+            ),
+            (
+              UploadSession.signedOut,
+              revokedKnown
+                  ? UploadFailureKind.signInRequired
+                  : UploadFailureKind.signInRequired,
+            ),
+          ]) {
+            server = FakeUploadServer();
+            server.intercept = (r) => creation(r) ? _unauthenticated() : null;
+            await store.clear('item');
+            var asked = 0;
+
+            final result = await runWith(
+              _SignOutFails(error),
+              session: session == null
+                  ? null
+                  : () async {
+                      asked++;
+                      return session;
+                    },
+            );
+
+            final why = '$error with $session';
+            expect((result as UploadFailure).kind, kind, reason: why);
+            expect(asked, session == null || revokedKnown ? 0 : 1, reason: why);
+            expect(server.requests('PATCH'), isEmpty, reason: why);
+            expect(server.seen.where(creation), hasLength(2), reason: why);
+            expect('$result', isNot(contains('SignOut')), reason: why);
+            expect('$result', isNot(contains('Blocked')), reason: why);
+            final saved = await store.load('item');
+            expect(saved?.idempotencyKey, 'key', reason: 'state kept: $why');
+          }
+        }
+      },
+    );
+
+    test(
+      'a_static_bearer_asks_the_probe_only_for_unauthenticated_not_step_up',
+      () async {
+        for (final (type, asks) in [
+          ('urn:stube:problem:unauthenticated', 1),
+          ('urn:stube:problem:step-up-required', 0),
+        ]) {
+          server = FakeUploadServer();
+          server.intercept = (r) =>
+              r.method == 'PATCH' ? _problem(401, type) : null;
+          await store.clear('item');
+          var asked = 0;
+
+          final result = await ResumableUploader(
+            client: StubeClient(
+              baseUrl: Uri.parse('https://home.example.org'),
+              bearerToken: () => 'static',
+              httpClient: server.client,
+            ),
+            store: store,
+            chunkBytes: 4,
+            newIdempotencyKey: () => 'key',
+            session: () async {
+              asked++;
+              return UploadSession.alive;
+            },
+          ).upload(itemKey: 'item', blake3: _hash, size: 10, source: source);
+
+          expect(
+            (result as UploadFailure).kind,
+            UploadFailureKind.authRetry,
+            reason: type,
+          );
+          expect(asked, asks, reason: type);
+          expect(server.requests('PATCH'), hasLength(1), reason: type);
+        }
+      },
+    );
   });
 }
