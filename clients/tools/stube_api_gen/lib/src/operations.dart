@@ -1,12 +1,24 @@
 import 'document.dart';
+import 'exceptions.dart';
+import 'guard.dart';
 import 'models.dart' show className;
 import 'unsupported.dart';
 
 /// Emits one Dart source per tag: typed methods over the runtime client.
 ///
+/// An operation whose method, request body media or header parameter the generator cannot
+/// express fails generation unless [exceptions] lists it with that gap. With [strict], an
+/// entry naming no operation, or a gap its operation lost, fails too; the command line
+/// always runs strict.
+///
 /// Returns the files by name (`files.dart`, …), sorted by tag.
-Map<String, String> emitOperations(Map<String, Object?> document) {
+Map<String, String> emitOperations(
+  Map<String, Object?> document, {
+  Map<String, GeneratorException> exceptions = generatorExceptions,
+  bool strict = false,
+}) {
   final parsed = ApiDocument(document);
+  guardOperations(parsed, exceptions, strict: strict);
   final operations = <String, List<_Operation>>{};
   final paths = parsed.paths.keys.toList()..sort();
   for (final path in paths) {

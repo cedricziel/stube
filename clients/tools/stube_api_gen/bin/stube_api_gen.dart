@@ -18,7 +18,7 @@ void main(List<String> arguments) {
   try {
     final output = Directory(arguments[1])..createSync(recursive: true);
     File('${output.path}/models.dart').writeAsStringSync(emitModels(document));
-    for (final entry in emitOperations(document).entries) {
+    for (final entry in emitOperations(document, strict: true).entries) {
       File('${output.path}/${entry.key}').writeAsStringSync(entry.value);
     }
   } on UnsupportedSchema catch (error) {
