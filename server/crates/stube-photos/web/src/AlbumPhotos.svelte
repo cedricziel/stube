@@ -51,6 +51,7 @@
     ontitle,
     onstale,
     canRemove = false,
+    onremovalsettled,
     onremoved,
     canSetCover = false,
     albumRevision = 0,
@@ -74,6 +75,11 @@
     onstale: () => Promise<"changed" | "same" | "left">;
     /** Whether the viewer offers "Remove from album": the album is the member's own. */
     canRemove?: boolean;
+    /**
+     * A removal request settled and the album was not left: `changed` when it may have taken photos
+     * out (it said so, or its outcome is unknown), so the list's count is read again.
+     */
+    onremovalsettled?: ((albumId: string, changed: boolean) => void) | undefined;
     /** A photo left the album: the album is read again for its revision and cover. */
     onremoved?: () => void;
     /** Whether the viewer offers "Set as album cover": the album is the member's own. */
@@ -323,13 +329,16 @@
     removeKeys.set(assetId, holder);
     const key = holder.keyFor(id, [assetId]);
     let answer: RemoveAnswer;
+    let changed: boolean;
     try {
       const result = await removeFromAlbum(api, id, [assetId], key, controller.signal);
       holder.release(key);
       removeKeys.delete(assetId);
       answer = removeAnswer(result, assetId);
+      changed = result.removed.length > 0;
     } catch (error) {
-      if (!retriesWithSameKey(error)) {
+      changed = retriesWithSameKey(error);
+      if (!changed) {
         holder.release(key);
         removeKeys.delete(assetId);
       }
@@ -337,6 +346,7 @@
     }
     pending.delete(assetId);
     if (left()) return;
+    onremovalsettled?.(id, changed);
     if (answer.kind === "failed") say(answer.message);
     else await removed(assetId, answer.message);
   }
@@ -495,18 +505,22 @@
     for (const asset of covered) pending.add(asset);
     let message: string;
     let gone: Set<string> | null = null;
+    let changed: boolean;
     try {
       const result = await removeFromAlbum(api, id, covered, key, controller.signal);
       bulkKeys.release(key);
       gone = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
       message = removeSummary(result, chosen.length - covered.length);
+      changed = result.removed.length > 0;
     } catch (error) {
-      if (!retriesWithSameKey(error)) bulkKeys.release(key);
+      changed = retriesWithSameKey(error);
+      if (!changed) bulkKeys.release(key);
       message = bulkRemoveFailure(error);
     }
     for (const asset of covered) pending.delete(asset);
     bulkBusy = false;
     if (left()) return;
+    onremovalsettled?.(id, changed);
     if (gone) drop(gone);
     if (selecting && selection.ids.size === 0) leaveSelecting(false);
     else announcedCount = selection.ids.size;
