@@ -41,7 +41,11 @@ void main() {
       final offenders = <String>[];
       for (final file in Directory('lib').listSync(recursive: true)) {
         if (file is! File || !file.path.endsWith('.dart')) continue;
-        final text = file.readAsStringSync();
+        // Comments may name what the code must not call.
+        final text = file
+            .readAsLinesSync()
+            .where((line) => !line.trimLeft().startsWith('//'))
+            .join('\n');
         for (final call in prompts) {
           if (text.contains(call)) offenders.add('${file.path}: $call');
         }
@@ -89,7 +93,12 @@ void main() {
         PhotoManagerLibrarySource(platform, pageSize: 2),
       );
       expect(assets, hasLength(5));
-      expect(platform.calls, ['page:0:2', 'page:1:2', 'page:2:2']);
+      expect(platform.calls, [
+        'permission',
+        'page:0:2',
+        'page:1:2',
+        'page:2:2',
+      ]);
     });
 
     test('an_exact_multiple_ends_on_an_empty_page', () async {
@@ -97,7 +106,26 @@ void main() {
         for (var i = 0; i < 4; i++) photo('p-$i', 'IMG_$i.JPG'),
       ]);
       await _all(PhotoManagerLibrarySource(platform, pageSize: 2));
-      expect(platform.calls, ['page:0:2', 'page:1:2', 'page:2:2']);
+      expect(platform.calls, [
+        'permission',
+        'page:0:2',
+        'page:1:2',
+        'page:2:2',
+      ]);
+    });
+
+    test('assets_without_access_ask_for_nothing_but_the_permission', () async {
+      for (final state in [
+        PlatformPermission.denied,
+        PlatformPermission.restricted,
+        PlatformPermission.notDetermined,
+      ]) {
+        final platform = FakePhotoLibraryPlatform([
+          photo('p-1', 'IMG_1.JPG'),
+        ], state: state);
+        expect(await _all(PhotoManagerLibrarySource(platform)), isEmpty);
+        expect(platform.calls, ['permission'], reason: '$state');
+      }
     });
 
     test('an_empty_library_streams_nothing', () async {
@@ -114,7 +142,7 @@ void main() {
         pageSize: 2,
       ).assets().first;
       expect(first.localId, 'p-0');
-      expect(platform.calls, ['page:0:2']);
+      expect(platform.calls, ['permission', 'page:0:2']);
     });
 
     test('live_photo_maps_to_a_paired_video', () async {

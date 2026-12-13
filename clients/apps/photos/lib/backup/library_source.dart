@@ -152,8 +152,9 @@ abstract interface class LibrarySource {
   /// The access the person granted.
   Future<LibraryAccess> access();
 
-  /// The assets the app may see, newest first (by when the media was taken),
-  /// as a stream so a large library is never held in memory. Under
+  /// The assets the app may see, newest first (by when the media was taken,
+  /// or the nearest date the platform has), as a stream so a large library is
+  /// never held in memory. Under
   /// [LibraryAccess.limited] these are only the selected items.
   Stream<LibraryAsset> assets();
 

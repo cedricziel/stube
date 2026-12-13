@@ -61,7 +61,9 @@ abstract interface class PhotoLibraryPlatform {
   /// The permission as it stands now, without prompting.
   Future<PlatformPermission> permission();
 
-  /// Page [page] (from 0) of [size] photos and videos, newest first by when
-  /// they were taken; an empty list past the end.
+  /// Page [page] (from 0) of [size] photos and videos, newest first by the
+  /// platform's creation date (approximately: Android's is when the item
+  /// entered MediaStore); an empty list past the end. Every asset the person
+  /// allowed appears, whatever its dates, size or duration.
   Future<List<PlatformAsset>> assetPage({required int page, required int size});
 }
