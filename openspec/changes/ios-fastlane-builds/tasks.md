@@ -15,5 +15,5 @@
 
 - [x] 2.1 Let `lane :testflight` take an optional `app:` option and share one strict version pattern; prove with `scripts/tests/test_fastlane_config.py::test_testflight_lane_defaults_to_both_apps_and_accepts_one_known_app` and `::test_release_version_pattern_is_strict`.
 - [x] 2.2 Add the request check to `ios-signing.yml`, before the signing credentials, so an upload needs a manual dispatch on `main`, app `photos` and a strict version; prove with `::test_signing_workflow_testflight_request_check`.
-- [x] 2.3 Add the opt-in `testflight` and `version` inputs, gate the archive step on them and add the Photos upload step; prove with `::test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch`. Document the steps in `clients/TESTING.md`.
+- [x] 2.3 Add the opt-in `testflight` and `version` inputs, gate the archive step on them, add the Photos upload step and serialize manual Photos uploads in one concurrency group that leaves archive-only runs alone; prove with `::test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch`. Document the steps in `clients/TESTING.md`.
 - [ ] 2.4 Dispatch the workflow once from main with the Photos opt-in and confirm the build reaches internal testers only (owner: coordinator).

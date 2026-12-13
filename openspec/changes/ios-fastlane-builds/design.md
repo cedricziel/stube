@@ -50,6 +50,8 @@ The request check runs first, before any signing credential is read, and passes 
 
 The lane keeps asking for the latest TestFlight build number for that version and adds one. A manual build of `0.1.0` therefore never collides with a later release build of the same version. The lane's `app:` option is optional; without it the lane still builds and uploads both apps, as Release Please expects. Signing stays read-only, and external groups, beta review and App Store submission stay off.
 
+Manual Photos uploads share one concurrency group and queue behind each other; a running upload is never cancelled. GitHub keeps at most one pending run per group, so a third dispatch replaces the pending one. Archive-only runs get a group of their own per run and are not affected. The release workflow is outside this group. Two uploads for the same app and version that run at once can both read build N and pick N+1. App Store Connect then rejects the second upload and overwrites nothing; rerun it. Do not dispatch a manual upload while a Release Please TestFlight job is running.
+
 The alternatives are a second workflow that repeats the signing steps, and triggering Release Please early. The first duplicates credential handling in two places. The second creates a public release and tag for what is only a test build.
 
 ### Separate read-only builds from signing setup
@@ -83,3 +85,4 @@ No database, tables, CloudEvents, REST routes, MCP tools, or app data formats ch
 - [An Apple bundle ID may be unavailable outside this team] → Let the Developer portal report the collision. Do not rename a bundle ID automatically.
 - [A manual upload could reach people outside the household] → The lane keeps `distribute_external: false` and `submit_beta_review: false`, and the request check allows only Photos, from `main`, by manual dispatch.
 - [A mistyped version could take a version number meant for a release] → Require strict `MAJOR.MINOR.PATCH`. Uploads still go to internal testers only, and the next release build number increments from the latest one.
+- [Two uploads could pick the same build number] → Manual Photos uploads queue in one concurrency group. A manual upload and the release job can still overlap, and then App Store Connect rejects the second upload without overwriting the first. Check Actions before dispatching, or rerun the rejected upload.

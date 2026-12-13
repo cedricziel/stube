@@ -103,3 +103,9 @@ gh workflow run ios-signing.yml --ref main -f app=photos -f testflight=true -f v
 The build goes to internal testers only. It is never sent to external groups or
 to review. With the TestFlight box unticked the workflow only archives and
 uploads nothing.
+
+Manual uploads queue behind each other. If a third is dispatched while one runs
+and one waits, it replaces the waiting one; the running upload is never
+cancelled. Do not dispatch an upload while a Release Please TestFlight job is
+running (check Actions). If two uploads for the same version overlap, App Store
+Connect rejects the second one and overwrites nothing; rerun it.
