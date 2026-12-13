@@ -3,6 +3,7 @@
 //! through the core's content service (design D2).
 
 mod albums;
+mod albums_mcp;
 mod albums_rest;
 mod assets;
 pub mod authz;
@@ -60,6 +61,9 @@ impl Module for Photos {
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
+        for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
@@ -91,6 +95,9 @@ impl Module for Photos {
             match action {
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
+                "create_album" | "get_album" => {
+                    albums_mcp::call_tool(module, ctx, action, args).await
+                }
                 _ => assets::call_tool(module, ctx, action, args).await,
             }
         })
