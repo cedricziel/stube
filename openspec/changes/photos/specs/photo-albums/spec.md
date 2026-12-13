@@ -180,3 +180,8 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 
 - **WHEN** a member adds an asset they cannot see, or one they can view but do not hold in their library
 - **THEN** the first is skipped as `not-found` and the second is refused as `forbidden`
+
+#### Scenario: A cover the caller does not hold
+
+- **WHEN** an album's cover asset is trashed or not in the caller's library
+- **THEN** the album's `cover` is `null`
