@@ -35,12 +35,16 @@ class _NotPrivate extends _Page {
 }
 
 class _TryAgain extends _Page {
-  const _TryAgain(this.message, {this.refresh});
+  const _TryAgain(this.message, {this.refresh, this.canRetry = true});
 
   final String message;
 
-  /// A saved server whose sign-in setup could not be confirmed; trying again asks it once more.
+  /// A saved server whose sign-in setup could not be confirmed: trying again asks it once more,
+  /// and the person can always leave for the address screen.
   final Server? refresh;
+
+  /// Whether asking again could plausibly change the answer.
+  final bool canRetry;
 }
 
 class _Connect extends _Page {
@@ -191,7 +195,13 @@ class _AppRootState extends State<AppRoot> {
       }
       services = _services ??= await _build(storage, folder.base);
       if (refresh != null) {
-        await _refresh(services.registry, refresh);
+        final answer = await _refresh(services.registry, refresh);
+        if (answer != null) {
+          if (mounted) {
+            setState(() => _page = answer);
+          }
+          return;
+        }
       }
     } on Object {
       if (mounted) {
@@ -221,14 +231,58 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
-  /// Asks a saved server for its sign-in setup again; a failure leaves the list as it was.
-  Future<void> _refresh(ServerRegistry registry, Server server) async {
+  /// Asks a saved server for its sign-in setup again, once. Null means it answered and the
+  /// restore can go on; anything else is the page that says what the answer was. Every result of
+  /// the registry is mapped here, and nothing is retried on its own.
+  Future<_Page?> _refresh(ServerRegistry registry, Server server) async {
+    final name = canonicalOrigin(server.origin);
+    final AddServerResult result;
     try {
-      await registry.add(server.origin.toString());
+      result = await registry.add(server.origin.toString());
     } on Object {
-      // The restore that follows reports it again.
+      return _unreachable(server);
+    }
+    switch (result) {
+      case ServerAdded():
+        return null;
+      case ServerSwitchRequired(:final publicUrl):
+        return _TryAgain(
+          '$name has moved to ${canonicalOrigin(publicUrl)}. '
+          'Use a different address to sign in there.',
+          refresh: server,
+          canRetry: false,
+        );
+      case AddServerRejected(:final problem):
+        switch (problem) {
+          case AddServerProblem.unreachable:
+            return _unreachable(server);
+          case AddServerProblem.notAStubeServer:
+            return _TryAgain(
+              "$name isn't a Stube server anymore.",
+              refresh: server,
+              canRetry: false,
+            );
+          case AddServerProblem.signInConfigurationInvalid:
+            return _TryAgain(
+              "$name's sign-in setup can't be used.",
+              refresh: server,
+              canRetry: false,
+            );
+          case AddServerProblem.httpsRequired:
+            return _TryAgain(
+              "$name isn't secure, so the app won't use it.",
+              refresh: server,
+              canRetry: false,
+            );
+        }
     }
   }
+
+  static _TryAgain _unreachable(Server server) => _TryAgain(
+    "Couldn't reach ${canonicalOrigin(server.origin)}. "
+    'Check your connection and try again.',
+    refresh: server,
+  );
 
   /// What the person sees after a restore, by a fixed priority. Within a tier the first entry in
   /// restore order wins, and restore order is the order of the accounts file, oldest first, so
@@ -379,9 +433,12 @@ class _AppRootState extends State<AppRoot> {
         message: "Can't keep your account private on this device right now. Try again.",
         onRetry: () => _start(retryGrant: true),
       ),
-      _TryAgain(:final message, :final refresh) => _Message(
+      _TryAgain(:final message, :final refresh, :final canRetry) => _Message(
         message: message,
-        onRetry: () => _start(refresh: refresh),
+        onRetry: canRetry ? () => _start(refresh: refresh) : null,
+        onUseAnotherAddress: refresh == null
+            ? null
+            : () => setState(() => _page = const _Connect()),
       ),
       _Connect(:final notice) => ServerConnectScreen(
         registry: services!.registry,
@@ -428,10 +485,19 @@ class _Centered extends StatelessWidget {
 
 /// Something the app could not do right now, and the button that does it again.
 class _Message extends StatelessWidget {
-  const _Message({required this.message, required this.onRetry});
+  const _Message({
+    required this.message,
+    this.onRetry,
+    this.onUseAnotherAddress,
+  });
 
   final String message;
-  final VoidCallback onRetry;
+
+  /// Null when asking again would not change anything.
+  final VoidCallback? onRetry;
+
+  /// Leaves for the address screen, when that is a way out of this message.
+  final VoidCallback? onUseAnotherAddress;
 
   @override
   Widget build(BuildContext context) {
@@ -453,11 +519,27 @@ class _Message extends StatelessWidget {
             ),
           ),
           SizedBox(height: tokens.space6),
-          FilledButton(
-            onPressed: onRetry,
-            style: touchTarget(),
-            child: const Text('Try again'),
-          ),
+          if (onRetry != null)
+            FilledButton(
+              onPressed: onRetry,
+              style: touchTarget(),
+              child: const Text('Try again'),
+            ),
+          if (onUseAnotherAddress != null) ...<Widget>[
+            if (onRetry != null) SizedBox(height: tokens.space2),
+            if (onRetry == null)
+              FilledButton(
+                onPressed: onUseAnotherAddress,
+                style: touchTarget(),
+                child: const Text('Use a different address'),
+              )
+            else
+              TextButton(
+                onPressed: onUseAnotherAddress,
+                style: touchTarget(),
+                child: const Text('Use a different address'),
+              ),
+          ],
         ],
       ),
     );
