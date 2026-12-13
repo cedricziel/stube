@@ -48,11 +48,14 @@ async function openAt(
     empty = false,
     gate,
     create,
+    finalPage,
   }: {
     empty?: boolean;
     gate?: Promise<void>;
     /** Answers the nth create (from 1) instead of the default 201. */
     create?: (n: number, title: string) => Promise<Response>;
+    /** Holds the final page of albums until it settles. */
+    finalPage?: Promise<void>;
   } = {},
 ) {
   await page.viewport(width, 844);
@@ -88,18 +91,23 @@ async function openAt(
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
     if (url.pathname === "/api/photos/v1/albums" && empty) return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname === "/api/photos/v1/albums")
-      return Promise.resolve(
-        url.searchParams.get("cursor") === "c2"
-          ? json({ items: [album(3), album(4)], next_cursor: null })
-          : json({ items: [album(1), album(2)], next_cursor: "c2" }),
-      );
+    if (url.pathname === "/api/photos/v1/albums") {
+      if (url.searchParams.get("cursor") !== "c2")
+        return Promise.resolve(json({ items: [album(1), album(2)], next_cursor: "c2" }));
+      const last = json({ items: [album(3), album(4)], next_cursor: null });
+      return finalPage ? finalPage.then(() => last) : Promise.resolve(last);
+    }
     return Promise.resolve(json({}));
   };
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
   return { ctx, element, requests, posts };
 }
+
+/** Lets the work the page queued after its last render run, so "nothing moved" is not read too early. */
+const settled = async () => {
+  for (let frame = 0; frame < 3; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+};
 
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
 const optionAt = (index: number): HTMLElement => {
@@ -134,6 +142,62 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 4");
     });
     expect(document.body.textContent).toContain("Album 1");
+  });
+
+  it("final_show_more_keeps_focus_in_albums", async () => {
+    await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 4");
+    });
+    expect(document.querySelector(".more")).toBeNull();
+    const heading = document.querySelector("[data-albums-heading]");
+    expect(heading).not.toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(document.body.textContent).toContain("All albums shown");
+
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+  });
+
+  it("final_show_more_does_not_steal_focus_after_moving_away", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAt(1280, "/albums", { finalPage: held });
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+
+    release();
+
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 4");
+    });
+    await settled();
+    expect(document.activeElement).toBe(navButton("Albums"));
+    expect(document.body.textContent).not.toContain("All albums shown");
   });
 
   it("back_to_albums_closes_viewer_and_page_is_interactive", async () => {

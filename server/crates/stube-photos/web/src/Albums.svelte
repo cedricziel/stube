@@ -26,6 +26,8 @@
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
+  let heading: HTMLElement | undefined = $state();
+  let moreArea: HTMLElement | undefined = $state();
 
   const controller = new AbortController();
   const stop = () => {
@@ -76,9 +78,15 @@
     moreProblem = null;
     try {
       const page = await listAlbums(api, nextCursor, controller.signal);
+      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       items = [...items, ...page.items];
       nextCursor = page.nextCursor;
       more = "idle";
+      if (holdsFocus && page.nextCursor === null) {
+        await tick();
+        heading?.focus();
+        onannounce("All albums shown");
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       moreProblem = asProblem(error);
@@ -119,7 +127,7 @@
   aria-busy={status === "loading" || undefined}
 >
   <div class="head">
-    <h1 class="heading" tabindex="-1" data-albums-heading>Albums</h1>
+    <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
     {#if status === "ready" && items.length > 0}{@render newAlbum()}{/if}
   </div>
   {#if status === "loading"}
@@ -155,7 +163,7 @@
       <p class="more-problem">{moreProblem.title}</p>
     {/if}
     {#if nextCursor !== null}
-      <div class="more">
+      <div class="more" bind:this={moreArea}>
         <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
       </div>
     {/if}
