@@ -168,6 +168,10 @@ class _AppRootState extends State<AppRoot> {
   _Page _page = const _Opening();
   bool _checking = false;
 
+  /// Counts the person's explicit choices (Open). A start that began before a choice never shows
+  /// its result, so the last choice wins over a late restore.
+  int _choice = 0;
+
   @override
   void initState() {
     super.initState();
@@ -240,7 +244,15 @@ class _AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Shows [page] unless the person made a choice after the start whose [turn] this is.
+  void _show(int turn, _Page page) {
+    if (mounted && turn == _choice) {
+      setState(() => _page = page);
+    }
+  }
+
   Future<void> _run({required bool retryGrant, Server? refresh}) async {
+    final turn = _choice;
     setState(() => _page = const _Opening());
     final _Services services;
     try {
@@ -254,50 +266,40 @@ class _AppRootState extends State<AppRoot> {
       _storage = storage;
       final folder = storage.accounts;
       if (folder is! AccountFolderGranted) {
-        if (mounted) {
-          setState(() => _page = const _NotPrivate());
-        }
+        _show(turn, const _NotPrivate());
         return;
       }
       services = _services ??= await _build(storage, folder.base);
       if (refresh != null) {
         final answer = await _refresh(services.registry, refresh);
         if (answer != null) {
-          if (mounted) {
-            setState(() => _page = answer);
-          }
+          _show(turn, answer);
           return;
         }
       }
     } on Object {
-      if (mounted) {
-        setState(
-          () => _page = const _TryAgain(
-            "Photos can't use this phone's storage. Try again.",
-          ),
-        );
-      }
+      _show(
+        turn,
+        const _TryAgain("Photos can't use this phone's storage. Try again."),
+      );
       return;
     }
     final RestoreResult result;
     try {
       result = await services.sessions.restore(services.registry.servers);
     } on Object {
-      if (mounted) {
-        setState(
-          () => _page = const _TryAgain(
-            "Couldn't read your saved sign-in from this phone. Try again.",
-          ),
-        );
-      }
+      _show(
+        turn,
+        const _TryAgain(
+          "Couldn't read your saved sign-in from this phone. Try again.",
+        ),
+      );
       return;
     }
     final selection = result.storage == RestoreStorage.ok
         ? await _usableSelection(services, result)
         : Selection.none;
-    if (mounted) {
-      setState(() => _page = _route(result, services.registry, selection));
-    }
+    _show(turn, _route(result, services.registry, selection));
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
@@ -743,6 +745,7 @@ class _AppRootState extends State<AppRoot> {
       return;
     }
     _opening = true;
+    final turn = ++_choice;
     try {
       final store = _services!.selection;
       try {
@@ -750,9 +753,7 @@ class _AppRootState extends State<AppRoot> {
       } on Object {
         store.noteUnusable('selection_write_failed');
       }
-      if (mounted) {
-        setState(() => _page = _SignedIn(session));
-      }
+      _show(turn, _SignedIn(session));
     } finally {
       _opening = false;
     }
