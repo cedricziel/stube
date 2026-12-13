@@ -25,6 +25,7 @@ use stube_sdk::{BlobError, BlobHash, Problem, RouteMeta, RouteSpec, TxScope};
 use time::OffsetDateTime;
 
 use crate::api::BlobsApiHandle;
+use crate::declare::problem_response;
 use crate::store::BlobStore;
 
 /// The most hashes one check may carry.
@@ -109,17 +110,6 @@ fn components() -> Components {
         components.schemas.insert(name.to_owned(), schema);
     }
     components
-}
-
-/// A problem response (`application/problem+json`) for `description`.
-fn problem_response(description: &str) -> ApiResponse {
-    ApiResponse::builder()
-        .description(description)
-        .content(
-            "application/problem+json",
-            Content::new(Some(RefOr::Ref(Ref::from_schema_name("Problem")))),
-        )
-        .build()
 }
 
 /// A blob hash: 64 lowercase hex characters.

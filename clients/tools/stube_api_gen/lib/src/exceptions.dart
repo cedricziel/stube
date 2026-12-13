@@ -45,6 +45,10 @@ const Map<String, GeneratorException> generatorExceptions = {
     {GeneratorGap.unemittedMethod},
     'OPTIONS is not emitted; the generated client does not discover upload capabilities.',
   ),
+  'createUpload': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    '2026-12-13: Upload-Length, Upload-Complete, Stube-Blake3, Repr-Digest and the interop header are not arguments; the Dart client always creates with an empty body.',
+  ),
   'updateNode': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     '2026-12-13: Files declares If-Match without returning an ETag, so the client has no validator to send; remove this when updateNode documents an ETag.',
