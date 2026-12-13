@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
 import '../token_manager.dart' show SignOutBlocked, SignOutSecretFailure;
+import 'abort.dart';
 import 'failure.dart';
 import 'upload_source.dart';
 import 'wire.dart';
@@ -183,16 +184,27 @@ BlobUploadCompletion verifyReplayedCompletion(
 Future<T> callUpload<T>(
   Future<T> Function() request, {
   SourceGuard? guard,
-  bool Function()? cancelled,
+  RequestAbort? abort,
 }) async {
   try {
-    return await request();
+    final pending = request();
+    return await (abort == null
+        ? pending
+        : Future.any([pending, abort.gaveUp]));
   } on Object catch (error) {
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
-    // The caller's cancellation may still be on its way to the flag that tells it apart.
-    if (error is http.RequestAbortedException) {
+    // An abort that fired ends the request, whatever shape the transport gives its error.
+    final aborted =
+        error is http.RequestAbortedException ||
+        ((abort?.fired ?? false) &&
+            (error is http.ClientException || error is IOException));
+    if (aborted) {
+      // The caller's cancellation may still be on its way to the flag that tells it apart.
       await Future<void>.delayed(Duration.zero);
+      throw (abort?.byCaller ?? false)
+          ? _stop(UploadFailureKind.cancelled)
+          : _stop(UploadFailureKind.timedOut);
     }
     throw switch (error) {
       StubeProblem(:final status, :final type) =>
@@ -208,10 +220,6 @@ Future<T> callUpload<T>(
             : UploadStop(
                 UploadServerFailure(status: status, problemType: type),
               ),
-      http.RequestAbortedException() =>
-        (cancelled?.call() ?? false)
-            ? _stop(UploadFailureKind.cancelled)
-            : _stop(UploadFailureKind.timedOut),
       // A sign-out the client started after a second `401` and the account could not
       // finish: a revocation the server confirmed is a signed-out account, anything else
       // leaves the session probe to say.
@@ -230,6 +238,8 @@ Future<T> callUpload<T>(
       IOException() => _stop(UploadFailureKind.network),
       _ => violation,
     };
+  } finally {
+    abort?.dispose();
   }
 }
 
@@ -244,26 +254,66 @@ final class SourceGuard {
   /// Why the source stopped, once it did.
   UploadFailure? failure;
 
+  /// Called when the transport starts to pull the body and each time the source yields
+  /// bytes: the body is moving.
+  void Function()? onProgress;
+
+  /// Called once the last byte of the body is with the transport.
+  void Function()? onHandedOver;
+
   /// The [length] bytes of [source] from [offset], failing when the source yields more
   /// or fewer.
-  Stream<List<int>> bind(UploadSource source, int offset, int length) async* {
+  ///
+  /// Cancelling the stream cancels the source's own subscription at once, even while the
+  /// source is silent: an aborted request must not leave a file open.
+  Stream<List<int>> bind(UploadSource source, int offset, int length) {
     var seen = 0;
-    try {
-      await for (final chunk in source.open(offset, length)) {
-        seen += chunk.length;
-        if (seen > length) throw const _SourceStopped();
-        yield chunk;
-      }
-    } on _SourceStopped {
-      failure = const UploadFailed(UploadFailureKind.sourceChanged);
-      rethrow;
-    } on Object {
-      failure = const UploadFailed(UploadFailureKind.sourceUnreadable);
-      throw const _SourceStopped();
+    StreamSubscription<List<int>>? subscription;
+    late final StreamController<List<int>> out;
+
+    void stop(UploadFailureKind kind) {
+      failure ??= UploadFailed(kind);
+      unawaited(subscription?.cancel());
+      out
+        ..addError(const _SourceStopped())
+        ..close();
     }
-    if (seen < length) {
-      failure = const UploadFailed(UploadFailureKind.sourceChanged);
-      throw const _SourceStopped();
-    }
+
+    out = StreamController<List<int>>(
+      onListen: () {
+        onProgress?.call();
+        try {
+          subscription = source
+              .open(offset, length)
+              .listen(
+                (chunk) {
+                  seen += chunk.length;
+                  if (seen > length) {
+                    stop(UploadFailureKind.sourceChanged);
+                  } else {
+                    onProgress?.call();
+                    out.add(chunk);
+                    if (seen == length) onHandedOver?.call();
+                  }
+                },
+                onError: (Object _) => stop(UploadFailureKind.sourceUnreadable),
+                onDone: () {
+                  if (seen < length) {
+                    stop(UploadFailureKind.sourceChanged);
+                  } else {
+                    onHandedOver?.call();
+                    out.close();
+                  }
+                },
+              );
+        } on Object {
+          stop(UploadFailureKind.sourceUnreadable);
+        }
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () => subscription?.cancel(),
+    );
+    return out.stream;
   }
 }

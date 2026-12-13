@@ -1,12 +1,15 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
+import 'abort.dart';
 import 'exchange.dart';
 import 'failure.dart';
 import 'session.dart';
 import 'state_store.dart';
+import 'timeouts.dart';
 import 'upload_source.dart';
 import 'wire.dart';
 
@@ -24,6 +27,12 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 /// a saved upload is continued only from the offset an authenticated `HEAD` reports; saved
 /// state for other content or with a path that is not the server's upload route is
 /// discarded, and the upload starts again under a new key. A body is never replayed.
+///
+/// The presence check is sent once per call. When the token is refused, the client has
+/// refreshed it once (or could not) and never replays a body, so the call returns
+/// [UploadFailureKind.authRetry] (or what the session probe makes of it), with the saved
+/// state kept; the next call uses the refreshed token. After an access token expires, the
+/// first call is therefore a retryable `authRetry`.
 ///
 /// Inside one call a lost connection, a timeout or a mismatching offset is mended by asking
 /// the server with `HEAD` where the upload is and resuming from that offset; the creation
@@ -45,6 +54,11 @@ class ResumableUploader {
   ///
   /// [newIdempotencyKey] makes the creation key; the default is 128 random bits.
   ///
+  /// [timeouts] bound every request: one that runs past its deadline is aborted and ends as
+  /// [UploadFailureKind.timedOut], which the call mends with a `HEAD` like any lost
+  /// connection. Run the client on [uploadHttpClient], whose connect timeout bounds the
+  /// phase an abort cannot reach.
+  ///
   /// [session] tells whether the account is still signed in. It is asked once, and only
   /// when a call ends in a `401 unauthenticated` (the client has then refreshed or given
   /// up, and a body is never replayed): [UploadSession.alive] is
@@ -55,14 +69,14 @@ class ResumableUploader {
   /// the saved state. The app resets a known revocation when a new sign-in stores a token
   /// (see [uploadSessionFrom]).
   ResumableUploader({
-    required StubeClient client,
+    required this._client,
     required this._store,
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
     this._session,
+    UploadTimeouts? timeouts,
   }) : chunkBytes = _positive(chunkBytes),
-       _client = client,
-       _core = CoreApi(client),
+       _timeouts = timeouts ?? UploadTimeouts(),
        _newKey = newIdempotencyKey ?? _randomKey;
 
   /// The most bytes one append carries, unless the server advertises a lower
@@ -70,10 +84,10 @@ class ResumableUploader {
   final int chunkBytes;
 
   final StubeClient _client;
-  final CoreApi _core;
   final UploadStateStore _store;
   final String Function() _newKey;
   final Future<UploadSession> Function()? _session;
+  final UploadTimeouts _timeouts;
 
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] (64 lowercase hex
   /// digits), remembering its progress under [itemKey].
@@ -149,7 +163,7 @@ class ResumableUploader {
     cancel.check();
     // Nothing is sent before the store is known to work.
     var state = await _load(itemKey);
-    final claimExpiresAt = await _checkPresent(blake3);
+    final claimExpiresAt = await _checkPresent(blake3, cancel);
     if (claimExpiresAt != null) {
       return UploadAlreadyPresent(
         claimExpiresAt,
@@ -334,10 +348,47 @@ class ResumableUploader {
       state.size == size &&
       (state.uploadPath == null || isUploadRoute(state.uploadPath!));
 
-  Future<DateTime?> _checkPresent(String blake3) async {
-    final answer = await callUpload(
-      () => _core.checkBlobs(body: BlobCheckRequest(hashes: [blake3])),
+  /// Asks whether the server holds [blake3] already, once, under the same deadline and
+  /// abort as every other request.
+  ///
+  /// The generated `checkBlobs` takes no abort trigger, so the check goes through
+  /// [StubeClient.send] and its answer is decoded with the generated types. It is never sent
+  /// again: `send` keeps its own rules for a refused token (one refresh, no replay of a
+  /// body, a sign-out after a refusal that follows a refresh), and a `401` is the failure
+  /// of the call, which the session probe then qualifies.
+  Future<DateTime?> _checkPresent(String blake3, _Cancel cancel) async {
+    cancel.check();
+    final payload = utf8.encode(
+      jsonEncode(BlobCheckRequest(hashes: [blake3]).toJson()),
     );
+    final abort = _abortFor(cancel, _timeouts.request);
+    final response = await callUpload(
+      () => _client.send(
+        'POST',
+        '/api/v1/blobs/check',
+        headers: const {
+          'content-type': 'application/json',
+          'accept': 'application/json',
+        },
+        body: Stream.value(payload),
+        contentLength: payload.length,
+        abortTrigger: abort.trigger,
+      ),
+      abort: abort,
+    );
+    return _presentIn(response, blake3);
+  }
+
+  static DateTime? _presentIn(http.Response response, String blake3) {
+    if (response.statusCode != 200) refuseAnswer(response);
+    final BlobCheckResponse answer;
+    try {
+      answer = BlobCheckResponse.fromJson(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+      );
+    } on Object {
+      throw violation;
+    }
     for (final present in answer.present) {
       if (present.blake3 == blake3) return present.expiresAt;
     }
@@ -383,6 +434,16 @@ class ResumableUploader {
     SourceGuard? guard,
   }) {
     cancel.check();
+    final abort = _abortFor(
+      cancel,
+      contentLength == null
+          ? _timeouts.request
+          : _timeouts.chunk(contentLength),
+      noProgress: guard == null ? null : _timeouts.noProgress,
+    );
+    guard
+      ?..onProgress = abort.touch
+      ..onHandedOver = abort.bodyHandedOver;
     return callUpload(
       () => _client.send(
         method,
@@ -390,12 +451,23 @@ class ResumableUploader {
         headers: {'upload-draft-interop-version': _interopVersion, ...headers},
         body: body,
         contentLength: contentLength,
-        abortTrigger: cancel.trigger,
+        abortTrigger: abort.trigger,
       ),
       guard: guard,
-      cancelled: () => cancel.fired,
+      abort: abort,
     );
   }
+
+  RequestAbort _abortFor(
+    _Cancel cancel,
+    Duration deadline, {
+    Duration? noProgress,
+  }) => RequestAbort(
+    cancel: cancel.trigger,
+    deadline: deadline,
+    grace: _timeouts.abortGrace,
+    noProgress: noProgress,
+  );
 
   static int _positive(int chunkBytes) => chunkBytes > 0
       ? chunkBytes
