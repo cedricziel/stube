@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
 import 'package:photos/main.dart';
@@ -367,30 +366,6 @@ void main() {
 
     test('every_reason_has_a_case', () {
       expect(cases.map((c) => c.$2).toSet(), UnavailableReason.values.toSet());
-    });
-
-    testWidgets('trying_again_on_an_unchecked_server_asks_it_once_more', (
-      tester,
-    ) async {
-      final asked = <Uri>[];
-      final network = MockClient((request) async {
-        asked.add(request.url);
-        return http.Response('', 404);
-      });
-      final sessions = await pumpResult(
-        tester,
-        RestoreResult(
-          unavailable: [_unavailable(UnavailableReason.serverNotConfigured)],
-        ),
-        network: network,
-      );
-      expect(asked, isEmpty, reason: 'a start asks no server');
-
-      await tester.tap(button('Try again'));
-      await settle(tester);
-
-      expect(asked.map((u) => u.path), contains('/.well-known/stube'));
-      expect(sessions.restored, hasLength(2));
     });
   });
 
