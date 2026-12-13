@@ -423,6 +423,8 @@ class _AppRootState extends State<AppRoot> {
               refresh: server,
               canRetry: false,
             );
+          case AddServerProblem.storageFailed:
+            return _notSaved(name, server);
         }
     }
   }
@@ -440,8 +442,8 @@ class _AppRootState extends State<AppRoot> {
   ) async {
     final old = canonicalOrigin(server.origin);
     final moved = canonicalOrigin(proposal.publicUrl);
-    if (proposal.publicUrl.scheme != 'https' &&
-        !(widget.debugServers ?? kDebugMode)) {
+    if (!registry.allowsOrigin(proposal.publicUrl)) {
+      // Plain http beyond loopback is refused before anything is shown or sent.
       return _insecureClaim(server);
     }
     if (!_isCurrent(turn)) {
@@ -490,10 +492,7 @@ class _AppRootState extends State<AppRoot> {
           await store.followPending(origin.toString());
         } on Object {
           store.noteUnusable('selection_write_failed');
-          return _TryAgain(
-            "Couldn't save $origin on this phone. Try again.",
-            refresh: server,
-          );
+          return _notSaved(origin, server);
         }
         return _SignIn(
           followed,
@@ -529,9 +528,18 @@ class _AppRootState extends State<AppRoot> {
             );
           case AddServerProblem.httpsRequired:
             return _insecureClaim(server);
+          case AddServerProblem.storageFailed:
+            return _notSaved(moved, server);
         }
     }
   }
+
+  /// The server answered but this phone could not keep it: asking again can fix it, and so can
+  /// another address.
+  static _TryAgain _notSaved(Uri name, Server server) => _TryAgain(
+    "Couldn't save $name on this phone. Try again.",
+    refresh: server,
+  );
 
   static _TryAgain _insecureClaim(Server server) => _TryAgain(
     "${canonicalOrigin(server.origin)} pointed to an address that isn't "

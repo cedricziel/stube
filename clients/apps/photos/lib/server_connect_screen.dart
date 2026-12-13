@@ -118,7 +118,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           });
         }
       case AddServerRejected(:final problem):
-        _fail(_messageFor(problem));
+        _fail(_messageFor(problem, _address.text.trim()));
       case ServerSwitchRequired():
         final confirmed = await showDialog<bool>(
           context: context,
@@ -261,10 +261,13 @@ String _unexpectedMessage(Object error) => error is TlsException
     : 'Couldn\'t connect to this server. Try again.';
 
 /// What the person reads for each reason the registry refused an address.
-String _messageFor(AddServerProblem problem) => switch (problem) {
-  AddServerProblem.httpsRequired =>
-    'This address is not secure. Use one that starts with https://.',
-  AddServerProblem.notAStubeServer => 'No Stube server answered at this address. Check the spelling and try again.',
-  AddServerProblem.signInConfigurationInvalid => 'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
-  AddServerProblem.unreachable => 'The app could not reach this server. Check the address and your connection, then try again.',
-};
+String _messageFor(AddServerProblem problem, String address) =>
+    switch (problem) {
+      AddServerProblem.storageFailed =>
+        "Couldn't save $address on this phone. Try again.",
+      AddServerProblem.httpsRequired =>
+        'This address is not secure. Use one that starts with https://.',
+      AddServerProblem.notAStubeServer => 'No Stube server answered at this address. Check the spelling and try again.',
+      AddServerProblem.signInConfigurationInvalid => 'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
+      AddServerProblem.unreachable => 'The app could not reach this server. Check the address and your connection, then try again.',
+    };

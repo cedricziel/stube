@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -149,6 +150,23 @@ void main() {
             true,
           ),
           (
+            'could_not_be_saved',
+            (url) async {
+              // The answer is good, but the phone then cannot write the server list.
+              final file = File('${phone.root.path}/servers.json');
+              if (file.existsSync()) {
+                file.deleteSync();
+                Directory(file.path).createSync();
+              }
+              return url.path == '/.well-known/stube'
+                  ? _json(_discovery())
+                  : _json(_openId);
+            },
+            home,
+            "Couldn't save $home on this phone. Try again.",
+            true,
+          ),
+          (
             'not_secure',
             (_) async => http.Response('', 200),
             _plain,
@@ -217,6 +235,7 @@ void main() {
         AddServerProblem.signInConfigurationInvalid,
         AddServerProblem.httpsRequired,
         AddServerProblem.unreachable,
+        AddServerProblem.storageFailed,
       };
       expect(covered, AddServerProblem.values.toSet());
     });
@@ -279,6 +298,6 @@ void main() {
 
 /// The requests one retry makes to the saved address.
 int _requestsFor(String name) => switch (name) {
-  'sign_in_setup_invalid' => 2,
+  'sign_in_setup_invalid' || 'could_not_be_saved' => 2,
   _ => 1,
 };

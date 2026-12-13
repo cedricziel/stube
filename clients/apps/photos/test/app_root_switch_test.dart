@@ -470,23 +470,49 @@ void main() {
       );
     });
 
-    testWidgets('a_debug_build_still_refuses_cleartext_beyond_loopback', (
-      tester,
-    ) async {
-      claim = 'http://moved.example.org';
-      await pump(tester);
-      await tester.tap(retry());
-      await settle(
+    for (final claimed in [
+      'http://moved.example.org',
+      'http://192.168.1.20',
+      'http://127.0.0.2',
+      'http://localhost.moved.example.org',
+    ]) {
+      testWidgets('a_debug_build_does_not_even_ask_about_$claimed', (
         tester,
-        done: () => find.textContaining('Use http').evaluate().isNotEmpty,
-      );
+      ) async {
+        claim = claimed;
+        await pump(tester);
+        await tester.tap(retry());
+        await settle(tester, done: () => text(insecure).evaluate().isNotEmpty);
 
-      await tester.tap(find.textContaining('Use http'));
-      await settle(tester);
+        expect(text(insecure), findsOneWidget);
+        expect(
+          find.textContaining('Use http'),
+          findsNothing,
+          reason: 'no prompt',
+        );
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(asked.where((u) => u.scheme == 'http'), isEmpty);
+      });
+    }
 
-      expect(text(insecure), findsOneWidget);
-      expect(asked.where((u) => u.host == 'moved.example.org'), isEmpty);
-    });
+    for (final claimed in [
+      'http://localhost:8080',
+      'http://127.0.0.1:8080',
+      'http://[::1]:8080',
+      'http://10.0.2.2:8080',
+    ]) {
+      testWidgets('a_debug_build_asks_about_loopback_$claimed', (tester) async {
+        claim = claimed;
+        await pump(tester);
+        await tester.tap(retry());
+        await settle(
+          tester,
+          done: () => find.textContaining('Use http').evaluate().isNotEmpty,
+        );
+
+        expect(find.textContaining('Use http'), findsOneWidget);
+      });
+    }
 
     testWidgets('going_back_from_the_prompt_is_a_choice_not_a_failure', (
       tester,
@@ -682,5 +708,195 @@ void main() {
         expect(text('You chose to follow this server.'), findsOneWidget);
       });
     });
+  });
+
+  group('a server this phone cannot write down', () {
+    /// The servers file turns into a folder, so the next save of the list fails.
+    Future<void> breakServersFile(WidgetTester tester) =>
+        real(tester, () async {
+          final file = File('${phone.root.path}/servers.json');
+          await file.delete();
+          await Directory(file.path).create();
+        });
+
+    Future<void> repairServersFile(WidgetTester tester) =>
+        real(tester, () async {
+          await Directory('${phone.root.path}/servers.json').delete();
+          await FileServerStorage(File('${phone.root.path}/servers.json'))
+              .save([uncheckedServer(home)]);
+        });
+
+    Future<List<Server>> savedServers(WidgetTester tester) => real(
+      tester,
+      () => FileServerStorage(File('${phone.root.path}/servers.json')).load(),
+    );
+
+    testWidgets(
+      'an_answer_that_cannot_be_saved_says_so_and_a_later_try_works',
+      (tester) async {
+        claim = home;
+        await pump(tester);
+        await breakServersFile(tester);
+
+        await tester.tap(retry());
+        await settle(
+          tester,
+          done: () =>
+              find.textContaining("Couldn't save").evaluate().isNotEmpty,
+        );
+
+        expect(
+          text("Couldn't save $home on this phone. Try again."),
+          findsOneWidget,
+        );
+        expect(find.textContaining('SENTINEL'), findsNothing);
+        expect(retry(), findsOneWidget);
+        expect(text('Use a different address'), findsOneWidget);
+
+        await repairServersFile(tester);
+        await tester.tap(retry());
+        await settle(
+          tester,
+          done: () => find.textContaining("Couldn't").evaluate().isEmpty,
+        );
+
+        await elapse(tester);
+
+        expect(find.textContaining("Couldn't"), findsNothing);
+        final saved = await savedServers(tester);
+        expect(saved.single.origin, Uri.parse(home));
+        expect(saved.single.metadata, isNotNull, reason: 'checked at last');
+      },
+    );
+
+    testWidgets('a_switch_that_cannot_be_saved_says_so_and_changes_nothing', (
+      tester,
+    ) async {
+      await pump(tester);
+      await askAgain(tester);
+      final before = accountState();
+      await breakServersFile(tester);
+
+      await tester.tap(text('Use $_moved'));
+      await settle(
+        tester,
+        done: () => find.textContaining("Couldn't save").evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+
+      expect(
+        text("Couldn't save $_moved on this phone. Try again."),
+        findsOneWidget,
+      );
+      expect(retry(), findsOneWidget);
+      expect(text('Use a different address'), findsOneWidget);
+      expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(accountState(), before, reason: 'no account was moved');
+      expect(
+        File('${phone.accounts.path}/selection.json').existsSync(),
+        isFalse,
+        reason: 'nothing is followed that was not saved',
+      );
+
+      await repairServersFile(tester);
+      await askAgain(tester);
+      await tester.tap(text('Use $_moved'));
+      await settle(
+        tester,
+        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+      );
+
+      expect(text('Sign in to $_moved'), findsOneWidget);
+      final saved = await savedServers(tester);
+      expect(saved.map((s) => s.origin.toString()), contains(_moved));
+    });
+  });
+
+  group('every Try again page asks once per tap', () {
+    int discoveries() => asked
+        .where((u) => u.origin == home && u.path == '/.well-known/stube')
+        .length;
+
+    Future<void> keep(WidgetTester tester) async {
+      await tester.tap(text('Keep $home'));
+      await settle(
+        tester,
+        done: () => find.textContaining('Kept').evaluate().isNotEmpty,
+      );
+    }
+
+    Future<void> useIt(WidgetTester tester) async {
+      await tester.tap(text('Use $_moved'));
+      await settle(
+        tester,
+        done: () => find.textContaining('Use $_moved').evaluate().isEmpty,
+      );
+      await elapse(tester);
+    }
+
+    /// How each page is reached from the first Try again page, and what it says.
+    final pages =
+        <String, (Future<void> Function(WidgetTester) reach, String says)>{};
+    pages['unchecked'] = (
+      (tester) async {},
+      "Couldn't check $home right now. Try again.",
+    );
+
+    for (final entry in <String, (_Moved, String)>{
+      'moved_not_a_stube_server': (
+        _Moved.notStube,
+        "$_moved didn't answer like a Stube server, so nothing changed.",
+      ),
+      'moved_unreachable': (
+        _Moved.unavailable,
+        "Couldn't reach $_moved. Check your connection and try again.",
+      ),
+    }.entries) {
+      pages[entry.key] = (
+        (tester) async {
+          moved = entry.value.$1;
+          await askAgain(tester);
+          await useIt(tester);
+        },
+        entry.value.$2,
+      );
+    }
+    pages['kept'] = (
+      (tester) async {
+        await askAgain(tester);
+        await keep(tester);
+      },
+      'Kept $home. Try again to check it, or use a different address.',
+    );
+
+    for (final entry in pages.entries) {
+      testWidgets('${entry.key}_checks_once_for_each_tap', (tester) async {
+        await pump(tester);
+        final (reach, says) = entry.value;
+        await reach(tester);
+        expect(find.textContaining(says), findsOneWidget);
+
+        for (var tap = 1; tap <= 2; tap++) {
+          asked.clear();
+          await tester.tap(retry());
+          await settle(
+            tester,
+            done: () => text('Use $_moved').evaluate().isNotEmpty,
+          );
+          expect(
+            discoveries(),
+            1,
+            reason: 'tap $tap asks the saved server once',
+          );
+          expect(movedRequests(), 0, reason: 'nothing goes there before "Use"');
+          await keep(tester);
+          expect(
+            find.textContaining('Kept'),
+            findsOneWidget,
+            reason: 'tap $tap ends on a page with a way forward',
+          );
+        }
+      });
+    }
   });
 }

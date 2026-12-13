@@ -101,6 +101,13 @@ class _Network {
       requests.where((url) => url.path == '/.well-known/stube').length;
 }
 
+/// A server list this phone cannot write.
+class _FullStorage extends InMemoryServerStorage {
+  @override
+  Future<void> save(List<Server> servers) =>
+      throw const FileSystemException('SENTINEL /data/user/0/servers.json');
+}
+
 void main() {
   late InMemoryServerStorage storage;
   late List<String> announcements;
@@ -285,6 +292,42 @@ void main() {
         semantics.dispose();
       });
     }
+
+    testWidgets('a_server_this_phone_cannot_save_says_so_and_leaks_nothing', (
+      tester,
+    ) async {
+      storage = _FullStorage();
+      const message =
+          "Couldn't save home.example.org on this phone. Try again.";
+      final semantics = tester.ensureSemantics();
+      await pumpScreen(tester, _Network());
+
+      await connect(tester, 'home.example.org');
+
+      expect(
+        find.descendant(of: field(), matching: find.text(message)),
+        findsOneWidget,
+      );
+      expect(announcements, [message], reason: 'announced exactly once');
+      expect(find.textContaining('SENTINEL'), findsNothing);
+      expect(find.textContaining('/data/user'), findsNothing);
+      expect(
+        tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .widget
+            .focusNode
+            .hasFocus,
+        isTrue,
+        reason: 'focus is back on the field',
+      );
+      expect(
+        connectButton(),
+        findsOneWidget,
+        reason: 'the person can try again',
+      );
+      expect(disabled(tester, connectButton()), isFalse);
+      semantics.dispose();
+    });
 
     testWidgets('editing_the_address_clears_the_message', (tester) async {
       await pumpScreen(tester, _Network(status: 404));
