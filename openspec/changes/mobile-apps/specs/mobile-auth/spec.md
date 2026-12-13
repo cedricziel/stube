@@ -61,7 +61,7 @@ Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` a
 #### Scenario: Mismatched state
 
 - **WHEN** the callback's `state` differs from the one the app sent
-- **THEN** the app discards the code, makes no token request and shows "Sign-in failed, try again"
+- **THEN** the app discards the code, makes no token request, keeps nothing and says in plain words that the sign-in did not match this one
 
 #### Scenario: Mix-up attack
 
@@ -71,12 +71,12 @@ Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` a
 #### Scenario: Person cancels
 
 - **WHEN** the person closes the browser sheet
-- **THEN** the app returns to the sign-in screen with no error and nothing stored
+- **THEN** the app returns to the sign-in step, says quietly that sign-in was cancelled, keeps nothing and puts focus back on Sign in
 
 #### Scenario: Access denied by the server
 
 - **WHEN** the callback carries `error=access_denied`
-- **THEN** the app shows "Sign-in was not allowed" and stores nothing
+- **THEN** the app says the server did not let the person in, stores nothing and offers to try again
 
 ### Requirement: Sign-in redirects are claimed per app
 
@@ -171,3 +171,228 @@ Signing out SHALL revoke the refresh token at the server (best effort, which als
 
 - **WHEN** the person signs out and signs in again to the same household
 - **THEN** backup continues from the ledger without uploading already backed-up items
+
+### Requirement: One file says which account opens
+
+The Photos app SHALL keep the account it opens and the server the person chose to follow in one `selection.json` of `{account, pendingServer}` beside the account records. It SHALL write it atomically and one write at a time, and only the person's explicit choice SHALL change it. An account SHALL be named by its key (canonical origin and account id), never by origin alone.
+
+#### Scenario: Two writes in a row
+
+- **WHEN** the person selects one account and then another without waiting
+- **THEN** the file ends with the second account and no temporary file is left
+
+#### Scenario: Two accounts on one server
+
+- **WHEN** two accounts are signed in on the same server and one is selected
+- **THEN** the selection names that account's key and the other account is not opened by the shared origin
+
+### Requirement: Start shows the first page that fits
+
+After a restore the app SHALL show the first that applies: a retry page when account storage is busy or unreadable; the selected account when it is signed in; the sign-in step of a pending server saved on this phone; the page of the selected account when it is signed out or unavailable, with an "Open <other>" choice per other signed-in account; the first signed-in account in the order they were added; the other restore tiers.
+
+#### Scenario: A selected account beats an older live one
+
+- **WHEN** two accounts are signed in, the second is selected, and the app restarts
+- **THEN** the second account opens, before and after the restart
+
+#### Scenario: Selected account signed out
+
+- **WHEN** the selected account needs a new sign-in and another account is signed in
+- **THEN** the selected account's page shows with an "Open <other>" choice, and nothing is selected until the person taps it
+
+#### Scenario: Nothing selected
+
+- **WHEN** no account is selected and two accounts are signed in
+- **THEN** the older account opens
+
+#### Scenario: Storage busy
+
+- **WHEN** account storage is busy and an account is selected
+- **THEN** the retry page shows and the selection is not read
+
+### Requirement: An unusable selection is ignored, not repaired
+
+A pending server that no saved server names, and a selected account that restore did not return, SHALL be ignored for that run, said once in the log as a code without the address, and left in the file. When the file cannot be read the app SHALL route as if nothing was chosen and SHALL refuse every change to the file until it can be read.
+
+#### Scenario: Unknown pending server
+
+- **WHEN** the file names a pending server that is not saved on this phone
+- **THEN** the app asks that address nothing, logs one code, and keeps the entry
+
+#### Scenario: Unreadable file
+
+- **WHEN** `selection.json` cannot be read
+- **THEN** the app routes as if nothing was chosen, leaves the file as it is and refuses to change it
+
+### Requirement: The last explicit action wins
+
+Every explicit action (Try again, Open, a different address, Don't follow) SHALL end what an earlier action started: a restore or save that finishes late SHALL show nothing. Opening an account SHALL show it at once and save the choice after that; when the save fails the account stays open and a quiet notice says the phone could not remember the choice.
+
+#### Scenario: Late result after a newer choice
+
+- **WHEN** the person taps "Open" while a retry of the start is still running
+- **THEN** the account opens and the late restore shows nothing
+
+#### Scenario: The choice cannot be saved
+
+- **WHEN** the person opens an account and the selection cannot be written
+- **THEN** the account stays open with a quiet notice, and the next launch applies the old selection
+
+### Requirement: A moved server is followed only when the person says so
+
+When a saved server reports a `public_url` other than its saved address, the app SHALL ask before contacting the new address and SHALL NOT move, sign out or remove any account on the old address. Choosing the new address SHALL save it and remember it as pending; keeping the old one SHALL change and contact nothing.
+
+#### Scenario: Follow a move
+
+- **WHEN** a saved server answers with a new `public_url` and the person confirms
+- **THEN** the new server is saved and pending, and the old account stays listed and signed in
+
+#### Scenario: Keep the old address
+
+- **WHEN** the person keeps the old address
+- **THEN** nothing is saved or contacted, no selection is written, and the page offers a way out
+
+### Requirement: The pending step offers its exits
+
+The sign-in step of a pending server SHALL offer "Open <name> (already signed in on <new>)" for each account on that server, "Sign in to <new>", "Don't follow <new>" and "Use a different address". "Don't follow" SHALL forget the pending server durably and leave the selected account as it was. Saving another server from the address screen SHALL forget the pending one; saving the pending server itself SHALL keep it.
+
+#### Scenario: Don't follow
+
+- **WHEN** the person taps "Don't follow <new>"
+- **THEN** the pending server is forgotten, the selected account is unchanged, and it stays gone after a relaunch
+
+#### Scenario: Don't follow cannot be saved
+
+- **WHEN** forgetting the pending server fails
+- **THEN** the step stays and says the choice could not be saved, and a relaunch shows the step with its exits
+
+#### Scenario: Another server while pending
+
+- **WHEN** the person saves a different server from the address screen
+- **THEN** the pending server is forgotten and the new server's step shows
+
+### Requirement: A server that cannot be saved is named by its origin
+
+When a server cannot be saved, the message SHALL name it only by its canonical origin, never by what was typed, and no half-saved entry SHALL remain. A release build SHALL never follow a plain-`http` address beyond loopback.
+
+#### Scenario: A typed path and token
+
+- **WHEN** the phone cannot save an address the person typed with a path and a token in it
+- **THEN** the message names the canonical origin only and nothing is left saved
+
+### Requirement: A sign-in has one commit point
+
+A browser sign-in SHALL keep an account only through `AccountSessions.adopt`. The app SHALL call it only when, in the same turn of the event loop, the sign-in is still current: the person has chosen nothing else since it started and its panel is on screen. Closing the app SHALL NOT cancel a call to `adopt` that has started.
+
+#### Scenario: Two taps, one sign-in
+
+- **WHEN** the person taps Sign in twice in the same frame
+- **THEN** the browser opens once
+
+#### Scenario: The commit check
+
+- **WHEN** the browser returns a valid code after the person chose something else
+- **THEN** `adopt` is not called
+
+### Requirement: A sign-in the person left keeps nothing
+
+Until the commit point (phase A) Open, a different address, Don't follow, Back and Try again SHALL stay available, and any of them SHALL abandon the sign-in. An abandoned sign-in, however its browser ends, SHALL NOT adopt, revoke, forget, sign out or write to account storage, keystore or selection, SHALL change nothing on screen, and SHALL log only `sign_in_abandoned`.
+
+#### Scenario: Leaving while the browser is open
+
+- **WHEN** the person opens another account, uses a different address, stops following or goes back while the browser is open, and the browser then returns a valid code
+- **THEN** nothing is adopted, revoked or written, and the page the person chose stays
+
+#### Scenario: The app closes in phase A
+
+- **WHEN** the app closes while the browser is open
+- **THEN** nothing is adopted or written and nothing throws
+
+### Requirement: A sign-in being kept holds the page
+
+From the commit point until `adopt` returns (phase B) every competing action SHALL be disabled with a busy state, including the visible and the system back. When `adopt` succeeds and the page is open the account SHALL open and then be saved as the selection; when it fails the page SHALL say so, the selection SHALL stay, and the person SHALL be able to try again.
+
+#### Scenario: Controls while kept
+
+- **WHEN** `adopt` is running
+- **THEN** Open, Don't follow, Use a different address, Sign in and Back are disabled and the system back does nothing
+
+#### Scenario: Kept
+
+- **WHEN** `adopt` succeeds
+- **THEN** the account opens and is selected
+
+### Requirement: A sign-in finished after the app closed selects nothing
+
+When `adopt` succeeds after the app closed, the account and its secret SHALL stay stored, and nothing SHALL be selected, shown or navigated. No sign-in SHALL remove, sign out, forget or revoke another session, and signing in again as a known account SHALL update it in place.
+
+#### Scenario: Closed during phase B
+
+- **WHEN** the app closes while `adopt` runs and `adopt` then succeeds
+- **THEN** the account and secret are stored, the selection bytes are unchanged and nothing throws
+
+#### Scenario: A signed-in account is untouched
+
+- **WHEN** account A is signed in and the person signs in to account B
+- **THEN** A's record and secret are exactly as they were
+
+#### Scenario: Relaunch
+
+- **WHEN** the app starts after such a sign-in with A (signed in), C (signed out) or nothing selected
+- **THEN** A opens; C's page shows with "Open B" among its choices; the older signed-in account opens, and B only when it is the only one
+
+### Requirement: The app owns the one sign-in above the panels
+
+The sign-in SHALL be owned by the page that holds the panels, so rebuilding a panel or reaching another through the address screen cannot start a second one while one is current. A new sign-in MAY start once the earlier one is abandoned, and the earlier one's late result SHALL be dropped. Everything a sign-in needs SHALL be taken when it starts.
+
+#### Scenario: Back to a rebuilt panel
+
+- **WHEN** the person leaves the panel, returns to a rebuilt one and signs in again while the first browser is open
+- **THEN** a second browser opens and only its result can be kept
+
+#### Scenario: A rebuild that is not a choice
+
+- **WHEN** the page rebuilds with a sign-in current and the person chose nothing
+- **THEN** Sign in stays disabled and no second browser opens
+
+#### Scenario: Another server's panel
+
+- **WHEN** the person moves to the sign-in of server S2 while a sign-in to S1 exchanges its code
+- **THEN** S1's result is not kept under S2, shows nothing on S2's page, and does not disable S2's Sign in
+
+### Requirement: Busy states always clear
+
+After every save the app starts and after every sign-in ends, whether it succeeded, was abandoned, was cancelled, failed or the app closed, the busy and disabled states SHALL clear through the page's own state.
+
+#### Scenario: A save fails late
+
+- **WHEN** Open, Don't follow or an address save finishes late with a failure
+- **THEN** Sign in and the other controls are enabled again
+
+### Requirement: Sign-in diagnostics carry codes only
+
+Logs and notices written for a sign-in SHALL carry codes and plain words only, never an authorization code, `state`, verifier, token, session id, address, email or query.
+
+#### Scenario: Every way a sign-in ends
+
+- **WHEN** a sign-in is abandoned, cancelled, refused, fails or is closed
+- **THEN** the log holds only codes and no notice contains a secret or an address
+
+### Requirement: Back and the typed address
+
+The address screen SHALL show a visible Back when there is a page to go back to, and none otherwise; going back SHALL ask no server anything. While a server is being added neither the visible nor the system back SHALL leave. What was typed SHALL survive a trip away and back and be cleared when the server is saved or an account opens. A message SHALL be read out once, in a live region.
+
+#### Scenario: Back keeps the draft
+
+- **WHEN** the person types an address, leaves for another page and comes back
+- **THEN** the field holds what was typed
+
+#### Scenario: Back while adding
+
+- **WHEN** a server is being added and the person taps Back or uses the system back
+- **THEN** nothing leaves and the saved server is handled when the request ends
+
+#### Scenario: Nothing to go back to
+
+- **WHEN** the address screen is the first page
+- **THEN** it shows no Back

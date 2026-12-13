@@ -17,9 +17,11 @@ Nothing records which surface is built, which has a board, and what each depends
 The register has one row per surface and holds the evidence. Labels are the README's, and task counts exclude nested subtasks. In short:
 
 - **Shipped:** Photos web timeline; web login pages.
-- **Partly built:** the Photos phone connect, restore routing, server switch, sign-in step and signed-in screen (the SDK browser sign-in is built, the onboarding wiring is not); Photos web viewer and albums; the shell's windows, dock, launcher, compact mode and keyboard model; Settings and Admin web; Files web, with its retrofit deferred and no starts.
+- **Partly built:** the Photos phone connect, restore routing, account selection, server switch, sign-in step and signed-in screen (the browser sign-in, account selection, following a moved server and the sign-in outcome copy are built; the sign-in consent safeguards and onboarding are not); Photos web viewer and albums; the shell's windows, dock, launcher, compact mode and keyboard model; Settings and Admin web; Files web, with its retrofit deferred and no starts.
 - **Not built, with a board:** Photos phone Library, Backup, interrupted backup, set cover, compact and tablet albums; General app Home; phone Music playlist.
 - **Not built, no board yet:** the rest of the Photos phone and web surfaces, most of the shell, the public share page, Music web, and the General app's index, switcher and share intents.
+
+**Account and sign-in states need no board.** The account choice and its "Open <other>" choices, the pending-server step with "Don't follow", the sign-in in flight, abandoned or cancelled, quiet notices and Back are built from `ui-components` and tokens already in use, so no board gates them (see the `design-process` spec). A board is commissioned only for a motif they introduce that no component or token covers; the check in design-refresh 3.3 found none.
 
 References that the register adds for phone search (mobile-apps 19.3, search-and-activity 10), phone info (mobile-apps 20.1, photos 10) and General Home (mobile-apps 25.1) do not block those screens.
 
