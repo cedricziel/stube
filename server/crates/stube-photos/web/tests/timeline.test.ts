@@ -4,7 +4,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import type { CollectionEvent } from "@stube/sdk";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
-import { motionUrl, originalUrl, previewUrl, thumbnailUrl } from "../src/timeline.ts";
+import { gridGeometry, motionUrl, originalUrl, previewUrl, thumbnailUrl } from "../src/timeline.ts";
 
 const monthRows = [
   { key: "2026-07", count: 100_000, etag: '"bucket-2026"' },
@@ -268,6 +268,51 @@ describe("Photos timeline", () => {
       expect(refreshed.querySelector("img.thumbnail")).not.toBeNull();
       expect(refreshed.textContent).not.toContain("Preview unavailable");
     });
+  });
+});
+
+describe("Photos grid geometry", () => {
+  const BASE = 192;
+  it("grid_geometry_for_width", () => {
+    const rows: [number, number, number][] = [
+      // width, columns, row height
+      [320, 3, 320 / 3],
+      [390, 3, 130],
+      [559, 3, 559 / 3],
+      [560, 4, 140],
+      [720, 4, 180],
+      [721, 4, 721 / 4],
+      [959, 4, 959 / 4],
+      [960, 5, 192],
+      [1280, 6, 192],
+      [1440, 7, 192],
+    ];
+    for (const [width, columns, rowHeight] of rows) {
+      const geometry = gridGeometry(width, BASE);
+      expect(geometry.columns, `columns at ${String(width)}`).toBe(columns);
+      expect(geometry.rowHeight, `row height at ${String(width)}`).toBeCloseTo(rowHeight, 5);
+    }
+  });
+
+  it("grid_geometry_columns_never_decrease_and_tiles_meet_the_touch_target", () => {
+    let before = 0;
+    for (let width = 200; width <= 2000; width += 1) {
+      const { columns, rowHeight } = gridGeometry(width, BASE);
+      expect(columns).toBeGreaterThanOrEqual(before);
+      before = columns;
+      expect(rowHeight).toBeGreaterThanOrEqual(44);
+      // Up to the desktop rule a tile is square.
+      if (width < 960) expect(rowHeight * columns).toBeCloseTo(width, 5);
+    }
+  });
+
+  it("grid_geometry_squares_tiles_inside_the_padding", () => {
+    expect(gridGeometry(375, BASE, 44, 24)).toEqual({ columns: 3, rowHeight: 117 });
+    expect(gridGeometry(1265, BASE, 44, 48)).toEqual({ columns: 6, rowHeight: 192 });
+  });
+
+  it("grid_geometry_never_returns_no_columns", () => {
+    expect(gridGeometry(0, BASE)).toEqual({ columns: 3, rowHeight: 44 });
   });
 });
 

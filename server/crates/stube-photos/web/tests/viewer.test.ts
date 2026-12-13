@@ -5364,6 +5364,115 @@ describe("Photos preview viewer", () => {
     }
   });
 
+  describe("Phone grid", () => {
+    const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
+    const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
+    const active = () => grid().getAttribute("aria-activedescendant");
+    /** The container is this wide from now on; a resize event tells the grid. */
+    const widen = async (width: number) => {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get: () => width,
+      });
+      window.dispatchEvent(new Event("resize"));
+      await tick();
+    };
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, n) =>
+        asset(n + 1, { taken_local: `2026-07-12T10:00:${String(n % 60).padStart(2, "0")}` }),
+      );
+    async function onPhone(count = 12, width = 390) {
+      const app = open(many(count));
+      await widen(width);
+      await tiles();
+      await waitFor(() => {
+        expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+      });
+      return app;
+    }
+
+    it("arrow_down_moves_by_phone_columns", async () => {
+      await onPhone();
+      grid().focus();
+      await fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+
+      await fireEvent.keyDown(grid(), { key: "ArrowDown" });
+
+      expect(active()).toBe(`asset-${assetId(4)}`);
+      await fireEvent.keyDown(grid(), { key: "ArrowUp" });
+      expect(active()).toBe(`asset-${assetId(1)}`);
+    });
+
+    it("shift_arrow_range_uses_phone_columns", async () => {
+      await onPhone();
+      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(present(tile(1)));
+      grid().focus();
+
+      await fireEvent.keyDown(grid(), { key: "ArrowDown", shiftKey: true });
+
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("4 selected");
+      });
+      expect([1, 2, 3, 4, 5].map((n) => tile(n)?.getAttribute("aria-selected"))).toEqual([
+        "true",
+        "true",
+        "true",
+        "true",
+        "false",
+      ]);
+    });
+
+    it("phone_width_virtualises_rows", async () => {
+      await onPhone(240);
+
+      const rendered = document.querySelectorAll('[role="option"]').length;
+
+      // Three columns of the rows in view plus the buffer, not the 240 tiles of the month.
+      expect(rendered).toBeGreaterThan(0);
+      expect(rendered % 3).toBe(0);
+      expect(rendered).toBeLessThanOrEqual(30);
+      const first = tile(1);
+      expect(first?.style.width).toMatch(/^33\.3/);
+      expect(first?.style.height).toBe("130px");
+    });
+
+    it("resize_keeps_active_tile_visible", async () => {
+      await onPhone(240, 960);
+      const timeline = grid();
+      let top = 0;
+      Object.defineProperty(timeline, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      timeline.focus();
+      await fireEvent.keyDown(timeline, { key: "ArrowRight" });
+      for (let step = 0; step < 20; step += 1) await fireEvent.keyDown(timeline, { key: "ArrowDown" });
+      await fireEvent.scroll(timeline);
+      await waitFor(() => {
+        expect(document.getElementById(active() ?? "")).not.toBeNull();
+      });
+      const before = active();
+
+      await widen(390);
+
+      // The active tile is still rendered and inside the viewport after the columns changed.
+      await waitFor(() => {
+        const node = document.getElementById(active() ?? "");
+        expect(node).not.toBeNull();
+        const tileTop = Number.parseFloat(node?.style.top ?? "NaN");
+        const canvasTop = 64;
+        expect(tileTop + canvasTop).toBeGreaterThanOrEqual(top - 1);
+        expect(tileTop + canvasTop).toBeLessThan(top + 600);
+      });
+      expect(active()).toBe(before);
+    });
+  });
+
   describe("Media type filter", () => {
     const radio = (name: string) => screen.getByRole("radio", { name });
     const checked = (name: string) => (radio(name) as HTMLInputElement).checked;
