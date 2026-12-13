@@ -196,6 +196,11 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** a member has hidden a photo, as their own state, that their album holds or that they try to add
 - **THEN** the album's count, cover and item listing leave it out (a hidden explicit cover gives way to the next visible held photo), the add skips it as `not-found` even if the album already holds it, and an add that only skipped photos changes nothing; another account's hidden flag has no effect on the member
 
+#### Scenario: A Live Photo counts once in an album
+
+- **WHEN** an album holds a Live Photo's still and clip, or only its clip while the member holds the still
+- **THEN** the count, the cover and the item listing treat the pair as one photo, the still, and the clip is not an entry of its own (even while the still is hidden), and adding the clip is skipped as `not-found`; a clip whose pair no longer holds, or whose still is trashed or not in the member's library, is an ordinary photo and is counted, covered and listed alike
+
 #### Scenario: A guest former owner
 
 - **WHEN** an account that owns an album is made a guest, or loses its household role, and reads
