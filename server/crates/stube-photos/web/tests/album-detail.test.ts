@@ -4,6 +4,7 @@ import {
   addSummary,
   addToAlbum,
   albumPath,
+  canonicalAssetIds,
   createAddKeyHolder,
   getAlbum,
   listAlbumAssets,
@@ -197,6 +198,76 @@ describe("createAddKeyHolder", () => {
     expect(retriesWithSameKey(failed(409, "urn:stube:problem:photos:album-limit"))).toBe(false);
     expect(retriesWithSameKey(failed(400, "urn:stube:problem:validation"))).toBe(false);
     expect(retriesWithSameKey(failed(404, "urn:stube:problem:not-found"))).toBe(false);
+  });
+});
+
+describe("an add and its retry", () => {
+  const OTHER = `stube:photos:album:${UUID.replace(/1$/, "9")}`;
+
+  /** The caller's loop: a key for the album and photos, then the add, with every request kept. */
+  function adder(...answers: (Response | Error)[]) {
+    const requests: { readonly key: string; readonly body: string }[] = [];
+    const fetch = vi.fn((_path: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      requests.push({ key: headers["idempotency-key"] ?? "", body: typeof init?.body === "string" ? init.body : "" });
+      const answer = answers[requests.length - 1] ?? reply({ added: [], skipped: [] });
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    });
+    const keys = createAddKeyHolder(() => `key-${String(requests.length + 1)}`);
+    const access = { fetch, mediaUrl: (path: string) => path } satisfies ApiAccess;
+    return {
+      requests,
+      send: (album: string, ids: readonly string[]) =>
+        addToAlbum(access, album, ids, keys.keyFor(album, ids)),
+    };
+  }
+
+  it("add_retry_after_lost_response_sends_identical_body_and_key", async () => {
+    const add = adder(new TypeError("network"));
+
+    await add.send(ALBUM, [asset(2), asset(1)]).catch(() => undefined);
+    await add.send(ALBUM, [asset(1), asset(2), asset(1)]);
+
+    expect(add.requests).toHaveLength(2);
+    expect(add.requests[1]?.key).toBe('"key-1"');
+    expect(add.requests[1]?.key).toBe(add.requests[0]?.key);
+    expect(add.requests[1]?.body).toBe(add.requests[0]?.body);
+  });
+
+  it("changed_asset_set_renews_key", async () => {
+    const add = adder();
+
+    await add.send(ALBUM, [asset(1), asset(2)]);
+    await add.send(ALBUM, [asset(1), asset(2), asset(3)]);
+
+    expect(add.requests[0]?.key).toBe('"key-1"');
+    expect(add.requests[1]?.key).toBe('"key-2"');
+    expect(add.requests[1]?.body).not.toBe(add.requests[0]?.body);
+  });
+
+  it("changed_album_renews_key", async () => {
+    const add = adder();
+
+    await add.send(ALBUM, [asset(1), asset(2)]);
+    await add.send(OTHER, [asset(1), asset(2)]);
+
+    expect(add.requests[0]?.key).toBe('"key-1"');
+    expect(add.requests[1]?.key).toBe('"key-2"');
+  });
+
+  it("add_body_is_canonical", async () => {
+    const add = adder();
+
+    await add.send(ALBUM, [asset(3), asset(1), asset(3), asset(2)]);
+
+    expect(add.requests[0]?.body).toBe(JSON.stringify({ assets: [asset(1), asset(2), asset(3)] }));
+  });
+
+  it("canonical_asset_ids_dedupes_and_sorts_without_touching_the_input", () => {
+    const ids = [asset(2), asset(1), asset(2)];
+
+    expect(canonicalAssetIds(ids)).toEqual([asset(1), asset(2)]);
+    expect(ids).toEqual([asset(2), asset(1), asset(2)]);
   });
 });
 
