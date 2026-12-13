@@ -144,5 +144,50 @@ void main() {
         },
       );
     }
+
+    test(
+      'is_true_when_the_cancel_comes_before_the_clear_of_a_present_blob_starts',
+      () async {
+        await store.save('item', _saved(path: _route(1)));
+        final cancel = Completer<void>();
+        server.intercept = (r) {
+          if (r.path != '/api/v1/blobs/check') return null;
+          // The cancel arrives with the last event of the answer: after the answer is
+          // complete, before the call clears.
+          Stream<List<int>> body() async* {
+            yield utf8.encode(
+              jsonEncode({
+                'present': [
+                  {'blake3': _hash, 'expires_at': '2030-01-02T03:04:05Z'},
+                ],
+                'absent': <String>[],
+              }),
+            );
+            cancel.complete();
+          }
+
+          return http.StreamedResponse(
+            body(),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        };
+
+        final result = await run(cancel: cancel.future);
+
+        expect(result, isA<UploadAlreadyPresent>());
+        expect(
+          result.stateCleanupFailed,
+          isTrue,
+          reason: 'the clear never started',
+        );
+        expect(store.entered, isNot(contains('clear')));
+        expect(
+          await store.load('item'),
+          isNotNull,
+          reason: 'the state is kept',
+        );
+      },
+    );
   });
 }

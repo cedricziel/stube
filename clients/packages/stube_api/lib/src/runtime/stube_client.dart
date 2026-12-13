@@ -191,8 +191,10 @@ class StubeClient {
   /// and stops reading while the socket is full, so a large source is never buffered here
   /// and one whose connection fails is never opened. An error from the source fails the
   /// request. Completing [abortTrigger] before the response arrives closes the connection,
-  /// cancels the source and throws [http.RequestAbortedException]. (On the web, where the
-  /// browser client buffers the body and ignores redirect settings, neither holds.)
+  /// cancels the source and throws [http.RequestAbortedException]. (On the web neither
+  /// holds in full: the browser client reads the whole [body] into memory before it opens
+  /// the connection, and with redirects off it does not return a `3xx`; the browser rejects
+  /// it and the request fails with an [http.ClientException].)
   ///
   /// The exception is a `401` when [auth] is set. `step-up-required` starts the step-up
   /// flow and throws the problem. `unauthenticated` refreshes the token: without a [body]

@@ -20,6 +20,12 @@ bool _creation(Seen r) => r.method == 'POST' && r.path.endsWith('/uploads');
 Future<http.StreamedResponse> _hang() =>
     Completer<http.StreamedResponse>().future;
 
+String _route(int n) => '/api/v1/uploads/${uploadId(n)}';
+
+/// State for an upload the server may have forgotten.
+UploadState _saved({required String path}) =>
+    UploadState(blake3: _hash, size: 10, idempotencyKey: 'k', uploadPath: path);
+
 /// State for other content: the call has to clear it.
 UploadState get _unusable =>
     UploadState(blake3: 'cd' * 32, size: 10, idempotencyKey: 'old');
@@ -154,6 +160,42 @@ void main() {
       expect(storeOps(), ['load', 'clear'], reason: 'no save after the cancel');
       expect(await store.load('item'), isNull);
     });
+
+    test('during_the_clear_of_a_gone_upload_is_followed_by_no_save', () async {
+      await store.save('item', _saved(path: _route(1)));
+      server.forget(uploadId(1));
+      store.entered.clear();
+      final cancel = Completer<void>();
+      store
+        ..held.add('clear')
+        ..onEnter['clear'] = cancel.complete;
+
+      final result = await run(timeouts: patient, cancel: cancel.future);
+
+      expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+      expect(result.stateCleanupFailed, isTrue);
+      store.release('clear');
+      await pumpEventQueue();
+      expect(storeOps(), ['load', 'clear'], reason: 'no save after the cancel');
+      expect(server.seen.where(_creation), isEmpty);
+    });
+
+    test(
+      'just_after_the_clear_of_a_gone_upload_is_followed_by_no_save',
+      () async {
+        await store.save('item', _saved(path: _route(1)));
+        server.forget(uploadId(1));
+        store.entered.clear();
+        final cancel = Completer<void>();
+        store.onDone['clear'] = cancel.complete;
+
+        final result = await run(timeouts: patient, cancel: cancel.future);
+
+        expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+        expect(storeOps(), ['load', 'clear']);
+        expect(server.seen.where(_creation), isEmpty);
+      },
+    );
   });
 
   test(
@@ -248,9 +290,7 @@ void main() {
       final second = run(by: uploader(patient), cancel: cancel.future);
       await pumpEventQueue();
       expect(log.last, 'first call returned', reason: 'the second call waits');
-      log
-        ..add('release')
-        ..length;
+      log.add('release');
       store.release('clear');
       final result = await second;
 
