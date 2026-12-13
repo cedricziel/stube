@@ -281,6 +281,46 @@ class TokenManager {
     }
   }
 
+  /// Whether this account has a refresh token, checked under the account lock.
+  ///
+  /// The lock is what keeps a sign-in's token and record together: while one
+  /// is in progress this waits, and afterwards sees either all of it or none.
+  /// [pending] runs first, inside the lock; when it says a sign-in was left
+  /// unfinished the keystore is not read at all and the result is
+  /// [TokenPresence.pendingAdopt]. [whileLocked] runs next, still inside the
+  /// lock, for the caller to read whatever must agree with the token. The token
+  /// itself is never returned, kept or sent anywhere. Nothing is ever deleted
+  /// or written, whatever the outcome.
+  Future<TokenPresence> presence({
+    Future<bool> Function()? pending,
+    Future<void> Function()? whileLocked,
+    Duration? lockTimeout,
+  }) async {
+    final LockFile lock;
+    try {
+      lock = await _lock(lockTimeout);
+    } on _LockBusy {
+      return TokenPresence.locked;
+    } on LockFileIOError {
+      return TokenPresence.lockUnavailable;
+    }
+    try {
+      if (await pending?.call() ?? false) {
+        return TokenPresence.pendingAdopt;
+      }
+      final String? stored;
+      try {
+        stored = await _secrets.read(_refreshKey);
+      } on Object {
+        return TokenPresence.keystoreUnavailable;
+      }
+      await whileLocked?.call();
+      return stored == null ? TokenPresence.absent : TokenPresence.stored;
+    } finally {
+      await lock.release();
+    }
+  }
+
   /// Rotates the stored refresh token and returns the new access token.
   ///
   /// Returns null when the account is signed out or the request failed; a
@@ -548,6 +588,28 @@ class AdoptSteps {
   /// Runs last, with whether the commit succeeded, to remove the journal.
   /// Never runs after a failed rollback.
   final Future<void> Function(bool committed)? end;
+}
+
+/// What [TokenManager.presence] found.
+enum TokenPresence {
+  /// A refresh token is stored.
+  stored,
+
+  /// No refresh token is stored: the account is signed out.
+  absent,
+
+  /// A sign-in was started and not known to have finished; the keystore was
+  /// not read.
+  pendingAdopt,
+
+  /// Another holder has the account lock.
+  locked,
+
+  /// The account lock could not be taken because of an I/O failure.
+  lockUnavailable,
+
+  /// The keystore could not be read.
+  keystoreUnavailable,
 }
 
 /// What a household switch did.
