@@ -17,6 +17,7 @@ APPS = {
     workspace: File.join(CLIENTS_DIR, "apps/general/ios/Runner.xcworkspace"),
   },
 }.freeze
+RELEASE_VERSION_PATTERN = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/
 
 platform :ios do
   lane :photos do
@@ -37,11 +38,19 @@ platform :ios do
 
   lane :testflight do |options|
     version = options.fetch(:version)
-    unless version.match?(/\A\d+\.\d+\.\d+\z/)
+    unless version.match?(RELEASE_VERSION_PATTERN)
       UI.user_error!("Release version must use MAJOR.MINOR.PATCH")
     end
 
-    APPS.each do |name, app|
+    selected = APPS
+    if options[:app]
+      unless APPS.keys.map(&:to_s).include?(options[:app].to_s)
+        UI.user_error!("Unknown app, use one of: #{APPS.keys.join(", ")}")
+      end
+      selected = APPS.slice(options[:app].to_s.to_sym)
+    end
+
+    selected.each do |name, app|
       build_number = latest_testflight_build_number(
         api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
         app_identifier: app[:bundle_id],
