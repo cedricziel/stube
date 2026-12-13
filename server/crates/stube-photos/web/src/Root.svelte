@@ -8,7 +8,7 @@
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, canUseAlbums, parseAlbumRoute } from "./albums.ts";
+  import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
   import {
     bulkBody,
     bulkFailure,
@@ -17,6 +17,7 @@
     parseResults,
     problemTitle,
   } from "./bulk.ts";
+  import AddToAlbum from "./AddToAlbum.svelte";
   import { emptyState } from "./empty-state.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
@@ -160,6 +161,36 @@
       if (!active || active === document.body) viewport?.focus();
     });
     if (wasSelecting && announceExit) void announce("0 selected");
+  }
+
+  /** The album picker is open for `addIds`, the selection as it was when the member asked. */
+  let adding = $state(false);
+  let addIds: readonly string[] = $state.raw([]);
+  function openAdd(): void {
+    if (bulkBusy || selection.ids.size === 0) return;
+    const block = addBlock(selection.ids.size);
+    if (block !== null) {
+      void announce(block);
+      return;
+    }
+    addIds = [...selection.ids];
+    adding = true;
+  }
+  // The picker answers for the selection it was opened with, on the screen it was opened on. Once
+  // either has gone, so has the picker; an answer that comes later finds it closed and is dropped.
+  $effect(() => {
+    if (!adding) return;
+    const same =
+      selecting &&
+      !onAlbums &&
+      selection.ids.size === addIds.length &&
+      addIds.every((id) => selection.ids.has(id));
+    if (!same) adding = false;
+  });
+  /** The photos are in the album and the picker has closed: select mode ends with the news. */
+  function addDone(message: string): void {
+    leaveSelecting(false);
+    void announce(message);
   }
 
   // The actions on the selection: one write at a time, for the assets as the grid shows them.
@@ -1220,6 +1251,9 @@
             }}
           >{labels.archived}</Button>
         {/if}
+        {#if albumsAllowed}
+          <Button disabled={bulkBusy} onclick={openAdd}>Add to album</Button>
+        {/if}
       </Toolbar>
     </div>
   {/if}
@@ -1357,6 +1391,9 @@
   </div>
   {#if albumsAllowed && compact}
     <PhotosNav variant="bottom" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
+  {/if}
+  {#if albumsAllowed}
+    <AddToAlbum bind:open={adding} api={ctx.api} signal={ctx.signal} ids={addIds} ondone={addDone} />
   {/if}
   <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
        inserted together with its message may not be announced. -->
