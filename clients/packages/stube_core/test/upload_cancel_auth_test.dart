@@ -70,6 +70,7 @@ class _Case {
     this.refreshes = 0,
     this.stepUps = 0,
     this.signOuts = 0,
+    this.sends = 0,
   });
 
   final String name;
@@ -86,6 +87,9 @@ class _Case {
   final int refreshes;
   final int stepUps;
   final int signOuts;
+
+  /// The requests `send` makes by itself while it handles the answer.
+  final int sends;
 }
 
 void main() {
@@ -173,6 +177,7 @@ void main() {
         later: _unauthenticated,
         refreshes: 1,
         signOuts: 1,
+        sends: 1,
       ),
     _Case(
       'a_step_up_required_answer',
@@ -207,6 +212,7 @@ void main() {
         () async {
           final (done, held) = await begin();
           final writes = store.entered.length;
+          final requests = server.seen.length;
 
           cancel.complete();
           await pumpEventQueue();
@@ -222,6 +228,12 @@ void main() {
             reason: 'what StubeClient does with the handler, unchanged',
           );
           expect(
+            server.seen,
+            hasLength(requests + c.sends),
+            reason:
+                'only what StubeClient sends itself, none from the uploader',
+          );
+          expect(
             store.entered.skip(writes),
             isEmpty,
             reason: 'no store step after the cancel',
@@ -230,27 +242,87 @@ void main() {
         },
       );
 
-      test(
-        'is_cancelled_without_asking_the_session_when_it_comes_after_the_grace',
-        () async {
-          final (done, held) = await begin();
+      test('is_cancelled_without_asking_the_session_when_it_comes_after_the_grace', () async {
+        final (done, held) = await begin();
 
-          cancel.complete();
-          await timers.advance(grace);
-          final result = await done;
-          final writes = store.entered.length;
-          held.complete(c.first());
-          await pumpEventQueue();
-          await timers.advance(bounded.request + grace);
+        cancel.complete();
+        await timers.advance(grace);
+        final result = await done;
+        final writes = store.entered.length;
+        final requests = server.seen.length;
+        expect(
+          (auth.refreshes, auth.stepUps, auth.signOuts),
+          (0, 0, 0),
+          reason: 'nothing has answered yet',
+        );
+        held.complete(c.first());
+        await pumpEventQueue();
+        await timers.advance(bounded.request + grace);
 
-          expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
-          expect(probes, 0);
-          expect(store.entered, hasLength(writes), reason: 'no store step');
-          expect(timers.active, 0);
-        },
-      );
+        expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+        expect(probes, 0);
+        // The call is over, but StubeClient is still inside `send` and handles the late
+        // answer as it always does: the handler is called, the uploader is not.
+        expect(
+          (auth.refreshes, auth.stepUps, auth.signOuts),
+          (c.refreshes, c.stepUps, c.signOuts),
+          reason: 'what StubeClient does with a late answer, unchanged',
+        );
+        expect(
+          server.seen,
+          hasLength(requests + c.sends),
+          reason: 'only what StubeClient sends itself',
+        );
+        expect(store.entered, hasLength(writes), reason: 'no store step');
+        expect(timers.active, 0);
+      });
     });
   }
+
+  group('a failure that is not about the token', () {
+    final throwers = <String, Object Function()>{
+      'a_state_error': () => StateError('boom SECRET'),
+      'a_plain_exception': () => Exception('boom SECRET'),
+      'a_format_exception': () => const FormatException('boom SECRET'),
+    };
+    for (final MapEntry(key: name, value: make) in throwers.entries) {
+      for (final inGrace in [true, false]) {
+        test(
+          '${name}_thrown_${inGrace ? 'in' : 'after'}_the_grace_is_cancelled',
+          () async {
+            auth = _Auth();
+            final held = Completer<http.StreamedResponse?>();
+            server.intercept = (r) => _creation(r) ? held.future : null;
+            final done = start();
+            await pumpEventQueue();
+            final writes = store.entered.length;
+            final requests = server.seen.length;
+
+            cancel.complete();
+            if (inGrace) {
+              await pumpEventQueue();
+              held.completeError(make());
+            } else {
+              await timers.advance(grace);
+            }
+            final result = await done;
+            if (!inGrace) {
+              held.completeError(make());
+              await pumpEventQueue();
+            }
+            await timers.advance(bounded.request + grace);
+
+            expect((result as UploadFailure).kind, UploadFailureKind.cancelled);
+            expect('$result', isNot(contains('SECRET')));
+            expect(probes, 0);
+            expect(store.entered, hasLength(writes), reason: 'no store step');
+            expect(server.seen, hasLength(requests), reason: 'no request');
+            expect((auth.refreshes, auth.stepUps, auth.signOuts), (0, 0, 0));
+          },
+        );
+      }
+    }
+  });
 
   test(
     'a_returned_401_with_a_static_token_is_cancelled_in_the_grace',
