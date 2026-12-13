@@ -24,13 +24,15 @@ const defaultUploadChunkBytes = 8 * 1024 * 1024;
 class ResumableUploader {
   /// An uploader over [client] that keeps its progress in the store.
   ///
+  /// Throws [ArgumentError] when [chunkBytes] is not positive, before any request.
+  ///
   /// [newIdempotencyKey] makes the creation key; the default is 128 random bits.
   ResumableUploader({
     required StubeClient client,
     required this._store,
-    this.chunkBytes = defaultUploadChunkBytes,
+    int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
-  }) : assert(chunkBytes > 0, 'a chunk has at least one byte'),
+  }) : chunkBytes = _positive(chunkBytes),
        _client = client,
        _core = CoreApi(client),
        _newKey = newIdempotencyKey ?? _randomKey;
@@ -168,6 +170,14 @@ class ResumableUploader {
     ),
     guard: guard,
   );
+
+  static int _positive(int chunkBytes) => chunkBytes > 0
+      ? chunkBytes
+      : throw ArgumentError.value(
+          chunkBytes,
+          'chunkBytes',
+          'a chunk has at least one byte',
+        );
 
   static String _randomKey() {
     final random = Random.secure();
