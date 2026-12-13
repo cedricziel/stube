@@ -564,14 +564,14 @@ async fn held_items(
     Ok(rows.into_iter().map(|held| (held.id, held)).collect())
 }
 
-fn asset_id(id: Uuid) -> Result<String, Problem> {
+pub(crate) fn asset_id(id: Uuid) -> Result<String, Problem> {
     GlobalId::from_parts("photos", "asset", id)
         .map(|id| id.to_string())
         .map_err(|error| Problem::internal(&error))
 }
 
 /// Whether the caller holds a household role that may use albums: not a guest, not roleless.
-fn holds_role(principal: &Principal) -> bool {
+pub(crate) fn holds_role(principal: &Principal) -> bool {
     matches!(
         principal.membership_role(),
         Some(Role::Owner | Role::Admin | Role::Member)
@@ -593,7 +593,7 @@ struct AlbumRow {
     updated_at: OffsetDateTime,
 }
 
-fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
+pub(crate) fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
     GlobalId::from_parts("photos", "album", id).map_err(|error| Problem::internal(&error))
 }
 
@@ -630,7 +630,7 @@ pub(crate) mod tests {
     use crate::test_support::{begin, household, member, migrated};
 
     #[derive(Debug, Default)]
-    pub(crate) struct ActivityRecorder(Mutex<Vec<NewActivity>>);
+    pub(crate) struct ActivityRecorder(pub(crate) Mutex<Vec<NewActivity>>);
 
     impl Activity for ActivityRecorder {
         fn record<'a>(
@@ -656,7 +656,7 @@ pub(crate) mod tests {
     type Recorded = Vec<(String, Vec<(GlobalId, ChangeKind)>)>;
 
     #[derive(Debug, Default)]
-    pub(crate) struct ChangesRecorder(Mutex<Recorded>);
+    pub(crate) struct ChangesRecorder(pub(crate) Mutex<Recorded>);
 
     impl Changes for ChangesRecorder {
         fn record<'a>(
@@ -715,10 +715,10 @@ pub(crate) mod tests {
 
     pub(crate) struct Harness {
         pub(crate) ctx: ModuleCtx,
-        authz: Arc<dyn Authz>,
-        events: Arc<EventRecorder>,
-        activity: Arc<ActivityRecorder>,
-        changes: Arc<ChangesRecorder>,
+        pub(crate) authz: Arc<dyn Authz>,
+        pub(crate) events: Arc<EventRecorder>,
+        pub(crate) activity: Arc<ActivityRecorder>,
+        pub(crate) changes: Arc<ChangesRecorder>,
     }
 
     pub(crate) fn harness(db: &stube_db::Db) -> Harness {
@@ -771,18 +771,18 @@ pub(crate) mod tests {
         }
     }
 
-    fn new_album(title: &str) -> NewAlbum {
+    pub(crate) fn new_album(title: &str) -> NewAlbum {
         NewAlbum {
             title: title.to_owned(),
             description: None,
         }
     }
 
-    fn id_of(album: &Album) -> Uuid {
+    pub(crate) fn id_of(album: &Album) -> Uuid {
         album.id.parse::<GlobalId>().unwrap().uuid()
     }
 
-    fn status(problem: &Problem) -> u16 {
+    pub(crate) fn status(problem: &Problem) -> u16 {
         problem.status().as_u16()
     }
 
@@ -1314,7 +1314,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn item(tx: &mut HouseholdTx, album: Uuid, asset: Uuid, who: &Principal) {
+    pub(crate) async fn item(tx: &mut HouseholdTx, album: Uuid, asset: Uuid, who: &Principal) {
         sqlx::query(
             "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
              VALUES (core.current_household(), $1, $2, $3)",
@@ -1334,7 +1334,12 @@ pub(crate) mod tests {
         id
     }
 
-    async fn album_of(h: &Harness, tx: &mut HouseholdTx, who: &Principal, title: &str) -> Uuid {
+    pub(crate) async fn album_of(
+        h: &Harness,
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        title: &str,
+    ) -> Uuid {
         id_of(&create(&h.ctx, tx, who, new_album(title)).await.unwrap())
     }
 
@@ -1348,7 +1353,7 @@ pub(crate) mod tests {
         page.items.into_iter().map(|album| album.title).collect()
     }
 
-    fn global_asset(id: Uuid) -> String {
+    pub(crate) fn global_asset(id: Uuid) -> String {
         format!("stube:photos:asset:{id}")
     }
 
