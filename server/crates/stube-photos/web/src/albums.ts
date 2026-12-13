@@ -223,6 +223,102 @@ export async function getAlbum(
   return (await response.json()) as AlbumDetail;
 }
 
+/** The fields an edit sends: only the ones the member changed, the title trimmed. */
+export type AlbumEdit = { title?: string; description?: string };
+
+/**
+ * What saving `draft` over `album` sends. The same draft over the same album is the same bytes, so a
+ * retry under the same `Idempotency-Key` is the same request; an empty edit sends nothing.
+ */
+export function editBody(
+  album: Pick<AlbumDetail, "title" | "description">,
+  draft: AlbumDraft,
+): AlbumEdit {
+  const edit: AlbumEdit = {};
+  const title = draft.title.trim();
+  if (title !== album.title) edit.title = title;
+  if (draft.description !== album.description) edit.description = draft.description;
+  return edit;
+}
+
+/**
+ * Edits an album's title and description. `revision` is the one the member last read: it goes out as
+ * `If-Match`, so an album that has moved on is refused with a 412 and never overwritten. `key` is the
+ * `Idempotency-Key`: a retry of the same request carries the same one, so a lost answer never
+ * records a second edit.
+ */
+export async function updateAlbum(
+  api: ApiAccess,
+  id: string,
+  revision: number,
+  edit: AlbumEdit,
+  key: string,
+  signal?: AbortSignal,
+): Promise<AlbumDetail> {
+  const response = await api.fetch(restPath(id), {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      "if-match": `"${String(revision)}"`,
+      "idempotency-key": `"${key}"`,
+    },
+    body: JSON.stringify(edit),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) return throwProblem(response, "The album could not be saved");
+  return (await response.json()) as AlbumDetail;
+}
+
+/** One `Idempotency-Key` per album, revision and edit: the same request keeps its key. */
+export interface EditKeyHolder {
+  keyFor(album: string, revision: number, edit: AlbumEdit): string;
+  /** Forgets the held key whatever it is: a new opening is a request of its own. */
+  reset(): void;
+  /** Forgets `key` only if it is still the held one. */
+  release(key: string): void;
+}
+
+export function createEditKeyHolder(newKey: () => string = () => crypto.randomUUID()): EditKeyHolder {
+  let held: { readonly request: string; readonly key: string } | null = null;
+  return {
+    keyFor(album, revision, edit) {
+      const request = JSON.stringify([album, revision, edit]);
+      if (held?.request !== request) held = { request, key: newKey() };
+      return held.key;
+    },
+    reset() {
+      held = null;
+    },
+    release(key) {
+      if (held?.key === key) held = null;
+    },
+  };
+}
+
+/** What a failed edit means for the dialog. */
+export type EditFailure =
+  /** The album moved on since it was read: keep the draft, read it again, ask for a second look. */
+  | { readonly kind: "stale" }
+  /** The album is gone or no longer the member's. */
+  | { readonly kind: "gone" }
+  /** The server refused a field. */
+  | { readonly kind: "fields"; readonly errors: DraftErrors & { other?: string } }
+  /** Anything else; `retry` when the same request may pass. */
+  | { readonly kind: "failed"; readonly message: string; readonly retry: boolean };
+
+export function editFailure(error: unknown): EditFailure {
+  if (!(error instanceof ProblemError) || retriesWithSameKey(error))
+    return { kind: "failed", message: "The album couldn't be saved. Try again.", retry: true };
+  if (error.status === 412) return { kind: "stale" };
+  if (error.status === 404 || error.status === 403) return { kind: "gone" };
+  if (error.status === 400) {
+    const errors = serverFieldErrors(error);
+    if (errors.title !== undefined || errors.description !== undefined || errors.other !== undefined)
+      return { kind: "fields", errors };
+  }
+  return { kind: "failed", message: error.title, retry: false };
+}
+
 /**
  * One page of an album's photos, after `cursor` when there is one. It never asks for hidden photos:
  * the server leaves the caller's own hidden photos and a still's paired clip out, and so does this.
