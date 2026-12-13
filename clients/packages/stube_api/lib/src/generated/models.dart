@@ -1871,6 +1871,32 @@ class PhotosAlbum {
   };
 }
 
+/// One page of the photos of an album.
+class PhotosAlbumAssetPage {
+  const PhotosAlbumAssetPage({required this.items, this.nextCursor});
+
+  factory PhotosAlbumAssetPage.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumAssetPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => PhotosTimelineBucketItem.fromJson(
+                item as Map<String, dynamic>,
+              ),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PhotosTimelineBucketItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// One page of the caller's albums.
 class PhotosAlbumPage {
   const PhotosAlbumPage({required this.items, this.nextCursor});

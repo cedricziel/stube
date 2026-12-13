@@ -31,7 +31,6 @@ struct Row {
 }
 
 /// [`list_assets`] in its own household transaction, as the route and the tool call it.
-#[expect(dead_code, reason = "the REST route calls it in the next layer")]
 pub(crate) async fn list_album_assets(
     ctx: &ModuleCtx,
     scope: &TxScope,
