@@ -17,6 +17,18 @@ const album = (n: number) => ({
   updated_at: "2026-07-12T10:00:00Z",
 });
 
+const tile = (n: number) => ({
+  id: `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  taken_local: `2026-07-12T10:00:0${String(n)}`,
+  w: 1200,
+  h: 800,
+  kind: "photo",
+  favourite: false,
+  archived: false,
+  thumbhash: null,
+  thumb_v: "v1",
+});
+
 const mounted: (() => void)[] = [];
 
 afterEach(async () => {
@@ -28,16 +40,21 @@ afterEach(async () => {
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
-/** Opens the timeline at this width, with two pages of albums behind the Albums tab. */
-async function openAt(width: number) {
+/** Opens this route at this width: three photos and two pages of albums behind the Albums tab. */
+async function openAt(width: number, route = "/") {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const requests: string[] = [];
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return Promise.resolve(json({ buckets: [] }));
+    requests.push(url.pathname);
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
+      return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
     if (url.pathname === "/api/photos/v1/albums")
       return Promise.resolve(
         url.searchParams.get("cursor") === "c2"
@@ -48,9 +65,17 @@ async function openAt(width: number) {
   };
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
-  return { ctx, element };
+  return { ctx, element, requests };
 }
 
+const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+const optionAt = (index: number): HTMLElement => {
+  const found = options()[index];
+  if (!found) throw new Error(`no tile ${String(index)}`);
+  return found;
+};
+const timeline = () => document.querySelector('[aria-label="Photo timeline"]');
+const albumsRegion = () => document.querySelector<HTMLElement>('section[aria-label="Albums"]');
 const navButton = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Photos sections"] button')].find(
     (candidate) => candidate.textContent === label,
@@ -58,29 +83,84 @@ const navButton = (label: string) =>
 
 describe("Albums at desktop width", () => {
   it("keyboard_reaches_nav_and_show_more", async () => {
-    await openAt(1280);
-    await waitFor(() => {
-      expect(navButton("Albums")).toBeDefined();
-    });
-    navButton("Timeline")?.focus();
-
-    await userEvent.keyboard("{Tab}");
-    expect(document.activeElement).toBe(navButton("Albums"));
-    await userEvent.keyboard("{Enter}");
+    await openAt(1280, "/albums");
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
-    expect(navButton("Albums")?.getAttribute("aria-current")).toBe("page");
 
-    const more = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent.trim() === "Show more albums",
-    );
-    more?.focus();
-    expect(document.activeElement).toBe(more);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(navButton("Timeline"));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(navButton("Albums"));
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 4");
     });
     expect(document.body.textContent).toContain("Album 1");
+  });
+
+  it("back_to_albums_closes_viewer_and_page_is_interactive", async () => {
+    const { ctx, requests } = await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.click(page.getByRole("button", { name: "Timeline" }));
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(optionAt(0));
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    const active = timeline()?.getAttribute("aria-activedescendant");
+    const fetched = requests.length;
+
+    ctx.navigate("/albums");
+
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    const region = albumsRegion();
+    expect(region).not.toBeNull();
+    expect(region?.closest("[inert]")).toBeNull();
+    await waitFor(() => {
+      expect(region?.contains(document.activeElement)).toBe(true);
+    });
+    await userEvent.keyboard("{ArrowRight}");
+    expect(timeline()?.getAttribute("aria-activedescendant")).toBe(active);
+    expect(requests.slice(fetched).filter((path) => path.includes("/assets/"))).toEqual([]);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(navButton("Albums"));
+    await userEvent.click(page.getByRole("button", { name: "Timeline" }));
+    expect(ctx.calls.navigate.at(-1)?.path).toBe("/");
+    expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("escape_on_albums_keeps_timeline_selection", async () => {
+    const { ctx } = await openAt(1280);
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    await userEvent.click(page.getByRole("button", { name: "Select", exact: true }));
+    await userEvent.click(optionAt(0));
+    await userEvent.click(optionAt(1));
+    const picked = () => document.querySelectorAll('[role="option"][aria-selected="true"]').length;
+    expect(picked()).toBe(2);
+
+    ctx.navigate("/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+    await userEvent.keyboard("{Escape}");
+    expect(timeline()?.contains(document.activeElement)).toBe(false);
+
+    ctx.navigate("/");
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    expect(picked()).toBe(2);
   });
 });
