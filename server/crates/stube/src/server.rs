@@ -1356,6 +1356,12 @@ async fn start_identity_and_modules<'a>(
                 stube_mcp::approvals::PgApprovals::new(services.db.clone()),
             ))),
         );
+        let audit = Arc::new(stube_mcp::audit::Audit::new(
+            Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
+            services.sealer.as_ref(),
+        ));
+        // Throttled and scope-denied calls become rows once their minute closes.
+        stube_mcp::audit::Audit::spawn_flusher(&audit);
         // The gateway's per-IP bucket first: it must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
@@ -1367,6 +1373,7 @@ async fn start_identity_and_modules<'a>(
                         &services.household_modules,
                     ))),
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
+                    Arc::clone(&audit),
                 ),
                 state,
             ),

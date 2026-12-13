@@ -175,6 +175,8 @@ _Alternative rejected:_ passing handler closures to `add_tool`. Closures cannot 
 | `core.mcp_audit`         | Tool call audit, aggregated for throttled and scope-denied calls             |
 | `core.mcp_confirmations` | Consumed confirmation nonces (single use)                                    |
 
+All three ship in `0001_mcp_approvals` (group 4).
+
 ```sql
 CREATE TABLE core.mcp_approvals (
   id                uuid        PRIMARY KEY,               -- UUIDv7; API id stube:core:mcp-approval:<id>
@@ -222,8 +224,8 @@ SELECT core.enable_instance_scope('core.mcp_confirmations', ARRAY['DELETE']);  -
 SELECT core.enable_instance_scope('core.mcp_approvals', ARRAY['DELETE']);      -- household purge
 ```
 
-- **Audit writes:** each `tools/call` that reaches dispatch gets its own row, written in a separate `HouseholdTx` after the call, so rolled-back and cancelled calls are still recorded. Throttled and scope-denied calls feed an in-memory aggregator keyed by (household, account, client, tool, outcome). It flushes one row per key per minute with `count` and a NULL `arguments_hmac`, holds at most 10 000 keys, and folds overflow into tool `*`.
-- **Argument hash:** `arguments_hmac` is HMAC-SHA-256 over the RFC 8785 (JCS) form of the arguments without `idempotency_key`. The key is `Sealer::derive("mcp/audit-hmac/v1", &[])` (R59). Its MAC operation is the one open question below.
+- **Audit writes:** each `tools/call` whose tool the pipeline resolves gets its own row, written in a separate `HouseholdTx` after the call, so rolled-back and cancelled calls are still recorded. That includes calls whose arguments fail validation (outcome `tool_error`). An unknown, disabled or unapproved tool is not audited (D7). The write is spawned and awaited: the request waits for it, but it completes even if the request is dropped, and its failure is logged without reaching the caller. The account and client are resolved before the tool runs, and a call without them fails with `-32603` instead of running unaudited; the bearer layer likewise rejects a token without a non-empty client ID (401 `invalid_token`). `protocol_version` is the `MCP-Protocol-Version` header, else the version negotiated for the session or named in `_meta`, else the newest this host implements. Throttled and scope-denied calls feed an in-memory aggregator keyed by (household, account, client, tool, outcome). A key's window opens at its first call and closes a minute later; a flusher checks every 10 s and writes one row per closed key with `count`, a NULL `arguments_hmac` and `duration_ms` 0 (`protocol_version` is the first call's). The aggregator holds at most 10 000 keys and folds overflow into tool `*`, which adds at most one key per (household, account, client, outcome). The tool name is the request's own when the global catalog has it, else `*`, so a client cannot mint keys with invented names. The household's enablement is not consulted, so the key space stays bounded without reading the enablement cache or the database on the rejection path; a tool of a disabled module is counted under its own name. Counts still open at shutdown are lost. Only tool calls that reach the per-tool limiter are counted: the per-client request limiter in the auth layer runs before the body is read and cannot tell a tool call from any other request.
+- **Argument hash:** `arguments_hmac` is HMAC-SHA-256 over the RFC 8785 (JCS) form of the arguments without `idempotency_key`. The key is `Sealer::derive("mcp/audit-hmac/v1", &[])` (R59), derived once at startup. `DerivedKey::mac` returns a four-byte big-endian key version followed by the 32-byte HMAC; the column holds the HMAC alone, so the version prefix is dropped. The hash is for equality only and is not re-verified across a master key rotation.
 - **Cleanup:** an hourly `InstanceTx` task prunes audit rows older than `audit_retention_days` and expired confirmation nonces. A `dev.stube.core.household.deleted` subscriber purges all three tables in `InstanceTx` (R40).
 
 ### D5. Confirmation of destructive tools
@@ -262,6 +264,8 @@ When the tool's `rest_counterpart` route is `ReplaySealed`, the host passes `Ide
 | GET/DELETE without session                                                                                                                                                                                   | 405 `method-not-allowed`, `Allow: POST`                                   | —                        | —                                                   |
 | Tool problem (`validation` 400, `not-found` 404, `forbidden` 403, `conflict` 409, `precondition-failed` 412, `idempotency-key-reused` 422, `mcp:confirmation-required` 403, `mcp:confirmation-declined` 409) | `isError: true`; problem in a text block and `_meta["dev.stube/problem"]` | same                     | `tool_error` / `confirmation_required` / `declined` |
 | Output fails `outputSchema`, panic, `internal`                                                                                                                                                               | `-32603`, generic message                                                 | same                     | `internal_error`                                    |
+
+The `—` in the Audit column of the unknown-tool row describes calls that reach the pipeline. Throttled and scope-denied calls are rejected earlier, in the peek layer, before the household's enablement is read, so the rejection path stays free of the enablement cache and the database. A tool outside the approval's snapshot is answered first and never counted; a tool of a module the household has disabled is counted by the aggregator under its own name, because only the global catalog is checked; a name the catalog does not have is counted under `*`. This is intentional.
 
 ### D8. Auth surfaces
 
@@ -360,12 +364,7 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 
 ## Migration Plan
 
-1. Forward-only, schema-only migrations embedded in `stube-mcp`:
-   - `0001_mcp_approvals` (group 4)
-   - `0002_mcp_audit` (group 8)
-   - `0003_mcp_confirmations` (group 9)
-
-   Each enables RLS only through core-foundation's helpers.
+1. One forward-only, schema-only migration embedded in `stube-mcp`: `0001_mcp_approvals` (group 4). It holds all three tables (`mcp_approvals`, `mcp_audit`, `mcp_confirmations`) and enables RLS only through core-foundation's helpers. Groups 8 and 9 add behavior over those tables, not migrations.
 
 2. `mcp.enabled` defaults to `false` until group 15, so partial merges never expose an unaudited endpoint.
 3. Rollback: set `mcp.enabled = false`, or restore the pre-upgrade backup and run the previous binary (R23).
@@ -378,4 +377,4 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 
 ## Open Questions
 
-1. **MAC with a derived key:** the audit argument hash needs a keyed MAC. If `DerivedKey` (R59) offers only `seal`/`open`, core-foundation should add `DerivedKey::mac(&[u8]) -> [u8; 32]` (HMAC-SHA-256). The behavior and specs stay the same either way.
+1. **MAC with a derived key:** resolved. `DerivedKey::mac` exists; the version prefix is dropped to fit the 32-byte column (D4, "Argument hash").

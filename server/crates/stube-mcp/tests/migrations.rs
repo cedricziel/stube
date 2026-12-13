@@ -155,3 +155,96 @@ async fn pg_approvals_ignores_a_revoked_row() {
 
     assert!(found.is_none(), "a revoked approval still answered");
 }
+
+/// Inserts an audit row for `household` through `conn`.
+async fn insert_audit(
+    conn: &mut sqlx::PgConnection,
+    household: HouseholdId,
+    account: AccountId,
+) -> Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO core.mcp_audit \
+         (id, household_id, account_id, client_id, tool, outcome, protocol_version, duration_ms) \
+         VALUES ($1, $2, $3, 'agent', 'core_whoami', 'ok', '2026-07-28', 3)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(household)
+    .bind(account)
+    .execute(conn)
+    .await
+}
+
+/// Inserts one audit row for `household` and commits.
+async fn audit(db: &Db, household: HouseholdId, account: AccountId) {
+    let mut tx = tx(db, household).await;
+    insert_audit(tx.conn(), household, account).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Audit rows visible to a transaction in `household`.
+async fn visible_audit(db: &Db, household: HouseholdId) -> i64 {
+    let mut tx = tx(db, household).await;
+    let rows = sqlx::query_scalar("SELECT count(*) FROM core.mcp_audit")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn audit_rls_hides_other_households() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let home = Households::new(db.clone()).create("Home").await.unwrap().id;
+    let other = Households::new(db.clone())
+        .create("Other")
+        .await
+        .unwrap()
+        .id;
+    let alice = account(db, "alice").await;
+    let bob = account(db, "bob").await;
+    audit(db, home, alice).await;
+    audit(db, other, bob).await;
+
+    assert_eq!(
+        visible_audit(db, home).await,
+        1,
+        "a household saw another's audit"
+    );
+    assert_eq!(visible_audit(db, other).await, 1);
+
+    // A household transaction cannot write a row for another household.
+    let mut foreign = tx(db, home).await;
+    let smuggled = insert_audit(foreign.conn(), other, bob).await;
+    assert!(smuggled.is_err(), "a household wrote into another's audit");
+}
+
+#[tokio::test]
+async fn instance_scope_deletes_audit_across_households() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let home = Households::new(db.clone()).create("Home").await.unwrap().id;
+    let other = Households::new(db.clone())
+        .create("Other")
+        .await
+        .unwrap()
+        .id;
+    let alice = account(db, "alice").await;
+    let bob = account(db, "bob").await;
+    audit(db, home, alice).await;
+    audit(db, other, bob).await;
+
+    // Retention and the household purge run in instance scope over every household.
+    let mut instance = db.instance_tx().await.unwrap();
+    let removed = sqlx::query("DELETE FROM core.mcp_audit")
+        .execute(instance.conn())
+        .await
+        .unwrap()
+        .rows_affected();
+    instance.commit().await.unwrap();
+
+    assert_eq!(removed, 2, "instance scope missed another household's rows");
+    assert_eq!(visible_audit(db, home).await, 0);
+    assert_eq!(visible_audit(db, other).await, 0);
+}

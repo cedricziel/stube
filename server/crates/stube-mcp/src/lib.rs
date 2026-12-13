@@ -1,7 +1,9 @@
 //! The MCP host: the contribution rules a module's tools, resources and prompts must
 //! satisfy (mcp-host design D3), and the endpoint that serves them.
 
+pub mod aggregate;
 pub mod approvals;
+pub mod audit;
 pub mod auth;
 pub mod catalog;
 pub mod config;

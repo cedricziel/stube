@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
@@ -73,8 +74,11 @@
       untrack(() => {
         void load();
       });
-    } else if (returnTo !== null) {
-      void returnFocus();
+    } else {
+      if (returnTo !== null) void returnFocus();
+      untrack(() => {
+        if (dirty.size > 0) void refreshCounts();
+      });
     }
   });
 
@@ -118,11 +122,14 @@
     status = "loading";
     problem = null;
     try {
+      const sentAt = stamp();
       const page = await listAlbums(api, null, controller.signal);
       read(page.items);
       items = page.items;
       nextCursor = page.nextCursor;
+      pagesLoaded = 1;
       status = "ready";
+      distrust(page.items, sentAt);
     } catch (error) {
       if (controller.signal.aborted) return;
       problem = asProblem(error);
@@ -136,6 +143,7 @@
     more = "loading";
     moreProblem = null;
     try {
+      const sentAt = stamp();
       const page = await listAlbums(api, nextCursor, controller.signal);
       const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
@@ -144,6 +152,8 @@
       read(added);
       items = [...items, ...added];
       nextCursor = page.nextCursor;
+      pagesLoaded += 1;
+      distrust(added, sentAt);
       more = "idle";
       if (holdsFocus && page.nextCursor === null) {
         await tick();
@@ -188,6 +198,7 @@
     const newer = entry.revision === null ? sentAt > entry.readAt : album.revision > entry.revision;
     if (!newer) return;
     entry.revision = album.revision;
+    entry.readAt = stamp();
     items = [
       {
         ...held,
@@ -198,6 +209,126 @@
       },
       ...items.filter((item) => item.id !== album.id),
     ];
+  }
+
+  /**
+   * The albums whose count is not known to be current, by the stamp at which the removal that
+   * moved it settled. The count is the owner's listing count, which the server alone knows (hidden
+   * photos and paired clips are withheld), so it is never worked out from what was removed: it is
+   * not shown until a read of the list sent after the removal has brought it.
+   */
+  const dirty = new SvelteMap<string, number>();
+  /** Dirty albums whose count could not be read; they are tried again on the next return. */
+  const unavailable = new SvelteSet<string>();
+  /** The pages of the list the member has loaded; a read for counts goes one page further. */
+  let pagesLoaded = 0;
+  /** The removals sent and not yet settled, by album: a count is not known while one is out. */
+  const pending = new SvelteMap<string, number>();
+  let refreshing = false;
+  let again = false;
+  /** When a removal that took photos out last settled, by album, held or not. */
+  const changedAt: Record<string, number> = {};
+
+  /** A removal from `albumId` was sent: its count is not known until it settles and is read. */
+  function removalStart(albumId: string): void {
+    if (controller.signal.aborted) return;
+    pending.set(albumId, (pending.get(albumId) ?? 0) + 1);
+  }
+
+  /**
+   * A removal from `albumId` settled, by an answer or a failure. When it may have taken photos out
+   * (it said so, or nothing says it did not), the album's count is dirty until a read sent after
+   * this moment has brought it, and a list that is on screen reads it at once and silently.
+   */
+  function removalSettled(albumId: string, changed: boolean): void {
+    // The section was left: the next time it is shown, the list is read afresh.
+    if (controller.signal.aborted) return;
+    const outstanding = (pending.get(albumId) ?? 1) - 1;
+    if (outstanding > 0) pending.set(albumId, outstanding);
+    else pending.delete(albumId);
+    // Whether or not the list holds the album yet: a page that was sent before this is stale.
+    if (changed) changedAt[albumId] = stamp();
+    if (changed && items.some((item) => item.id === albumId)) {
+      dirty.set(albumId, changedAt[albumId] ?? stamp());
+      unavailable.delete(albumId);
+    }
+    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
+    // may have been the one that kept an earlier change from being read.
+    if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
+  }
+
+  /**
+   * Page reads answer after they were sent. An album on one whose removal settled after it was sent
+   * (or is still out) comes with the count it had before: it is dirty, not shown, and read again.
+   */
+  function distrust(listed: readonly AlbumSummary[], sentAt: number): void {
+    for (const item of listed) {
+      const settledAt = changedAt[item.id] ?? 0;
+      if (!pending.has(item.id) && settledAt <= sentAt) continue;
+      dirty.set(item.id, stamp());
+      unavailable.delete(item.id);
+    }
+    if (dirty.size > 0 && route.kind === "list") void refreshCounts();
+  }
+
+  /**
+   * Reads the list from its first page to look up the dirty albums, and puts each one's count in
+   * place: no album moves, none is added, the cursor and the other entries are left alone. A removal
+   * only moves an album up the list, so the pages the member has loaded plus one are enough unless
+   * more changes than that landed meanwhile; then the count stays unavailable, and is tried again
+   * on the next return. The words of an entry change only under the newer-only rule.
+   */
+  async function refreshCounts(): Promise<void> {
+    if (refreshing) {
+      again = true;
+      return;
+    }
+    const held = new SvelteSet(items.map((item) => item.id));
+    for (const id of [...dirty.keys()]) if (!held.has(id)) dirty.delete(id);
+    if (dirty.size === 0) return;
+    refreshing = true;
+    const sentAt = stamp();
+    const targets = new Map(dirty);
+    const missing = new SvelteSet(targets.keys());
+    for (const id of missing) unavailable.delete(id);
+    try {
+      let cursor: string | null = null;
+      for (let pages = 0; pages < pagesLoaded + 1 && missing.size > 0; pages += 1) {
+        const answer = await listAlbums(api, cursor, controller.signal);
+        if (controller.signal.aborted) return;
+        for (const fresh of answer.items) {
+          const settledAt = targets.get(fresh.id);
+          if (settledAt === undefined || !missing.delete(fresh.id)) continue;
+          // A read sent before the removal settled says nothing about it.
+          if (sentAt <= settledAt || dirty.get(fresh.id) !== settledAt || pending.has(fresh.id))
+            continue;
+          countRead(fresh, sentAt);
+          dirty.delete(fresh.id);
+        }
+        if (answer.nextCursor === null) break;
+        cursor = answer.nextCursor;
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+    } finally {
+      refreshing = false;
+    }
+    for (const id of missing) if (dirty.has(id)) unavailable.add(id);
+    // A removal that settled while this read was out, or that this read was sent before, is read
+    // again once: the one refresh in flight and at most one behind it.
+    const behind = again || [...dirty.values()].some((settledAt) => settledAt > sentAt);
+    again = false;
+    if (behind && route.kind === "list" && !controller.signal.aborted) void refreshCounts();
+  }
+
+  /** The fresh entry's count goes in place; its words too, when the read is newer than the entry. */
+  function countRead(fresh: AlbumSummary, sentAt: number): void {
+    const entry = seen[fresh.id];
+    const newer = entry !== undefined && sentAt > entry.readAt;
+    items = items.map((held) =>
+      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count },
+    );
+    if (newer) seen[fresh.id] = { revision: null, readAt: stamp() };
   }
 
   /** The album a create made while the list was in error; the list is read again for it. */
@@ -254,7 +385,7 @@
 {#if route.kind !== "list"}
   <AlbumDetailScreen
     {api}
-    {signal}
+    signal={controller.signal}
     id={route.kind === "detail" ? route.id : null}
     onback={() => {
       onnavigate(ALBUMS_PATH);
@@ -262,6 +393,8 @@
     {openFile}
     {onannounce}
     onedited={edited}
+    onremovalstart={removalStart}
+    onremovalsettled={removalSettled}
   />
 {:else}
 <section
@@ -307,7 +440,10 @@
               {/if}
             </span>
             <span class="title">{album.title}</span>
-            <span class="count">{countLabel(album.count)}</span>
+            <span class="count"
+              >{#if unavailable.has(album.id) && !pending.has(album.id)}Count unavailable{:else if dirty.has(album.id) || pending.has(album.id)}Updating
+                count…{:else}{countLabel(album.count)}{/if}</span
+            >
           </button>
         </li>
       {/each}

@@ -227,10 +227,11 @@ describe("Removing a photo from an album in the viewer", () => {
 });
 
 describe("The albums list after a removal", () => {
-  it("shows_the_cover_the_album_has_now_and_leaves_the_count_alone", async () => {
+  it("shows_the_cover_and_the_count_the_album_has_now", async () => {
     let cleared = false;
     const app = open(ALBUMS_PATH, {
-      albums: () => pageOf([album(1, { cover: asset(1), count: 3 })]),
+      albums: () =>
+        pageOf([album(1, { cover: cleared ? asset(2) : asset(1), count: cleared ? 1 : 2 })]),
       detail: () =>
         json(detailOf(1, { cover: cleared ? asset(2) : asset(1), revision: cleared ? 2 : 1 })),
       assets: () => pageOf([day(1), day(2)].filter((p) => !cleared || p.id !== asset(1))),
@@ -253,6 +254,8 @@ describe("The albums list after a removal", () => {
     await screen.findByRole("heading", { level: 1, name: "Albums" });
     const back = (await screen.findByText("Album 1")).closest("li") as HTMLElement;
     expect(back.querySelector("img")?.getAttribute("src")).toContain(asset(2).slice(-12));
-    expect(within(back).getByText("3 items")).not.toBeNull();
+    await waitFor(() => {
+      expect(within(back).getByText("1 item")).not.toBeNull();
+    });
   });
 });
