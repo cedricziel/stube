@@ -1835,6 +1835,7 @@ class PhotosAlbum {
     required this.sort,
     required this.title,
     required this.updatedAt,
+    this.etag,
   });
 
   factory PhotosAlbum.fromJson(Map<String, dynamic> json) => PhotosAlbum(
@@ -1847,6 +1848,7 @@ class PhotosAlbum {
     sort: json['sort'] as String,
     title: json['title'] as String,
     updatedAt: DateTime.parse(json['updated_at'] as String),
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final String? cover;
@@ -1858,6 +1860,7 @@ class PhotosAlbum {
   final String sort;
   final String title;
   final DateTime updatedAt;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     if (cover != null) 'cover': cover!,
     'created_at': createdAt.toUtc().toIso8601String(),
@@ -2528,6 +2531,29 @@ class PhotosTimelineBucketList {
   final List<PhotosTimelineBucket> buckets;
   Map<String, dynamic> toJson() => {
     'buckets': buckets.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// What an owner changes about an album; a field left out stays as it is.
+class PhotosUpdateAlbum {
+  const PhotosUpdateAlbum({this.description, this.sort, this.title});
+
+  factory PhotosUpdateAlbum.fromJson(Map<String, dynamic> json) =>
+      PhotosUpdateAlbum(
+        description: json['description'] == null
+            ? null
+            : json['description'] as String,
+        sort: json['sort'] == null ? null : json['sort'] as String,
+        title: json['title'] == null ? null : json['title'] as String,
+      );
+
+  final String? description;
+  final String? sort;
+  final String? title;
+  Map<String, dynamic> toJson() => {
+    if (description != null) 'description': description!,
+    if (sort != null) 'sort': sort!,
+    if (title != null) 'title': title!,
   };
 }
 
