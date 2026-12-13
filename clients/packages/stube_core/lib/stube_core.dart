@@ -1,7 +1,9 @@
 /// Shared foundation for the Stube apps.
 library;
 
+export 'src/account_directory.dart';
 export 'src/account_record.dart';
+export 'src/account_sessions.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/file_lock.dart';
