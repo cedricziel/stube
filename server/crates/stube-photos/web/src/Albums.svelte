@@ -5,7 +5,17 @@
   import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
   import { countLabel, coverUrl, listAlbums, type AlbumSummary } from "./albums.ts";
 
-  let { api, signal }: { api: ApiAccess; signal: AbortSignal } = $props();
+  let {
+    api,
+    signal,
+    onannounce,
+  }: {
+    api: ApiAccess;
+    signal: AbortSignal;
+    /** Says something through the page's status region. */
+    onannounce: (message: string) => void;
+  } = $props();
+
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -70,12 +80,13 @@
       if (controller.signal.aborted) return;
       moreProblem = asProblem(error);
       more = "error";
+      onannounce("Couldn't load more albums");
     }
   }
 </script>
 
 <section class="albums" aria-label="Albums" aria-busy={status === "loading" || undefined}>
-  <h1 class="heading">Albums</h1>
+  <h1 class="heading" tabindex="-1" data-albums-heading>Albums</h1>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
@@ -127,6 +138,7 @@
   }
   .heading {
     margin: 0;
+    outline: none;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
   }

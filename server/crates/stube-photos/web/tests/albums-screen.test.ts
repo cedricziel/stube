@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
+import { pageStatus } from "./status.ts";
 import { createTestContext } from "@stube/sdk/testing";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
@@ -253,5 +254,20 @@ describe("Albums screen", () => {
     expect(await screen.findByRole("listbox", { name: "Photo timeline" })).toBe(timeline);
     expect(app.element.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
     expect(timelineRequests()).toBe(before);
+  });
+
+  it("show_more_failure_is_announced", async () => {
+    open("/albums", {
+      albums: (url) => (url.searchParams.get("cursor") === null ? pageOf([album(1)], "c2") : problem("Something broke", 500)),
+    });
+    await screen.findByText("Album 1");
+    expect(pageStatus().textContent).toBe("");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+
+    await screen.findByText("Something broke");
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("Couldn't load more albums");
+    });
   });
 });
