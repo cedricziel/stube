@@ -252,6 +252,37 @@ void main() {
   });
 
   group('mapping', () {
+    test('pre_1970_dates_are_kept', () async {
+      // 1960-06-15T00:00:00Z and 1960-06-16T00:00:00Z: PhotoKit and MediaStore
+      // send a pre-1970 date as a negative number of seconds.
+      library = [
+        _asset(
+          '1',
+          title: 'SCAN_0001.JPG',
+          createdAt: -301276800,
+          modifiedAt: -301190400,
+        ),
+      ];
+      final assets = await scan();
+
+      expect(assets.single.takenAt, DateTime.utc(1960, 6, 15));
+      expect(assets.single.modifiedAt, DateTime.utc(1960, 6, 16));
+      expect(assets.single.takenAt!.isUtc, isTrue);
+    });
+
+    test('zero_or_null_dates_are_missing', () async {
+      library = [
+        _asset('1', title: 'A.JPG', createdAt: 0, modifiedAt: 0),
+        _asset('2', title: 'B.JPG', createdAt: null, modifiedAt: null),
+      ];
+      final assets = await scan();
+
+      for (final asset in assets) {
+        expect(asset.takenAt, isNull, reason: asset.localId);
+        expect(asset.modifiedAt, DateTime.utc(1970), reason: asset.localId);
+      }
+    });
+
     test('the_real_platform_maps_plugin_fields_to_library_assets', () async {
       library = [
         _asset('7', title: 'IMG_0007.HEIC', subtype: 1 << 3),
