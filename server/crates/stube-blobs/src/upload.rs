@@ -564,10 +564,12 @@ fn existing(store: &BlobStore, upload: &Upload) -> Response {
         return (status, headers, body).into_response();
     }
     if upload.state == "complete" {
-        let stored = upload
-            .last_response
-            .clone()
-            .unwrap_or(serde_json::Value::Null);
+        let stored = legacy_claim_normalized(
+            upload
+                .last_response
+                .clone()
+                .unwrap_or(serde_json::Value::Null),
+        );
         return (
             StatusCode::CREATED,
             [
@@ -1374,6 +1376,24 @@ pub(crate) struct BlobUploadCompletion {
     pub(crate) claim_expires_at: time::OffsetDateTime,
 }
 
+/// `completion` with a `claim_expires_at` that an earlier server stored as time's compact
+/// tuple (`[year, ordinal, hour, minute, second, nanosecond, offset…]`) rewritten as RFC 3339.
+/// Anything else, including a tuple that does not parse, is returned as it is.
+pub(crate) fn legacy_claim_normalized(mut completion: serde_json::Value) -> serde_json::Value {
+    let Some(claim) = completion.get_mut("claim_expires_at") else {
+        return completion;
+    };
+    if !claim.is_array() {
+        return completion;
+    }
+    if let Ok(parsed) = serde_json::from_value::<time::OffsetDateTime>(claim.clone())
+        && let Ok(text) = parsed.format(&time::format_description::well_known::Rfc3339)
+    {
+        *claim = serde_json::Value::String(text);
+    }
+    completion
+}
+
 impl BlobStore {
     /// `account`'s claim expiry for `hash`, if it holds one.
     ///
@@ -1478,6 +1498,24 @@ fn body_stream(body: Body) -> stube_sdk::ByteStream {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_legacy_tuple_claim_is_rewritten_as_rfc_3339_and_anything_else_is_kept() {
+        let legacy = serde_json::json!({
+            "size": 5,
+            "claim_expires_at": [2026, 348, 14, 51, 15, 481_361_000, 0, 0, 0],
+        });
+        let current = serde_json::json!({"claim_expires_at": "2026-12-14T14:51:15.481361Z"});
+        let unparsable = serde_json::json!({"claim_expires_at": [1, 2]});
+
+        assert_eq!(
+            legacy_claim_normalized(legacy)["claim_expires_at"],
+            "2026-12-14T14:51:15.481361Z"
+        );
+        assert_eq!(legacy_claim_normalized(current.clone()), current);
+        assert_eq!(legacy_claim_normalized(unparsable.clone()), unparsable);
+        assert_eq!(legacy_claim_normalized(Value::Null), Value::Null);
+    }
     use serde_json::Value;
 
     use super::*;

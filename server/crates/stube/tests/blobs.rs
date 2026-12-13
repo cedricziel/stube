@@ -1860,11 +1860,14 @@ async fn repeat_completion_replays_201() {
 
 /// The `claim_expires_at` of a completion, parsed as RFC 3339.
 fn completion_claim(doc: &serde_json::Value) -> time::OffsetDateTime {
-    let text = doc["claim_expires_at"]
-        .as_str()
-        .unwrap_or_else(|| panic!("claim_expires_at is not a string: {doc}"));
+    assert!(
+        doc["claim_expires_at"].is_string(),
+        "claim_expires_at is not a string: {doc}"
+    );
+    let text = doc["claim_expires_at"].as_str().unwrap();
     time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|error| panic!("{text}: {error}"))
+        .map_err(|error| format!("{text}: {error}"))
+        .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1927,6 +1930,67 @@ async fn a_completion_stored_in_the_legacy_array_form_replays_as_rfc_3339() {
         "{doc}"
     );
     assert_eq!(doc["blake3"], blake3::hash(b"hello").to_hex().to_string());
+}
+
+impl Fixture {
+    /// Creates an empty upload with the idempotency key `key`, completes it with `content`
+    /// and returns its id, the completing answer and the creation's headers for a retry.
+    fn created_and_completed(
+        &self,
+        key: &str,
+        content: &str,
+    ) -> (String, Reply, Vec<(&'static str, String)>) {
+        let headers = vec![
+            ("Upload-Complete", "?0".to_owned()),
+            ("Idempotency-Key", format!("\"{key}\"")),
+        ];
+        let created = self.send_body(&self.alice, "POST", "/api/v1/uploads", &headers, None);
+        assert_eq!(created.status, 201, "{}", created.text());
+        let id = Fixture::created_id(&created);
+        let done = self.patch(&id, 0, content, true);
+        assert_eq!(done.status, 201, "{}", done.text());
+        (id, done, headers)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_replay_of_a_completed_upload_returns_the_stored_bytes() {
+    let fx = Fixture::new().await;
+    let (_, done, headers) = fx.created_and_completed("replay-bytes", "hello");
+
+    let replay = fx.send_body(&fx.alice, "POST", "/api/v1/uploads", &headers, None);
+
+    assert_eq!(replay.status, 201, "{}", replay.text());
+    assert_eq!(replay.header("upload-complete"), Some("?1"));
+    assert_eq!(replay.body, done.body, "{}", replay.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_replay_of_a_legacy_completion_answers_rfc_3339() {
+    let fx = Fixture::new().await;
+    let (_, done, headers) = fx.created_and_completed("replay-legacy", "hello");
+    let done: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.uploads SET last_response = jsonb_set(last_response, \
+         '{claim_expires_at}', '[2026,348,14,51,15,481361000,0,0,0]'::jsonb)",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let replay = fx.send_body(&fx.alice, "POST", "/api/v1/uploads", &headers, None);
+
+    assert_eq!(replay.status, 201, "{}", replay.text());
+    let doc: serde_json::Value = serde_json::from_slice(&replay.body).unwrap();
+    for key in ["upload_id", "blake3", "sha256", "size", "media_type"] {
+        assert_eq!(doc[key], done[key], "{key}: {doc}");
+    }
+    assert_eq!(
+        doc["claim_expires_at"], "2026-12-14T14:51:15.481361Z",
+        "{doc}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
