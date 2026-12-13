@@ -130,7 +130,12 @@ function listen(region: Element) {
     if (text !== "" && said.at(-1) !== text) said.push(text);
   });
   observer.observe(region, { subtree: true, childList: true, characterData: true });
-  return { said, stop: () => observer.disconnect() };
+  return {
+    said,
+    stop: () => {
+      observer.disconnect();
+    },
+  };
 }
 
 async function openViewerOnSecond(width: number) {
