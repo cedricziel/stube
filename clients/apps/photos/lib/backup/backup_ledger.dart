@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'account_scope.dart';
 import 'asset_model.dart';
@@ -89,9 +88,11 @@ final class BackupLedger {
   }
 
   /// Every device of this ledger's scope, oldest first.
-  Future<List<DeviceRow>> devices() => (_db.select(
-    _db.devices,
-  )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get();
+  Future<List<DeviceRow>> devices() => _read(
+    () => (_db.select(
+      _db.devices,
+    )..orderBy([(d) => OrderingTerm.asc(d.createdAt)])).get(),
+  );
 
   /// Records what a scan of the library saw on [deviceId], newest first.
   ///
@@ -155,7 +156,8 @@ final class BackupLedger {
   });
 
   /// The row for [key], or null.
-  Future<AssetRow?> asset(AssetKey key) => _byKey(key).getSingleOrNull();
+  Future<AssetRow?> asset(AssetKey key) =>
+      _read(() => _byKey(key).getSingleOrNull());
 
   /// `pending` to `hashing`. The fresh hash is dropped, so [markUploading] and
   /// [markLinking] need a new [recordHash], also after a crash mid-hashing; a
@@ -254,6 +256,50 @@ final class BackupLedger {
     });
   }
 
+  /// Saves the resumable upload of [key]: its idempotency key and, once the
+  /// server created the upload, its URL, together with the content they belong
+  /// to.
+  ///
+  /// [blake3] and [size] must equal the row's fresh hash. With no fresh hash, or
+  /// a different one, this throws [LedgerUploadStateMismatch] and writes
+  /// nothing, so a stored upload never outlives the content it was made for.
+  Future<void> saveUploadState(
+    AssetKey key, {
+    required String blake3,
+    required int size,
+    required String idemKey,
+    String? uploadUrl,
+  }) => _tx(() async {
+    final row = await _require(key);
+    if (row.blake3 != blake3 || row.size != size) {
+      throw const LedgerUploadStateMismatch();
+    }
+    await _update(
+      key,
+      AssetsCompanion(
+        idemKey: Value(idemKey),
+        uploadUrl: Value(uploadUrl),
+        uploadBlake3: Value(blake3),
+        uploadSize: Value(size),
+      ),
+    );
+  });
+
+  /// Forgets the stored upload of [key] (URL, key and content identity);
+  /// nothing else changes, and an unknown asset is a no-op.
+  Future<void> clearUploadState(AssetKey key) => _tx(() async {
+    await _requireDevice(key.deviceId);
+    await _update(
+      key,
+      const AssetsCompanion(
+        uploadUrl: Value(null),
+        idemKey: Value(null),
+        uploadBlake3: Value(null),
+        uploadSize: Value(null),
+      ),
+    );
+  });
+
   /// Opens a run and returns its id.
   ///
   /// A run belongs to the ledger, so to one account, not to a device: each
@@ -297,8 +343,10 @@ final class BackupLedger {
   }
 
   /// The run [id], or null.
-  Future<RunRow?> run(int id) =>
-      (_db.select(_db.runs)..where((r) => r.id.equals(id))).getSingleOrNull();
+  Future<RunRow?> run(int id) => _read(
+    () =>
+        (_db.select(_db.runs)..where((r) => r.id.equals(id))).getSingleOrNull(),
+  );
 
   /// Item-level failures after which a resource is `failed`.
   static const int maxAttempts = 3;
@@ -325,19 +373,12 @@ final class BackupLedger {
   Future<T> _tx<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
 
-  // The driver's exceptions carry the statement and its values; none of them
-  // leaves the ledger.
-  Future<T> _guard<T>(Future<T> Function() write) async {
-    try {
-      return await write();
-    } on SqliteException {
-      throw const LedgerWriteFailed();
-    } on DriftWrappedException {
-      throw const LedgerWriteFailed();
-    } on InvalidDataException {
-      throw const LedgerWriteFailed();
-    }
-  }
+  // No driver exception leaves the ledger (see _mapDriverErrors).
+  Future<T> _guard<T>(Future<T> Function() write) =>
+      _mapDriverErrors(write, const LedgerWriteFailed());
+
+  Future<T> _read<T>(Future<T> Function() read) =>
+      _mapDriverErrors(read, const LedgerReadFailed());
 
   Future<AssetRow> _require(AssetKey key) async {
     await _requireDevice(key.deviceId);
@@ -374,4 +415,20 @@ final class BackupLedger {
 
   /// Closes the database.
   Future<void> close() => _db.close();
+}
+
+// Whatever the driver throws (SqliteException, DriftWrappedException,
+// DriftRemoteException from an isolate executor, a closed database) can carry a
+// statement and its values, so only a fixed code leaves; the stack trace stays.
+Future<T> _mapDriverErrors<T>(
+  Future<T> Function() body,
+  LedgerException failure,
+) async {
+  try {
+    return await body();
+  } on LedgerException {
+    rethrow;
+  } on Object catch (_, stack) {
+    Error.throwWithStackTrace(failure, stack);
+  }
 }
