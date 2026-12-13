@@ -20,7 +20,11 @@ abstract interface class SignOutHooks {
 /// What a sign-out did.
 class SignOutResult {
   /// Creates the result of a sign-out.
-  const SignOutResult({required this.revoked, required this.cachesDeleted});
+  const SignOutResult({
+    required this.revoked,
+    required this.cachesDeleted,
+    this.blocked,
+  });
 
   /// Whether the server confirmed the revocation; signing out works offline
   /// either way.
@@ -28,6 +32,11 @@ class SignOutResult {
 
   /// Whether the caller-confirmed cache directory was deleted.
   final bool cachesDeleted;
+
+  /// Why nothing was done, when the account lock could not be taken: the
+  /// secret, the caches and the app's hooks are all untouched, and the person
+  /// can try again. Null when the sign-out ran.
+  final SignOutBlock? blocked;
 }
 
 /// Signs one account out: revoke best effort, forget the secret and the access
@@ -80,8 +89,20 @@ class SignOut {
 
   /// Revokes, forgets the token, runs [hooks], and deletes [deleteCaches] when
   /// the caller passes it (only after the person confirmed).
+  ///
+  /// When the account lock cannot be taken nothing is done and the result's
+  /// [SignOutResult.blocked] says why.
   Future<SignOutResult> signOut({Directory? deleteCaches}) async {
-    final revoked = await tokens.signOut(revoke: _revoke);
+    final bool revoked;
+    try {
+      revoked = await tokens.signOut(revoke: _revoke);
+    } on SignOutBlocked catch (blocked) {
+      return SignOutResult(
+        revoked: false,
+        cachesDeleted: false,
+        blocked: blocked.reason,
+      );
+    }
     for (final hook in [hooks.clearWebviewCookies, hooks.cancelScheduledWork]) {
       try {
         await hook();
