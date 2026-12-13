@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'sign_in_step.dart';
+import 'touch_target.dart';
+
 /// The first screen: the person types the address of their Stube server and the app checks it
 /// (mobile-apps group 17, "Find your Stube").
 ///
@@ -13,10 +16,13 @@ import 'package:stube_ui/stube_ui.dart';
 /// sign-in. A successful connect only says which server the app is talking to.
 class ServerConnectScreen extends StatefulWidget {
   /// Creates the screen over [registry].
-  const ServerConnectScreen({required this.registry, super.key});
+  const ServerConnectScreen({required this.registry, this.notice, super.key});
 
   /// Fetches and validates the server at the entered address.
   final ServerRegistry registry;
+
+  /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
+  final String? notice;
 
   @override
   State<ServerConnectScreen> createState() => _ServerConnectScreenState();
@@ -25,7 +31,6 @@ class ServerConnectScreen extends StatefulWidget {
 class _ServerConnectScreenState extends State<ServerConnectScreen> {
   final _address = TextEditingController();
   final _addressFocus = FocusNode();
-  final _resultFocus = FocusNode();
   bool _busy = false;
   String? _error;
   Server? _connected;
@@ -34,7 +39,6 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   void dispose() {
     _address.dispose();
     _addressFocus.dispose();
-    _resultFocus.dispose();
     super.dispose();
   }
 
@@ -76,7 +80,6 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     switch (result) {
       case ServerAdded(:final server):
         setState(() => _connected = server);
-        _resultFocus.requestFocus();
       case AddServerRejected(:final problem):
         _fail(_messageFor(problem));
       case ServerSwitchRequired():
@@ -138,7 +141,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
               constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
               child: connected == null
                   ? _form(context, tokens)
-                  : _result(context, tokens, connected),
+                  : SignInStep(
+                      server: connected,
+                      title:
+                          'Connected to ${canonicalOrigin(connected.origin)}',
+                      signInHint: 'Sign-in comes in the next update.',
+                      onUseAnotherAddress: _useAnotherAddress,
+                    ),
             ),
           ),
         ),
@@ -161,6 +170,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           'Enter the address of your Stube server. Your photos stay on it.',
           style: text.bodyLarge,
         ),
+        if (widget.notice case final notice?) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          Semantics(
+            liveRegion: true,
+            child: Text(notice, style: text.bodyLarge),
+          ),
+        ],
         SizedBox(height: tokens.space6),
         TextField(
           controller: _address,
@@ -182,48 +198,8 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         SizedBox(height: tokens.space4),
         FilledButton(
           onPressed: _canSubmit ? _connect : null,
-          style: _target(),
+          style: touchTarget(),
           child: Text(_busy ? 'Connecting…' : 'Connect'),
-        ),
-      ],
-    );
-  }
-
-  Widget _result(BuildContext context, StubeTokens tokens, Server server) {
-    final text = Theme.of(context).textTheme;
-    final name = server.info.name.trim();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Focus(
-          focusNode: _resultFocus,
-          child: Semantics(
-            header: true,
-            liveRegion: true,
-            child: Text(
-              'Connected to ${canonicalOrigin(server.origin)}',
-              style: text.titleLarge,
-            ),
-          ),
-        ),
-        if (name.isNotEmpty) ...<Widget>[
-          SizedBox(height: tokens.space2),
-          Text(name, style: text.bodyLarge),
-        ],
-        SizedBox(height: tokens.space6),
-        FilledButton(
-          onPressed: null,
-          style: _target(),
-          child: const Text('Sign in'),
-        ),
-        SizedBox(height: tokens.space2),
-        Text('Sign-in comes in the next update.', style: text.bodyMedium),
-        SizedBox(height: tokens.space4),
-        TextButton(
-          onPressed: _useAnotherAddress,
-          style: _target(),
-          child: const Text('Use a different address'),
         ),
       ],
     );
@@ -261,13 +237,13 @@ class _SwitchDialog extends StatelessWidget {
           SizedBox(height: tokens.space6),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            style: _target(),
+            style: touchTarget(),
             child: Text('Use $public'),
           ),
           SizedBox(height: tokens.space2),
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            style: _target(),
+            style: touchTarget(),
             child: const Text('Cancel'),
           ),
         ],
@@ -275,14 +251,6 @@ class _SwitchDialog extends StatelessWidget {
     );
   }
 }
-
-/// A button at least as large as the platform's minimum touch target.
-ButtonStyle _target() => ButtonStyle(
-  minimumSize: const WidgetStatePropertyAll(
-    Size(kMinInteractiveDimension, kMinInteractiveDimension),
-  ),
-  tapTargetSize: MaterialTapTargetSize.padded,
-);
 
 /// What the person reads when something the registry does not map goes wrong; never the
 /// exception's own text, which can name hosts and certificates.
