@@ -1,5 +1,6 @@
 import 'document.dart';
 import 'exceptions.dart';
+import 'headers.dart';
 import 'unsupported.dart';
 
 /// Every HTTP method a path item may hold.
@@ -16,9 +17,6 @@ const _httpMethods = [
 
 /// The methods the generator emits a client method for.
 const _emittedMethods = {'get', 'post', 'put', 'patch', 'delete'};
-
-/// The header parameters the generator understands (lower-case).
-const _supportedHeaders = {'idempotency-key', 'if-match'};
 
 const _jsonMedia = ['application/json', 'application/activity+json'];
 
@@ -127,22 +125,32 @@ List<_Gap> _gaps(
       );
     }
   }
-  _headerGaps(gaps, pathParameters, pathParametersPointer);
-  _headerGaps(gaps, listAt(operation, 'parameters'), '$pointer/parameters');
+  for (final (parameters, parametersPointer) in [
+    (pathParameters, pathParametersPointer),
+    (listAt(operation, 'parameters'), '$pointer/parameters'),
+  ]) {
+    _headerGaps(gaps, method, operation, parameters, parametersPointer);
+  }
   return gaps;
 }
 
-void _headerGaps(List<_Gap> gaps, List<Object?> parameters, String pointer) {
+void _headerGaps(
+  List<_Gap> gaps,
+  String method,
+  Map<String, Object?> operation,
+  List<Object?> parameters,
+  String pointer,
+) {
   for (var index = 0; index < parameters.length; index++) {
     final parameter = parameters[index];
     if (parameter is! Map || parameter['in'] != 'header') continue;
     final name = '${parameter['name']}';
-    if (_supportedHeaders.contains(name.toLowerCase())) continue;
+    if (supportsHeader(method, operation, name)) continue;
     gaps.add(
       _Gap(
         GeneratorGap.unsupportedHeader,
         '$pointer/$index',
-        'the header parameter $name has no client argument',
+        'the client supplies no $name header on ${method.toUpperCase()}',
       ),
     );
   }

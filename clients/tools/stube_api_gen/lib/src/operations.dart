@@ -1,6 +1,7 @@
 import 'document.dart';
 import 'exceptions.dart';
 import 'guard.dart';
+import 'headers.dart';
 import 'models.dart' show className;
 import 'unsupported.dart';
 
@@ -199,8 +200,6 @@ _Operation _parse(
   }
   final body = _body(document, operation, pointer);
   final page = _pageItem(document, operation);
-  final hasEtag = _hasEtagHeader(operation);
-  final unsafe = method != 'get';
   return _Operation(
     tag: tags.first as String,
     method: method,
@@ -210,7 +209,7 @@ _Operation _parse(
     body: body,
     response: response,
     pageItem: page,
-    ifMatch: unsafe && hasEtag,
+    ifMatch: emitsIfMatch(method, operation),
   );
 }
 
@@ -381,21 +380,6 @@ Map<String, Object?> _jsonMedia(Map<String, Object?> content) => _map(
       const <String, Object?>{},
   '#/content/application/json',
 );
-
-bool _hasEtagHeader(Map<String, Object?> operation) {
-  final responses = objectAt(operation, 'responses');
-  for (final response in responses.values) {
-    if (response is! Map) continue;
-    final map = response.map((key, value) => MapEntry(key.toString(), value));
-    if (objectAt(
-      map,
-      'headers',
-    ).keys.any((key) => key.toLowerCase() == 'etag')) {
-      return true;
-    }
-  }
-  return false;
-}
 
 Map<String, Object?> _schema(Object? raw, String pointer) => _map(raw, pointer);
 

@@ -45,6 +45,10 @@ const Map<String, GeneratorException> generatorExceptions = {
     {GeneratorGap.unemittedMethod},
     'OPTIONS is not emitted; the generated client does not discover upload capabilities.',
   ),
+  'updateNode': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    '2026-12-13: Files declares If-Match without returning an ETag, so the client has no validator to send; remove this when updateNode documents an ETag.',
+  ),
   'getAssetMotion': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     'Range and If-Range are not arguments; the method streams the whole body.',

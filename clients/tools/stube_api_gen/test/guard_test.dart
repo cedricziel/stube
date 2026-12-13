@@ -128,38 +128,113 @@ void main() {
     );
   });
 
-  test(
-    'json bodies and the idempotency and precondition headers are not gaps',
-    () {
-      for (final media in ['application/json', 'application/activity+json']) {
-        final document = _document({
-          'post': _operation(
-            'postThing',
-            extra: {
-              'requestBody': {
-                'content': {
-                  media: {
-                    'schema': {'type': 'object'},
-                  },
+  test('json bodies and an idempotency key on a post are not gaps', () {
+    for (final media in ['application/json', 'application/activity+json']) {
+      final document = _document({
+        'post': _operation(
+          'postThing',
+          extra: {
+            'requestBody': {
+              'content': {
+                media: {
+                  'schema': {'type': 'object'},
                 },
               },
-              'parameters': [
-                _id,
-                for (final name in ['Idempotency-Key', 'if-match'])
-                  {
-                    'name': name,
-                    'in': 'header',
-                    'schema': {'type': 'string'},
-                  },
-              ],
             },
-          ),
-        });
+            'parameters': [
+              _id,
+              for (final name in ['Idempotency-Key'])
+                {
+                  'name': name,
+                  'in': 'header',
+                  'schema': {'type': 'string'},
+                },
+            ],
+          },
+        ),
+      });
 
-        expect(emitOperations(document)['things.dart'], contains('postThing'));
-      }
+      expect(emitOperations(document)['things.dart'], contains('postThing'));
+    }
+  });
+
+  Map<String, Object?> header(String name) => {
+    'name': name,
+    'in': 'header',
+    'schema': {'type': 'string'},
+  };
+
+  Map<String, Object?> withHeader(
+    String method,
+    String name, {
+    bool etag = false,
+  }) => _document({
+    method: _operation(
+      'thing',
+      extra: {
+        'parameters': [_id, header(name)],
+        if (etag)
+          'responses': {
+            '200': {
+              'description': 'ok',
+              'headers': {
+                'ETag': {
+                  'schema': {'type': 'string'},
+                },
+              },
+            },
+          },
+      },
+    ),
+  });
+
+  test('a_get_declaring_if_match_fails_generation', () {
+    expect(
+      () => emitOperations(withHeader('get', 'If-Match', etag: true)),
+      throwsA(
+        _unsupported('#/paths//things/{id}/get/parameters/1', 'If-Match'),
+      ),
+    );
+  });
+
+  test(
+    'a_patch_declaring_if_match_without_an_etag_response_fails_generation',
+    () {
+      expect(
+        () => emitOperations(withHeader('patch', 'If-Match')),
+        throwsA(
+          _unsupported('#/paths//things/{id}/patch/parameters/1', 'If-Match'),
+        ),
+      );
     },
   );
+
+  test('a_patch_declaring_if_match_with_an_etag_response_emits_if_match', () {
+    final source = emitOperations(
+      withHeader('patch', 'If-Match', etag: true),
+    )['things.dart']!;
+
+    expect(source, contains('ifMatch'));
+  });
+
+  test('idempotency_key_is_supported_only_on_unsafe_methods', () {
+    expect(
+      () => emitOperations(withHeader('get', 'Idempotency-Key')),
+      throwsA(
+        _unsupported(
+          '#/paths//things/{id}/get/parameters/1',
+          'Idempotency-Key',
+        ),
+      ),
+    );
+    for (final method in ['post', 'put', 'patch', 'delete']) {
+      expect(
+        emitOperations(withHeader(method, 'Idempotency-Key')),
+        contains('things.dart'),
+        reason: method,
+      );
+    }
+  });
 
   test('excepted_operation_keeps_current_output', () {
     final plain = _document({'get': _operation('getThing')});
