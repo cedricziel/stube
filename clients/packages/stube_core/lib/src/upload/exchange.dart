@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
 import '../token_manager.dart' show SignOutBlocked, SignOutSecretFailure;
+import 'abort.dart';
 import 'failure.dart';
 import 'upload_source.dart';
 import 'wire.dart';
@@ -183,16 +184,27 @@ BlobUploadCompletion verifyReplayedCompletion(
 Future<T> callUpload<T>(
   Future<T> Function() request, {
   SourceGuard? guard,
-  bool Function()? cancelled,
+  RequestAbort? abort,
 }) async {
   try {
-    return await request();
+    final pending = request();
+    return await (abort == null
+        ? pending
+        : Future.any([pending, abort.gaveUp]));
   } on Object catch (error) {
     final sourceFailure = guard?.failure;
     if (sourceFailure != null) throw UploadStop(sourceFailure);
-    // The caller's cancellation may still be on its way to the flag that tells it apart.
-    if (error is http.RequestAbortedException) {
+    // An abort that fired ends the request, whatever shape the transport gives its error.
+    final aborted =
+        error is http.RequestAbortedException ||
+        ((abort?.fired ?? false) &&
+            (error is http.ClientException || error is IOException));
+    if (aborted) {
+      // The caller's cancellation may still be on its way to the flag that tells it apart.
       await Future<void>.delayed(Duration.zero);
+      throw (abort?.byCaller ?? false)
+          ? _stop(UploadFailureKind.cancelled)
+          : _stop(UploadFailureKind.timedOut);
     }
     throw switch (error) {
       StubeProblem(:final status, :final type) =>
@@ -208,10 +220,6 @@ Future<T> callUpload<T>(
             : UploadStop(
                 UploadServerFailure(status: status, problemType: type),
               ),
-      http.RequestAbortedException() =>
-        (cancelled?.call() ?? false)
-            ? _stop(UploadFailureKind.cancelled)
-            : _stop(UploadFailureKind.timedOut),
       // A sign-out the client started after a second `401` and the account could not
       // finish: a revocation the server confirmed is a signed-out account, anything else
       // leaves the session probe to say.
@@ -230,6 +238,8 @@ Future<T> callUpload<T>(
       IOException() => _stop(UploadFailureKind.network),
       _ => violation,
     };
+  } finally {
+    abort?.dispose();
   }
 }
 
