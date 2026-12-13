@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/svelte";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -170,4 +170,101 @@ describe("Photos phone grid in a real browser", () => {
       window.ResizeObserver = Native;
     }
   }, 60_000);
+
+  describe("phone scrubber", () => {
+    const rail = () => document.querySelector<HTMLElement>(".rail");
+    const slider = () => {
+      const input = document.querySelector<HTMLInputElement>('input[type="range"]');
+      if (!input) throw new Error("expected the scrubber");
+      return input;
+    };
+    /** Opens this many months of two photos each, the newest first, and waits until the scrubber has them all. */
+    async function openMonths(width: number, count = 6) {
+      await page.viewport(width, 844);
+      const keys = Array.from(
+        { length: count },
+        (_, n) => `${String(2030 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+      );
+      const element = document.createElement("div");
+      document.body.append(element);
+      const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+      ctx.api.fetch = (path) => {
+        const url = new URL(path, location.origin);
+        if (url.pathname === "/api/photos/v1/timeline/buckets")
+          return Promise.resolve(
+            json({ buckets: keys.map((key) => ({ key, count: 2, etag: '"b"' })) }, '"l"'),
+          );
+        const key = keys.find((candidate) => url.pathname.endsWith(`/${candidate}`));
+        if (key) {
+          const items = [1, 2].map((n) => ({ ...tile(n), id: `${tile(n).id.slice(0, -4)}${key.slice(-2)}${String(n).padStart(2, "0")}`, taken_local: `${key}-12T10:00:0${String(n)}` }));
+          return Promise.resolve(json({ items }, '"c"'));
+        }
+        return Promise.resolve(json({}, '"x"'));
+      };
+      const handle = mount(element, ctx);
+      element.style.height = "100vh";
+      mounted.push(() => {
+        void handle.unmount();
+      });
+      await waitFor(() => {
+        expect(options().length).toBeGreaterThan(0);
+        expect(slider().max).toBe(String(count - 1));
+      });
+    }
+
+    it("scrubber_thumb_meets_touch_target_at_390", async () => {
+      await openMonths(390, 60);
+      const box = slider().getBoundingClientRect();
+
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      // The thumb sits at the top for the newest month. A press 40 px down the rail lands on it, so the
+      // value stays: with a thumb under 44 px the press would be on the track and jump to a later month.
+      await userEvent.click(slider(), { position: { x: box.width / 2, y: 40 } });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(slider().value).toBe("0");
+    });
+
+    it("scrubber_rail_does_not_overlap_tiles_at_390", async () => {
+      await openMonths(390);
+      const strip = rail()?.getBoundingClientRect();
+      if (!strip) throw new Error("expected the rail");
+
+      expect(options().length).toBeGreaterThan(0);
+      for (const rect of rects()) {
+        const apart = rect.right <= strip.left + 0.5 || rect.left >= strip.right - 0.5;
+        expect(apart).toBe(true);
+      }
+    });
+
+    for (const width of [360, 390]) {
+      it(`no_horizontal_scroll_with_rail_at_${String(width)}`, async () => {
+        await openMonths(width);
+        const grid = document.querySelector<HTMLElement>('[role="listbox"]');
+        if (!grid) throw new Error("expected the grid");
+
+        expect(rail()).not.toBeNull();
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+        expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth);
+        expect(rail()?.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth + 0.5);
+        for (const rect of rects()) expect(Math.abs(rect.width - rect.height)).toBeLessThan(1);
+      });
+    }
+
+    it("scrubber_vertical_orientation_newest_on_top", async () => {
+      await openMonths(390);
+      const box = slider().getBoundingClientRect();
+
+      expect(box.height).toBeGreaterThan(box.width);
+      // A click near the bottom of the rail is an old month (the last one is too short to scroll to the
+      // top of the grid, so the grid may settle one before it), then one near the top the newest.
+      await userEvent.click(slider(), { position: { x: box.width / 2, y: box.height - 4 } });
+      await waitFor(() => {
+        expect(Number(slider().value)).toBeGreaterThanOrEqual(4);
+      });
+      await userEvent.click(slider(), { position: { x: box.width / 2, y: 4 } });
+      await waitFor(() => {
+        expect(slider().value).toBe("0");
+      });
+    });
+  });
 });

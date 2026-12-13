@@ -5815,6 +5815,181 @@ describe("Photos preview viewer", () => {
       expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^33\.3/);
     });
 
+    describe("Phone scrubber", () => {
+      const slider = () => screen.getByRole<HTMLInputElement>("slider", { name: "Jump to month" });
+      /** One photo in each of 20 months, the newest first in the list: index 0 is 2025-12. */
+      const months = () =>
+        Array.from({ length: 20 }, (_, n) => {
+          const year = 2025 - Math.floor(n / 12);
+          const month = 12 - (n % 12);
+          return asset(n + 1, { taken_local: `${String(year)}-${String(month).padStart(2, "0")}-12T10:00:00` });
+        });
+      const keyOf = (index: number) => {
+        const year = 2025 - Math.floor(index / 12);
+        return `${String(year)}-${String(12 - (index % 12)).padStart(2, "0")}`;
+      };
+      const monthRequests = (app: ReturnType<typeof open>) =>
+        app.ctx.calls.api
+          .map((call) => /timeline\/buckets\/(\d{4}-\d{2})/.exec(call)?.[1])
+          .filter((key): key is string => key !== undefined);
+      async function onPhoneMonths(width = 390) {
+        const app = open(months());
+        await widen(width);
+        await waitFor(() => {
+          expect(slider().max).toBe("19");
+        });
+        await waitFor(() => {
+          expect(monthRequests(app)).toContain(keyOf(1));
+        });
+        return app;
+      }
+      /** A synthetic pointer event on the slider; no real touch or mouse input is involved. */
+      const press = (type: "pointerdown" | "pointerup", id = 1) =>
+        fireEvent(slider(), new PointerEvent(type, { bubbles: true, pointerId: id, pointerType: "touch", isPrimary: true }));
+
+      it("phone_scrubber_renders_in_rail_at_compact_width", async () => {
+        await onPhoneMonths(390);
+
+        expect(screen.getAllByRole("slider", { name: "Jump to month" })).toHaveLength(1);
+        expect(slider().closest(".rail")).not.toBeNull();
+        expect(slider().closest("header")).toBeNull();
+        await widen(720);
+        expect(slider().closest(".rail")).not.toBeNull();
+      });
+
+      it("desktop_scrubber_stays_in_header", async () => {
+        await onPhoneMonths(721);
+
+        expect(slider().closest("header")).not.toBeNull();
+        expect(document.querySelector(".rail")).toBeNull();
+        await widen(1280);
+        expect(slider().closest("header")).not.toBeNull();
+        expect(document.querySelector(".rail")).toBeNull();
+      });
+
+      it("scrubber_valuetext_is_month", async () => {
+        await onPhoneMonths(390);
+        const heading = (key: string) => document.querySelector(`[data-month-key="${key}"] h2`)?.textContent;
+
+        expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(0)));
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        await waitFor(() => {
+          expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(3)));
+        });
+        await widen(1280);
+        expect(slider().getAttribute("aria-valuetext")).toBe(heading(keyOf(3)));
+      });
+
+      it("phone_scrubber_drag_loads_only_target_and_neighbours", async () => {
+        const app = await onPhoneMonths(390);
+        const before = monthRequests(app).length;
+
+        // A synthetic drag across 17 months with the pointer down: the grid scrolls, nothing is read.
+        await press("pointerdown");
+        for (const value of [2, 5, 8, 11, 14, 17]) {
+          await fireEvent.input(slider(), { target: { value: String(value) } });
+        }
+        await tick();
+        expect(monthRequests(app).length).toBe(before);
+
+        await press("pointerup");
+        await waitFor(() => {
+          expect(monthRequests(app)).toEqual(expect.arrayContaining([keyOf(16), keyOf(17), keyOf(18)]));
+        });
+        const after = monthRequests(app).slice(before);
+        expect([...new Set(after)].sort()).toEqual([keyOf(16), keyOf(17), keyOf(18)].sort());
+      });
+
+      it("phone_scrubber_keyboard_matches_desktop", async () => {
+        const run = async () => {
+          const seen: string[] = [];
+          for (const key of ["End", "PageUp", "PageUp", "Home", "PageDown", "PageDown"]) {
+            await fireEvent.keyDown(slider(), { key });
+            seen.push(slider().value);
+          }
+          return seen;
+        };
+        await onPhoneMonths(390);
+        const phone = await run();
+        await widen(1280);
+        await fireEvent.keyDown(slider(), { key: "Home" });
+        const desktop = await run();
+
+        expect(phone).toEqual(["19", "18", "17", "0", "1", "2"]);
+        expect(desktop).toEqual(phone);
+      });
+
+      it("phone_scrubber_up_and_down_follow_the_vertical_rail", async () => {
+        await onPhoneMonths(390);
+        await fireEvent.input(slider(), { target: { value: "5" } });
+
+        // Newest at the top: Up goes towards it, Down away from it.
+        await fireEvent.keyDown(slider(), { key: "ArrowDown" });
+        expect(slider().value).toBe("6");
+        await fireEvent.keyDown(slider(), { key: "ArrowUp" });
+        await fireEvent.keyDown(slider(), { key: "ArrowUp" });
+        expect(slider().value).toBe("4");
+      });
+
+      it("scrubber_jump_keeps_its_month_when_the_scroll_event_follows", async () => {
+        await onPhoneMonths(390);
+        let top = 0;
+        Object.defineProperty(grid(), "scrollTop", {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = value;
+          },
+        });
+
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        // The month is shorter than half the grid, so the middle of the grid is already the next one.
+        await fireEvent.scroll(grid());
+
+        expect(slider().value).toBe("3");
+        // A scroll somewhere else is the member's own, and the month follows it.
+        top += 700;
+        await fireEvent.scroll(grid());
+        await waitFor(() => {
+          expect(Number(slider().value)).toBeGreaterThan(3);
+        });
+      });
+
+      it("phone_scrubber_bubble_names_the_month_while_dragging", async () => {
+        await onPhoneMonths(390);
+        const bubble = () => present(document.querySelector(".rail .bubble"));
+        expect(bubble().getAttribute("aria-hidden")).toBe("true");
+        expect(bubble().classList.contains("shown")).toBe(false);
+
+        await press("pointerdown");
+        await fireEvent.input(slider(), { target: { value: "3" } });
+        expect(bubble().classList.contains("shown")).toBe(true);
+        expect(bubble().textContent).toBe(slider().getAttribute("aria-valuetext"));
+
+        // It stays for about a second after the release, then goes.
+        await press("pointerup");
+        expect(bubble().classList.contains("shown")).toBe(true);
+        await waitFor(
+          () => {
+            expect(bubble().classList.contains("shown")).toBe(false);
+          },
+          { timeout: 2500 },
+        );
+      });
+
+      it("scrubber_keeps_focus_across_the_breakpoint", async () => {
+        await onPhoneMonths(390);
+        slider().focus();
+
+        await widen(1280);
+
+        await waitFor(() => {
+          expect(document.activeElement).toBe(slider());
+        });
+        expect(slider().closest("header")).not.toBeNull();
+      });
+    });
+
     it("phone_width_virtualises_rows", async () => {
       await onPhone(240);
 

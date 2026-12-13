@@ -153,6 +153,8 @@ describe("Photos media type filter in a real browser", () => {
         reached.add(active.getAttribute("aria-label") ?? active.textContent);
       }
     }
-    expect(reached.size).toBeGreaterThanOrEqual(4);
+    // The month scrubber is the phone rail at this width (see the phone grid tests), not a header stop.
+    expect(reached.size).toBeGreaterThanOrEqual(3);
+    expect(document.querySelector(".rail input[type=range]")).not.toBeNull();
   });
 });
