@@ -340,7 +340,7 @@ void main() {
         _signedIn(refresh: 'refresh-NEW'),
       );
 
-      expect(result, _failed(AdoptFailure.accountNotSaved));
+      expect(result, _failed(AdoptFailure.storageUnavailable));
       Directory(markerOf(_subject).path).deleteSync();
       expectPriorStateIntact(prior, record);
     });
@@ -381,30 +381,144 @@ void main() {
     });
   });
 
-  test('a_marker_left_by_an_earlier_adopt_outlives_a_later_rollback', () async {
-    await adoptOk(sessions(), refresh: 'refresh-PRIOR');
-    holdAccountsFileLock();
-    store.failWriteOf = (value) => value == 'refresh-PRIOR';
-    await sessions(storageLock: const Duration(milliseconds: 100))
-        .adopt(_server(), _signedIn(refresh: 'refresh-NEW', sid: 'session-2'));
-    expect(markerOf(_subject).existsSync(), isTrue, reason: 'journal stays');
-    store.failWriteOf = null;
+  group('after an unfinished sign-in', () {
+    const endpoint = '$_origin/oauth/revoke';
+    Server server() => _server(revocation: endpoint);
 
-    // The next sign-in fails too but rolls back to a state nobody vouches
-    // for: the earlier journal must not be cleared by it.
-    final result = await sessions(
-      storageLock: const Duration(milliseconds: 100),
-    ).adopt(_server(), _signedIn(refresh: 'refresh-NEWER', sid: 'session-3'));
+    /// A first sign-in, then a second one (session 2) whose rollback fails:
+    /// the keystore may hold session 2's token while the record says 1.
+    Future<void> interrupted() async {
+      await adoptOk(
+        sessions(),
+        refresh: 'refresh-S1',
+        sid: 'session-1',
+        server: server(),
+      );
+      File('${folderOf(_subject).path}/cache.db').writeAsStringSync('cache');
+      holdAccountsFileLock();
+      store.failWriteOf = (value) => value == 'refresh-S1';
+      final result = await sessions(
+        storageLock: const Duration(milliseconds: 100),
+      ).adopt(server(), _signedIn(refresh: 'refresh-S2', sid: 'session-2'));
+      expect(result, _failed(AdoptFailure.inconsistent));
+      expect(markerOf(_subject).existsSync(), isTrue);
+      store.failWriteOf = null;
+      File('${accountsFile().path}.lock').deleteSync();
+    }
 
-    expect(result, _failed(AdoptFailure.accountNotSaved));
-    expect(markerOf(_subject).existsSync(), isTrue);
-    expect(secretOf(_subject), 'refresh-NEW', reason: 'rolled back to it');
+    Future<void> expectRetryIsSafe({
+      required String refresh,
+      required String sid,
+    }) async {
+      final s = sessions();
+      final session = (await adoptOk(
+        s,
+        refresh: refresh,
+        sid: sid,
+        server: server(),
+      )).session;
+      await s.settled();
 
-    File('${accountsFile().path}.lock').deleteSync();
-    await adoptOk(sessions(), refresh: 'refresh-FINAL', sid: 'session-4');
-    expect(markerOf(_subject).existsSync(), isFalse, reason: 'a commit clears');
-    expect(secretOf(_subject), 'refresh-FINAL');
+      expect(revoked, isEmpty, reason: 'the stored token may be this session');
+      expect(markerOf(_subject).existsSync(), isFalse, reason: 'committed');
+      expect(secretOf(_subject), refresh);
+      expect(session.record.sessionId, sid);
+      expect(await session.tokens.refresh(), 'access-rotated');
+      expect(refreshed, [refresh]);
+    }
+
+    test('a_same_session_retry_revokes_nothing', () async {
+      await interrupted();
+      await expectRetryIsSafe(refresh: 'refresh-S2b', sid: 'session-2');
+    });
+
+    test('a_retry_from_another_session_revokes_nothing', () async {
+      await interrupted();
+      await expectRetryIsSafe(refresh: 'refresh-S3', sid: 'session-3');
+    });
+
+    test('a_clean_prior_state_with_another_session_revokes_once', () async {
+      final s = sessions();
+      await adoptOk(
+        s,
+        refresh: 'refresh-S1',
+        sid: 'session-1',
+        server: server(),
+      );
+      await adoptOk(
+        s,
+        refresh: 'refresh-S2',
+        sid: 'session-2',
+        server: server(),
+      );
+      await s.settled();
+
+      expect(revoked, ['refresh-S1']);
+    });
+
+    test('failed_retries_keep_the_marker_and_revoke_nothing', () async {
+      await interrupted();
+      final record = accountsFile().readAsStringSync();
+      holdAccountsFileLock();
+
+      // Rolls back to what the keystore held when the retry began.
+      var s = sessions(storageLock: const Duration(milliseconds: 100));
+      final rolledBack = await s.adopt(
+        server(),
+        _signedIn(refresh: 'refresh-S2b', sid: 'session-2'),
+      );
+      expect(rolledBack, _failed(AdoptFailure.accountNotSaved));
+      expect(markerOf(_subject).existsSync(), isTrue);
+      expect(secretOf(_subject), 'refresh-S2');
+
+      // A rollback that fails too.
+      store.failWriteOf = (value) => value == 'refresh-S2';
+      s = sessions(storageLock: const Duration(milliseconds: 100));
+      final stuck = await s.adopt(
+        server(),
+        _signedIn(refresh: 'refresh-S2c', sid: 'session-2'),
+      );
+      await s.settled();
+      expect(stuck, _failed(AdoptFailure.inconsistent));
+      expect(markerOf(_subject).existsSync(), isTrue);
+      expect(secretOf(_subject), 'refresh-S2c', reason: 'nothing deleted');
+
+      expect(revoked, isEmpty);
+      expect(accountsFile().readAsStringSync(), record);
+      expect(File('${folderOf(_subject).path}/cache.db').existsSync(), isTrue);
+      expect(hooks.calls, isEmpty);
+    });
   });
+
+  test(
+    'a_marker_that_cannot_be_removed_after_the_commit_is_reported',
+    () async {
+      store.afterWrite = (value) async {
+        // Turns the journal into something deleting it fails on.
+        final marker = markerOf(_subject);
+        if (marker.existsSync()) {
+          marker.deleteSync();
+          Directory(marker.path).createSync();
+        }
+      };
+
+      final result = await sessions().adopt(_server(), _signedIn());
+
+      expect(result, isA<SessionAdopted>());
+      expect((result as SessionAdopted).pendingMarkerLeft, isTrue);
+      expect(secretOf(_subject), _refresh, reason: 'the sign-in committed');
+      expect(
+        await FileAccountStorage(accountsFile()).load(),
+        hasLength(1),
+        reason: 'the record is durable',
+      );
+      expect(
+        FileSystemEntity.typeSync(markerOf(_subject).path),
+        isNot(FileSystemEntityType.notFound),
+        reason: 'left for the next sign-in to clear',
+      );
+    },
+  );
 
   test('overlapping_adopts_keep_the_later_winner', () async {
     final loserWritten = Completer<void>();

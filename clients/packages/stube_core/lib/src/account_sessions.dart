@@ -42,10 +42,20 @@ sealed class AdoptResult {
 /// The sign-in was stored and the account is signed in.
 final class SessionAdopted extends AdoptResult {
   /// Creates the result for [session].
-  const SessionAdopted(this.session);
+  const SessionAdopted(this.session, {this.pendingMarkerLeft = false});
 
   /// The new session.
   final AccountSession session;
+
+  /// Whether the sign-in committed but its pending marker could not be
+  /// removed.
+  ///
+  /// The sign-in has still succeeded: the new token and record are durable.
+  /// The leftover marker only makes [AccountSessions.pendingMarker]'s readers
+  /// careful: the account reads as unavailable (a sign-in pending) and no
+  /// token is revoked after a sign-in, until the next sign-in of this account
+  /// commits and clears the marker.
+  final bool pendingMarkerLeft;
 }
 
 /// The sign-in was refused or could not be stored; nothing was kept.
@@ -152,9 +162,10 @@ class AccountSessions {
   /// no hook runs and nothing is signed out. When even that fails the result is
   /// [AdoptFailure.inconsistent] and the journal marker stays.
   ///
-  /// After the new state is durable, the previous refresh token is revoked at
-  /// the server's advertised `revocation_endpoint`, but only when that endpoint
-  /// is on the server's own origin and the previous session id is known and
+  /// After the new state is durable, and only when no pending marker existed
+  /// when the sign-in began, the previous refresh token is revoked at the
+  /// server's advertised `revocation_endpoint`, but only when that endpoint is
+  /// on the server's own origin and the previous session id is known and
   /// differs from the new one (revoking a token also ends its session, which
   /// a re-sign-in in the same browser session shares). A failed revocation
   /// changes nothing locally.
@@ -172,6 +183,8 @@ class AccountSessions {
     final directory = _directories.directoryFor(origin, account.subject);
     var createdDirectory = false;
     var earlierMarker = false;
+    var began = false;
+    var markerLeft = false;
     AccountRecord? previous;
     final TokenManager tokens;
     final String? priorToken;
@@ -186,8 +199,11 @@ class AccountSessions {
           begin: () async {
             createdDirectory = !await directory.exists();
             await _directories.create(origin, account.subject);
-            earlierMarker = await File('${directory.path}/$pendingMarker')
-                .exists();
+            earlierMarker =
+                await FileSystemEntity.type(
+                  '${directory.path}/$pendingMarker',
+                ) !=
+                FileSystemEntityType.notFound;
             await writeFileAtomically(
               File('${directory.path}/$pendingMarker'),
               jsonEncode({
@@ -195,6 +211,7 @@ class AccountSessions {
                 'started_at': DateTime.now().toUtc().toIso8601String(),
               }),
             );
+            began = true;
           },
           commit: () async => previous = await _accounts.upsert(record),
           end: (committed) async {
@@ -202,7 +219,13 @@ class AccountSessions {
               // A marker an earlier sign-in left says the stored token and
               // record may disagree; rolling back to that state does not
               // settle it, only a commit does.
-              await File('${directory.path}/$pendingMarker').delete();
+              try {
+                await File('${directory.path}/$pendingMarker').delete();
+              } on Object {
+                // Conservative: it reads as a sign-in still pending. After a
+                // commit the caller is told.
+                markerLeft = committed;
+              }
             }
             if (!committed && createdDirectory) {
               await directory.delete();
@@ -220,17 +243,26 @@ class AccountSessions {
         _ => AdoptFailure.inconsistent,
       });
     } on Object {
-      return const AdoptFailed(AdoptFailure.accountNotSaved);
+      // Before the journal exists nothing was written: not a half-saved
+      // sign-in, just storage that cannot be used.
+      return AdoptFailed(
+        began ? AdoptFailure.accountNotSaved : AdoptFailure.storageUnavailable,
+      );
     }
     final session = AccountSession(
       record: record,
       server: server,
       tokens: tokens,
     );
-    final retiring = _retire(priorToken, previous, record, metadata, origin);
-    _retiring.add(retiring);
-    unawaited(retiring.whenComplete(() => _retiring.remove(retiring)));
-    return SessionAdopted(session);
+    if (!earlierMarker) {
+      // With a journal left by an earlier sign-in the stored token's session
+      // is unknown: it may be the very session being signed into, and revoking
+      // it would end that session. Only a clean prior state retires a token.
+      final retiring = _retire(priorToken, previous, record, metadata, origin);
+      _retiring.add(retiring);
+      unawaited(retiring.whenComplete(() => _retiring.remove(retiring)));
+    }
+    return SessionAdopted(session, pendingMarkerLeft: markerLeft);
   }
 
   TokenManager _manager(Uri origin, String accountId, Uri tokenEndpoint) =>
