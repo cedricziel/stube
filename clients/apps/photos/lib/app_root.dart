@@ -468,10 +468,23 @@ class _AppRootState extends State<AppRoot> {
       );
     }
     switch (switched) {
-      case ServerAdded(:final server):
+      case ServerAdded(server: final followed):
+        final origin = canonicalOrigin(followed.origin);
+        final store = _services!.selection;
+        try {
+          await store.followPending(origin.toString());
+        } on Object {
+          store.noteUnusable('selection_write_failed');
+          return _TryAgain(
+            "Couldn't save $origin on this phone. Try again.",
+            refresh: server,
+          );
+        }
         return _SignIn(
-          server,
+          followed,
           'You chose to follow $old to $moved. Sign in to $moved.',
+          const [],
+          origin.toString(),
         );
       case ServerSwitchRequired():
         return _TryAgain(
@@ -557,7 +570,7 @@ class _AppRootState extends State<AppRoot> {
       final name = canonicalOrigin(target.origin);
       return _SignIn(
         target,
-        'Sign in to $name.',
+        'You chose to follow this server.',
         _opens([
           for (final session in result.sessions)
             if (canonicalOrigin(session.record.server) == name) session,
