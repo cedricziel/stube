@@ -51,6 +51,7 @@
     ontitle,
     onstale,
     canRemove = false,
+    onremovalstart,
     onremovalsettled,
     onremoved,
     canSetCover = false,
@@ -76,9 +77,12 @@
     /** Whether the viewer offers "Remove from album": the album is the member's own. */
     canRemove?: boolean;
     /**
-     * A removal request settled and the album was not left: `changed` when it may have taken photos
-     * out (it said so, or its outcome is unknown), so the list's count is read again.
+     * A removal request is sent, and `onremovalsettled` follows when it is answered or fails, also
+     * when the album was left meanwhile: the request runs on the section's signal, not this screen's.
+     * `changed` is true when it may have taken photos out (it said so, or its outcome is unknown),
+     * so the list's count is read again.
      */
+    onremovalstart?: ((albumId: string) => void) | undefined;
     onremovalsettled?: ((albumId: string, changed: boolean) => void) | undefined;
     /** A photo left the album: the album is read again for its revision and cover. */
     onremoved?: () => void;
@@ -330,8 +334,11 @@
     const key = holder.keyFor(id, [assetId]);
     let answer: RemoveAnswer;
     let changed: boolean;
+    const settled = onremovalsettled;
+    const album = id;
+    onremovalstart?.(album);
     try {
-      const result = await removeFromAlbum(api, id, [assetId], key, controller.signal);
+      const result = await removeFromAlbum(api, id, [assetId], key, signal);
       holder.release(key);
       removeKeys.delete(assetId);
       answer = removeAnswer(result, assetId);
@@ -345,8 +352,8 @@
       answer = removeFailure(error);
     }
     pending.delete(assetId);
+    settled?.(album, changed);
     if (left()) return;
-    onremovalsettled?.(id, changed);
     if (answer.kind === "failed") say(answer.message);
     else await removed(assetId, answer.message);
   }
@@ -506,8 +513,11 @@
     let message: string;
     let gone: Set<string> | null = null;
     let changed: boolean;
+    const settled = onremovalsettled;
+    const album = id;
+    onremovalstart?.(album);
     try {
-      const result = await removeFromAlbum(api, id, covered, key, controller.signal);
+      const result = await removeFromAlbum(api, id, covered, key, signal);
       bulkKeys.release(key);
       gone = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
       message = removeSummary(result, chosen.length - covered.length);
@@ -519,8 +529,8 @@
     }
     for (const asset of covered) pending.delete(asset);
     bulkBusy = false;
+    settled?.(album, changed);
     if (left()) return;
-    onremovalsettled?.(id, changed);
     if (gone) drop(gone);
     if (selecting && selection.ids.size === 0) leaveSelecting(false);
     else announcedCount = selection.ids.size;
