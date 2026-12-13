@@ -137,6 +137,8 @@ pub(crate) async fn list_assets(
 mod tests {
     use stube_sdk::PageRequest;
 
+    use stube_sdk::principal::{Jti, PrincipalKind, Role};
+
     use super::*;
     use crate::albums::tests::{Harness, album_of, harness, held, hide, item, status};
     use crate::http::tests::{asset, live_photo};
@@ -385,5 +387,418 @@ mod tests {
             problem.type_uri(),
             "urn:stube:problem:photos:library-too-large"
         );
+    }
+
+    /// Every page of the album at `limit`, as the ids in order and the size of each page.
+    async fn walk(
+        h: &Harness,
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        album: Uuid,
+        limit: u32,
+    ) -> (Vec<String>, Vec<usize>) {
+        let (mut seen, mut sizes, mut cursor) = (Vec::new(), Vec::new(), None);
+        loop {
+            let got = list_assets(&h.ctx, tx, who, album, &page(Some(limit), cursor), MAX_SET)
+                .await
+                .unwrap();
+            sizes.push(got.items.len());
+            seen.extend(got.items.into_iter().map(|item| item.id));
+            cursor = got.next_cursor;
+            if cursor.is_none() {
+                return (seen, sizes);
+            }
+        }
+    }
+
+    async fn sort_by(tx: &mut HouseholdTx, album: Uuid, sort: &str) {
+        sqlx::query("UPDATE albums SET sort = $1 WHERE id = $2")
+            .bind(sort)
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    /// The first page of one item, whose cursor the rejection tests carry elsewhere.
+    async fn first_cursor(
+        h: &Harness,
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        album: Uuid,
+    ) -> String {
+        list_assets(&h.ctx, tx, who, album, &page(Some(1), None), MAX_SET)
+            .await
+            .unwrap()
+            .next_cursor
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pages_in_each_sort_order() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Burst").await;
+        // Five photos, three of them taken in the same second, added in a known order.
+        let mut photos = Vec::new();
+        for (n, taken) in [0, 0, 1, 1, 1].into_iter().enumerate() {
+            let id = held(
+                &mut tx,
+                album,
+                &owner,
+                &format!("2026-07-12 10:00:0{taken}"),
+            )
+            .await;
+            sqlx::query("UPDATE album_items SET added_at = now() + make_interval(secs => $2) WHERE asset_id = $1")
+                .bind(id)
+                .bind(f64::from(u8::try_from(n).unwrap()))
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            photos.push((taken, n, id));
+        }
+        let ordered = |key: fn(&(i32, usize, Uuid)) -> (i32, Uuid), descending: bool| {
+            let mut all = photos.clone();
+            all.sort_by_key(key);
+            if descending {
+                all.reverse();
+            }
+            all.into_iter()
+                .map(|(_, _, id)| global(id))
+                .collect::<Vec<_>>()
+        };
+
+        for (sort, expected) in [
+            ("taken_desc", ordered(|p| (p.0, p.2), true)),
+            ("taken_asc", ordered(|p| (p.0, p.2), false)),
+            (
+                "added_desc",
+                ordered(|p| (i32::try_from(p.1).unwrap(), p.2), true),
+            ),
+        ] {
+            sort_by(&mut tx, album, sort).await;
+
+            let (paged, sizes) = walk(&h, &mut tx, &owner, album, 2).await;
+
+            assert_eq!(sizes, [2, 2, 1], "{sort}");
+            assert_eq!(paged, expected, "{sort}");
+            assert_eq!(ids(&h, &mut tx, &owner, album).await, expected, "{sort}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_from_other_caller_is_rejected() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        let (theirs, _) = three(&h, &mut tx, &other).await;
+        let cursor = first_cursor(&h, &mut tx, &owner, album).await;
+
+        let borrowed = list_assets(
+            &h.ctx,
+            &mut tx,
+            &other,
+            theirs,
+            &page(Some(1), Some(cursor)),
+            MAX_SET,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(status(&borrowed), 400);
+        assert_eq!(borrowed.type_uri(), "urn:stube:problem:validation");
+    }
+
+    #[tokio::test]
+    async fn cursor_for_other_album_is_rejected() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        let (second, _) = three(&h, &mut tx, &owner).await;
+        let cursor = first_cursor(&h, &mut tx, &owner, album).await;
+
+        let elsewhere = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            second,
+            &page(Some(1), Some(cursor.clone())),
+            MAX_SET,
+        )
+        .await
+        .unwrap_err();
+        let same = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(1), Some(cursor)),
+            MAX_SET,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(status(&elsewhere), 400);
+        assert_eq!(same.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cursor_after_sort_change_is_rejected() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        let cursor = first_cursor(&h, &mut tx, &owner, album).await;
+        sort_by(&mut tx, album, "taken_asc").await;
+
+        let stale = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(1), Some(cursor)),
+            MAX_SET,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(status(&stale), 400);
+        assert_eq!(stale.type_uri(), "urn:stube:problem:validation");
+    }
+
+    #[tokio::test]
+    async fn item_revoked_between_pages_is_not_listed() {
+        use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Shared once").await;
+        let file = Uuid::now_v7();
+        let mut ids_in_order = Vec::new();
+        for (minute, revocable) in [(3, false), (2, true), (1, false)] {
+            let at = format!("2026-07-12 10:0{minute}:00");
+            let photo = if revocable {
+                asset(&mut tx, &other, file, &at).await
+            } else {
+                held(&mut tx, album, &owner, &at).await
+            };
+            if revocable {
+                item(&mut tx, album, photo, &owner).await;
+            }
+            ids_in_order.push(photo);
+        }
+        let first = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(1), None),
+            MAX_SET,
+        )
+        .await
+        .unwrap();
+        let viewer = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "viewer",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[], &[viewer])
+            .await
+            .unwrap();
+
+        let rest = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(5), first.next_cursor),
+            MAX_SET,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(first.items[0].id, global(ids_in_order[0]));
+        assert_eq!(
+            rest.items
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [global(ids_in_order[2])]
+        );
+    }
+
+    #[tokio::test]
+    async fn item_hidden_between_pages_is_not_listed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, [ten, eleven, noon]) = three(&h, &mut tx, &owner).await;
+        let first = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(1), None),
+            MAX_SET,
+        )
+        .await
+        .unwrap();
+        hide(&mut tx, eleven, &owner).await;
+
+        let rest = list_assets(
+            &h.ctx,
+            &mut tx,
+            &owner,
+            album,
+            &page(Some(5), first.next_cursor),
+            MAX_SET,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(first.items[0].id, global(noon));
+        assert_eq!(
+            rest.items
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [global(ten)]
+        );
+    }
+
+    async fn denied(
+        h: &Harness,
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        who: &Principal,
+        album: Uuid,
+    ) -> u16 {
+        let mut tx = begin(db, home).await;
+        let problem = list_assets(&h.ctx, &mut tx, who, album, &page(None, None), MAX_SET)
+            .await
+            .unwrap_err();
+        status(&problem)
+    }
+
+    #[tokio::test]
+    async fn other_member_admin_and_other_household_list_is_404() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let admin = member(db, home, "admin").await;
+        let elsewhere = household(db, "B").await;
+        let stranger = member(db, elsewhere, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        tx.commit().await.unwrap();
+
+        let seen = [
+            denied(&h, db, home, &other, album).await,
+            denied(&h, db, home, &admin, album).await,
+            denied(&h, db, elsewhere, &stranger, album).await,
+            denied(&h, db, home, &owner, Uuid::now_v7()).await,
+        ];
+
+        assert_eq!(seen, [404; 4]);
+    }
+
+    #[tokio::test]
+    async fn guest_and_roleless_former_owner_list_is_404() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        tx.commit().await.unwrap();
+        let guest = owner.clone().with_membership_role(Role::Guest);
+        let roleless = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("r"),
+            ["photos:read"].into_iter().collect(),
+        )
+        .with_account_id(owner.account_id().unwrap())
+        .with_household_id(home);
+
+        let seen = [
+            denied(&h, db, home, &guest, album).await,
+            denied(&h, db, home, &roleless, album).await,
+        ];
+
+        assert_eq!(seen, [404; 2]);
+    }
+
+    #[tokio::test]
+    async fn missing_owner_tuple_list_is_404() {
+        use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
+
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        let tuple = TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "owner",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[], &[tuple])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(denied(&h, db, home, &owner, album).await, 404);
+    }
+
+    #[tokio::test]
+    async fn link_list_is_403() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, _) = three(&h, &mut tx, &owner).await;
+        tx.commit().await.unwrap();
+        let link = Principal::mint(
+            PrincipalKind::Link,
+            Jti::new("l"),
+            ["photos:read"].into_iter().collect(),
+        )
+        .with_household_id(home);
+
+        assert_eq!(denied(&h, db, home, &link, album).await, 403);
     }
 }
