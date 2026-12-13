@@ -192,23 +192,30 @@ async fn require_bearer(
     if principal.kind() != PrincipalKind::Agent {
         return challenge(&state, Some("invalid_token"));
     }
-    let (Some(household), Some(account)) = (principal.household_id(), principal.account_id())
-    else {
+    // The audit log and the approval are keyed by the client: a token without one is not
+    // usable, rather than served as an anonymous client.
+    let (Some(household), Some(account), Some(client)) = (
+        principal.household_id(),
+        principal.account_id(),
+        principal
+            .client_id()
+            .filter(|client| !client.as_str().is_empty()),
+    ) else {
         return challenge(&state, Some("invalid_token"));
     };
     if !state.membership.active(household, Some(account)).await {
         return challenge(&state, Some("invalid_token"));
     }
     // The client's own bucket, before the body is read.
-    let client = principal
-        .client_id()
-        .map_or("", stube_sdk::ClientId::as_str);
-    if !state.requests.acquire(&format!("{household}/{client}")) {
+    if !state
+        .requests
+        .acquire(&format!("{household}/{}", client.as_str()))
+    {
         return Problem::core(CoreProblem::RateLimited).into_response();
     }
     let approval = match state
         .approvals
-        .lookup(household, account, &client_id(&principal), Instant::now())
+        .lookup(household, account, client, Instant::now())
         .await
     {
         Ok(Some(approval)) => approval,
@@ -226,14 +233,6 @@ async fn require_bearer(
 /// The approval this request runs under.
 #[derive(Debug, Clone)]
 pub struct Approved(pub Arc<crate::approvals::Approval>);
-
-/// A principal's client id, or an empty one.
-fn client_id(principal: &stube_sdk::Principal) -> stube_sdk::ClientId {
-    principal
-        .client_id()
-        .cloned()
-        .unwrap_or_else(|| stube_sdk::ClientId::new(""))
-}
 
 /// A 401 problem with the challenge header.
 fn challenge(state: &AuthState, error: Option<&str>) -> Response {
@@ -304,7 +303,7 @@ impl tower::Service<Request> for LateRouter {
 
 #[cfg(test)]
 mod auth_tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
@@ -406,7 +405,39 @@ mod auth_tests {
         }
     }
 
+    /// An approval for one client id only, counting its lookups.
+    struct OnlyClient(&'static str, AtomicUsize);
+
+    impl crate::approvals::Approvals for OnlyClient {
+        fn lookup(
+            &self,
+            household: HouseholdId,
+            account: AccountId,
+            client: &stube_sdk::ClientId,
+        ) -> BoxFuture<'_, Result<Option<crate::approvals::Approval>, Problem>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            let approved = client.as_str() == self.0;
+            let _ = (household, account);
+            Box::pin(async move {
+                Ok(approved.then(|| crate::approvals::Approval {
+                    tool_snapshot: Vec::new(),
+                    scopes: Vec::new(),
+                    unattended_writes: false,
+                    version: 1,
+                }))
+            })
+        }
+    }
+
     fn app(principal: Principal, membership: Arc<dyn Membership>) -> Router {
+        app_approving(principal, membership, approvals())
+    }
+
+    fn app_approving(
+        principal: Principal,
+        membership: Arc<dyn Membership>,
+        approvals: Arc<crate::approvals::Cache>,
+    ) -> Router {
         let state = AuthState::new(
             Arc::new(Fixed {
                 token: "good",
@@ -416,7 +447,7 @@ mod auth_tests {
             &["core:read".to_owned()],
             "https://home.example.org",
             Arc::new(crate::limits::KeyedLimit::new(600, 120)),
-            approvals(),
+            approvals,
         );
         with_auth(
             Router::new().route("/", axum::routing::post(|_: String| async { "ok" })),
@@ -469,6 +500,46 @@ mod auth_tests {
             let (status, _) = send(app(principal, Arc::new(Anyone)), Some("good"), "{}").await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{kind:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn token_without_client_id_is_rejected() {
+        let principal = Principal::mint(PrincipalKind::Agent, Jti::new("t"), Scopes::default())
+            .with_household_id(HouseholdId::new())
+            .with_account_id(AccountId::new());
+
+        let (status, headers) = send(app(principal, Arc::new(Anyone)), Some("good"), "{}").await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(
+            headers
+                .get(WWW_AUTHENTICATE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("error=\"invalid_token\"")
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_client_id_is_rejected_even_with_matching_approval() {
+        let principal = agent().with_client_id(stube_sdk::ClientId::new(""));
+        let approvals = Arc::new(OnlyClient("", AtomicUsize::new(0)));
+        let cache = Arc::new(crate::approvals::Cache::new(approvals.clone()));
+
+        let (status, _) = send(
+            app_approving(principal, Arc::new(Anyone), cache),
+            Some("good"),
+            "{}",
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            approvals.1.load(Ordering::SeqCst),
+            0,
+            "an approval was looked up"
+        );
     }
 
     #[tokio::test]
@@ -571,9 +642,20 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )
+    }
+
+    /// An audit log that keeps its rows in memory.
+    fn audit() -> Arc<crate::audit::Audit> {
+        let sealer =
+            stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0);
+        Arc::new(crate::audit::Audit::new(
+            Arc::new(crate::audit::Memory::default()),
+            &sealer,
+        ))
     }
 
     /// A dispatcher for a test that never reaches a module.
@@ -716,6 +798,7 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )
@@ -758,6 +841,7 @@ mod auth_tests {
                 Arc::new(crate::catalog::Catalog::default()),
                 enablement(),
                 dispatch(),
+                audit(),
             ),
             state,
         )

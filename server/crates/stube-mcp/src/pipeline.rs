@@ -20,6 +20,7 @@ pub const PROBLEM_META: &str = "dev.stube/problem";
 /// The `_meta` key marking content the user or an outside party controls (design D11).
 pub const PROVENANCE_META: &str = "dev.stube/provenance";
 
+use crate::audit::Verdict;
 use crate::catalog::{Catalog, View};
 
 /// What a tool returned: the structured value, and the same value as the mirrored text
@@ -247,19 +248,24 @@ pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
 /// client cannot act on. A panic is caught, logged, and replaced by a generic `-32603`
 /// (task 5.4).
 ///
-/// # Errors
-///
-/// The protocol error for an unknown tool, an internal failure, or a panic.
-pub async fn guarded(
+/// Alongside the result comes the [`Verdict`] to audit, or `None` for a tool the caller may
+/// not see.
+pub async fn settle(
     call: impl Future<Output = Result<Output, PipelineError>>,
-) -> Result<CallToolResult, ErrorData> {
+) -> (Result<CallToolResult, ErrorData>, Option<Verdict>) {
     match AssertUnwindSafe(call).catch_unwind().await {
-        Ok(Ok(output)) => Ok(success(&output)),
-        Ok(Err(PipelineError::Problem(problem))) if !problem.status().is_server_error() => {
-            Ok(failure(&problem))
+        Ok(result) => {
+            let verdict = Verdict::of(&result);
+            let mapped = match result {
+                Ok(output) => Ok(success(&output)),
+                Err(PipelineError::Problem(problem)) if !problem.status().is_server_error() => {
+                    Ok(failure(&problem))
+                }
+                Err(error) => Err(jsonrpc_error(&error)
+                    .unwrap_or_else(|| ErrorData::internal_error("Internal error", None))),
+            };
+            (mapped, verdict)
         }
-        Ok(Err(error)) => Err(jsonrpc_error(&error)
-            .unwrap_or_else(|| ErrorData::internal_error("Internal error", None))),
         Err(payload) => {
             let detail = payload
                 .downcast_ref::<&str>()
@@ -267,7 +273,10 @@ pub async fn guarded(
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "non-string panic".to_owned());
             tracing::error!(detail, "a tool call panicked");
-            Err(ErrorData::internal_error("Internal error", None))
+            (
+                Err(ErrorData::internal_error("Internal error", None)),
+                Some(Verdict::panicked()),
+            )
         }
     }
 }
@@ -568,8 +577,10 @@ mod tests {
 
     #[tokio::test]
     async fn panic_hides_detail() {
-        let result = guarded(async { panic!("the secret is in the panic message") }).await;
+        let (result, verdict) =
+            settle(async { panic!("the secret is in the panic message") }).await;
 
+        assert_eq!(verdict, Some(Verdict::panicked()));
         let error = result.unwrap_err();
         assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
         assert!(!error.message.contains("secret"), "{}", error.message);
