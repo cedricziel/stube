@@ -30,9 +30,9 @@
   import {
     assetLabel,
     estimateRows,
-  gridGeometry,
     fetchBucketContents,
     fetchBuckets,
+    gridGeometry,
     monthLabel,
     PREVIEW_UNAVAILABLE,
     PREVIEW_UNAVAILABLE_SUFFIX,
@@ -547,6 +547,8 @@
     const node = viewport;
     if (!node) return;
     const measure = () => {
+      // A hidden scroller (display: none, a minimised window) measures nothing; keep the last layout.
+      if (node.clientWidth === 0) return;
       viewportHeight = node.clientHeight;
       viewportWidth = node.clientWidth;
       const style = getComputedStyle(node);
@@ -1244,6 +1246,8 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    /* Rows are as wide as the scroller, so a scrollbar that comes and goes would resize them. */
+    scrollbar-gutter: stable;
     padding: var(--space-4) var(--space-6);
     outline: none;
   }

@@ -152,11 +152,19 @@ export const assetLabel = (asset: TimelineAsset): string =>
 export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
 
 /**
- * The grid's columns and row height for a container `width`, of which `inset` is padding the tiles do
- * not use. A phone (up to 720 px) shows three columns, four from 560 px, with square tiles that fill
- * the rest of the width and never fall below the `touchTarget`. Above that the grid keeps four
- * columns up to 959 px, still square, and from 960 px it is the desktop grid: as many columns of
- * `baseRow` as fit. The columns never decrease as the width grows.
+ * The grid's columns and row height for a container `width`, of which `inset` is padding the tiles
+ * do not use.
+ *
+ * - Under 560 px: 3 columns.
+ * - 560 px up to 960 px: `max(4, floor(width / baseRow))` columns, which is always 4 (a `baseRow` of
+ *   192 gives 4 up to 959 px).
+ * - From 960 px: `floor(width / baseRow)` columns (never fewer than 4, so at least 5 at 960 px) of
+ *   exactly `baseRow`: the desktop grid.
+ *
+ * Below 960 px tiles are square and fill the width, never smaller than `touchTarget`, so a row is
+ * about 140 to 240 px tall (880 px wide: 4 columns of about 208 px) and grows with the width. A
+ * scroller that gains or loses a scrollbar therefore changes its row height; the timeline reserves
+ * the scrollbar's space (`scrollbar-gutter: stable`) so that the width stays put.
  */
 export function gridGeometry(
   width: number,
