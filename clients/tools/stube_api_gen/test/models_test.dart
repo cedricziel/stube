@@ -38,6 +38,50 @@ void main() {
     expect(_formatted(stringEnum), _golden('string_enum'));
   });
 
+  test('patch_tristate_golden', () {
+    expect(_formatted(patchTristate), _golden('patch_tristate'));
+  });
+
+  test('a PATCH body field that is optional and nullable is a tri-state', () {
+    final models = _formatted(patchTristate);
+
+    // The body of the PATCH operation holds a `Patch`: left out, set, or an explicit `null`.
+    expect(models, contains('final Patch<String>? cover;'));
+    expect(models, contains("'cover': switch (cover!) {"));
+    expect(models, contains('PatchClear<String>() => null,'));
+    expect(models, contains("json.containsKey('cover')"));
+    // Its other fields, the required one and the one that cannot be null, are as they were.
+    final patch = models.substring(models.indexOf('class AlbumPatch'));
+    expect(patch, contains("'name': name,"));
+    expect(patch, contains("if (title != null) 'title': title!,"));
+    expect('Patch<'.allMatches(patch.split('class AlbumView').first).length, 1);
+  });
+
+  test('the same field of a POST body or a response is left out when null', () {
+    final models = _formatted(patchTristate);
+
+    for (final name in ['AlbumCreate', 'AlbumView']) {
+      final start = models.indexOf('class $name');
+      final end = models.indexOf('\n}\n', start);
+      final body = models.substring(start, end);
+      expect(body, contains('final String? cover;'), reason: name);
+      expect(
+        body,
+        contains("if (cover != null) 'cover': cover!,"),
+        reason: name,
+      );
+      expect(body, isNot(contains('Patch')), reason: name);
+    }
+  });
+
+  test('a document with no PATCH operation emits no Patch at all', () {
+    final models = _formatted(noPatch);
+
+    expect(models, isNot(contains('sealed class Patch')));
+    expect(models, isNot(contains('Patch<')));
+    expect(models, _golden('no_patch'));
+  });
+
   test('operations_golden', () {
     final files = emitOperations(operationsDocument);
     expect(files.keys, ['files.dart']);

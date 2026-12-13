@@ -3,6 +3,45 @@
 
 // ignore_for_file: type=lint
 
+/// A `PATCH` body field that may be left out, set or cleared with an explicit `null`.
+///
+/// A model holds one as `Patch<T>?`: `null` leaves the field out, [Patch.set] sends the value and
+/// [Patch.clear] sends `null`.
+sealed class Patch<T> {
+  const Patch();
+
+  /// Sends [value].
+  const factory Patch.set(T value) = PatchSet<T>;
+
+  /// Sends an explicit `null`.
+  const factory Patch.clear() = PatchClear<T>;
+}
+
+/// The value a [Patch] sets.
+final class PatchSet<T> extends Patch<T> {
+  const PatchSet(this.value);
+
+  final T value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PatchSet<T> && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(PatchSet, value);
+}
+
+/// A [Patch] that clears the field.
+final class PatchClear<T> extends Patch<T> {
+  const PatchClear();
+
+  @override
+  bool operator ==(Object other) => other is PatchClear<T>;
+
+  @override
+  int get hashCode => 'PatchClear'.hashCode;
+}
+
 /// One `ActivityStreams` actor.
 class ActivityActor {
   const ActivityActor({required this.id, this.name, required this.type_});
@@ -2625,7 +2664,11 @@ class PhotosUpdateAlbum {
 
   factory PhotosUpdateAlbum.fromJson(Map<String, dynamic> json) =>
       PhotosUpdateAlbum(
-        cover: json['cover'] == null ? null : json['cover'] as String,
+        cover: json.containsKey('cover')
+            ? (json['cover'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['cover'] as String))
+            : null,
         description: json['description'] == null
             ? null
             : json['description'] as String,
@@ -2633,12 +2676,16 @@ class PhotosUpdateAlbum {
         title: json['title'] == null ? null : json['title'] as String,
       );
 
-  final String? cover;
+  final Patch<String>? cover;
   final String? description;
   final String? sort;
   final String? title;
   Map<String, dynamic> toJson() => {
-    if (cover != null) 'cover': cover!,
+    if (cover != null)
+      'cover': switch (cover!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
     if (description != null) 'description': description!,
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,

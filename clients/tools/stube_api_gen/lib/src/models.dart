@@ -7,7 +7,11 @@ import 'unsupported.dart';
 /// line derives from the document alone.
 String emitModels(Map<String, Object?> document) {
   final parsed = ApiDocument(document);
-  final generator = _ModelGenerator(parsed, _etaggedSchemas(parsed));
+  final generator = _ModelGenerator(
+    parsed,
+    _etaggedSchemas(parsed),
+    _patchBodies(parsed),
+  );
   generator.run();
   return generator.result();
 }
@@ -37,6 +41,24 @@ Set<String> _etaggedSchemas(ApiDocument document) {
         if (ref is String) names.add(ApiDocument.refName(ref));
       }
     }
+  }
+  return names;
+}
+
+/// The schemas that a `PATCH` operation takes as its JSON request body.
+///
+/// A field of such a body that may be left out and may also be `null` is a tri-state: left out
+/// keeps the stored value, `null` clears it. Everywhere else a `null` field is left out.
+Set<String> _patchBodies(ApiDocument document) {
+  final names = <String>{};
+  for (final path in document.paths.values) {
+    final value = path['patch'];
+    if (value is! Map) continue;
+    final operation = value.map((key, item) => MapEntry(key.toString(), item));
+    final body = objectAt(operation, 'requestBody');
+    final media = objectAt(objectAt(body, 'content'), 'application/json');
+    final ref = objectAt(media, 'schema')[r'$ref'];
+    if (ref is String) names.add(ApiDocument.refName(ref));
   }
   return names;
 }
@@ -194,6 +216,27 @@ class _Nullable extends _Type {
       '$expression == null ? null : ${inner.encode(expression)}';
 }
 
+/// An optional, nullable field of a `PATCH` body: `null` is left out, a `Patch` says what to do.
+class _PatchType extends _Type {
+  const _PatchType(this.inner);
+
+  /// The value type, without null.
+  final _Type inner;
+
+  @override
+  String get dart => 'Patch<${inner.dart}>?';
+
+  @override
+  String decode(String expression) => throw UnimplementedError(
+    'a patch field is decoded where its key is known',
+  );
+
+  @override
+  String encode(String expression) => throw UnimplementedError(
+    'a patch field is encoded where its key is known',
+  );
+}
+
 /// One property of a class, after resolving `allOf` parts.
 class _Field {
   const _Field(
@@ -202,12 +245,16 @@ class _Field {
     this.type,
     this.required, {
     this.inJson = true,
+    this.nullableInSchema = false,
   });
 
   final String jsonName;
   final String dartName;
   final _Type type;
   final bool required;
+
+  /// Whether the property's own schema admits `null`, which a `PATCH` body reads as "clear".
+  final bool nullableInSchema;
 
   /// Whether the field is part of the wire body (an ETag is a header, not a field).
   final bool inJson;
@@ -225,11 +272,13 @@ class _Variant {
 }
 
 class _ModelGenerator {
-  _ModelGenerator(this.document, this.etagged);
+  _ModelGenerator(this.document, this.etagged, this.patchBodies);
 
   final ApiDocument document;
   final Set<String> etagged;
+  final Set<String> patchBodies;
   final StringBuffer _body = StringBuffer();
+  bool _usesPatch = false;
   bool _usesConvert = false;
   bool _usesTypedData = false;
 
@@ -256,6 +305,7 @@ class _ModelGenerator {
       }
       header.writeln();
     }
+    if (_usesPatch) header.write(_patchWrapper);
     return '$header$_body';
   }
 
@@ -297,7 +347,12 @@ class _ModelGenerator {
     }
     if (_isClass(schema)) {
       final fields = _fields(schema, pointer);
-      _emitClass(dartName, fields, schema, etagged.contains(name));
+      _emitClass(
+        dartName,
+        patchBodies.contains(name) ? _patchFields(fields) : fields,
+        schema,
+        etagged.contains(name),
+      );
       return;
     }
     final type = _typeOf(schema, pointer);
@@ -308,6 +363,25 @@ class _ModelGenerator {
       );
     }
     _body.writeln('typedef $dartName = ${type.dart};');
+  }
+
+  /// The fields of a `PATCH` body, an optional nullable one as a [_PatchType].
+  List<_Field> _patchFields(List<_Field> fields) => [
+    for (final field in fields)
+      if (!field.required && field.nullableInSchema && field.inJson)
+        _patchField(field)
+      else
+        field,
+  ];
+
+  _Field _patchField(_Field field) {
+    _usesPatch = true;
+    return _Field(
+      field.jsonName,
+      field.dartName,
+      _PatchType(field.type.nonNullable),
+      false,
+    );
   }
 
   bool _isStringEnum(Map<String, Object?> schema) =>
@@ -391,7 +465,13 @@ class _ModelGenerator {
     _body.writeln('  factory $dartName.fromJson(Map<String, dynamic> json) =>');
     _body.writeln('      $dartName(');
     for (final field in fields) {
-      final value = field.type.decode("json['${field.jsonName}']");
+      final key = "json['${field.jsonName}']";
+      final type = field.type;
+      final value = type is _PatchType
+          ? "json.containsKey('${field.jsonName}') ? "
+                '($key == null ? const Patch.clear() : '
+                'Patch.set(${type.inner.decode(key)})) : null'
+          : type.decode(key);
       _body.writeln('        ${field.dartName}: $value,');
     }
     _body
@@ -403,6 +483,21 @@ class _ModelGenerator {
     _body.writeln('  Map<String, dynamic> toJson() => {');
     for (final field in fields) {
       if (!field.inJson) continue;
+      final type = field.type;
+      if (type is _PatchType) {
+        _body.writeln(
+          "    if (${field.dartName} != null) '${field.jsonName}': "
+          'switch (${field.dartName}!) {',
+        );
+        _body
+          ..writeln(
+            '      PatchSet<${type.inner.dart}>(:final value) => '
+            "${type.inner.encode('value')},",
+          )
+          ..writeln('      PatchClear<${type.inner.dart}>() => null,')
+          ..writeln('    },');
+        continue;
+      }
       final value = field.required
           ? field.type.encode(field.dartName)
           : field.type.nonNullable.encode('${field.dartName}!');
@@ -680,6 +775,7 @@ class _ModelGenerator {
       _camel(jsonName),
       required || type is _Nullable ? type : _Nullable(type),
       required,
+      nullableInSchema: isNullable(schema),
     );
   }
 
@@ -1068,3 +1164,46 @@ const _reserved = {
 
 String _escape(String value) =>
     value.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+
+/// What a `PATCH` body field says when it may be left out and may be `null`: the model holds a
+/// `Patch<T>?` for it, where `null` is left out.
+const _patchWrapper = '''
+/// A `PATCH` body field that may be left out, set or cleared with an explicit `null`.
+///
+/// A model holds one as `Patch<T>?`: `null` leaves the field out, [Patch.set] sends the value and
+/// [Patch.clear] sends `null`.
+sealed class Patch<T> {
+  const Patch();
+
+  /// Sends [value].
+  const factory Patch.set(T value) = PatchSet<T>;
+
+  /// Sends an explicit `null`.
+  const factory Patch.clear() = PatchClear<T>;
+}
+
+/// The value a [Patch] sets.
+final class PatchSet<T> extends Patch<T> {
+  const PatchSet(this.value);
+
+  final T value;
+
+  @override
+  bool operator ==(Object other) => other is PatchSet<T> && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(PatchSet, value);
+}
+
+/// A [Patch] that clears the field.
+final class PatchClear<T> extends Patch<T> {
+  const PatchClear();
+
+  @override
+  bool operator ==(Object other) => other is PatchClear<T>;
+
+  @override
+  int get hashCode => 'PatchClear'.hashCode;
+}
+
+''';
