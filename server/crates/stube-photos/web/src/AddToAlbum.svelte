@@ -40,13 +40,15 @@
     // More than one add takes is refused here, before any request, whatever the caller allowed.
     const block = addBlock(canonicalAssetIds(ids).length);
     if (block !== null) return { ok: false, message: block };
+    // This add's own key: a later add may hold another by the time this one answers.
+    const key = keys.keyFor(album.id, ids);
     try {
-      const result = await addToAlbum(api, album.id, ids, keys.keyFor(album.id, ids), signal);
-      keys.reset();
+      const result = await addToAlbum(api, album.id, ids, key, signal);
+      keys.release(key);
       return { ok: true, message: addSummary(result) };
     } catch (error) {
       // Only an answer that may be lost keeps the key; any other one was stored under it.
-      if (!retriesWithSameKey(error)) keys.reset();
+      if (!retriesWithSameKey(error)) keys.release(key);
       return addOutcome(error);
     }
   }
