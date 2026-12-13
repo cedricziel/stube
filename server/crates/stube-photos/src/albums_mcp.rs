@@ -17,7 +17,8 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
         "Create album",
         "Creates an album that only the caller can see and returns it. Guests, share-link \
          callers and callers without a household role are refused. The title is trimmed and \
-         is 1 to 200 characters; the description is at most 2000.",
+         is 1 to 200 characters; the description is at most 2000. A repeated call creates another \
+         album.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -29,7 +30,8 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
         "additionalProperties": false,
     }))
     .output_schema(output.clone())
-    // A repeat makes another album; the host's `idempotency_key` guards a retry.
+    // Not idempotent: a retried call creates another album. The host only reserves
+    // `idempotency_key` so far; replaying a retry waits on mcp-host 10.1 and 10.2.
     .annotations(ToolAnnotations::new(false, false, false, false))
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("POST", "/albums")
