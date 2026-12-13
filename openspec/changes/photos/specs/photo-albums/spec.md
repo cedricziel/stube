@@ -201,6 +201,31 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** an album holds a Live Photo's still and clip, or only its clip while the member holds the still
 - **THEN** the count, the cover and the item listing treat the pair as one photo, the still, and the clip is not an entry of its own (even while the still is hidden), and adding the clip is skipped as `not-found`; a clip whose pair no longer holds, or whose still is trashed or not in the member's library, is an ordinary photo and is counted, covered and listed alike
 
+#### Scenario: An owner removes photos from an album
+
+- **WHEN** an owner removes 1 to 500 photos from their own album with `POST /albums/{id}/assets/remove`, `{assets}` and an `Idempotency-Key`
+- **THEN** the answer is `{removed, skipped}` in the order the request named the ids, a removal takes the album's rows only (no photo, file, tuple or permission changes), and the only skip reason is `not-found`; a link principal is refused with 403, and an id that is not a photo is 400 `validation` pointing at `/assets` or `/assets/<i>`
+
+#### Scenario: A removal shows only what the album shows
+
+- **WHEN** an owner removes a photo that is in the trash, no longer in their library, hidden by them, a Live Photo clip withheld by its still, or not in the album at all
+- **THEN** each is skipped as `not-found` and left as it was, so nothing tells a hidden or inaccessible photo, or a paired clip's id, from one the album never held
+
+#### Scenario: Removing a still removes its clip's row
+
+- **WHEN** an owner removes a visible still whose clip the album also holds and whose pair still holds
+- **THEN** the clip's row goes in the same transaction, and the clip's id is in neither `removed` nor the event; a clip whose pair no longer holds is a photo of its own and stays until it is removed itself
+
+#### Scenario: Removing the cover
+
+- **WHEN** a removal takes out the photo, or the paired clip, that `cover_asset_id` names
+- **THEN** `cover_asset_id` is cleared in the same transaction, the cover is the newest held photo again, and the count, derived from the held photos, drops with the removal
+
+#### Scenario: A removal changes the revision only when it removes something
+
+- **WHEN** a removal removes at least one photo, or removes none
+- **THEN** the first bumps `revision` and `updated_at`, records one `Remove` activity (the album is its object, origin and target) and one `dev.stube.photos.album.updated` event `{revision, change: "assets-removed", assets: [removed]}`, and writes the change last; the second changes and records nothing; no `If-Match` is read, and removing and adding to one album run one after the other
+
 #### Scenario: A guest former owner
 
 - **WHEN** an account that owns an album is made a guest, or loses its household role, and reads
