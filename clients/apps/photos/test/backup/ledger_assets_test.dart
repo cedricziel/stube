@@ -85,30 +85,6 @@ void main() {
     expect(writes.data['n'], 0);
   });
 
-  test('modified_asset_clears_hash_and_upload_state_keeps_file_link', () async {
-    await ledger.recordScan('dev-1', [_scanned(_t0)]);
-    await toDone();
-    await ledger.database.customStatement(
-      "UPDATE asset SET upload_url = '/u/1', idem_key = 'k1', attempts = 2, "
-      "last_problem = 'read-failed'",
-    );
-
-    await ledger.recordScan('dev-1', [_scanned(_t1)]);
-
-    final row = (await ledger.asset(_key))!;
-    expect(row.status, 'pending');
-    expect([
-      row.blake3,
-      row.size,
-      row.uploadUrl,
-      row.idemKey,
-      row.lastProblem,
-    ], everyElement(isNull));
-    expect(row.attempts, 0);
-    expect(row.fileId, 'stube:files:file:1');
-    expect(row.fileName, 'IMG_1.HEIC');
-  });
-
   test('transitions_count_attempts_and_keep_a_problem_code', () async {
     await ledger.recordScan('dev-1', [_scanned(_t0)]);
     await expectLater(

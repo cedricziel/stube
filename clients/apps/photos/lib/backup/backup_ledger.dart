@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'account_scope.dart';
 import 'asset_model.dart';
@@ -83,7 +84,7 @@ final class BackupLedger {
       rootFolderId: Value(rootFolderId),
       createdAt: createdAt.toUtc().millisecondsSinceEpoch,
     );
-    await _db.into(_db.devices).insert(row);
+    await _guard(() => _db.into(_db.devices).insert(row));
     return (_db.select(_db.devices)..where((d) => d.id.equals(id))).getSingle();
   }
 
@@ -102,7 +103,7 @@ final class BackupLedger {
   Future<ScanSummary> recordScan(
     String deviceId,
     Iterable<ScannedResource> resources,
-  ) => _db.transaction(() async {
+  ) => _tx(() async {
     await _requireDevice(deviceId);
     var added = 0, changed = 0, unchanged = 0;
     for (final r in resources) {
@@ -141,6 +142,8 @@ final class BackupLedger {
             blake3: const Value(null),
             uploadUrl: const Value(null),
             idemKey: const Value(null),
+            uploadBlake3: const Value(null),
+            uploadSize: const Value(null),
             attempts: const Value(0),
             lastProblem: const Value(null),
           ),
@@ -154,23 +157,41 @@ final class BackupLedger {
   /// The row for [key], or null.
   Future<AssetRow?> asset(AssetKey key) => _byKey(key).getSingleOrNull();
 
-  /// `pending` to `hashing`.
-  Future<void> markHashing(AssetKey key) =>
-      _transition(key, 'hashing', const AssetsCompanion());
+  /// `pending` to `hashing`. The fresh hash is dropped, so [markUploading] and
+  /// [markLinking] need a new [recordHash], also after a crash mid-hashing; a
+  /// stored upload (URL, key and the content it belongs to) is kept for
+  /// [recordHash] to judge.
+  Future<void> markHashing(AssetKey key) => _transition(
+    key,
+    'hashing',
+    const AssetsCompanion(blake3: Value(null), size: Value(null)),
+  );
 
-  /// Stores the hash and size of the content read while `hashing`.
+  /// Stores the fresh hash and size of the content read while `hashing`.
+  ///
+  /// A stored upload stays only when it belongs to exactly this content;
+  /// otherwise its URL, key and content identity are dropped, so a changed file
+  /// never resumes the old upload.
   Future<void> recordHash(
     AssetKey key, {
     required String blake3,
     required int size,
-  }) => _db.transaction(() async {
+  }) => _tx(() async {
     final row = await _require(key);
     if (row.status != 'hashing') {
       throw LedgerInvalidTransition(from: row.status, to: 'hashing');
     }
+    final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
     await _update(
       key,
-      AssetsCompanion(blake3: Value(blake3), size: Value(size)),
+      AssetsCompanion(
+        blake3: Value(blake3),
+        size: Value(size),
+        uploadUrl: sameUpload ? const Value.absent() : const Value(null),
+        idemKey: sameUpload ? const Value.absent() : const Value(null),
+        uploadBlake3: sameUpload ? const Value.absent() : const Value(null),
+        uploadSize: sameUpload ? const Value.absent() : const Value(null),
+      ),
     );
   });
 
@@ -197,6 +218,8 @@ final class BackupLedger {
       fileName: Value(fileName),
       uploadUrl: const Value(null),
       idemKey: const Value(null),
+      uploadBlake3: const Value(null),
+      uploadSize: const Value(null),
       lastProblem: const Value(null),
     ),
   );
@@ -214,7 +237,7 @@ final class BackupLedger {
   /// manual retry leaves.
   Future<void> recordFailure(AssetKey key, {required String problem}) async {
     final code = requireProblemCode(problem);
-    return _db.transaction(() async {
+    return _tx(() async {
       final row = await _require(key);
       if (!_inFlight.contains(row.status)) {
         throw LedgerInvalidTransition(from: row.status, to: 'failed');
@@ -232,15 +255,18 @@ final class BackupLedger {
   }
 
   /// Opens a run and returns its id.
-  Future<int> startRun({required String trigger, required DateTime at}) async =>
-      _db
-          .into(_db.runs)
-          .insert(
-            RunsCompanion.insert(
-              startedAt: Value(at.toUtc().millisecondsSinceEpoch),
-              trigger: Value(requireProblemCode(trigger)),
-            ),
-          );
+  ///
+  /// A run belongs to the ledger, so to one account, not to a device: each
+  /// install registers one device, which makes this "one engine run per device"
+  /// (design D6). A second device on one ledger would need the run table to
+  /// name its device.
+  Future<int> startRun({required String trigger, required DateTime at}) async {
+    final row = RunsCompanion.insert(
+      startedAt: Value(at.toUtc().millisecondsSinceEpoch),
+      trigger: Value(requireProblemCode(trigger)),
+    );
+    return _guard(() => _db.into(_db.runs).insert(row));
+  }
 
   /// Closes the open run [id] with its counts and, if it stopped early, why.
   Future<void> endRun(
@@ -252,21 +278,21 @@ final class BackupLedger {
     required int bytes,
     String? stopReason,
   }) async {
-    final changed =
-        await (_db.update(
-          _db.runs,
-        )..where((r) => r.id.equals(id) & r.endedAt.isNull())).write(
-          RunsCompanion(
-            endedAt: Value(at.toUtc().millisecondsSinceEpoch),
-            uploaded: Value(uploaded),
-            skipped: Value(skipped),
-            failed: Value(failed),
-            bytes: Value(bytes),
-            stopReason: Value(
-              stopReason == null ? null : requireProblemCode(stopReason),
-            ),
-          ),
-        );
+    final values = RunsCompanion(
+      endedAt: Value(at.toUtc().millisecondsSinceEpoch),
+      uploaded: Value(uploaded),
+      skipped: Value(skipped),
+      failed: Value(failed),
+      bytes: Value(bytes),
+      stopReason: Value(
+        stopReason == null ? null : requireProblemCode(stopReason),
+      ),
+    );
+    final changed = await _guard(
+      () => (_db.update(
+        _db.runs,
+      )..where((r) => r.id.equals(id) & r.endedAt.isNull())).write(values),
+    );
     if (changed == 0) throw StateError('run $id is not open');
   }
 
@@ -296,6 +322,23 @@ final class BackupLedger {
 
   // Every asset write starts here, inside its transaction, so a row never
   // names a device this ledger does not hold (the schema has no foreign key).
+  Future<T> _tx<T>(Future<T> Function() body) =>
+      _guard(() => _db.transaction(body));
+
+  // The driver's exceptions carry the statement and its values; none of them
+  // leaves the ledger.
+  Future<T> _guard<T>(Future<T> Function() write) async {
+    try {
+      return await write();
+    } on SqliteException {
+      throw const LedgerWriteFailed();
+    } on DriftWrappedException {
+      throw const LedgerWriteFailed();
+    } on InvalidDataException {
+      throw const LedgerWriteFailed();
+    }
+  }
+
   Future<AssetRow> _require(AssetKey key) async {
     await _requireDevice(key.deviceId);
     return await _byKey(key).getSingleOrNull() ??
@@ -319,7 +362,7 @@ final class BackupLedger {
           .write(values);
 
   Future<void> _transition(AssetKey key, String to, AssetsCompanion values) =>
-      _db.transaction(() async {
+      _tx(() async {
         final row = await _require(key);
         final needsHash = to == 'uploading' || to == 'linking';
         if (!(_allowed[row.status]?.contains(to) ?? false) ||

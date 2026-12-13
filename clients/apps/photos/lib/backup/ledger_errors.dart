@@ -36,8 +36,9 @@ final class LedgerScopeMismatch extends LedgerException {
   String toString() => 'LedgerScopeMismatch';
 }
 
-/// A status change the pipeline does not allow, or one that lacks the hashed
-/// content it depends on.
+/// A status change the pipeline does not allow, or one that lacks the fresh
+/// hash it depends on. An operation that needs a status without changing it
+/// (recording a hash needs `hashing`) reports that status as [to].
 final class LedgerInvalidTransition extends LedgerException {
   /// The row was at [from] when [to] was asked for.
   const LedgerInvalidTransition({required this.from, required this.to});
@@ -71,4 +72,16 @@ final class LedgerUnknownDevice extends LedgerException {
 
   @override
   String toString() => 'LedgerUnknownDevice';
+}
+
+/// The database refused a write (a duplicate or a constraint).
+///
+/// The driver's own exception can carry the statement and its values, which are
+/// server, account and device identifiers; this one carries nothing.
+final class LedgerWriteFailed extends LedgerException {
+  /// A write failed; the cause is deliberately dropped.
+  const LedgerWriteFailed();
+
+  @override
+  String toString() => 'LedgerWriteFailed';
 }
