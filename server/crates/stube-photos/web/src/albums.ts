@@ -1,4 +1,4 @@
-import type { ApiAccess, ProblemError, SessionInfo } from "@stube/sdk";
+import { ProblemError, type ApiAccess, type SessionInfo } from "@stube/sdk";
 import { localId, throwProblem } from "./timeline.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
@@ -133,9 +133,18 @@ export function createKeyHolder(newKey: () => string = () => crypto.randomUUID()
   };
 }
 
+/**
+ * Whether a failed create may be sent again under the same key. The gateway stores and replays
+ * every answer but a 5xx, a 4xx included, so only a request that got no answer (a network error, a
+ * timeout, an abort) or a 5xx is retried with its key; after any other problem the next try needs a
+ * new one, or it would only replay the problem.
+ */
+export const retriesWithSameKey = (error: unknown): boolean =>
+  !(error instanceof ProblemError) || error.status >= 500;
+
 export interface DraftErrors {
-  title?: string;
-  description?: string;
+  title?: string | undefined;
+  description?: string | undefined;
 }
 
 export type Validated =

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
   import { countLabel, coverUrl, listAlbums, type AlbumSummary } from "./albums.ts";
+  import NewAlbumDialog from "./NewAlbumDialog.svelte";
 
   let {
     api,
@@ -16,6 +17,8 @@
     onannounce: (message: string) => void;
   } = $props();
 
+  let section: HTMLElement | undefined = $state();
+  let creating = $state(false);
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -83,10 +86,38 @@
       onannounce("Couldn't load more albums");
     }
   }
+
+  /** A new album goes to the top of the list as it is, with no read of the list. */
+  function inserted(album: AlbumSummary): void {
+    items = [album, ...items.filter((item) => item.id !== album.id)];
+    onannounce("Album created");
+  }
+
+  async function focusAlbum(album: AlbumSummary): Promise<void> {
+    await tick();
+    section?.querySelector<HTMLElement>(`[data-album-id="${album.id}"]`)?.focus();
+  }
 </script>
 
-<section class="albums" aria-label="Albums" aria-busy={status === "loading" || undefined}>
-  <h1 class="heading" tabindex="-1" data-albums-heading>Albums</h1>
+{#snippet newAlbum()}
+  <Button
+    variant="primary"
+    onclick={() => {
+      creating = true;
+    }}>New album</Button
+  >
+{/snippet}
+
+<section
+  bind:this={section}
+  class="albums"
+  aria-label="Albums"
+  aria-busy={status === "loading" || undefined}
+>
+  <div class="head">
+    <h1 class="heading" tabindex="-1" data-albums-heading>Albums</h1>
+    {#if status === "ready" && items.length > 0}{@render newAlbum()}{/if}
+  </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
@@ -97,12 +128,13 @@
         icon="photos"
         title="No albums yet"
         description="Albums you create show up here."
+        actions={newAlbum}
       />
     </div>
   {:else}
     <ul class="grid">
       {#each items as album (album.id)}
-        <li class="tile">
+        <li class="tile" tabindex="-1" data-album-id={album.id}>
           <div class="cover">
             {#if album.cover}
               <img src={coverUrl(api, album.cover)} alt="" loading="lazy" />
@@ -126,6 +158,17 @@
   {/if}
 </section>
 
+<NewAlbumDialog
+  bind:open={creating}
+  {api}
+  {signal}
+  oncreated={inserted}
+  onfocus={focusAlbum}
+  onfailed={() => {
+    onannounce("The album could not be created");
+  }}
+/>
+
 <style>
   .albums {
     display: flex;
@@ -135,6 +178,17 @@
     min-height: 0;
     padding: var(--space-4) var(--space-6);
     overflow-y: auto;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+  .tile:focus-visible {
+    outline: none;
+    border-radius: var(--radius-md);
+    box-shadow: var(--focus-ring);
   }
   .heading {
     margin: 0;

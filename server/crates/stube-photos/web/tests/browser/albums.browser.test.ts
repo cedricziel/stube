@@ -48,9 +48,21 @@ async function openAt(width: number, route = "/") {
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
   const requests: string[] = [];
-  ctx.api.fetch = (path) => {
+  ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     requests.push(url.pathname);
+    if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST")
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ...album(9),
+            title: (JSON.parse(typeof init.body === "string" ? init.body : "{}") as { title: string }).title,
+            sort: "manual",
+            revision: 1,
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        ),
+      );
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
@@ -92,6 +104,8 @@ describe("Albums at desktop width", () => {
     expect(document.activeElement).toBe(navButton("Timeline"));
     await userEvent.tab();
     expect(document.activeElement).toBe(navButton("Albums"));
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("Show more albums");
     await userEvent.keyboard("{Enter}");
@@ -162,5 +176,37 @@ describe("Albums at desktop width", () => {
       expect(options()).toHaveLength(3);
     });
     expect(picked()).toBe(2);
+  });
+
+  it("create_album_with_keyboard", async () => {
+    await openAt(1280, "/albums");
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("Album 2");
+    });
+
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("New album");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+    });
+    expect((document.activeElement as HTMLInputElement).labels?.[0]?.textContent).toBe("Title");
+    await userEvent.keyboard("Summer{Enter}");
+
+    await waitFor(() => {
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("LI");
+    });
+    const tile = document.activeElement;
+    expect(tile?.textContent).toContain("Summer");
+    expect(document.querySelector("li")).toBe(tile);
+    const status = [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
+    await waitFor(() => {
+      expect(status?.textContent).toBe("Album created");
+    });
   });
 });

@@ -1,0 +1,96 @@
+import { afterEach } from "vitest";
+import { createTestContext } from "@stube/sdk/testing";
+import type { TestContext } from "@stube/sdk/testing";
+import { mount } from "../src/index.ts";
+
+export const asset = (n: number) => `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+export const album = (n: number, extra: Record<string, unknown> = {}) => ({
+  id: `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  title: `Album ${String(n)}`,
+  description: "",
+  count: n,
+  cover: asset(n),
+  role: "owner",
+  shared: false,
+  updated_at: "2026-07-12T10:00:00Z",
+  ...extra,
+});
+
+export const json = (body: unknown, init: ResponseInit = {}) =>
+  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" }, ...init });
+export const problem = (title: string, status: number, type = "urn:stube:problem:internal") =>
+  new Response(JSON.stringify({ type, title, status }), {
+    status,
+    headers: { "content-type": "application/problem+json" },
+  });
+
+const mounted: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of mounted.splice(0)) cleanup();
+  document.body.replaceChildren();
+});
+
+export interface Options {
+  readonly session?: { kind: "user" | "link"; role: string };
+  readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers `POST /albums`; `count` is the number of creates so far, this one included. */
+  readonly create?: ((sent: SentCreate, count: number) => Response | Promise<Response>) | undefined;
+}
+
+/** What a create request carried. */
+export interface SentCreate {
+  /** The `Idempotency-Key` header as sent, quotes and all. */
+  readonly key: string | null;
+  readonly body: unknown;
+}
+
+export function open(path: string, options: Options = {}) {
+  const element = document.createElement("div");
+  document.body.append(element);
+  const ctx: TestContext = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route: path,
+    ...(options.session
+      ? { session: { kind: options.session.kind, role: options.session.role } }
+      : {}),
+  });
+  const requests: string[] = [];
+  let albumCalls = 0;
+  const creates: SentCreate[] = [];
+  const listed: string[] = [];
+  ctx.api.fetch = (target, init) => {
+    const url = new URL(target, "http://stube.test");
+    requests.push(`${url.pathname}${url.search}`);
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } }),
+      );
+    if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
+      return Promise.resolve(
+        json(
+          { items: [{ id: asset(1), taken_local: "2026-07-12T10:00:00", w: 1200, h: 800, kind: "photo", favourite: false, thumbhash: null, thumb_v: "v1" }] },
+          { headers: { "content-type": "application/json", etag: '"c"' } },
+        ),
+      );
+    if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {
+      const sent: SentCreate = {
+        key: new Headers(init.headers).get("idempotency-key"),
+        body: JSON.parse(typeof init.body === "string" ? init.body : "null"),
+      };
+      creates.push(sent);
+      return Promise.resolve(options.create?.(sent, creates.length) ?? new Response(null, { status: 404 }));
+    }
+    if (url.pathname === "/api/photos/v1/albums") {
+      listed.push(`${url.pathname}${url.search}`);
+      albumCalls += 1;
+      return Promise.resolve(options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null }));
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  };
+  const handle = mount(element, ctx);
+  mounted.push(() => void handle.unmount());
+  const albumRequests = () => listed;
+  return { element, ctx, requests, albumRequests, creates };
+}
+
+export const pageOf = (items: unknown[], next: string | null = null) => json({ items, next_cursor: next });

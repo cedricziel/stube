@@ -8,6 +8,7 @@ import {
   createAlbum,
   createKeyHolder,
   listAlbums,
+  retriesWithSameKey,
   serverFieldErrors,
   validateDraft,
 } from "../src/albums.ts";
@@ -224,5 +225,18 @@ describe("coverUrl", () => {
     expect(coverUrl(access, ASSET)).toBe(
       "/api/photos/v1/assets/00000000-0000-7000-8000-000000000002/thumbnail/thumb",
     );
+  });
+});
+
+describe("retriesWithSameKey", () => {
+  const failure = (status: number) =>
+    new ProblemError({ type: "urn:stube:problem:internal", title: "Failed", status }, new Response(null, { status }));
+
+  it("same_key_only_when_the_answer_was_not_stored", () => {
+    expect(retriesWithSameKey(new TypeError("offline"))).toBe(true);
+    expect(retriesWithSameKey(new DOMException("aborted", "AbortError"))).toBe(true);
+    expect(retriesWithSameKey(failure(500))).toBe(true);
+    expect(retriesWithSameKey(failure(503))).toBe(true);
+    for (const status of [400, 403, 409, 422, 429]) expect(retriesWithSameKey(failure(status))).toBe(false);
   });
 });
