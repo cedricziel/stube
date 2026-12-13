@@ -399,7 +399,7 @@ The address screen SHALL show a visible Back when there is a page to go back to,
 
 ### Requirement: The signed-in Photos page gives honest account context
 
-The signed-in Photos page SHALL identify the app, show the signed-in account's display name when available, and show the server's discovery name and canonical origin. It SHALL not display opaque account or household identifiers as names. Until backup setup exists, it SHALL say that photo backup is not available yet. Existing notices SHALL remain visible and be announced once.
+The signed-in Photos page SHALL identify the app, show the signed-in account's display name when available, and show the server's discovery name and canonical origin. It SHALL not display opaque account or household identifiers as names. Until backup setup exists, it SHALL say that photo backup is not available yet. Existing notices SHALL remain visible and be exposed in a live region.
 
 #### Scenario: Signed-in account with a display name
 

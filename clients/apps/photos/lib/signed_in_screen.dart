@@ -45,7 +45,7 @@ class SignedInScreen extends StatelessWidget {
                       title: 'Server',
                       value: [
                         if (serverName.isNotEmpty) serverName,
-                        session.record.server.toString(),
+                        canonicalOrigin(session.record.server).toString(),
                       ].join('\n'),
                       icon: 'info',
                     ),

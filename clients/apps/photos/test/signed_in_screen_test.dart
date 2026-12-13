@@ -19,14 +19,20 @@ void main() {
     await locks.delete(recursive: true);
   });
 
-  AccountSession session({String? name, String? household}) {
+  AccountSession session({
+    String? name,
+    String? household,
+    AccountRecord? restoredRecord,
+  }) {
     final server = serverAt(home, name: 'Family server');
-    final record = AccountRecord(
-      server: Uri.parse(home),
-      accountId: 'stube:identity:account:opaque-account',
-      name: name,
-      household: household,
-    );
+    final record =
+        restoredRecord ??
+        AccountRecord(
+          server: Uri.parse(home),
+          accountId: 'stube:identity:account:opaque-account',
+          name: name,
+          household: household,
+        );
     return AccountSession(
       record: record,
       server: server,
@@ -45,9 +51,15 @@ void main() {
     WidgetTester tester,
     AccountSession session, {
     String? notice,
+    double textScale = 1,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: StubeTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: SignedInScreen(session: session, notice: notice),
     ),
   );
@@ -78,6 +90,50 @@ void main() {
     expect(find.textContaining('household:'), findsNothing);
   });
 
+  testWidgets('shows_only_canonical_origin_from_a_restored_record', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final record = AccountRecord.fromJson({
+      'server':
+          'https://uri-user:uri-password@home.example.org/private-path-sentinel'
+          '?access_token=query-token-sentinel#fragment-sentinel',
+      'account_id': 'stube:identity:account:sensitive-account-id',
+      'household': 'stube:identity:household:sensitive-household-id',
+    });
+    await pump(tester, session(restoredRecord: record));
+
+    expect(find.textContaining('https://home.example.org'), findsOneWidget);
+    final widgetText = find
+        .byType(Text)
+        .evaluate()
+        .map((element) => (element.widget as Text).data ?? '')
+        .join('\n');
+    final semanticsTree = tester
+        .binding
+        .renderViews
+        .first
+        .owner!
+        .semanticsOwner!
+        .rootSemanticsNode!
+        .toStringDeep();
+    for (final sensitive in <String>[
+      'uri-user',
+      'uri-password',
+      'private-path-sentinel',
+      'query-token-sentinel',
+      'fragment-sentinel',
+      'stube:identity:account:sensitive-account-id',
+      'sensitive-account-id',
+      'stube:identity:household:sensitive-household-id',
+      'sensitive-household-id',
+    ]) {
+      expect(widgetText, isNot(contains(sensitive)));
+      expect(semanticsTree, isNot(contains(sensitive)));
+    }
+    semantics.dispose();
+  });
+
   testWidgets('announces_the_selection_notice', (tester) async {
     final semantics = tester.ensureSemantics();
     await pump(
@@ -92,5 +148,20 @@ void main() {
     expect(notice, findsOneWidget);
     expect(tester.getSemantics(notice).flagsCollection.isLiveRegion, isTrue);
     semantics.dispose();
+  });
+
+  testWidgets('fits_compact_width_with_large_text', (tester) async {
+    tester.view.physicalSize = const Size(640, 1280);
+    tester.view.devicePixelRatio = 2;
+    await pump(tester, session(name: 'Alex'), textScale: 2);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    await tester.ensureVisible(find.text('Not available yet'));
+    expect(find.text('Not available yet'), findsOneWidget);
+
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 }
