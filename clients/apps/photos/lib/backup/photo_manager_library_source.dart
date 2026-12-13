@@ -22,6 +22,9 @@ import 'photo_library_platform.dart';
 /// * An asset with no id or no file name cannot be recorded or named on the
 ///   server, so it is left out rather than failing the scan.
 ///
+/// Without full or limited access [assets] is empty and the platform is asked
+/// for nothing but the permission.
+///
 /// A library that changes between pages can repeat or skip an asset; both are
 /// harmless because a scan is idempotent and the next one catches up.
 final class PhotoManagerLibrarySource implements LibrarySource {
@@ -53,6 +56,12 @@ final class PhotoManagerLibrarySource implements LibrarySource {
 
   @override
   Stream<LibraryAsset> assets() async* {
+    // Enumerating without access would prompt on some platforms and fail on
+    // others; the scan checks first too, this keeps a direct caller honest.
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return;
+    }
     for (var page = 0; ; page++) {
       final List<PlatformAsset> batch;
       try {

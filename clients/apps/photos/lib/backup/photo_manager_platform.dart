@@ -5,24 +5,40 @@ import 'photo_library_platform.dart';
 
 /// [PhotoLibraryPlatform] over the `photo_manager` plugin.
 ///
-/// This is the only file that imports the plugin, and the only one a device
-/// can prove: a unit test cannot reach it without a platform channel.
+/// This is the only file that imports the plugin. Its channel traffic is pinned
+/// by `photo_manager_platform_test.dart`; what the OS then does (prompts,
+/// limited access, Live Photo flags, order) is a device check
+/// (clients/TESTING.md, "Photos library access").
 ///
 /// * The permission is read with `getPermissionState`, which never prompts.
 ///   `IosAccessLevel.readWrite` is the only level that reports a read
-///   permission (`addOnly` cannot read); the app never writes.
-/// * On Android the call may need an `Activity`, so it can fail from a
-///   background isolate; that is surfaced as a platform failure, not worked
-///   around (mobile-apps 12.2 decides how a background run reads it).
-/// * Assets come from the all-photos path, images and videos only, ordered by
-///   creation date, newest first. Android file names need `needTitle`; iOS
-///   names come from `titleAsync` (`PHAssetResource.originalFilename`).
-/// * Hidden iOS assets and audio are not listed: the request type is
-///   `RequestType.common`, so the plugin returns only images and videos and a
-///   short page always means the end of the library.
+///   permission (`addOnly` cannot read); the app never writes. No
+///   `ACCESS_MEDIA_LOCATION` is requested (mobile-apps 12.2, 15.2).
+/// * On Android the permission read may need an `Activity`, so it can fail
+///   from a background isolate. That is a platform failure and nothing more:
+///   this class never calls `setIgnorePermissionCheck`, which would skip the
+///   check and let a later call fail unpredictably. How a background run reads
+///   the library is decided with the scheduler (mobile-apps 15.x).
+/// * Assets come from the all-photos path, images and videos only
+///   (`RequestType.common`), ordered by creation date, newest first. On
+///   Android that date is MediaStore's `DATE_ADDED` (when the item entered the
+///   store, not when it was taken), so the order is approximately newest
+///   first. Android file names need `needTitle`; iOS names come from the
+///   `title` the plugin sends or else `titleAsync`
+///   (`PHAssetResource.originalFilename`).
+/// * The filter is built on every call and keeps every asset the plugin's
+///   defaults would drop silently: items without a creation date or created
+///   after the filter was first built, unknown image sizes, videos of unknown
+///   or very long duration.
+/// * Known gap: hidden iOS assets are not listed, because PhotoKit's default
+///   fetch excludes them (`includeHiddenAssets` is the plugin's switch). Hidden
+///   photos are therefore not backed up until a product decision is made.
 final class PhotoManagerPlatform implements PhotoLibraryPlatform {
   /// The system photo library.
-  const PhotoManagerPlatform();
+  const PhotoManagerPlatform({this.titleLookup});
+
+  /// Replaces `titleAsync` for assets the plugin sent no title for (tests).
+  final Future<String> Function(AssetEntity)? titleLookup;
 
   static const _permission = PermissionRequestOption(
     iosAccessLevel: IosAccessLevel.readWrite,
@@ -32,11 +48,33 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
     ),
   );
 
-  static final _filter = FilterOptionGroup(
-    imageOption: const FilterOption(needTitle: true),
-    videoOption: const FilterOption(needTitle: true),
-    orders: const [OrderOption(type: OrderOptionType.createDate)],
-  );
+  /// Every photo and video, whatever its dates, size or duration. A new group
+  /// per call: the plugin stamps "now" into its date conditions when it is
+  /// built, and a kept instance would carry that moment forever.
+  static FilterOptionGroup _filter() {
+    final anyDate = DateTimeCond.def().copyWith(ignore: true);
+    const anySize = SizeConstraint(ignoreSize: true);
+    return FilterOptionGroup(
+      imageOption: const FilterOption(needTitle: true, sizeConstraint: anySize),
+      videoOption: const FilterOption(
+        needTitle: true,
+        sizeConstraint: anySize,
+        durationConstraint: DurationConstraint(
+          allowNullable: true,
+          max: Duration(days: 36500),
+        ),
+      ),
+      createTimeCond: anyDate,
+      updateTimeCond: anyDate,
+      orders: const [OrderOption(type: OrderOptionType.createDate)],
+    );
+  }
+
+  Future<String> _title(AssetEntity entity) async {
+    final title = entity.title;
+    if (title != null && title.isNotEmpty) return title;
+    return (titleLookup ?? (e) => e.titleAsync)(entity);
+  }
 
   @override
   Future<PlatformPermission> permission() async {
@@ -60,7 +98,7 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
     final paths = await PhotoManager.getAssetPathList(
       onlyAll: true,
       type: RequestType.common,
-      filterOption: _filter,
+      filterOption: _filter(),
     );
     if (paths.isEmpty) return const [];
     final entities = await paths.first.getAssetListPaged(
@@ -74,7 +112,7 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
           kind: entity.type == AssetType.video
               ? LibraryKind.video
               : LibraryKind.photo,
-          title: await entity.titleAsync,
+          title: await _title(entity),
           modifiedAt: _utc(entity.modifiedDateSecond) ?? _epoch,
           createdAt: _utc(entity.createDateSecond),
           isLivePhoto: entity.isLivePhoto,
