@@ -1243,6 +1243,16 @@ pub(crate) fn string_schema() -> RefOr<Schema> {
     Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into()
 }
 
+/// A problem response (`application/problem+json`) for `description`.
+pub(crate) fn problem_response(description: &str) -> ApiResponse {
+    let mut response = ApiResponse::new(description);
+    response.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("Problem"))).into(),
+    );
+    response
+}
+
 pub(crate) fn json_response(description: &str, name: &str) -> ApiResponse {
     ApiResponse::builder()
         .description(description)
