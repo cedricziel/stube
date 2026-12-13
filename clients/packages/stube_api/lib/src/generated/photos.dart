@@ -13,6 +13,16 @@ class PhotosApi {
 
   final StubeClient _client;
 
+  /// addAlbumAssets
+  Future<PhotosAddedAssets> addAlbumAssets({
+    required String id,
+    required PhotosAddAssets body,
+  }) => _client.post<PhotosAddedAssets>(
+    '/api/photos/v1/albums/${id}/assets',
+    body: body.toJson(),
+    decode: (json) => PhotosAddedAssets.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createAlbum
   Future<PhotosAlbum> createAlbum({required PhotosNewAlbum body}) =>
       _client.post<PhotosAlbum>(

@@ -31,7 +31,7 @@ pub(crate) const MAX_ADD: usize = 500;
 /// Photos to add to an album, by global id.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AddAssets {
+pub(crate) struct PhotosAddAssets {
     /// 1 to 500 global asset ids, `stube:photos:asset:<uuid>`.
     #[serde(default)]
     pub(crate) assets: Vec<String>,
@@ -40,7 +40,7 @@ pub(crate) struct AddAssets {
 /// Why an id was not added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum SkipReason {
+pub(crate) enum PhotosSkipReason {
     /// The photo does not exist, is in the trash or the caller cannot view it.
     NotFound,
     /// The caller can view the photo but does not hold it in their library.
@@ -51,30 +51,29 @@ pub(crate) enum SkipReason {
 
 /// An id an add left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub(crate) struct SkippedAsset {
+pub(crate) struct PhotosSkippedAsset {
     pub(crate) id: String,
-    pub(crate) reason: SkipReason,
+    pub(crate) reason: PhotosSkipReason,
 }
 
 /// What an add did, in the order the request named the ids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
-pub(crate) struct AddedAssets {
+pub(crate) struct PhotosAddedAssets {
     pub(crate) added: Vec<String>,
-    pub(crate) skipped: Vec<SkippedAsset>,
+    pub(crate) skipped: Vec<PhotosSkippedAsset>,
 }
 
 /// [`add`] in its own household transaction, as the route and the tool call it. A route that
 /// holds an idempotency `completion` has the replay stored in that transaction, so the items
 /// and their replay commit together or not at all.
-#[expect(dead_code, reason = "the REST route calls it in the next layer")]
 pub(crate) async fn add_assets(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     album: Uuid,
-    request: AddAssets,
+    request: PhotosAddAssets,
     completion: Option<&IdempotencyCompletion>,
-) -> Result<AddedAssets, Problem> {
+) -> Result<PhotosAddedAssets, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let added = add(ctx, &mut tx, principal, album, request, MAX_ALBUM_ITEMS).await?;
     if let Some(completion) = completion {
@@ -110,9 +109,9 @@ pub(crate) async fn add(
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
-    request: AddAssets,
+    request: PhotosAddAssets,
     max_items: usize,
-) -> Result<AddedAssets, Problem> {
+) -> Result<PhotosAddedAssets, Problem> {
     let account = lock_own_album(ctx, tx, principal, album).await?;
     let ids = request.ids()?;
     let (mut outcome, candidates) = classify(ctx, tx, principal, album, ids).await?;
@@ -139,9 +138,9 @@ pub(crate) async fn add(
         if inserted.contains(&id) {
             outcome.added.push(asset_id(id)?);
         } else {
-            outcome.skipped.push(SkippedAsset {
+            outcome.skipped.push(PhotosSkippedAsset {
                 id: asset_id(id)?,
-                reason: SkipReason::AlreadyPresent,
+                reason: PhotosSkipReason::AlreadyPresent,
             });
         }
     }
@@ -189,7 +188,7 @@ async fn classify(
     principal: &Principal,
     album: Uuid,
     ids: Vec<Uuid>,
-) -> Result<(AddedAssets, Vec<Uuid>), Problem> {
+) -> Result<(PhotosAddedAssets, Vec<Uuid>), Problem> {
     let authz = ctx.authz()?;
     let live: HashSet<Uuid> =
         sqlx::query_scalar("SELECT id FROM assets WHERE id = ANY($1) AND trashed_at IS NULL")
@@ -209,21 +208,23 @@ async fn classify(
     .map_err(|error| Problem::internal(&error))?
     .into_iter()
     .collect();
-    let mut outcome = AddedAssets::default();
+    let mut outcome = PhotosAddedAssets::default();
     let mut candidates = Vec::new();
     for id in ids {
         let object = ObjectRef::new("photos/asset", id);
         let reason = if !live.contains(&id) {
-            Some(SkipReason::NotFound)
+            Some(PhotosSkipReason::NotFound)
         } else if authz.check(tx, principal, "library", &object).await? {
-            present.contains(&id).then_some(SkipReason::AlreadyPresent)
+            present
+                .contains(&id)
+                .then_some(PhotosSkipReason::AlreadyPresent)
         } else if authz.check(tx, principal, "view", &object).await? {
-            Some(SkipReason::Forbidden)
+            Some(PhotosSkipReason::Forbidden)
         } else {
-            Some(SkipReason::NotFound)
+            Some(PhotosSkipReason::NotFound)
         };
         match reason {
-            Some(reason) => outcome.skipped.push(SkippedAsset {
+            Some(reason) => outcome.skipped.push(PhotosSkippedAsset {
                 id: asset_id(id)?,
                 reason,
             }),
@@ -303,9 +304,8 @@ async fn insert_items(
     Ok(inserted.into_iter().collect())
 }
 
-impl AddAssets {
+impl PhotosAddAssets {
     /// Reads a request body, as the route and the tool both do.
-    #[expect(dead_code, reason = "the REST route calls it in the next layer")]
     pub(crate) fn parse(body: &[u8]) -> Result<Self, Problem> {
         serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
@@ -379,8 +379,8 @@ mod tests {
         }
     }
 
-    fn body(ids: &[Uuid]) -> AddAssets {
-        AddAssets {
+    fn body(ids: &[Uuid]) -> PhotosAddAssets {
+        PhotosAddAssets {
             assets: ids.iter().map(|id| global_asset(*id)).collect(),
         }
     }
@@ -415,16 +415,16 @@ mod tests {
             &self,
             who: &Principal,
             album: Uuid,
-            request: AddAssets,
+            request: PhotosAddAssets,
             limit: usize,
-        ) -> Result<AddedAssets, Problem> {
+        ) -> Result<PhotosAddedAssets, Problem> {
             let mut tx = begin(self.db(), self.home).await;
             let added = add(&self.h.ctx, &mut tx, who, album, request, limit).await?;
             tx.commit().await.unwrap();
             Ok(added)
         }
 
-        async fn add(&self, album: Uuid, ids: &[Uuid]) -> Result<AddedAssets, Problem> {
+        async fn add(&self, album: Uuid, ids: &[Uuid]) -> Result<PhotosAddedAssets, Problem> {
             self.add_with(&self.owner, album, body(ids), LIMIT).await
         }
 
@@ -488,8 +488,8 @@ mod tests {
         }
     }
 
-    fn skipped(id: Uuid, reason: SkipReason) -> SkippedAsset {
-        SkippedAsset {
+    fn skipped(id: Uuid, reason: PhotosSkipReason) -> PhotosSkippedAsset {
+        PhotosSkippedAsset {
             id: global_asset(id),
             reason,
         }
@@ -550,8 +550,8 @@ mod tests {
         assert_eq!(
             result.skipped,
             [
-                skipped(theirs, SkipReason::NotFound),
-                skipped(unknown, SkipReason::NotFound)
+                skipped(theirs, PhotosSkipReason::NotFound),
+                skipped(unknown, PhotosSkipReason::NotFound)
             ]
         );
         assert_eq!(w.rows(album).await, 1);
@@ -568,7 +568,10 @@ mod tests {
         let result = w.add(album, &[theirs]).await.unwrap();
 
         assert_eq!(result.added, Vec::<String>::new());
-        assert_eq!(result.skipped, [skipped(theirs, SkipReason::Forbidden)]);
+        assert_eq!(
+            result.skipped,
+            [skipped(theirs, PhotosSkipReason::Forbidden)]
+        );
         assert_eq!(w.rows(album).await, 0);
     }
 
@@ -581,7 +584,7 @@ mod tests {
 
         let result = w.add(album, &[photo]).await.unwrap();
 
-        assert_eq!(result.skipped, [skipped(photo, SkipReason::NotFound)]);
+        assert_eq!(result.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
         assert_eq!(w.rows(album).await, 0);
     }
 
@@ -595,7 +598,10 @@ mod tests {
         let result = w.add(album, &[first, second]).await.unwrap();
 
         assert_eq!(result.added, [global_asset(second)]);
-        assert_eq!(result.skipped, [skipped(first, SkipReason::AlreadyPresent)]);
+        assert_eq!(
+            result.skipped,
+            [skipped(first, PhotosSkipReason::AlreadyPresent)]
+        );
         assert_eq!(w.rows(album).await, 2);
     }
 
@@ -608,7 +614,7 @@ mod tests {
         let result = w.add(album, &[photo, photo]).await.unwrap();
 
         assert_eq!(result.added, [global_asset(photo)]);
-        assert_eq!(result.skipped, Vec::<SkippedAsset>::new());
+        assert_eq!(result.skipped, Vec::<PhotosSkippedAsset>::new());
         assert_eq!(w.rows(album).await, 1);
     }
 
@@ -739,26 +745,26 @@ mod tests {
         let w = world().await;
         let album = w.album().await;
         let photo = global_asset(w.photo().await);
-        let too_many = AddAssets {
+        let too_many = PhotosAddAssets {
             assets: vec![photo.clone(); MAX_ADD + 1],
         };
         let cases = [
             (too_many, "/assets"),
-            (AddAssets::default(), "/assets"),
+            (PhotosAddAssets::default(), "/assets"),
             (
-                AddAssets {
+                PhotosAddAssets {
                     assets: vec![photo.clone(), "junk".to_owned()],
                 },
                 "/assets/1",
             ),
             (
-                AddAssets {
+                PhotosAddAssets {
                     assets: vec![format!("stube:photos:album:{album}")],
                 },
                 "/assets/0",
             ),
             (
-                AddAssets {
+                PhotosAddAssets {
                     assets: vec![format!("stube:files:file:{album}")],
                 },
                 "/assets/0",
@@ -788,7 +794,7 @@ mod tests {
             .add_with(
                 &w.owner,
                 album,
-                AddAssets {
+                PhotosAddAssets {
                     assets: vec![photo; MAX_ADD],
                 },
                 LIMIT,
@@ -929,11 +935,14 @@ mod tests {
         revoke_file(&w, &w.owner, file).await;
 
         let gone = w.add(album, &[photo]).await.unwrap();
-        assert_eq!(gone.skipped, [skipped(photo, SkipReason::NotFound)]);
+        assert_eq!(gone.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
 
         share_view(&w, photo, &w.owner).await;
         let viewable = w.add(album, &[photo]).await.unwrap();
-        assert_eq!(viewable.skipped, [skipped(photo, SkipReason::Forbidden)]);
+        assert_eq!(
+            viewable.skipped,
+            [skipped(photo, PhotosSkipReason::Forbidden)]
+        );
         assert_eq!(w.revision(album).await, 2);
     }
 
@@ -947,7 +956,7 @@ mod tests {
 
         let result = w.add(album, &[photo]).await.unwrap();
 
-        assert_eq!(result.skipped, [skipped(photo, SkipReason::NotFound)]);
+        assert_eq!(result.skipped, [skipped(photo, PhotosSkipReason::NotFound)]);
     }
 
     #[tokio::test]
@@ -962,7 +971,10 @@ mod tests {
         tx.commit().await.unwrap();
 
         let result = w.add(album, &[foreign]).await.unwrap();
-        assert_eq!(result.skipped, [skipped(foreign, SkipReason::NotFound)]);
+        assert_eq!(
+            result.skipped,
+            [skipped(foreign, PhotosSkipReason::NotFound)]
+        );
         let mine = w.photo().await;
         let problem = w.add(theirs, &[mine]).await.unwrap_err();
         assert_eq!(status(&problem), 404);
@@ -994,7 +1006,7 @@ mod tests {
         first: &[Uuid],
         second: &[Uuid],
         limit: usize,
-    ) -> (AddedAssets, Result<AddedAssets, Problem>) {
+    ) -> (PhotosAddedAssets, Result<PhotosAddedAssets, Problem>) {
         let mut open = begin(w.db(), w.home).await;
         let before = add(&w.h.ctx, &mut open, &w.owner, album, body(first), limit)
             .await
@@ -1040,13 +1052,13 @@ mod tests {
 
         let lost = lost.unwrap();
         assert_eq!(won.added, [global_asset(a), global_asset(b)]);
-        assert_eq!(won.skipped, Vec::<SkippedAsset>::new());
+        assert_eq!(won.skipped, Vec::<PhotosSkippedAsset>::new());
         assert_eq!(lost.added, Vec::<String>::new());
         assert_eq!(
             lost.skipped,
             [
-                skipped(a, SkipReason::AlreadyPresent),
-                skipped(b, SkipReason::AlreadyPresent)
+                skipped(a, PhotosSkipReason::AlreadyPresent),
+                skipped(b, PhotosSkipReason::AlreadyPresent)
             ]
         );
         assert_eq!(w.rows(album).await, 2);

@@ -1779,6 +1779,50 @@ class ObjectDto {
   };
 }
 
+/// Photos to add to an album, by global id.
+class PhotosAddAssets {
+  const PhotosAddAssets({this.assets});
+
+  factory PhotosAddAssets.fromJson(Map<String, dynamic> json) =>
+      PhotosAddAssets(
+        assets: json['assets'] == null
+            ? null
+            : (json['assets'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final List<String>? assets;
+  Map<String, dynamic> toJson() => {
+    if (assets != null) 'assets': assets!.map((item) => item).toList(),
+  };
+}
+
+/// What an add did, in the order the request named the ids.
+class PhotosAddedAssets {
+  const PhotosAddedAssets({required this.added, required this.skipped});
+
+  factory PhotosAddedAssets.fromJson(Map<String, dynamic> json) =>
+      PhotosAddedAssets(
+        added: (json['added'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        skipped: (json['skipped'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosSkippedAsset.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<String> added;
+  final List<PhotosSkippedAsset> skipped;
+  Map<String, dynamic> toJson() => {
+    'added': added.map((item) => item).toList(),
+    'skipped': skipped.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// An album as its owner sees it.
 class PhotosAlbum {
   const PhotosAlbum({
@@ -2272,6 +2316,42 @@ class PhotosSetStateResult {
   Map<String, dynamic> toJson() => {
     'results': results.map((item) => item.toJson()).toList(),
   };
+}
+
+/// Why an id was not added.
+enum PhotosSkipReason {
+  notFound('not-found'),
+  forbidden('forbidden'),
+  alreadyPresent('already-present');
+
+  const PhotosSkipReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosSkipReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosSkipReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// An id an add left out.
+class PhotosSkippedAsset {
+  const PhotosSkippedAsset({required this.id, required this.reason});
+
+  factory PhotosSkippedAsset.fromJson(Map<String, dynamic> json) =>
+      PhotosSkippedAsset(
+        id: json['id'] as String,
+        reason: PhotosSkipReason.fromJson(json['reason'] as String),
+      );
+
+  final String id;
+  final PhotosSkipReason reason;
+  Map<String, dynamic> toJson() => {'id': id, 'reason': reason.toJson()};
 }
 
 /// The answer for one asset.

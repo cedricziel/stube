@@ -1,6 +1,7 @@
-//! `POST /albums`, `GET /albums` and `GET /albums/{id}` (photo-albums, owner-only phase): the
-//! routes over the album service, which the MCP tools `photos_create_album`,
-//! `photos_list_albums` and `photos_get_album` share.
+//! `POST /albums`, `GET /albums`, `GET /albums/{id}` and `POST /albums/{id}/assets`
+//! (photo-albums, owner-only phase): the routes over the album services, which the MCP tools
+//! `photos_create_album`, `photos_list_albums`, `photos_get_album` and `photos_add_to_album`
+//! share.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -24,6 +25,9 @@ use stube_sdk::{IdempotencyCompletion, ModuleCtx, Page};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::album_items::{
+    self, PhotosAddAssets, PhotosAddedAssets, PhotosSkipReason, PhotosSkippedAsset,
+};
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
 use crate::http::{json_response, problem_response, query_parameter, string_schema};
 
@@ -52,6 +56,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/albums/{id}/assets",
+            post(add_route),
+            add_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::POST).with_scope(ScopeLevel::Write)),
     ]
 }
 
@@ -63,6 +76,10 @@ pub(crate) fn components() -> Components {
         ("PhotosNewAlbum", NewAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
+        ("PhotosAddAssets", PhotosAddAssets::schema()),
+        ("PhotosAddedAssets", PhotosAddedAssets::schema()),
+        ("PhotosSkippedAsset", PhotosSkippedAsset::schema()),
+        ("PhotosSkipReason", PhotosSkipReason::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
@@ -206,6 +223,63 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
+fn add_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("PhotosAddAssets")))).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("addAlbumAssets"))
+        .tag("photos")
+        .description(Some(
+            "Adds up to 500 of the caller's photos to the caller's own album and answers which \
+             were added and which skipped. A skipped id is `not-found` (missing, in the trash, \
+             or not viewable by the caller), `forbidden` (viewable but not in the caller's \
+             library) or `already-present`; the reasons never say more than the caller may \
+             know. An add that adds nothing changes nothing. Retried with the same \
+             `Idempotency-Key` it replays.",
+        ))
+        .parameter(id)
+        .request_body(Some(body))
+        .response(
+            "200",
+            json_response("What was added and what was skipped", "PhotosAddedAssets"),
+        )
+        .response(
+            "400",
+            problem_response(
+                "`validation`: the album id is not a UUID, `assets` is empty, over 500 ids or \
+                 holds an id that is not `stube:photos:asset:<uuid>`, or the body has an \
+                 unknown field",
+            ),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: share links and principals without an account"),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "409",
+            problem_response(
+                "`photos:album-limit`: the album would pass 50 000 items, and nothing was \
+                 added; or `conflict`: a request with the same `Idempotency-Key` is still running",
+            ),
+        )
+        .build()
+}
+
 /// `POST /albums`; the counterpart is `photos_create_album`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
@@ -246,6 +320,22 @@ async fn get_route(
 ) -> Result<Json<Album>, Problem> {
     let scope = TxScope::from_principal(&principal)?;
     albums::get_album(&ctx, &scope, &principal, id)
+        .await
+        .map(Json)
+}
+
+/// `POST /albums/{id}/assets`; the counterpart is `photos_add_to_album`.
+async fn add_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<Json<PhotosAddedAssets>, Problem> {
+    let request = PhotosAddAssets::parse(&body)?;
+    let scope = TxScope::from_principal(&principal)?;
+    let completion = completion.map(|Extension(completion)| completion);
+    album_items::add_assets(&ctx, &scope, &principal, id, request, completion.as_ref())
         .await
         .map(Json)
 }
@@ -785,5 +875,207 @@ mod tests {
         assert_eq!(second["next_cursor"], serde_json::Value::Null);
         let (status, _, bad) = list(&app, "?limit=2&cursor=garbage").await;
         assert_eq!(status, http::StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    /// An app over `harness`, so a test can read what the routes recorded.
+    fn app_over(
+        db: &stube_db::Db,
+        principal: Principal,
+        harness: &crate::albums::tests::Harness,
+    ) -> Router {
+        let ctx = harness.ctx.clone();
+        gateway_app_in(db, principal, &pg_idempotency(db), &|_| ctx.clone())
+    }
+
+    async fn add(app: &Router, album: &str, body: serde_json::Value, key: Option<&str>) -> Reply {
+        send(
+            app,
+            http::Method::POST,
+            &format!("/api/photos/v1/albums/{album}/assets"),
+            key,
+            &body.to_string(),
+        )
+        .await
+    }
+
+    fn global_asset(id: Uuid) -> String {
+        format!("stube:photos:asset:{id}")
+    }
+
+    /// An owner with one album and `n` photos they hold.
+    async fn owner_with_photos(
+        db: &stube_db::Db,
+        n: usize,
+    ) -> (stube_sdk::HouseholdId, Principal, Uuid, Vec<Uuid>) {
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let mut tx = begin(db, home).await;
+        let album = crate::albums::tests::album_of(&harness(db), &mut tx, &owner, "Trip").await;
+        let mut photos = Vec::new();
+        for _ in 0..n {
+            photos.push(asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await);
+        }
+        tx.commit().await.unwrap();
+        (home, owner, album, photos)
+    }
+
+    async fn rows(db: &stube_db::Db, home: stube_sdk::HouseholdId, album: Uuid) -> i64 {
+        let mut tx = begin(db, home).await;
+        sqlx::query_scalar("SELECT count(*) FROM album_items WHERE album_id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    fn adds(h: &crate::albums::tests::Harness) -> usize {
+        h.activity
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.kind == stube_sdk::activity::ActivityType::Add)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn add_returns_added_and_skipped() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 2).await;
+        let other = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        tx.commit().await.unwrap();
+        let app = app(db.db(), owner);
+        let body = serde_json::json!({"assets": [
+            global_asset(photos[0]), global_asset(theirs), global_asset(photos[1]),
+            global_asset(photos[0])
+        ]});
+
+        let (status, _, got) = add(&app, &album.to_string(), body, None).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{got}");
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "added": [global_asset(photos[0]), global_asset(photos[1])],
+                "skipped": [{"id": global_asset(theirs), "reason": "not-found"}],
+            })
+        );
+        assert_eq!(rows(db.db(), home, album).await, 2);
+        let (_, _, again) = add(
+            &app,
+            &album.to_string(),
+            serde_json::json!({"assets": [global_asset(photos[0])]}),
+            None,
+        )
+        .await;
+        assert_eq!(
+            again["skipped"],
+            serde_json::json!([{"id": global_asset(photos[0]), "reason": "already-present"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn retried_add_with_same_key_records_one_activity() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let h = harness(db.db());
+        let app = app_over(db.db(), owner, &h);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        let first = add(&app, &album.to_string(), body.clone(), Some("k1")).await;
+        let again = add(&app, &album.to_string(), body, Some("k1")).await;
+
+        assert_eq!(first.0, http::StatusCode::OK, "{}", first.2);
+        assert_eq!((again.0, &again.2), (http::StatusCode::OK, &first.2));
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(adds(&h), 1);
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn add_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+        let failing = app_with(db.db(), owner.clone(), &broken);
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        let failed = add(&failing, &album.to_string(), body.clone(), Some("k1")).await;
+
+        assert_eq!(
+            failed.0,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            failed.2
+        );
+        assert_eq!(
+            rows(db.db(), home, album).await,
+            0,
+            "the items must not outlive their lost replay"
+        );
+        let retried = add(&app(db.db(), owner), &album.to_string(), body, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::OK, "{}", retried.2);
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn add_to_other_members_album_is_404() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let elsewhere = household(db.db(), "B").await;
+        let body = serde_json::json!({"assets": [global_asset(photos[0])]});
+
+        for who in [
+            member(db.db(), home, "member").await,
+            member(db.db(), home, "admin").await,
+            member(db.db(), elsewhere, "owner").await,
+        ] {
+            let (status, _, problem) =
+                add(&app(db.db(), who), &album.to_string(), body.clone(), None).await;
+            assert_eq!(status, http::StatusCode::NOT_FOUND, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        }
+        assert_eq!(rows(db.db(), home, album).await, 0);
+        let (status, _, ok) = add(&app(db.db(), owner), &album.to_string(), body, None).await;
+        assert_eq!(status, http::StatusCode::OK, "{ok}");
+    }
+
+    #[tokio::test]
+    async fn album_limit_is_409_problem() {
+        let db = database().await;
+        let (home, owner, album, photos) = owner_with_photos(db.db(), 1).await;
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query(
+            "WITH filler AS (INSERT INTO m_photos.assets (household_id, id, file_id, \
+               content_version, origin, kind, media_type, size, file_name, folder_path, state, \
+               taken_local, taken_at, taken_source) \
+             SELECT core.current_household(), gen_random_uuid(), gen_random_uuid(), 1, 'managed', \
+               'photo', 'image/jpeg', 4, 'f.jpg', 'F', 'ready', now(), now(), 'mtime' \
+             FROM generate_series(1, 50000) RETURNING id) \
+             INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+             SELECT core.current_household(), $1, id, $2 FROM filler",
+        )
+        .bind(album)
+        .bind(owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let app = app(db.db(), owner);
+
+        let (status, _, problem) = add(
+            &app,
+            &album.to_string(),
+            serde_json::json!({"assets": [global_asset(photos[0])]}),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::CONFLICT, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:photos:album-limit");
+        assert_eq!(rows(db.db(), home, album).await, 50_000);
     }
 }
