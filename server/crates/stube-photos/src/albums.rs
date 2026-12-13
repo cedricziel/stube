@@ -215,6 +215,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{ALBUM_CREATED, Album, NewAlbum, create, get};
+    use crate::http::tests::asset;
     use crate::ingest::tests::EventRecorder;
     use crate::test_support::{begin, household, member, migrated};
 
@@ -586,16 +587,18 @@ mod tests {
         assert_eq!(status(&problem), 404);
     }
 
-    /// The activity and the change name the album's global id; the core filters both by
-    /// the viewer's `view` on that object at read time, and `view` is the owner's alone.
-    /// Photos has no dependency on the core feed, so this asserts that gate.
+    /// The permission gate behind the feed: the activity names the album, and the core
+    /// shows it only to a viewer who holds `view` on that object, which is the owner's
+    /// alone. This does not read the feed; `album_create_activity_hidden_from_other_member_and_admin_in_feed`
+    /// (`stube/tests/photos_albums.rs`) does.
     #[tokio::test]
-    async fn activity_hidden_from_other_member() {
+    async fn activity_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
         let owner = member(db, home, "member").await;
         let other = member(db, home, "member").await;
+        let admin = member(db, home, "admin").await;
         let h = harness(db);
         let id = made_by_owner(&h, db, home, &owner).await;
         let named = h.activity.0.lock().unwrap()[0].object.uuid();
@@ -609,16 +612,17 @@ mod tests {
                 .await
                 .unwrap()
         );
-        assert!(
-            !h.authz
-                .check(&mut tx, &other, "view", &object)
-                .await
-                .unwrap()
-        );
+        for who in [&other, &admin] {
+            assert!(!h.authz.check(&mut tx, who, "view", &object).await.unwrap());
+        }
     }
 
+    /// The permission gate behind `/changes`: the change names the album, and the core
+    /// folds it into a delta only for a viewer who holds `view` on that object. This does
+    /// not read `/changes`; `album_change_hidden_from_other_member_and_admin_in_changes`
+    /// (`stube/tests/photos_albums.rs`) does.
     #[tokio::test]
-    async fn album_change_not_visible_to_other_member() {
+    async fn change_target_gate_denies_other_member_and_admin() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
@@ -731,5 +735,98 @@ mod tests {
             )]
         );
         assert_eq!(in_album, 0);
+    }
+
+    /// R1: a token that names no household role is not a household member.
+    #[tokio::test]
+    async fn principal_without_membership_role_is_403_problem() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let account = member(db, home, "member").await.account_id().unwrap();
+        let roleless = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("roleless"),
+            ["photos:write"].into_iter().collect(),
+        )
+        .with_account_id(account)
+        .with_household_id(home);
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+
+        let problem = create(&h.ctx, &mut tx, &roleless, new_album("No"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(status(&problem), 403);
+        assert!(h.events.0.lock().unwrap().is_empty());
+    }
+
+    /// R2: a cover shows only while it is live and in the caller's library.
+    #[tokio::test]
+    async fn cover_hidden_without_library() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Covers"))
+                .await
+                .unwrap(),
+        );
+        let mine = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        let theirs = asset(&mut tx, &other, Uuid::now_v7(), "2026-07-12 11:00:00").await;
+        let trashed = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 12:00:00").await;
+        sqlx::query("UPDATE assets SET trashed_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        for (cover, shown) in [(mine, true), (theirs, false), (trashed, false)] {
+            sqlx::query("UPDATE albums SET cover_asset_id = $1 WHERE id = $2")
+                .bind(cover)
+                .bind(album)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            let got = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+            let expected = shown.then(|| format!("stube:photos:asset:{cover}"));
+            assert_eq!(got.cover, expected, "cover {cover}");
+        }
+    }
+
+    /// R3: the role comes from the row, so a row that names another owner is not found.
+    #[tokio::test]
+    async fn role_derived_from_owner() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let other = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = id_of(
+            &create(&h.ctx, &mut tx, &owner, new_album("Mine"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            get(&h.ctx, &mut tx, &owner, album).await.unwrap().role,
+            "owner"
+        );
+        sqlx::query("UPDATE albums SET owner_account = $1 WHERE id = $2")
+            .bind(other.account_id().unwrap().uuid())
+            .bind(album)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let problem = get(&h.ctx, &mut tx, &owner, album).await.unwrap_err();
+
+        assert_eq!(status(&problem), 404);
     }
 }
