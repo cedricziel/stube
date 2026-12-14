@@ -550,7 +550,9 @@ class AccountSessions {
   /// checks it last, so a caller can validate a selected account immediately
   /// before acting on it without waiting for unrelated accounts afterward.
   /// It uses the same server, pending-marker, account-lock, token-presence,
-  /// and fresh-record checks as [restore].
+  /// and fresh-record checks as [restore]. An accounts-file lock during either
+  /// read is [RestoreStorage.busy] here; [restore] continues to report a busy
+  /// account-file reread as per-account storage unavailable.
   Future<RestoreResult> restoreAccount(
     String accountKey,
     List<Server> servers,
@@ -578,7 +580,15 @@ class AccountSessions {
     if (record == null) {
       return RestoreResult(unreadableEntries: load.unreadable);
     }
-    final outcome = await _restoreOne(record, servers);
+    final Object? outcome;
+    try {
+      outcome = await _restoreOne(record, servers, propagateAccountsBusy: true);
+    } on AccountStorageBusy {
+      return RestoreResult(
+        storage: RestoreStorage.busy,
+        unreadableEntries: load.unreadable,
+      );
+    }
     return switch (outcome) {
       AccountSession session => RestoreResult(
         sessions: [session],
@@ -601,8 +611,9 @@ class AccountSessions {
   /// signed-out account, or null when the record went away meanwhile.
   Future<Object?> _restoreOne(
     AccountRecord record,
-    List<Server> servers,
-  ) async {
+    List<Server> servers, {
+    bool propagateAccountsBusy = false,
+  }) async {
     UnavailableAccount unusable(UnavailableReason reason) =>
         UnavailableAccount(record, reason);
     final server = _serverOf(record, servers);
@@ -652,6 +663,9 @@ class AccountSessions {
           }
         },
       );
+    } on AccountStorageBusy {
+      if (propagateAccountsBusy) rethrow;
+      return unusable(UnavailableReason.storageUnavailable);
     } on Object {
       return unusable(UnavailableReason.storageUnavailable);
     }

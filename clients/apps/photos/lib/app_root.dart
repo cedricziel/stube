@@ -965,7 +965,8 @@ class AppRootState extends State<AppRoot> {
       }
     }
 
-    final preliminaryLabels = <String>[];
+    final baseLabels = <String>[];
+    final suffixLabels = <String>[];
     final generatedEmails = <bool>[];
     for (final entry in entries) {
       final who = entry.name.isEmpty ? 'Account' : entry.name;
@@ -979,29 +980,35 @@ class AppRootState extends State<AppRoot> {
           emailKey != nameKey &&
           emailIsUnique;
       generatedEmails.add(showEmail);
-      preliminaryLabels.add(
-        '$who${showEmail ? ' (${entry.email})' : ''} on ${entry.origin}',
-      );
-    }
-    final preliminaryKeys = [
-      for (final label in preliminaryLabels) _accountLabelKey(label),
-    ];
-    final preliminaryCounts = <String, int>{};
-    for (final key in preliminaryKeys) {
-      preliminaryCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+      baseLabels.add('$who on ${entry.origin}');
+      suffixLabels.add('$who (${entry.email}) on ${entry.origin}');
     }
     final ambiguous = List<bool>.filled(entries.length, false);
-    final labels = <String>[];
-    for (var i = 0; i < entries.length; i++) {
-      final preliminaryCollision = preliminaryCounts[preliminaryKeys[i]]! > 1;
-      ambiguous[i] = preliminaryCollision;
-      final entry = entries[i];
-      final who = entry.name.isEmpty ? 'Account' : entry.name;
-      labels.add(
-        preliminaryCollision && generatedEmails[i]
-            ? '$who on ${entry.origin}'
-            : preliminaryLabels[i],
-      );
+    final showEmails = List<bool>.of(generatedEmails);
+    List<String> renderLabels() => [
+      for (var i = 0; i < entries.length; i++)
+        showEmails[i] ? suffixLabels[i] : baseLabels[i],
+    ];
+
+    var labels = renderLabels();
+    while (true) {
+      final keys = [for (final label in labels) _accountLabelKey(label)];
+      final counts = <String, int>{};
+      for (final key in keys) {
+        counts.update(key, (count) => count + 1, ifAbsent: () => 1);
+      }
+      final suffixesToSuppress = <int>[];
+      for (var i = 0; i < keys.length; i++) {
+        if (counts[keys[i]]! > 1) {
+          ambiguous[i] = true;
+          if (showEmails[i]) suffixesToSuppress.add(i);
+        }
+      }
+      if (suffixesToSuppress.isEmpty) break;
+      for (final index in suffixesToSuppress) {
+        showEmails[index] = false;
+      }
+      labels = renderLabels();
     }
     final labelKeys = [for (final label in labels) _accountLabelKey(label)];
     final labelCounts = <String, int>{};
@@ -1024,7 +1031,12 @@ class AppRootState extends State<AppRoot> {
                   ambiguous[i] ||
                   labelCounts[labelKeys[i]]! > 1
               ? null
-              : () => unawaited(_switchAccount(entries[i].session!)),
+              : () => unawaited(
+                  _switchAccount(
+                    entries[i].session!,
+                    _accountLabelKey(labels[i]),
+                  ),
+                ),
         ),
     ];
   }
@@ -1072,7 +1084,10 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
-  Future<void> _switchAccount(AccountSession selected) async {
+  Future<void> _switchAccount(
+    AccountSession selected,
+    String selectedLabelKey,
+  ) async {
     if (_saving || _checking || _page is! _SignedIn) {
       return;
     }
@@ -1150,12 +1165,25 @@ class AppRootState extends State<AppRoot> {
           break;
         }
       }
-      if (fresh == null || freshChoice?.onSelected == null) {
+      if (fresh == null ||
+          freshChoice == null ||
+          freshChoice.onSelected == null) {
         _show(
           turn,
           _signedIn(
             current.session,
             notice: "This account isn't available to switch to right now.",
+          ),
+        );
+        return;
+      }
+      if (_accountLabelKey(freshChoice.label) != selectedLabelKey) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice:
+                'This account changed while the picker was open. Choose again.',
           ),
         );
         return;

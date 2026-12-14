@@ -24,6 +24,7 @@ class _Store implements SecretStore {
   final deletes = <String>[];
   bool failReads = false;
   bool failDeletes = false;
+  Future<void> Function(String key)? beforeRead;
   Future<void> Function()? beforeDelete;
   bool Function(String value)? failWriteOf;
   Future<void> Function(String value)? afterWrite;
@@ -31,6 +32,7 @@ class _Store implements SecretStore {
   @override
   Future<String?> read(String key) async {
     reads.add(key);
+    await beforeRead?.call(key);
     if (failReads) {
       throw StateError('keystore unavailable');
     }
@@ -829,6 +831,75 @@ void main() {
       expect(result.signedOut, isEmpty);
       expect(result.unavailable, isEmpty);
     });
+
+    test(
+      'restore_account_reports_accounts_file_busy_on_fresh_reread',
+      () async {
+        final record = await signedIn();
+        File? held;
+        store.beforeRead = (key) async {
+          if (key == refreshTokenKey(record.accountKey)) {
+            held = holdAccountsFileLock();
+          }
+        };
+
+        final result = await sessions(storageLock: short)
+            .restoreAccount(record.accountKey, [_server()]);
+
+        expect(result.storage, RestoreStorage.busy);
+        expect(result.sessions, isEmpty);
+        expect(result.signedOut, isEmpty);
+        expect(result.unavailable, isEmpty);
+        expect(held, isNotNull);
+        held!.deleteSync();
+        store.beforeRead = null;
+        expect(
+          (await sessions().restoreAccount(record.accountKey, [
+            _server(),
+          ])).sessions,
+          hasLength(1),
+        );
+
+        store.beforeRead = (key) async {
+          if (key == refreshTokenKey(record.accountKey)) {
+            held = holdAccountsFileLock();
+          }
+        };
+        final broad = await restore(storageLock: short);
+        expect(broad.storage, RestoreStorage.ok);
+        expect(broad.sessions, isEmpty);
+        expect(
+          broad.unavailable.single.reason,
+          UnavailableReason.storageUnavailable,
+        );
+        held!.deleteSync();
+        store.beforeRead = null;
+      },
+    );
+
+    test(
+      'restore_account_keeps_account_lock_as_per_account_unavailable',
+      () async {
+        final record = await signedIn();
+        final lock = await LockFile.acquire(
+          File('${base.path}/locks/${_lockName(record.accountKey)}.lock'),
+          timeout: short,
+        );
+        try {
+          final result = await sessions(restoreLock: short)
+              .restoreAccount(record.accountKey, [_server()]);
+
+          expect(result.storage, RestoreStorage.ok);
+          expect(result.sessions, isEmpty);
+          expect(
+            result.unavailable.single.reason,
+            UnavailableReason.accountLocked,
+          );
+        } finally {
+          await lock.release();
+        }
+      },
+    );
 
     test(
       'a_missing_secret_is_signed_out_and_keeps_record_and_folder',

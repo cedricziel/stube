@@ -20,7 +20,6 @@ class _Restored extends AccountSessions {
     this.result, {
     this.gate,
     this.freshStarted,
-    required this.targetStarted,
   }) : super(
          base: base,
          secrets: secrets,
@@ -31,8 +30,8 @@ class _Restored extends AccountSessions {
   RestoreResult result;
   final Completer<void>? gate;
   final Completer<void>? freshStarted;
-  final Completer<void> targetStarted;
-  final Completer<RestoreResult> targetResult = Completer<RestoreResult>();
+  Completer<void> targetStarted = Completer<void>();
+  Completer<RestoreResult> targetResult = Completer<RestoreResult>();
   RestoreResult? targetFreshResult;
   late String targetAccountKey;
   late List<Server> targetServers;
@@ -51,6 +50,10 @@ class _Restored extends AccountSessions {
     String accountKey,
     List<Server> servers,
   ) {
+    if (targetStarted.isCompleted) {
+      targetStarted = Completer<void>();
+      targetResult = Completer<RestoreResult>();
+    }
     targetAccountKey = accountKey;
     targetServers = servers;
     if (!targetStarted.isCompleted) targetStarted.complete();
@@ -126,7 +129,6 @@ void main() {
     Completer<void>? gate,
     Completer<void>? freshStarted,
   }) async {
-    final targetStarted = Completer<void>();
     final actualRestore = realRestore
         ? await real(
             tester,
@@ -167,7 +169,6 @@ void main() {
                 RestoreResult(sessions: accounts, unavailable: unavailable),
             gate: gate,
             freshStarted: freshStarted,
-            targetStarted: targetStarted,
           );
           return restored;
         },
@@ -669,6 +670,59 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a_changed_label_requires_a_fresh_deliberate_choice', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, started);
+    final casey = withRecord(bea, name: 'Casey');
+    restored.result = RestoreResult(sessions: [alex, casey]);
+    restored.targetFreshResult = RestoreResult(sessions: [casey]);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .text('This account changed while the picker was open. Choose again.')
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    expect(
+      find.text(
+        'This account changed while the picker was open. Choose again.',
+      ),
+      findsOneWidget,
+    );
+    await picker(tester);
+    final refreshed = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(refreshed.accountKey, bea.record.accountKey);
+    expect(refreshed.label, label('Casey', _second));
+    expect(refreshed.onSelected, isNotNull);
+
+    await tester.tap(find.text(label('Casey', _second)));
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Casey').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    expect(find.text('Signed in as Casey'), findsOneWidget);
+    expect(stored()['account'], bea.record.accountKey);
+    expect(writes, 1);
+  });
+
   testWidgets('generated_email_suffix_collision_stays_ambiguous', (
     tester,
   ) async {
@@ -796,6 +850,74 @@ void main() {
       );
     },
   );
+
+  testWidgets('generated_email_suffix_cascades_are_removed_until_stable', (
+    tester,
+  ) async {
+    await pair(tester);
+    final current = account('cascade-current', name: 'Alex');
+    final withA = account('cascade-a', name: 'Alex', email: 'a@example.org');
+    final withB = account(
+      'cascade-b',
+      name: 'Alex (a@example.org)',
+      email: 'b@example.org',
+    );
+    final withC = account(
+      'cascade-c',
+      name: 'Alex (a@example.org)',
+      email: 'c@example.org',
+    );
+    final literal = account(
+      'cascade-literal',
+      name: 'Alex (a@example.org) (b@example.org)',
+    );
+    await start(tester, [current, withA, withB, withC, literal]);
+
+    final choices = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices;
+    final choiceA = choices.singleWhere(
+      (choice) => choice.accountKey == withA.record.accountKey,
+    );
+    final choiceB = choices.singleWhere(
+      (choice) => choice.accountKey == withB.record.accountKey,
+    );
+    final choiceC = choices.singleWhere(
+      (choice) => choice.accountKey == withC.record.accountKey,
+    );
+    final literalChoice = choices.singleWhere(
+      (choice) => choice.accountKey == literal.record.accountKey,
+    );
+    expect(choiceA.label, label('Alex'));
+    expect(choiceA.onSelected, isNull);
+    expect(choiceB.label, label('Alex (a@example.org)'));
+    expect(choiceB.onSelected, isNull);
+    expect(choiceC.label, label('Alex (a@example.org) (c@example.org)'));
+    expect(choiceC.onSelected, isNotNull);
+    expect(literalChoice.label, label('Alex (a@example.org) (b@example.org)'));
+    expect(literalChoice.onSelected, isNull);
+
+    await picker(tester);
+    for (final (labelText, hidden) in [
+      (label('Alex'), 'a@example.org'),
+      (label('Alex (a@example.org)'), 'b@example.org'),
+    ]) {
+      final tile = find.ancestor(
+        of: find.text(labelText),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(tester.getSemantics(tile).toStringDeep(), isNot(contains(hidden)));
+    }
+    expect(
+      find.text(label('Alex (a@example.org) (c@example.org)')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.text(label('Alex (a@example.org) (b@example.org)')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('email_disambiguation_privacy_and_compact_accessibility', (
     tester,
