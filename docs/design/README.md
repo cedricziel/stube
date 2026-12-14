@@ -2,6 +2,8 @@
 
 This folder holds the visual design of Stube: the idea, the principles, the decisions with their reasons, and the design tokens. `tokens.json` is the single source. The build turns it into CSS custom properties for the web shell and into Dart constants for `stube_ui`. The folder also holds `stube-mark.svg`, the app mark.
 
+Before generating product marks, run `python3 scripts/brand_assets.py`. It checks that both source files and each small-size and monochrome review evidence file match the SHA-256 values in `brand-asset-approval.json`. The record stays pending until a human reviewer records both decisions for both marks; unit-test fixtures use synthetic approvals and are not production evidence. A future exporter must call `require_approved_brand_assets` before opening any output path and add a rejection test proving its destination stays untouched; this change adds no exporter.
+
 It does not hold component code. The web shell and `stube_ui` build the components.
 
 ## Artifacts
