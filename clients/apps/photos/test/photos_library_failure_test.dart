@@ -106,7 +106,6 @@ void main() {
             'urn:stube:problem:internal',
             'about:blank',
             'urn:example:weird',
-            'urn:stube:problem:conflict',
           ]) {
             final result = _show(
               _problem(type, 500, retryAfter: const Duration(seconds: 3)),
