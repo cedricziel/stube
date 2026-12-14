@@ -182,6 +182,23 @@ void main() {
     expect(requests.single.headers['authorization'], 'Bearer active-token');
   });
 
+  test('library_thumbnail_transfer_is_released_after_the_body', () async {
+    final transfer = ThumbnailTransfer();
+    final api = library(
+      MockClient((request) async => http.Response.bytes([1, 2, 3], 200)),
+    );
+
+    final thumbnail = await api.getAssetThumbnail(
+      assetId: assetId,
+      thumbV: 'revision-1',
+      transfer: transfer,
+    );
+    await thumbnail.drain<void>();
+
+    await transfer.released.timeout(const Duration(seconds: 1));
+    expect(transfer.isCancelled, isFalse);
+  });
+
   test('library_session_and_generation_discard_stale_results', () async {
     final response = Completer<http.Response>();
     final requestStarted = Completer<void>();

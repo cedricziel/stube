@@ -13,6 +13,133 @@ final class OwnerAlbumThumbnailRequestDeferred implements Exception {
   const OwnerAlbumThumbnailRequestDeferred();
 }
 
+/// Lets a caller cancel one thumbnail call and learn when its HTTP work is gone.
+///
+/// A cancelled call treats itself as stale: it sends nothing further (a 401
+/// replay included), refreshes no token and reports no reauthentication, and
+/// fails with a [StateError]. An in-flight request is aborted, before or after
+/// its headers, on transports that honour `abortTrigger`.
+final class ThumbnailTransfer {
+  /// Creates a handle for one thumbnail call.
+  ThumbnailTransfer();
+
+  final _abort = Completer<void>();
+  final _released = Completer<void>();
+  final _bodies = <void Function()>{};
+  var _open = 0;
+  var _settled = false;
+
+  /// Blocks any further send for this call, aborts an in-flight request and
+  /// cancels every response body of this call at its source, so a transport
+  /// that ignores the abort or a paused reader cannot hold the call open. A
+  /// reader still listening gets a [StateError] promptly.
+  void cancel() {
+    if (_abort.isCompleted) return;
+    _abort.complete();
+    for (final cancelBody in _bodies.toList()) {
+      cancelBody();
+    }
+  }
+
+  /// Whether [cancel] was called.
+  bool get isCancelled => _abort.isCompleted;
+
+  /// Completes once the call has settled and no HTTP request or response of
+  /// this call is open at the transport: never sent, send failed or aborted,
+  /// or the body done, errored, or cancelled at its source. Never errors.
+  Future<void> get released => _released.future;
+
+  Future<void> get _abortTrigger => _abort.future;
+
+  void _settle() {
+    _settled = true;
+    _checkReleased();
+  }
+
+  void _checkReleased() {
+    if (_settled && _open == 0 && !_released.isCompleted) {
+      _released.complete();
+    }
+  }
+
+  void _sendFinished() {
+    _open--;
+    _checkReleased();
+  }
+
+  /// Follows [source] until it is done, errored or cancelled at its source.
+  _TrackedBody _track(Stream<List<int>> source) {
+    final controller = StreamController<List<int>>(sync: true);
+    late final StreamSubscription<List<int>> subscription;
+    Future<void>? stopping;
+    var settled = false;
+    late final void Function() cancelBody;
+    void settle() {
+      if (settled) return;
+      settled = true;
+      _bodies.remove(cancelBody);
+      _sendFinished();
+    }
+
+    Future<void> stopSource() => stopping ??= subscription
+        .cancel()
+        .catchError((Object _) {})
+        .whenComplete(settle);
+
+    cancelBody = () {
+      final listening = controller.hasListener;
+      unawaited(stopSource());
+      if (controller.isClosed) return;
+      if (listening) {
+        controller.addError(StateError('thumbnail call was cancelled'));
+      }
+      unawaited(controller.close());
+    };
+    _bodies.add(cancelBody);
+    var failed = false;
+    // The error handler, not Dart's `cancelOnError`, owns cancelling the
+    // source, so a failing cleanup is caught by [stopSource] rather than
+    // escaping as an uncaught async error.
+    subscription = source.listen(
+      (bytes) {
+        if (failed || stopping != null) return;
+        controller.add(bytes);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (failed || stopping != null) return;
+        failed = true;
+        controller.addError(error, stackTrace);
+        unawaited(stopSource());
+        unawaited(controller.close());
+      },
+      onDone: () {
+        if (failed || stopping != null) return;
+        settle();
+        unawaited(controller.close());
+      },
+      cancelOnError: false,
+    )..pause();
+    controller
+      ..onListen = subscription.resume
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      // The cleanup is observed by `released`; a listener must never wait
+      // for it, so its cancel returns at once.
+      ..onCancel = () {
+        unawaited(stopSource());
+      };
+    if (isCancelled) cancelBody();
+    return _TrackedBody(controller.stream, stopSource);
+  }
+}
+
+class _TrackedBody {
+  const _TrackedBody(this.stream, this.stop);
+
+  final Stream<List<int>> stream;
+  final Future<void> Function() stop;
+}
+
 /// Authenticated, account-bound reads for one owner's album contents.
 ///
 /// Each call reads one page. Opening or refreshing an album passes no cursor;
@@ -110,12 +237,48 @@ class OwnerAlbumContentsClient {
   /// [canSendRequest] is checked immediately before each underlying transport
   /// send, including a replay after authentication refresh. A false result
   /// throws [OwnerAlbumThumbnailRequestDeferred] without sending the request.
+  ///
+  /// With a [transfer], the call can be cancelled and reports when none of its
+  /// HTTP work remains open; see [ThumbnailTransfer]. Without one, requests
+  /// are sent exactly as before.
   Future<Stream<List<int>>> getAssetThumbnail({
     required String assetId,
     required String variant,
     String? version,
     bool Function()? canSendRequest,
     bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) async {
+    if (transfer == null) {
+      return _openThumbnail(
+        assetId: assetId,
+        variant: variant,
+        version: version,
+        canSendRequest: canSendRequest,
+        isFresh: isFresh,
+      );
+    }
+    try {
+      return await _openThumbnail(
+        assetId: assetId,
+        variant: variant,
+        version: version,
+        canSendRequest: canSendRequest,
+        isFresh: () => !transfer.isCancelled && (isFresh?.call() ?? true),
+        transfer: transfer,
+      );
+    } finally {
+      transfer._settle();
+    }
+  }
+
+  Future<Stream<List<int>>> _openThumbnail({
+    required String assetId,
+    required String variant,
+    required String? version,
+    required bool Function()? canSendRequest,
+    required bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
   }) async {
     final localId = _localAssetId(assetId);
     await _prepareReadForPolicy(isFresh: isFresh);
@@ -124,12 +287,14 @@ class OwnerAlbumContentsClient {
       final requestTransport = _guardedTransport(
         isFresh,
         canSendRequest: canSendRequest,
+        transfer: transfer,
       );
       stream = await PhotosApi(
         _client(transport: requestTransport, isFresh: isFresh),
       ).getAssetThumbnail(id: localId, variant: variant, v: version);
     } on Object {
-      if (!endSessionOnAuthenticationFailure) {
+      if (!endSessionOnAuthenticationFailure ||
+          (transfer?.isCancelled ?? false)) {
         _checkCurrent(isFresh: isFresh);
       }
       rethrow;
@@ -160,6 +325,7 @@ class OwnerAlbumContentsClient {
   http.Client _guardedTransport(
     bool Function()? isFresh, {
     bool Function()? canSendRequest,
+    ThumbnailTransfer? transfer,
   }) => isFresh == null && canSendRequest == null
       ? httpClient
       : _OwnerAlbumThumbnailSendGuard(
@@ -167,6 +333,7 @@ class OwnerAlbumContentsClient {
           isCurrent: isCurrent,
           isFresh: isFresh ?? () => true,
           canSendRequest: canSendRequest ?? () => true,
+          transfer: transfer,
         );
 
   Future<void> _handleAuthenticationFailure(AccountSession activeSession) {
@@ -377,23 +544,82 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
     required this.isCurrent,
     required this.isFresh,
     required this.canSendRequest,
+    this.transfer,
   });
 
   final http.Client _delegate;
+  final ThumbnailTransfer? transfer;
   final bool Function() isCurrent;
   final bool Function() isFresh;
   final bool Function() canSendRequest;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
+    _checkCanSend();
+    final transfer = this.transfer;
+    return transfer == null
+        ? _delegate.send(request)
+        : _sendWith(transfer, request);
+  }
+
+  void _checkCanSend() {
+    _checkCurrent();
+    if (!canSendRequest()) {
+      throw const OwnerAlbumThumbnailRequestDeferred();
+    }
+  }
+
+  void _checkCurrent() {
     if (!isCurrent()) throw StateError('account session is no longer active');
     if (!isFresh()) {
       throw StateError('request refresh generation is no longer current');
     }
-    if (!canSendRequest()) {
-      throw const OwnerAlbumThumbnailRequestDeferred();
+  }
+
+  /// Sends a copy of [request] that [transfer] can abort, and follows its body.
+  Future<http.StreamedResponse> _sendWith(
+    ThumbnailTransfer transfer,
+    http.BaseRequest request,
+  ) async {
+    final copy =
+        http.AbortableRequest(
+            request.method,
+            request.url,
+            abortTrigger: transfer._abortTrigger,
+          )
+          ..headers.addAll(request.headers)
+          ..followRedirects = request.followRedirects
+          ..maxRedirects = request.maxRedirects
+          ..persistentConnection = request.persistentConnection
+          ..bodyBytes = await request.finalize().toBytes();
+    // Reading the body took a turn: the call may have gone stale since.
+    _checkCanSend();
+    transfer._open++;
+    final http.StreamedResponse response;
+    try {
+      response = await _delegate.send(copy);
+    } on Object {
+      transfer._sendFinished();
+      rethrow;
     }
-    return _delegate.send(request);
+    final body = transfer._track(response.stream);
+    try {
+      // Never read an error body, or refresh and replay, for a stale call.
+      _checkCurrent();
+    } on Object {
+      unawaited(body.stop());
+      rethrow;
+    }
+    return http.StreamedResponse(
+      body.stream,
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
   }
 
   @override

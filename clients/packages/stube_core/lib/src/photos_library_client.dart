@@ -55,9 +55,13 @@ class PhotosLibraryClient {
   }
 
   /// Opens a `thumb` stream using the item's server-provided [thumbV].
+  ///
+  /// A [transfer] lets the caller cancel this call and wait until none of its
+  /// HTTP work remains open.
   Future<Stream<List<int>>> getAssetThumbnail({
     required String assetId,
     required String thumbV,
+    ThumbnailTransfer? transfer,
   }) {
     final generation = refreshGeneration();
     return _client.getAssetThumbnail(
@@ -65,6 +69,7 @@ class PhotosLibraryClient {
       variant: 'thumb',
       version: thumbV,
       isFresh: () => refreshGeneration() == generation,
+      transfer: transfer,
     );
   }
 }
