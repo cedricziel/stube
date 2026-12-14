@@ -1,0 +1,395 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_thumbnails.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// A 1x1 PNG, decodable by the engine.
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
+
+PhotosTimelineBucketItem _item(int n, {String thumbV = 'v1'}) =>
+    PhotosTimelineBucketItem(
+      archived: false,
+      favourite: false,
+      hasMotion: false,
+      id:
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
+          '${n.toString().padLeft(12, '0')}',
+      kind: 'photo',
+      takenLocal: '2026-01-01T00:00:00',
+      thumbV: thumbV,
+    );
+
+String _key(PhotosTimelineBucketItem item, String thumbV) =>
+    '${item.id.split(':').last}|$thumbV';
+
+StubeProblem _problem(String type, int status) =>
+    StubeProblem(type: type, title: 't', status: status);
+
+const _forbidden = 'urn:stube:problem:forbidden';
+const _notFound = 'urn:stube:problem:not-found';
+const _unauthenticated = 'urn:stube:problem:unauthenticated';
+
+class _Store implements SecretStore {
+  final values = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+}
+
+/// Answers every request at once: a PNG, or the problem chosen for that asset
+/// and version.
+class _Transport extends http.BaseClient {
+  _Transport(this.failures);
+
+  final Map<String, StubeProblem> failures;
+  final demanded = <String>[];
+  var open = 0;
+  var maxOpen = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final uuid = request.url.pathSegments.firstWhere(
+      (s) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(s),
+      orElse: () => '',
+    );
+    demanded.add(uuid);
+    open++;
+    if (open > maxOpen) maxOpen = open;
+    Stream<List<int>> body(List<int> bytes) async* {
+      try {
+        yield bytes;
+      } finally {
+        open--;
+      }
+    }
+
+    final failure = failures['$uuid|${request.url.queryParameters['v']}'];
+    if (failure == null) {
+      return http.StreamedResponse(body(Uint8List.fromList(_png)), 200);
+    }
+    return http.StreamedResponse(
+      body(
+        utf8.encode(
+          jsonEncode({
+            'type': failure.type,
+            'title': failure.title,
+            'status': failure.status,
+          }),
+        ),
+      ),
+      failure.status,
+      headers: {'content-type': 'application/problem+json'},
+    );
+  }
+}
+
+/// A real `PhotosLibraryClient` over a fake transport.
+class _Source {
+  _Source._(this.transport, this.client);
+
+  final _Transport transport;
+  final PhotosLibraryClient client;
+
+  static Future<_Source> create([
+    Map<String, StubeProblem> failures = const {},
+  ]) async {
+    final temp = await Directory.systemTemp.createTemp('month-thumbnails');
+    addTearDown(() => temp.delete(recursive: true));
+    final origin = Uri.parse('https://photos.example.test');
+    final tokens = TokenManager.forAccount(
+      secrets: _Store(),
+      accountId: 'stube:identity:account:photos',
+      server: origin,
+      tokenEndpoint: Uri.parse('https://photos.example.test/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'access_token': 'refreshed-access',
+            'refresh_token': 'rotated-refresh',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+      clock: () => DateTime(2026, 1, 1),
+      leeway: Duration.zero,
+    );
+    await tokens.adopt(
+      TokenSet(
+        accessToken: 'active-token',
+        refreshToken: 'refresh-token',
+        expiresAt: DateTime(2026, 1, 1).add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      const SignedInAccount(
+        subject: 'stube:identity:account:photos',
+        sessionId: 'session-1',
+      ),
+      server: origin,
+    );
+    final transport = _Transport(failures);
+    return _Source._(
+      transport,
+      PhotosLibraryClient(
+        session: AccountSession(
+          record: AccountRecord(
+            server: origin,
+            accountId: 'stube:identity:account:photos',
+          ),
+          server: Server(
+            origin: origin,
+            info: ServerInfo(name: 'Photos', version: '1', modules: const {}),
+          ),
+          tokens: tokens,
+        ),
+        httpClient: transport,
+        isCurrent: () => true,
+        refreshGeneration: () => 0,
+        onReauthenticationRequired: (_) async {},
+      ),
+    );
+  }
+
+  Future<Stream<List<int>>> fetch({
+    required String assetId,
+    required String thumbV,
+    required ThumbnailTransfer transfer,
+  }) {
+    // The token lock uses real timers and files, so the call runs outside the
+    // test's fake-async zone.
+    final opened = Completer<Stream<List<int>>>();
+    Zone.root.run(() {
+      client
+          .getAssetThumbnail(
+            assetId: assetId,
+            thumbV: thumbV,
+            transfer: transfer,
+          )
+          .then(opened.complete, onError: opened.completeError);
+    });
+    return opened.future;
+  }
+}
+
+class _Harness {
+  _Harness(this.items, this.source) {
+    loader = PhotosLibraryThumbnailLoader(accountKey: 'a', fetch: source.fetch);
+  }
+
+  List<PhotosTimelineBucketItem> items;
+  final _Source source;
+  late final PhotosLibraryThumbnailLoader loader;
+  final removed = <PhotosTimelineBucketItem>[];
+  var reauthentications = 0;
+
+  Widget get widget => MaterialApp(
+    theme: StubeTheme.light(),
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('en', 'US')],
+    home: Scaffold(
+      body: PhotosLibraryMonthThumbnails(
+        bucketKey: '2026-01',
+        items: items,
+        loader: loader,
+        onRemoved: removed.add,
+        onReauthenticate: () => reauthentications++,
+      ),
+    ),
+  );
+}
+
+bool _cached(ImageProvider image) => PaintingBinding.instance.imageCache
+    .statusForKey(image as MemoryImage)
+    .tracked;
+
+Future<void> _settle(WidgetTester tester, _Harness h) async {
+  var idle = 0;
+  for (var i = 0; i < 200 && idle < 3; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump();
+    idle = h.loader.inFlight == 0 ? idle + 1 : 0;
+  }
+}
+
+Finder _tile(PhotosTimelineBucketItem item) =>
+    find.byWidgetPredicate((w) => w is StubeMediaTile && w.item.id == item.id);
+
+ImageProvider? _thumb(WidgetTester tester, PhotosTimelineBucketItem item) =>
+    tester.widget<StubeMediaTile>(_tile(item)).item.thumb;
+
+void _phone(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+Future<_Harness> _mount(
+  WidgetTester tester,
+  List<PhotosTimelineBucketItem> items, [
+  Map<String, StubeProblem> failures = const {},
+]) async {
+  _phone(tester);
+  final source = (await tester.runAsync(() => _Source.create(failures)))!;
+  final h = _Harness(items, source);
+  addTearDown(h.loader.dispose);
+  await tester.pumpWidget(h.widget);
+  await _settle(tester, h);
+  return h;
+}
+
+void main() {
+  testWidgets('month_thumbnails_show_server_thumbnails_for_a_populated_month', (
+    tester,
+  ) async {
+    // Unalbumed library grants look like any other item to this widget.
+    final items = [for (var i = 1; i <= 6; i++) _item(i)];
+    final h = await _mount(tester, items);
+
+    expect(find.byType(StubeMediaTile), findsNWidgets(6));
+    for (final item in items) {
+      final image = h.loader.imageFor(item);
+      expect(image, isNotNull);
+      expect(identical(_thumb(tester, item), image), isTrue);
+    }
+    expect(
+      h.source.transport.demanded.toSet(),
+      items.map((i) => i.id.split(':').last).toSet(),
+    );
+    expect(h.source.transport.maxOpen, lessThanOrEqualTo(6));
+    expect(h.removed, isEmpty);
+    expect(h.reauthentications, 0);
+  });
+
+  for (final (name, type) in [
+    ('forbidden', _forbidden),
+    ('not_found', _notFound),
+  ]) {
+    testWidgets('month_thumbnails_${name}_removes_only_that_tile', (
+      tester,
+    ) async {
+      final items = [for (var i = 1; i <= 4; i++) _item(i)];
+      final h = await _mount(tester, items, {
+        _key(items[1], 'v1'): _problem(type, 403),
+      });
+
+      expect(_tile(items[1]), findsNothing);
+      expect(find.byType(StubeMediaTile), findsNWidgets(3));
+      expect(h.removed, [items[1]]);
+      for (final item in [items[0], items[2], items[3]]) {
+        expect(identical(_thumb(tester, item), h.loader.imageFor(item)), true);
+      }
+      // The neighbour that shifted into the slot shows its own image.
+      expect(
+        tester.getTopLeft(_tile(items[2])),
+        isNot(tester.getTopLeft(_tile(items[3]))),
+      );
+    });
+
+    testWidgets(
+      'month_thumbnails_${name}_after_a_new_version_drops_the_old_frame',
+      (tester) async {
+        final items = [for (var i = 1; i <= 3; i++) _item(i)];
+        final h = await _mount(tester, items, {
+          _key(items[1], 'v2'): _problem(type, 404),
+        });
+        final oldImage = h.loader.imageFor(items[1])! as MemoryImage;
+        final neighbour = h.loader.imageFor(items[2]);
+        expect(_cached(oldImage), isTrue, reason: 'the tile decoded it');
+
+        final updated = _item(2, thumbV: 'v2');
+        h.items = [items[0], updated, items[2]];
+        await tester.pumpWidget(h.widget);
+        await _settle(tester, h);
+
+        expect(_tile(updated), findsNothing);
+        expect(_cached(oldImage), isFalse);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Image && identical(w.image, oldImage),
+          ),
+          findsNothing,
+        );
+        expect(identical(_thumb(tester, items[2]), neighbour), isTrue);
+        expect(h.removed, [updated]);
+      },
+    );
+  }
+
+  testWidgets('month_thumbnails_forward_reauthentication_once', (tester) async {
+    final items = [for (var i = 1; i <= 3; i++) _item(i)];
+    final h = await _mount(tester, items, {
+      _key(items[0], 'v1'): _problem(_unauthenticated, 401),
+      _key(items[1], 'v1'): _problem(_unauthenticated, 401),
+    });
+
+    expect(h.reauthentications, 1);
+    expect(find.byType(StubeMediaTile), findsNWidgets(3));
+    expect(h.removed, isEmpty);
+  });
+
+  testWidgets('month_thumbnails_redemand_visible_tiles_after_reset', (
+    tester,
+  ) async {
+    final items = [for (var i = 1; i <= 4; i++) _item(i)];
+    final h = await _mount(tester, items);
+    final old = [for (final i in items) h.loader.imageFor(i)! as MemoryImage];
+    expect(old.every(_cached), isTrue, reason: 'the tiles decoded them');
+
+    final fakeB = (await tester.runAsync(_Source.create))!;
+    h.loader.reset(accountKey: 'b', fetch: fakeB.fetch);
+    await _settle(tester, h);
+
+    expect(
+      fakeB.transport.demanded.toSet(),
+      items.map((i) => i.id.split(':').last).toSet(),
+    );
+    expect(old.any(_cached), isFalse);
+    for (final item in items) {
+      final image = h.loader.imageFor(item);
+      expect(image, isNotNull);
+      expect(old.any((o) => identical(o, image)), isFalse);
+      expect(identical(_thumb(tester, item), image), isTrue);
+    }
+  });
+
+  testWidgets('month_thumbnails_never_disposes_the_loader', (tester) async {
+    final items = [for (var i = 1; i <= 2; i++) _item(i)];
+    final h = await _mount(tester, items, {
+      _key(items[0], 'v1'): _problem(_unauthenticated, 401),
+    });
+    expect(h.reauthentications, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    final sourceB = (await tester.runAsync(_Source.create))!;
+    h.loader.reset(accountKey: 'b', fetch: sourceB.fetch);
+    h.loader.demand(items[1]);
+    await _settle(tester, h);
+
+    expect(h.loader.imageFor(items[1]), isNotNull);
+    expect(h.reauthentications, 1);
+    expect(tester.takeException(), isNull);
+  });
+}
