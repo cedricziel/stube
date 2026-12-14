@@ -3,6 +3,8 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let authenticationHandler = AuthenticationMethodHandler()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -13,6 +15,9 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
+    authenticationHandler.register(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:

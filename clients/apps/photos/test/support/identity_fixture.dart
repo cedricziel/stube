@@ -21,6 +21,9 @@ class FakeBrowser implements BrowserAuthenticator {
   /// Answers a callback built from the request, as the server's page would.
   Uri? Function(Uri request) answer = approve;
 
+  /// A fixed failure thrown after recording the request, when set.
+  Object? failure;
+
   /// Every authorization request the app opened.
   final opened = <Uri>[];
 
@@ -77,6 +80,9 @@ class FakeBrowser implements BrowserAuthenticator {
   Future<Uri?> authenticate(Uri authorizationUrl) async {
     opened.add(authorizationUrl);
     await gate?.future;
+    if (failure case final failure?) {
+      throw failure;
+    }
     return answer(authorizationUrl);
   }
 }

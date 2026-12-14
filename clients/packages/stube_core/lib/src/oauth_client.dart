@@ -70,8 +70,74 @@ class OAuthApp {
 /// Dart; the Flutter implementation is in `package:stube_core/flutter.dart`.
 abstract interface class BrowserAuthenticator {
   /// Opens [authorizationUrl] outside the app and returns the callback URL the
-  /// browser came back to, or null when the person closed the sheet.
+  /// browser came back to, or null when the session did not complete.
   Future<Uri?> authenticate(Uri authorizationUrl);
+}
+
+/// A fixed, safe failure reported while starting or completing the system
+/// authentication session.
+enum BrowserAuthenticationFailure {
+  /// iOS had no window to present the authentication session from.
+  presentationAnchorMissing(
+    'AUTH_PRESENTATION_ANCHOR_MISSING',
+    "Stube couldn't show system sign-in. Return to Stube and try again.",
+    launchFailure: true,
+  ),
+
+  /// The operating system refused to start the authentication session.
+  sessionStartRejected(
+    'AUTH_SESSION_START_REJECTED',
+    "The system couldn't start sign-in. Return to Stube and try again.",
+    launchFailure: true,
+  ),
+
+  /// iOS accepted the session and later reported canceledLogin.
+  sessionCancelled(
+    'AUTH_SESSION_CANCELLED',
+    "Sign-in didn't complete. Try again if you still want to sign in.",
+    cancellation: true,
+  ),
+
+  /// The accepted authentication session failed before returning a callback.
+  sessionFailed('AUTH_SESSION_FAILED', "Sign-in couldn't complete. Try again.");
+
+  const BrowserAuthenticationFailure(
+    this.diagnosticCode,
+    this.message, {
+    this.launchFailure = false,
+    this.cancellation = false,
+  });
+
+  /// The stable code safe to show in a support report.
+  final String diagnosticCode;
+
+  /// A fixed message that carries no native or server supplied text.
+  final String message;
+
+  /// Whether this failure means the system session could not be launched.
+  final bool launchFailure;
+
+  /// Whether the native session ended with its cancellation result.
+  final bool cancellation;
+
+  /// Resolves only codes owned by the app's native bridge.
+  static BrowserAuthenticationFailure? fromDiagnosticCode(String code) {
+    for (final failure in values) {
+      if (failure.diagnosticCode == code) {
+        return failure;
+      }
+    }
+    return null;
+  }
+}
+
+/// A native authentication failure whose code and message are fixed by Stube.
+final class BrowserAuthenticationException implements Exception {
+  /// Creates the fixed failure reported by the system authentication bridge.
+  const BrowserAuthenticationException(this.failure);
+
+  /// The safe native failure.
+  final BrowserAuthenticationFailure failure;
 }
 
 /// Why a sign-in did not finish.
@@ -93,6 +159,15 @@ enum SignInProblem {
 
   /// The ID token failed signature or claim validation.
   invalidIdToken,
+
+  /// The system authentication session could not be launched.
+  browserLaunchFailed,
+
+  /// The accepted system authentication session failed before completion.
+  authenticationSessionFailed,
+
+  /// The accepted system authentication session completed with canceledLogin.
+  authenticationSessionCancelled,
 }
 
 /// The outcome of a sign-in.
@@ -114,7 +189,7 @@ final class SignInSucceeded extends SignInResult {
 
 /// The person closed the browser sheet; nothing happened and nothing is stored.
 final class SignInCancelled extends SignInResult {
-  /// Creates a cancelled result.
+  /// Creates a result for a session that did not complete.
   const SignInCancelled();
 }
 
@@ -248,6 +323,16 @@ class OAuthClient {
     final Uri? callback;
     try {
       callback = await browser.authenticate(request);
+    } on BrowserAuthenticationException catch (error) {
+      final failure = error.failure;
+      return SignInFailed(
+        failure.launchFailure
+            ? SignInProblem.browserLaunchFailed
+            : failure.cancellation
+            ? SignInProblem.authenticationSessionCancelled
+            : SignInProblem.authenticationSessionFailed,
+        '${failure.message} [${failure.diagnosticCode}]',
+      );
     } on Exception {
       return const SignInFailed(
         SignInProblem.authorizationFailed,
