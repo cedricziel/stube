@@ -61,6 +61,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   // Kept through same-view access resets, then discarded with this view.
   final _deniedBeforePageRequest = <String, int>{};
   final _previewDeniedAssets = <String, int>{};
+  final _deniedThumbnailThroughPageRequest = <String, int>{};
   final _awaitingThumbnailAuthorization = <String>{};
   final _deferredThumbnails =
       <
@@ -213,7 +214,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           return false;
         }
         final deniedAt = _deniedBeforePageRequest[item.id];
-        return deniedAt == null || pageRequestId > deniedAt;
+        final attemptFence = _deniedThumbnailThroughPageRequest[item.id];
+        return (deniedAt == null || pageRequestId > deniedAt) &&
+            (attemptFence == null || pageRequestId > attemptFence);
       }).toList();
       final knownIds = replace
           ? <String>{}
@@ -225,7 +228,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           .where(
             (item) =>
                 _deniedBeforePageRequest.containsKey(item.id) ||
-                _previewDeniedAssets.containsKey(item.id),
+                _previewDeniedAssets.containsKey(item.id) ||
+                _deniedThumbnailThroughPageRequest.containsKey(item.id),
           )
           .map((item) => item.id)
           .toSet();
@@ -404,6 +408,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           });
         } else {
           _deniedBeforePageRequest[asset.id] = _pageRequestId;
+          _fenceThumbnailAttempts(asset.id);
           final thumbnail = _thumbnails.remove(asset.id);
           if (thumbnail is MemoryImage) unawaited(_evictImage(thumbnail));
           if (_previewAsset?.id == asset.id) {
@@ -436,7 +441,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final thumbnailDeniedAt = _deniedBeforePageRequest[asset.id];
     return _current(generation) &&
         (previewDeniedAt == null || pageRequestId > previewDeniedAt) &&
-        (thumbnailDeniedAt == null || pageRequestId > thumbnailDeniedAt);
+        (thumbnailDeniedAt == null || pageRequestId > thumbnailDeniedAt) &&
+        pageRequestId > (_deniedThumbnailThroughPageRequest[asset.id] ?? -1);
   }
 
   void _deferThumbnail(
@@ -622,7 +628,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
+  void _fenceThumbnailAttempts(String assetId) {
+    final current = _deniedThumbnailThroughPageRequest[assetId] ?? -1;
+    if (_pageRequestId > current) {
+      _deniedThumbnailThroughPageRequest[assetId] = _pageRequestId;
+    }
+  }
+
   void _quarantinePreviewAsset(PhotosTimelineBucketItem asset) {
+    _fenceThumbnailAttempts(asset.id);
     _previewDeniedAssets[asset.id] = _pageRequestId;
     _deniedBeforePageRequest[asset.id] = _pageRequestId;
     final thumbnail = _thumbnails.remove(asset.id);

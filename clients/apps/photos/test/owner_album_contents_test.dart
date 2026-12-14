@@ -21,13 +21,18 @@ void main() {
 
   tearDown(() => locks.delete(recursive: true));
 
-  Future<AccountSession> session(WidgetTester tester, String account) async {
+  Future<AccountSession> session(
+    WidgetTester tester,
+    String account, {
+    http.Client? tokenClient,
+  }) async {
     final server = serverAt(home);
     final tokens = TokenManager.forAccount(
       server: server.origin,
       accountId: account,
       secrets: FakeSecrets(),
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
+      httpClient:
+          tokenClient ?? MockClient((_) async => http.Response('{}', 500)),
       tokenEndpoint: server.metadata!.tokenEndpoint,
       clientId: 'stube-app-photos',
       lockDirectory: locks,
@@ -1736,6 +1741,118 @@ void main() {
       );
       client.close();
     },
+  );
+
+  Future<void> staleThumbnailCompletionAfterReauthorization(
+    WidgetTester t, {
+    required http.Response staleResponse,
+  }) async {
+    final staleThumbnail = Completer<http.Response>();
+    final staleThumbnailRequested = Completer<void>();
+    var pageCalls = 0, thumbnailCalls = 0, previewCalls = 0, authFailures = 0;
+    final tokenRequests = <http.Request>[];
+    final tokenClient = MockClient((request) async {
+      tokenRequests.add(request);
+      return http.Response('{}', 500);
+    });
+    final client = MockClient((r) async {
+      if (r.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (r.url.path.endsWith('/assets')) {
+        return ++pageCalls == 1
+            ? page([asset('one')], cursor: 'next')
+            : page([asset('one')]);
+      }
+      if (r.url.path.endsWith('/thumbnail/preview')) {
+        return ++previewCalls == 1
+            ? previewProblem('urn:stube:problem:forbidden', 'Denied', 403)
+            : previewImage();
+      }
+      if (r.url.path.endsWith('/thumbnail/thumb')) {
+        if (++thumbnailCalls == 1) {
+          staleThumbnailRequested.complete();
+          return staleThumbnail.future;
+        }
+        return previewImage();
+      }
+      return previewImage();
+    });
+    final active = await session(t, subject, tokenClient: tokenClient);
+    await pump(
+      t,
+      active,
+      client,
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+    await openAlbum(t, 'Family');
+    await t.runAsync(() => staleThumbnailRequested.future);
+    await openPreview(t);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    await tapAndSettle(t, find.text('Load more album contents'));
+    await settle(t, done: () => mediaItems(t).single.thumb != null);
+    final authorizedThumb = mediaItems(t).single.thumb;
+    expect(authorizedThumb, isNotNull);
+    await openPreview(t);
+    await settle(
+      t,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+    staleThumbnail.complete(staleResponse);
+    await settle(t);
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(mediaItems(t).map((item) => item.id), [_assetId('one')]);
+    expect(identical(mediaItems(t).single.thumb, authorizedThumb), isTrue);
+    expect(tokenRequests, isEmpty);
+    expect(authFailures, 0);
+    client.close();
+    tokenClient.close();
+  }
+
+  testWidgets(
+    'stale_thumbnail_success_cannot_overwrite_reauthorized_asset',
+    (t) => staleThumbnailCompletionAfterReauthorization(
+      t,
+      staleResponse: previewImage(),
+    ),
+  );
+
+  testWidgets(
+    'stale_thumbnail_denial_cannot_remove_reauthorized_asset',
+    (t) => staleThumbnailCompletionAfterReauthorization(
+      t,
+      staleResponse: previewProblem(
+        'urn:stube:problem:forbidden',
+        'Stale denial',
+        403,
+      ),
+    ),
+  );
+
+  testWidgets(
+    'stale_thumbnail_not_found_cannot_invalidate_reauthorized_asset',
+    (t) => staleThumbnailCompletionAfterReauthorization(
+      t,
+      staleResponse: previewProblem(
+        'urn:stube:problem:not-found',
+        'Stale not found',
+        404,
+      ),
+    ),
+  );
+
+  testWidgets(
+    'stale_thumbnail_401_cannot_refresh_or_end_reauthorized_session',
+    (t) => staleThumbnailCompletionAfterReauthorization(
+      t,
+      staleResponse: previewProblem(
+        'urn:stube:problem:unauthenticated',
+        'Stale authentication failure',
+        401,
+      ),
+    ),
   );
 
   testWidgets('owner_album_preview_is_invalidated_by_album_access_loss', (
