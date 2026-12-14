@@ -123,7 +123,11 @@ final class ThumbnailTransfer {
       ..onListen = subscription.resume
       ..onPause = subscription.pause
       ..onResume = subscription.resume
-      ..onCancel = stopSource;
+      // The cleanup is observed by `released`; a listener must never wait
+      // for it, so its cancel returns at once.
+      ..onCancel = () {
+        unawaited(stopSource());
+      };
     if (isCancelled) cancelBody();
     return _TrackedBody(controller.stream, stopSource);
   }

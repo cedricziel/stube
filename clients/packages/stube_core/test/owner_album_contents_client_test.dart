@@ -1217,59 +1217,132 @@ void main() {
       );
     }
 
-    for (final cleanupFails in [true, false]) {
-      test('thumbnail_transfer_body_error_owns_source_cancellation_cleanup_'
-          '${cleanupFails ? 'throws' : 'succeeds'}', () async {
-        final uncaught = <Object>[];
-        final events = <Object>[];
-        var releasedWhileHeld = true;
-        var releasedAfterCleanup = false;
-        var downstreamDone = false;
-        await runZonedGuarded(() async {
-          final cleanup = Completer<void>();
-          final body = StreamController<List<int>>(
-            onCancel: () => cleanup.future,
-          );
-          addTearDown(body.close);
-          final transfer = ThumbnailTransfer();
-          final stream =
-              await client(
-                _Transport(
-                  (_, _) async => http.StreamedResponse(body.stream, 200),
-                ),
-              ).getAssetThumbnail(
-                assetId: localAssetUuid,
-                variant: 'thumb',
-                transfer: transfer,
+    for (final mode in [
+      'listener',
+      'cancel_on_error',
+      'error_body',
+      'cancel',
+    ]) {
+      for (final cleanupFails in [true, false]) {
+        test('thumbnail_transfer_body_${mode}_does_not_wait_for_cleanup_'
+            '${cleanupFails ? 'throws' : 'succeeds'}', () async {
+          const error = SocketException('reset');
+          final uncaught = <Object>[];
+          final events = <Object>[];
+          var released = false;
+          var doneCount = 0;
+          Object? callError;
+          var cancelReturned = false;
+          late List<Object> eventsWhileHeld;
+          late bool releasedWhileHeld;
+          late bool callFailedWhileHeld;
+          late bool cancelReturnedWhileHeld;
+          late List<Object> eventsAfterRelease;
+          await runZonedGuarded(() async {
+            final cancelStarted = Completer<void>();
+            final cleanup = Completer<void>();
+            final body = StreamController<List<int>>(
+              onCancel: () {
+                if (!cancelStarted.isCompleted) cancelStarted.complete();
+                return cleanup.future;
+              },
+            );
+            addTearDown(body.close);
+            final transfer = ThumbnailTransfer();
+            unawaited(transfer.released.then((_) => released = true));
+            final open =
+                client(
+                  _Transport(
+                    (_, _) async => http.StreamedResponse(
+                      body.stream,
+                      mode == 'error_body' ? 503 : 200,
+                      headers: {'content-type': 'application/problem+json'},
+                    ),
+                  ),
+                ).getAssetThumbnail(
+                  assetId: localAssetUuid,
+                  variant: 'thumb',
+                  transfer: transfer,
+                );
+            StreamSubscription<List<int>>? subscription;
+            if (mode == 'error_body') {
+              unawaited(
+                open.then((_) {}, onError: (Object e) => callError = e),
               );
-          stream.listen(
-            events.add,
-            onError: events.add,
-            onDone: () => downstreamDone = true,
+              await Future<void>.delayed(Duration.zero);
+              await Future<void>.delayed(Duration.zero);
+            } else {
+              subscription = (await open).listen(
+                events.add,
+                onError: events.add,
+                onDone: () => doneCount++,
+                cancelOnError: mode == 'cancel_on_error',
+              );
+            }
+            body.add([1]);
+            if (mode == 'cancel') {
+              await pumpEventQueue();
+              unawaited(
+                subscription!.cancel().then((_) => cancelReturned = true),
+              );
+            } else {
+              body.addError(error);
+            }
+
+            // The source cancel has started and its cleanup is still held.
+            await cancelStarted.future.timeout(timeout);
+            await pumpEventQueue();
+            eventsWhileHeld = List.of(events);
+            releasedWhileHeld = released;
+            callFailedWhileHeld = callError != null;
+            cancelReturnedWhileHeld = cancelReturned;
+
+            if (cleanupFails) {
+              cleanup.completeError(StateError('cleanup failed'));
+            } else {
+              cleanup.complete();
+            }
+            await transfer.released.timeout(timeout);
+            await pumpEventQueue();
+            eventsAfterRelease = List.of(events);
+          }, (e, _) => uncaught.add(e));
+
+          expect(
+            releasedWhileHeld,
+            isFalse,
+            reason: 'released waits for cleanup',
           );
-          body.add([1]);
-          body.addError(const SocketException('reset'));
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-          releasedWhileHeld = await settles(transfer.released);
-
-          if (cleanupFails) {
-            cleanup.completeError(StateError('cleanup failed'));
-          } else {
-            cleanup.complete();
+          switch (mode) {
+            case 'error_body':
+              expect(
+                callFailedWhileHeld,
+                isTrue,
+                reason: 'the call fails promptly',
+              );
+              expect(identical(callError, error), isTrue);
+            case 'cancel':
+              expect(
+                cancelReturnedWhileHeld,
+                isTrue,
+                reason: 'cancel is prompt',
+              );
+              expect(eventsWhileHeld, [
+                [1],
+              ], reason: 'only the chunk, no error');
+            default:
+              expect(eventsWhileHeld, hasLength(2), reason: 'chunk and error');
+              expect(eventsWhileHeld[0], [1]);
+              expect(identical(eventsWhileHeld[1], error), isTrue);
+              expect(
+                eventsAfterRelease,
+                hasLength(2),
+                reason: 'the error came once',
+              );
+              if (mode == 'listener') expect(doneCount, 1);
           }
-          await transfer.released.timeout(timeout);
-          releasedAfterCleanup = true;
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }, (error, _) => uncaught.add(error));
-
-        expect(events, hasLength(2), reason: 'one chunk, the error once');
-        expect(events[0], [1]);
-        expect(events[1], isA<SocketException>());
-        expect(releasedWhileHeld, isFalse, reason: 'cleanup was still held');
-        expect(releasedAfterCleanup, isTrue);
-        expect(downstreamDone, isTrue);
-        expect(uncaught, isEmpty, reason: 'no uncaught zone errors');
-      });
+          expect(uncaught, isEmpty, reason: 'no uncaught zone errors');
+        });
+      }
     }
 
     test('thumbnail_without_a_transfer_sends_the_plain_request', () async {
