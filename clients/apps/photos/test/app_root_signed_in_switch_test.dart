@@ -178,6 +178,7 @@ void main() {
     List<Server>? restoreServers,
     http.Client? httpClient,
     BrowserAuthenticator? browser,
+    DateTime Function()? now,
   }) async {
     final actualRestore = realRestore
         ? await real(
@@ -206,6 +207,7 @@ void main() {
         browser: browser,
         openStorage: phone.open,
         secrets: phone.secrets,
+        now: now,
         lockTimeout: const Duration(milliseconds: 200),
         selectionLog: selectionLogs?.add,
         selectionWrite: (file, contents) async {
@@ -2169,6 +2171,117 @@ void main() {
     );
     expect(find.text('Sign in'), findsOneWidget);
     expect(find.textContaining('Open Bea'), findsOneWidget);
+  });
+
+  testWidgets('app_root_retry_deadline_follows_account_across_switches', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      final cursor = request.url.queryParameters['cursor'];
+      if (request.url.origin == home) {
+        if (cursor == 'next') {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:rate-limited',
+              'title': 'Slow down',
+              'status': 429,
+            }),
+            429,
+            headers: {
+              'content-type': 'application/problem+json',
+              'retry-after': '30',
+            },
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'count': 1,
+                'description': '',
+                'id': 'album-alex',
+                'role': 'owner',
+                'shared': false,
+                'title': 'Alex albums',
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
+            ],
+            'next_cursor': 'next',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'count': 1,
+              'description': '',
+              'id': 'album-bea',
+              'role': 'owner',
+              'shared': false,
+              'title': 'Bea albums',
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+          ],
+          'next_cursor': null,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    await start(
+      tester,
+      [alex, bea],
+      httpClient: client,
+      now: tester.binding.clock.now,
+    );
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    await tester.tap(find.text('Load more albums'));
+    await settle(tester);
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect(requests, hasLength(2));
+
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, restored.targetStarted);
+    restored.targetFreshResult = RestoreResult(sessions: [bea]);
+    restored.targetResult.complete(restored.targetFreshResult!);
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    expect(find.text('Bea albums'), findsOneWidget);
+    expect(requests, hasLength(3), reason: 'B is not gated by A’s deadline');
+
+    await picker(tester);
+    await tester.tap(find.text(label('Alex')));
+    await revalidationStarted(tester, restored.targetStarted);
+    restored.targetFreshResult = RestoreResult(sessions: [alex]);
+    restored.targetResult.complete(restored.targetFreshResult!);
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+    );
+    expect(find.text('Try again later'), findsOneWidget);
+    expect(find.text('Load albums'), findsNothing);
+    expect(requests, hasLength(3), reason: 'A cannot request before expiry');
+
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text('Load albums'), findsOneWidget);
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    expect(requests, hasLength(4));
+    expect(requests.last.headers['authorization'], 'Bearer $accessToken');
+    expect(requests.last.url.queryParameters['cursor'], isNull);
+    client.close();
   });
 
   testWidgets('invalid_grant_owner_list_uses_production_app_root_sign_out', (

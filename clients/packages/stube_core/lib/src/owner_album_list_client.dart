@@ -115,11 +115,7 @@ class _AccountSessionAuthHandler implements AuthHandler {
         await onAuthenticationFailure(session);
         return null;
       }
-      throw const StubeProblem(
-        type: 'urn:stube:problem:auth-refresh-unavailable',
-        title: 'Could not refresh the account session',
-        status: 503,
-      );
+      throw _sessionRefreshUnavailable;
     }
     return isCurrent() ? token : null;
   }

@@ -229,6 +229,16 @@ void main() {
   testWidgets('denied_list_shows_problem_and_retry', (tester) async {
     var denied = true;
     var unauthenticated = false;
+    final tokenClient = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'access_token': 'access-refreshed',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      ),
+    );
     final client = MockClient(
       (_) async => unauthenticated
           ? http.Response(
@@ -254,7 +264,7 @@ void main() {
     );
     await pump(
       tester,
-      await session(tester),
+      await session(tester, tokenClient: tokenClient),
       client,
       now: tester.binding.clock.now,
     );
@@ -268,8 +278,9 @@ void main() {
     unauthenticated = true;
     await tapAndSettle(tester, find.byTooltip('Refresh albums'));
     expect(find.text('Family'), findsNothing);
-    expect(find.text('Could not refresh the account session'), findsOneWidget);
+    expect(find.text('Sign in required'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
+    tokenClient.close();
     client.close();
   });
 
@@ -849,6 +860,123 @@ void main() {
     tokenClient.close();
     client.close();
   });
+
+  testWidgets('oauth_failure_after_page_401_retains_and_retries_cursor', (
+    tester,
+  ) async {
+    var tokenRequests = 0;
+    final tokenClient = MockClient((_) async {
+      tokenRequests++;
+      if (tokenRequests == 1) return http.Response('{}', 500);
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access-recovered',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      );
+    });
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.headers['authorization'] == 'Bearer access-recovered') {
+        return page([album('three', 'Recovered third page')]);
+      }
+      return switch (request.url.queryParameters['cursor']) {
+        null => page([album('one', 'First page')], cursor: 'page-2'),
+        'page-2' when requests.length == 2 => page([
+          album('two', 'Second page'),
+        ], cursor: 'page-3'),
+        'page-3' => unauthenticated(),
+        _ => unauthenticated(),
+      };
+    });
+    final active = await session(tester, tokenClient: tokenClient);
+    await pump(tester, active, client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(tokenRequests, 1);
+    expect(requests, hasLength(3));
+    expect(requests[2].url.queryParameters['cursor'], 'page-3');
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(tokenRequests, 2);
+    expect(requests, hasLength(5));
+    expect(requests[3].url.queryParameters['cursor'], 'page-3');
+    expect(requests[4].url.queryParameters['cursor'], 'page-3');
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+    expect(find.text('Recovered third page'), findsOneWidget);
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets(
+    'oauth_failure_after_refresh_401_retains_and_retries_first_page',
+    (tester) async {
+      var tokenRequests = 0;
+      final tokenClient = MockClient((_) async {
+        tokenRequests++;
+        if (tokenRequests == 1) return http.Response('{}', 500);
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-recovered',
+            'refresh_token': 'refresh-rotated',
+            'expires_in': 3600,
+          }),
+          200,
+        );
+      });
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.headers['authorization'] == 'Bearer access-recovered') {
+          return page([
+            album('new', 'Updated first page'),
+          ], cursor: 'new-page-2');
+        }
+        return switch (request.url.queryParameters['cursor']) {
+          null when requests.length == 1 => page([
+            album('one', 'First page'),
+          ], cursor: 'page-2'),
+          'page-2' => page([album('two', 'Second page')], cursor: 'page-3'),
+          null => unauthenticated(),
+          _ => http.Response('{}', 500),
+        };
+      });
+      final active = await session(tester, tokenClient: tokenClient);
+      await pump(tester, active, client);
+      await loadAlbums(tester);
+      await tapAndSettle(tester, find.text('Load more albums'));
+      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      expect(tokenRequests, 1);
+      expect(requests, hasLength(3));
+      expect(requests[2].url.queryParameters['cursor'], isNull);
+      expect(find.text('First page'), findsOneWidget);
+      expect(find.text('Second page'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.text('Retry'));
+      expect(tokenRequests, 2);
+      expect(requests, hasLength(5));
+      expect(requests[3].url.queryParameters['cursor'], isNull);
+      expect(requests[4].url.queryParameters['cursor'], isNull);
+      expect(find.text('Updated first page'), findsOneWidget);
+      expect(find.text('First page'), findsNothing);
+      expect(find.text('Second page'), findsNothing);
+      tokenClient.close();
+      client.close();
+    },
+  );
 
   testWidgets('stale_load_more_is_ignored_during_and_after_first_page_retry', (
     tester,

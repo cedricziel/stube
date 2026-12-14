@@ -159,17 +159,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             );
       final accessDenied = problem.type == 'urn:stube:problem:forbidden';
       final authenticationFailed = problem.status == 401;
-      final authenticatedRequestFailed =
-          problem.type == 'urn:stube:problem:auth-refresh-unavailable';
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
         widget.onRetryAfter(session, _now.add(retryAfter));
         WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
       }
       setState(() {
-        if (accessDenied ||
-            authenticationFailed ||
-            authenticatedRequestFailed) {
+        if (accessDenied || authenticationFailed) {
           _albums.clear();
           _nextCursor = null;
           _failedCursor = null;
