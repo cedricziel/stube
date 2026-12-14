@@ -1,0 +1,297 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// A session-scoped, read-only view of one owner's album contents.
+class OwnerAlbumContentsView extends StatefulWidget {
+  /// Creates the contents view for a deliberately selected owner album.
+  const OwnerAlbumContentsView({
+    required this.album,
+    required this.session,
+    required this.httpClient,
+    required this.isSessionActive,
+    required this.onAuthenticationFailure,
+    required this.retryDeadline,
+    required this.onRetryAfter,
+    required this.onBack,
+    this.now,
+    super.key,
+  });
+
+  /// The album selected from this session's owner list.
+  final PhotosAlbumSummary album;
+
+  /// The account and server whose data is displayed.
+  final AccountSession session;
+
+  /// Shared HTTP transport.
+  final http.Client httpClient;
+
+  /// Confirms requests and auth callbacks still belong to this session.
+  final bool Function(AccountSession session) isSessionActive;
+
+  /// Ends the expired account through its account-scoped sign-out path.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// AppRoot-owned retry deadline for this canonical server/account.
+  final DateTime? Function(AccountSession session) retryDeadline;
+
+  /// Remembers a server Retry-After for this account and server.
+  final void Function(AccountSession session, DateTime deadline) onRetryAfter;
+
+  /// Returns to the owner list.
+  final VoidCallback onBack;
+
+  /// Clock used by retry countdowns; apps use wall time.
+  final DateTime Function()? now;
+
+  @override
+  State<OwnerAlbumContentsView> createState() => _OwnerAlbumContentsViewState();
+}
+
+class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
+  static const _pageSize = 50;
+  final _assets = <PhotosTimelineBucketItem>[];
+  final _thumbnails = <String, ImageProvider>{};
+  final _requestedThumbnails = <String>{};
+  bool _loading = true;
+  bool _accessLost = false;
+  StubeProblem? _error;
+  int _generation = 0;
+  Timer? _deadlineTimer;
+
+  DateTime get _now => widget.now?.call() ?? DateTime.now();
+  DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
+  Duration? get _remaining {
+    final deadline = _activeDeadline;
+    return deadline == null || !deadline.isAfter(_now)
+        ? null
+        : deadline.difference(_now);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPage());
+  }
+
+  @override
+  void dispose() {
+    ++_generation;
+    _deadlineTimer?.cancel();
+    super.dispose();
+  }
+
+  bool _current(int generation) =>
+      mounted &&
+      generation == _generation &&
+      widget.isSessionActive(widget.session);
+
+  void _watchDeadline() {
+    if (!mounted) return;
+    _deadlineTimer?.cancel();
+    if (_remaining == null) return;
+    _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return timer.cancel();
+      setState(() {});
+      if (_remaining == null) timer.cancel();
+    });
+  }
+
+  Future<void> _loadPage() async {
+    if (_remaining != null || (_loading && _assets.isNotEmpty)) return;
+    final generation = _generation;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final page = await OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current(generation),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).listAlbumAssets(albumId: widget.album.id, limit: _pageSize);
+      if (!_current(generation)) return;
+      final thumbnailGeneration = ++_generation;
+      setState(() {
+        _assets
+          ..clear()
+          ..addAll(page.items);
+        _thumbnails.clear();
+        _requestedThumbnails.clear();
+        _error = null;
+        _accessLost = false;
+        _loading = false;
+      });
+      for (final asset in page.items) {
+        unawaited(_loadThumbnail(asset, thumbnailGeneration));
+      }
+    } on Object catch (error) {
+      if (!_current(generation)) return;
+      final problem = error is StubeProblem
+          ? error
+          : const StubeProblem(
+              type: 'urn:stube:problem:internal',
+              title: 'Could not load album contents',
+              status: 500,
+            );
+      final accessLost =
+          problem.type == 'urn:stube:problem:forbidden' ||
+          problem.type == 'urn:stube:problem:not-found' ||
+          problem.status == 401;
+      if (accessLost) {
+        ++_generation;
+        _assets.clear();
+        _thumbnails.clear();
+        _requestedThumbnails.clear();
+      }
+      final retryAfter = problem.retryAfter;
+      if (retryAfter != null && retryAfter > Duration.zero) {
+        widget.onRetryAfter(widget.session, _now.add(retryAfter));
+        WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+      }
+      setState(() {
+        _accessLost = accessLost;
+        _error = problem;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadThumbnail(
+    PhotosTimelineBucketItem asset,
+    int generation,
+  ) async {
+    if (!_requestedThumbnails.add(asset.id) || !_current(generation)) return;
+    try {
+      final stream =
+          await OwnerAlbumContentsClient(
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isCurrent: () => _current(generation),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+          ).getAssetThumbnail(
+            assetId: asset.id,
+            variant: 'small',
+            version: asset.thumbV,
+          );
+      if (!_current(generation)) {
+        await _discardStream(stream);
+        return;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in stream) {
+        if (!_current(generation)) return;
+        bytes.add(chunk);
+      }
+      if (!_current(generation)) return;
+      setState(() => _thumbnails[asset.id] = MemoryImage(bytes.takeBytes()));
+    } on Object catch (error) {
+      if (!_current(generation)) return;
+      final problem = error is StubeProblem ? error : null;
+      if (problem == null) return;
+      if (problem.type == 'urn:stube:problem:forbidden' ||
+          problem.type == 'urn:stube:problem:not-found' ||
+          problem.status == 401) {
+        ++_generation;
+        setState(() {
+          _assets.clear();
+          _thumbnails.clear();
+          _accessLost = true;
+          _error = problem;
+        });
+      } else if (problem.retryAfter case final delay?
+          when delay > Duration.zero) {
+        widget.onRetryAfter(widget.session, _now.add(delay));
+        WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  Future<void> _discardStream(Stream<List<int>> stream) async {
+    try {
+      await stream.listen((_) {}).cancel();
+    } on Object {
+      // Discard stale response bytes without exposing them to the replacement view.
+    }
+  }
+
+  void _retry() {
+    if (_remaining != null) return;
+    unawaited(_loadPage());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = _error;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            TextButton.icon(
+              onPressed: widget.onBack,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Back to Albums'),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Refresh album contents',
+              onPressed: _loading || _remaining != null
+                  ? null
+                  : () => unawaited(_loadPage()),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        Text(
+          widget.album.title,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        if (_loading && _assets.isEmpty)
+          const StubeLoading(label: 'Loading album contents'),
+        if (_loading && _assets.isNotEmpty)
+          const StubeLoading(label: 'Refreshing album contents'),
+        if (error != null)
+          StubeProblemView(
+            problem: error,
+            onRetry: _accessLost ? null : _retry,
+            now: widget.now ?? DateTime.now,
+          ),
+        if (_assets.isEmpty && error == null && !_loading)
+          const StubeEmptyState(
+            title: 'No photos in this album',
+            description: 'Photos added to this album will appear here.',
+          ),
+        if (_assets.isNotEmpty) ...[
+          SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.48,
+            child: StubeMediaGrid(
+              sections: [
+                StubeMediaSection(
+                  title: '',
+                  items: [
+                    for (final asset in _assets)
+                      StubeMediaItem(
+                        id: asset.id,
+                        caption: asset.id,
+                        thumb: _thumbnails[asset.id],
+                        thumbhash: asset.thumbhash,
+                        video: asset.kind == 'video',
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}

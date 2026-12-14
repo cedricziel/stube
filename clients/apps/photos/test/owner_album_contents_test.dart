@@ -1,0 +1,394 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+
+void main() {
+  late Directory locks;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('owner-contents');
+  });
+
+  tearDown(() => locks.delete(recursive: true));
+
+  Future<AccountSession> session(WidgetTester tester, String account) async {
+    final server = serverAt(home);
+    final tokens = TokenManager.forAccount(
+      server: server.origin,
+      accountId: account,
+      secrets: FakeSecrets(),
+      httpClient: MockClient((_) async => http.Response('{}', 500)),
+      tokenEndpoint: server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: locks,
+    );
+    await tester.runAsync(
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: account == subject ? accessToken : 'access-$account',
+          refreshToken: 'refresh-$account',
+          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(subject: account, sessionId: 'session-$account'),
+        server: server.origin,
+      ),
+    );
+    return AccountSession(
+      record: AccountRecord(
+        server: Uri.parse(home),
+        accountId: account,
+        name: account.split(':').last,
+      ),
+      server: server,
+      tokens: tokens,
+    );
+  }
+
+  Future<void> pump(
+    WidgetTester tester,
+    AccountSession active,
+    http.Client client, {
+    bool Function(AccountSession)? isActive,
+    Future<void> Function(AccountSession)? onAuthenticationFailure,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      theme: StubeTheme.light(),
+      home: SignedInScreen(
+        session: active,
+        httpClient: client,
+        isSessionActive: isActive ?? (_) => true,
+        onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
+      ),
+    ),
+  );
+
+  Map<String, Object?> album(String id, String title) => {
+    'count': 2,
+    'description': '',
+    'id': id,
+    'role': 'owner',
+    'shared': false,
+    'title': title,
+    'updated_at': '2026-01-01T00:00:00Z',
+  };
+
+  Map<String, Object?> asset(String id) => {
+    'archived': false,
+    'favourite': false,
+    'has_motion': false,
+    'id': id,
+    'kind': 'photo',
+    'taken_local': '2026-01-01T00:00:00',
+    'thumb_v': 'v1',
+  };
+
+  http.Response page(List<Map<String, Object?>> items, {String? cursor}) =>
+      http.Response(
+        jsonEncode({'items': items, 'next_cursor': cursor}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+
+  Future<void> openAlbum(WidgetTester tester, String title) async {
+    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
+    await tapAndSettle(tester, find.text(title));
+    await settle(tester);
+  }
+
+  testWidgets('owner_album_contents_loads_first_page_with_sdk_auth', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return page([asset('one')]);
+      }
+      return http.Response.bytes([1, 2, 3], 200);
+    });
+    final active = await session(tester, subject);
+    await pump(tester, active, client);
+    await openAlbum(tester, 'Family');
+
+    expect(find.byType(StubeMediaGrid), findsOneWidget);
+    final firstContents = requests.singleWhere(
+      (r) => r.url.path.endsWith('/assets'),
+    );
+    expect(firstContents.url.path, '/api/photos/v1/albums/a1/assets');
+    expect(
+      firstContents.headers['authorization'],
+      'Bearer ${active.tokens.accessToken}',
+    );
+    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(firstContents.url.queryParameters['cursor'], isNull);
+    expect(firstContents.headers, isNot(contains('if-none-match')));
+    await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
+    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    final refreshed = requests
+        .where((r) => r.url.path.endsWith('/assets'))
+        .last;
+    expect(refreshed.url.queryParameters['cursor'], isNull);
+    expect(refreshed.headers, isNot(contains('if-none-match')));
+    expect(
+      refreshed.headers['authorization'],
+      'Bearer ${active.tokens.accessToken}',
+    );
+    client.close();
+  });
+
+  testWidgets('owner_album_contents_empty_state', (tester) async {
+    final client = MockClient(
+      (request) async => request.url.path.endsWith('/assets')
+          ? page([])
+          : page([album('a1', 'Family')]),
+    );
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+
+    expect(find.text('No photos in this album'), findsOneWidget);
+    expect(find.text('Back to Albums'), findsOneWidget);
+    expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+
+  testWidgets('owner_album_contents_denied_shows_back_without_thumbnails', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return request.url.path.endsWith('/assets')
+          ? http.Response(
+              '{"type":"urn:stube:problem:forbidden","title":"Album unavailable","status":403}',
+              403,
+              headers: {'content-type': 'application/problem+json'},
+            )
+          : page([album('a1', 'Family')]);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+
+    expect(find.text('Album unavailable'), findsOneWidget);
+    expect(find.text('Back to Albums'), findsOneWidget);
+    expect(
+      requests.where((request) => request.url.path.contains('thumbnail')),
+      isEmpty,
+    );
+    client.close();
+  });
+
+  testWidgets('owner_album_refresh_retry_retains_contents', (tester) async {
+    final requests = <http.Request>[];
+    var contentsCall = 0;
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.contains('thumbnail')) {
+        return http.Response.bytes([1], 200);
+      }
+      contentsCall++;
+      return switch (contentsCall) {
+        1 => page([asset('one')]),
+        2 => http.Response(
+          '{"type":"urn:stube:problem:unavailable","title":"Try again","status":503}',
+          503,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+        _ => page([asset('two')]),
+      };
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
+
+    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Retry'));
+    final retry = requests.lastWhere((r) => r.url.path.endsWith('/assets'));
+    expect(retry.url.queryParameters['cursor'], isNull);
+    expect(find.bySemanticsLabel('two'), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('owner_album_contents_back_returns_to_albums', (tester) async {
+    var contentsRequests = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/assets')) {
+        contentsRequests++;
+        return page([asset('one')]);
+      }
+      return page([album('a1', 'Family')]);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    await tapAndSettle(tester, find.text('Back to Albums'));
+
+    expect(find.text('Family'), findsOneWidget);
+    expect(contentsRequests, 1);
+    expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+
+  testWidgets('owner_album_contents_access_loss_clears_content', (
+    tester,
+  ) async {
+    var contentsCall = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.contains('thumbnail')) {
+        return http.Response.bytes([1], 200);
+      }
+      contentsCall++;
+      return contentsCall == 1
+          ? page([asset('one')])
+          : http.Response(
+              '{"type":"urn:stube:problem:not-found","title":"Album unavailable","status":404}',
+              404,
+              headers: {'content-type': 'application/problem+json'},
+            );
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
+
+    expect(find.text('Album unavailable'), findsOneWidget);
+    expect(find.bySemanticsLabel('one'), findsNothing);
+    expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+
+  testWidgets(
+    'album_change_clears_contents_before_first_page_and_ignores_late_results',
+    (tester) async {
+      final response = Completer<http.Response>();
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/albums') {
+          return page([album('a1', 'Family'), album('a2', 'Travel')]);
+        }
+        if (request.url.path.endsWith('/assets')) {
+          if (request.url.path.contains('/a2/')) return response.future;
+          return page([asset('old')]);
+        }
+        return http.Response.bytes([1], 200);
+      });
+      await pump(tester, await session(tester, subject), client);
+      await openAlbum(tester, 'Family');
+      await tapAndSettle(tester, find.text('Back to Albums'));
+      await tapAndSettle(tester, find.text('Travel'));
+      expect(find.bySemanticsLabel('old'), findsNothing);
+      expect(find.text('Loading album contents'), findsOneWidget);
+      response.complete(page([asset('new')]));
+      await settle(tester);
+
+      expect(find.bySemanticsLabel('new'), findsOneWidget);
+      expect(find.bySemanticsLabel('old'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'session_switch_discards_album_returns_to_new_owner_list_without_auto_open',
+    (tester) async {
+      final firstResponse = Completer<http.Response>();
+      var selected = await session(tester, subject);
+      final second = await session(tester, 'stube:identity:account:sam');
+      var authFailures = 0;
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.url.path == '/api/photos/v1/albums') {
+          return page([album('a1', 'Family')]);
+        }
+        if (request.url.path.endsWith('/assets')) return firstResponse.future;
+        return http.Response.bytes([1], 200);
+      });
+      await pump(
+        tester,
+        selected,
+        client,
+        isActive: (session) => identical(session, selected),
+        onAuthenticationFailure: (_) async => authFailures++,
+      );
+      await tapAndSettle(tester, find.text('Load albums'));
+      await settle(tester);
+      await tester.tap(find.text('Family'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      selected = second;
+      await pump(
+        tester,
+        second,
+        client,
+        isActive: (session) => identical(session, selected),
+      );
+      firstResponse.complete(page([asset('stale')]));
+      await tester.pump();
+
+      expect(find.text('Load albums'), findsOneWidget);
+      expect(find.bySemanticsLabel('stale'), findsNothing);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/assets')),
+        hasLength(1),
+      );
+      expect(authFailures, 0);
+      client.close();
+    },
+  );
+
+  testWidgets('late_thumbnail_after_album_or_session_change_is_ignored', (
+    tester,
+  ) async {
+    final thumbnailRequested = Completer<void>();
+    final response = Completer<http.Response>();
+    final active = await session(tester, subject);
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return page([asset('one')]);
+      }
+      thumbnailRequested.complete();
+      return response.future;
+    });
+    await pump(tester, active, client);
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => thumbnailRequested.future);
+    await tapAndSettle(tester, find.text('Back to Albums'));
+    response.complete(http.Response.bytes([1, 2, 3], 200));
+    await settle(tester);
+    await tester.pump();
+
+    expect(find.bySemanticsLabel('one'), findsNothing);
+    expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+}
+
+Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pump();
+  await tester.tap(target);
+  await tester.pump();
+  await settle(tester);
+}
