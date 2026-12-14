@@ -117,7 +117,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   void _watchDeadline() {
     if (!mounted) return;
     _deadlineTimer?.cancel();
-    if (_remaining == null) return;
+    if (_remaining == null) {
+      _resumeDeferredThumbnails();
+      return;
+    }
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return timer.cancel();
       setState(() {});

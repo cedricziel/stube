@@ -395,6 +395,102 @@ void main() {
     client.close();
   });
 
+  testWidgets('thumbnail_deadline_expiry_during_watcher_setup_drains_once', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 1, 1);
+    DateTime? deadline;
+    var expireDuringWatcherSetup = false;
+    var clockReads = 0;
+    final firstThumbnailRequested = Completer<void>();
+    final firstThumbnailResponse = Completer<http.Response>();
+    final secondPageResponse = Completer<http.Response>();
+    var secondThumbnailCalls = 0;
+    final secondThumbnailRequested = Completer<void>();
+    final active = await session(tester, subject);
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return request.url.queryParameters['cursor'] == null
+            ? page([asset('one')], cursor: 'page-2')
+            : secondPageResponse.future;
+      }
+      if (request.url.path.endsWith(
+        '/${_assetId('one').split(':').last}/thumbnail/thumb',
+      )) {
+        firstThumbnailRequested.complete();
+        return firstThumbnailResponse.future;
+      }
+      if (request.url.path.endsWith(
+        '/${_assetId('two').split(':').last}/thumbnail/thumb',
+      )) {
+        secondThumbnailCalls++;
+        secondThumbnailRequested.complete();
+        return http.Response.bytes([1, 2, 3], 200);
+      }
+      return http.Response.bytes([1, 2, 3], 200);
+    });
+    await pump(
+      tester,
+      active,
+      client,
+      now: () {
+        if (!expireDuringWatcherSetup) return now;
+        clockReads++;
+        return clockReads <= 4
+            ? now
+            : deadline!.add(const Duration(seconds: 1));
+      },
+      retryDeadline: (_) => deadline,
+      onRetryAfter: (_, value) => deadline = value,
+    );
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => firstThumbnailRequested.future);
+    await tester.ensureVisible(find.text('Load more album contents'));
+    await tester.pump();
+    await tester.tap(find.text('Load more album contents'));
+    await tester.pump();
+
+    firstThumbnailResponse.complete(
+      http.Response(
+        '{"type":"urn:stube:problem:unavailable",'
+        '"title":"Try again","status":429}',
+        429,
+        headers: {
+          'content-type': 'application/problem+json',
+          'retry-after': '30',
+        },
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(deadline, isNotNull);
+
+    expireDuringWatcherSetup = true;
+    secondPageResponse.complete(page([asset('two')]));
+    await settle(tester);
+    expect(clockReads, greaterThanOrEqualTo(5));
+    expect(secondThumbnailCalls, 1);
+    await tester.runAsync(() => secondThumbnailRequested.future);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+
+    expect(secondThumbnailCalls, 1);
+    expect(
+      mediaItems(tester)
+          .singleWhere((item) => item.id == _assetId('two'))
+          .thumb,
+      isNotNull,
+    );
+    client.close();
+  });
+
   testWidgets('owner_album_contents_loads_cursor_pages_with_sdk_auth', (
     tester,
   ) async {
