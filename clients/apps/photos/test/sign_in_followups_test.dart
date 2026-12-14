@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart' show writeSelectionFile;
 import 'package:photos/app_root.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -254,13 +256,33 @@ void main() {
     testWidgets('first_run_system_back_is_held_while_a_sign_in_is_kept', (
       tester,
     ) async {
-      await c.pumpApp(tester);
+      final writeStarted = Completer<void>();
+      final allowWrite = Completer<void>();
+      final writeFinished = Completer<void>();
+      await c.pumpApp(
+        tester,
+        write: (file, contents) async {
+          final selection = jsonDecode(contents) as Map<String, Object?>;
+          if (selection['account'] != c.alexKey.toString()) {
+            await writeSelectionFile(file, contents);
+            return;
+          }
+          if (!writeStarted.isCompleted) writeStarted.complete();
+          await allowWrite.future;
+          await writeSelectionFile(file, contents);
+          if (!writeFinished.isCompleted) writeFinished.complete();
+        },
+      );
       await typeAndConnect(tester);
       await settle(
         tester,
         done: () => c.text('Connected to $home').evaluate().isNotEmpty,
       );
       final gate = await c.keeping(tester);
+      final selectionExisted = c.selectionFile.existsSync();
+      final selectionBefore = selectionExisted
+          ? c.selectionFile.readAsStringSync()
+          : null;
 
       expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
       expect(c.text('Connected to $home'), findsOneWidget);
@@ -268,7 +290,30 @@ void main() {
 
       gate.complete();
       await settle(tester, done: () => signedInAs('Alex'));
-      await elapse(tester);
+      await tester.pump();
+      for (var i = 0; i < 80 && !writeStarted.isCompleted; i++) {
+        await real(
+          tester,
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      expect(writeStarted.isCompleted, isTrue);
+      expect(signedInAs('Alex'), isTrue);
+      expect(c.selectionFile.existsSync(), selectionExisted);
+      if (selectionBefore != null) {
+        expect(c.selectionFile.readAsStringSync(), selectionBefore);
+      }
+
+      allowWrite.complete();
+      for (var i = 0; i < 80 && !writeFinished.isCompleted; i++) {
+        await real(
+          tester,
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      expect(writeFinished.isCompleted, isTrue);
       expect(c.selection['account'], c.alexKey.toString());
     });
 
