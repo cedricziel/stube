@@ -6,8 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
+import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'server_connect_screen.dart';
@@ -15,16 +15,6 @@ import 'server_switch_dialog.dart';
 import 'sign_in_panel.dart';
 import 'signed_in_screen.dart';
 import 'touch_target.dart';
-
-final _accountLabelIgnorables = RegExp(
-  r'[\p{Cf}\p{Default_Ignorable_Code_Point}]',
-  unicode: true,
-);
-
-String _accountLabelValue(String? value) =>
-    (value ?? '').replaceAll(_accountLabelIgnorables, '').trim();
-
-String _accountLabelKey(String value) => unorm.nfc(value);
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -38,10 +28,11 @@ class _Services {
 /// Another signed-in account the person can open from a page that is about something else. It is
 /// offered, never taken: nothing is selected until the person taps it.
 class _Open {
-  const _Open(this.session, this.label);
+  const _Open(this.session, this.label, [this.explanation]);
 
   final AccountSession session;
   final String label;
+  final String? explanation;
 }
 
 sealed class _Page {
@@ -677,17 +668,22 @@ class AppRootState extends State<AppRoot> {
       return _SignIn(
         target,
         'You chose to follow this server.',
-        _opens([
-          for (final session in result.sessions)
-            if (canonicalOrigin(session.record.server) == name) session,
-        ], (who, origin) => 'Open $who (already signed in on $origin)'),
+        _opens(
+          [
+            for (final session in result.sessions)
+              if (canonicalOrigin(session.record.server) == name) session,
+          ],
+          (who, origin, email) =>
+              'Open $who${email == null ? '' : ' ($email)'} (already signed in on $origin)',
+        ),
         pending,
       );
     }
     if (key != null) {
       final open = _opens(
         result.sessions,
-        (who, origin) => 'Open $who on $origin',
+        (who, origin, email) =>
+            'Open $who${email == null ? '' : ' ($email)'} on $origin',
       );
       for (final record in result.signedOut) {
         if (record.accountKey == key) {
@@ -835,45 +831,29 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
-  /// Every session as an explicit choice, in the order given. [say] words one choice from who the
-  /// account is and the server it is on. Labels that would still read the same get a short number,
-  /// in order, so two choices are never alike; what is shown comes from the local record's name and
-  /// email only, never its subject or key.
+  /// Every session as an explicit choice, in the order given. [say] combines a sanitized local
+  /// name and canonical server origin, adding email only when the shared label policy needs it.
+  /// Choices whose labels still collide stay disabled instead of being distinguished by order.
   static List<_Open> _opens(
     List<AccountSession> sessions,
-    String Function(String who, String origin) say,
+    String Function(String who, String origin, String? email) say,
   ) {
-    String label(AccountSession session, [int? number]) {
-      final record = session.record;
-      final name = record.name?.trim();
-      final email = record.email?.trim();
-      final named = name != null && name.isNotEmpty;
-      final mailed = email != null && email.isNotEmpty && email != name;
-      final who = named
-          ? (mailed ? '$name ($email)' : name)
-          : (mailed ? email : null);
-      final origin = canonicalOrigin(record.server).toString();
-      if (number == null) {
-        return say(who ?? 'Account', origin);
-      }
-      return say(
-        who == null ? 'Account $number' : '$who (account $number)',
-        origin,
-      );
-    }
-
-    final plain = [for (final session in sessions) label(session)];
-    final seen = <String, int>{};
+    final labels = buildAccountLabels([
+      for (final session in sessions)
+        (
+          name: session.record.name,
+          email: session.record.email,
+          origin: canonicalOrigin(session.record.server).toString(),
+        ),
+    ], compose: say);
     return [
       for (var i = 0; i < sessions.length; i++)
         _Open(
           sessions[i],
-          plain.where((l) => l == plain[i]).length == 1
-              ? plain[i]
-              : label(
-                  sessions[i],
-                  seen.update(plain[i], (n) => n + 1, ifAbsent: () => 1),
-                ),
+          labels[i].label,
+          labels[i].ambiguous
+              ? 'This account looks like another saved account and cannot be distinguished.'
+              : null,
         ),
     ];
   }
@@ -942,99 +922,38 @@ class AppRootState extends State<AppRoot> {
         (
           record: record,
           session: session,
-          name: _accountLabelValue(record.name),
-          email: _accountLabelValue(record.email),
           origin: canonicalOrigin(record.server).toString(),
         ),
     ];
-    (String, String) baseKey(AccountRecord record, String name) => (
-      _accountLabelKey(name.isEmpty ? 'Account' : name),
-      canonicalOrigin(record.server).toString(),
+    final labels = buildAccountLabels(
+      [
+        for (final entry in entries)
+          (
+            name: entry.record.name,
+            email: entry.record.email,
+            origin: entry.origin,
+          ),
+      ],
+      compose: (name, origin, email) =>
+          '$name${email == null ? '' : ' ($email)'} on $origin',
     );
-
-    final baseCounts = <(String, String), int>{};
-    final emailCounts = <(String, String), Map<String, int>>{};
-    for (final entry in entries) {
-      final name = entry.name.isEmpty ? 'Account' : entry.name;
-      final group = baseKey(entry.record, name);
-      baseCounts.update(group, (count) => count + 1, ifAbsent: () => 1);
-      final emailKey = _accountLabelKey(entry.email);
-      if (emailKey.isNotEmpty) {
-        final counts = emailCounts.putIfAbsent(group, () => <String, int>{});
-        counts.update(emailKey, (count) => count + 1, ifAbsent: () => 1);
-      }
-    }
-
-    final baseLabels = <String>[];
-    final suffixLabels = <String>[];
-    final generatedEmails = <bool>[];
-    for (final entry in entries) {
-      final who = entry.name.isEmpty ? 'Account' : entry.name;
-      final group = baseKey(entry.record, who);
-      final emailKey = _accountLabelKey(entry.email);
-      final nameKey = _accountLabelKey(who);
-      final emailIsUnique = emailCounts[group]?[emailKey] == 1;
-      final showEmail =
-          baseCounts[group]! > 1 &&
-          entry.email.isNotEmpty &&
-          emailKey != nameKey &&
-          emailIsUnique;
-      generatedEmails.add(showEmail);
-      baseLabels.add('$who on ${entry.origin}');
-      suffixLabels.add('$who (${entry.email}) on ${entry.origin}');
-    }
-    final ambiguous = List<bool>.filled(entries.length, false);
-    final showEmails = List<bool>.of(generatedEmails);
-    List<String> renderLabels() => [
-      for (var i = 0; i < entries.length; i++)
-        showEmails[i] ? suffixLabels[i] : baseLabels[i],
-    ];
-
-    var labels = renderLabels();
-    while (true) {
-      final keys = [for (final label in labels) _accountLabelKey(label)];
-      final counts = <String, int>{};
-      for (final key in keys) {
-        counts.update(key, (count) => count + 1, ifAbsent: () => 1);
-      }
-      final suffixesToSuppress = <int>[];
-      for (var i = 0; i < keys.length; i++) {
-        if (counts[keys[i]]! > 1) {
-          ambiguous[i] = true;
-          if (showEmails[i]) suffixesToSuppress.add(i);
-        }
-      }
-      if (suffixesToSuppress.isEmpty) break;
-      for (final index in suffixesToSuppress) {
-        showEmails[index] = false;
-      }
-      labels = renderLabels();
-    }
-    final labelKeys = [for (final label in labels) _accountLabelKey(label)];
-    final labelCounts = <String, int>{};
-    for (final key in labelKeys) {
-      labelCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
-    }
 
     return [
       for (var i = 1; i < entries.length; i++)
         (
           accountKey: entries[i].record.accountKey,
-          label: labels[i],
+          label: labels[i].label,
           explanation: entries[i].session == null
               ? "This account isn't available right now."
-              : ambiguous[i] || labelCounts[labelKeys[i]]! > 1
+              : labels[i].ambiguous
               ? 'This account looks like another saved account and cannot be distinguished.'
               : null,
-          onSelected:
-              entries[i].session == null ||
-                  ambiguous[i] ||
-                  labelCounts[labelKeys[i]]! > 1
+          onSelected: entries[i].session == null || labels[i].ambiguous
               ? null
               : () => unawaited(
                   _switchAccount(
                     entries[i].session!,
-                    _accountLabelKey(labels[i]),
+                    accountLabelKey(labels[i].label),
                   ),
                 ),
         ),
@@ -1177,7 +1096,7 @@ class AppRootState extends State<AppRoot> {
         );
         return;
       }
-      if (_accountLabelKey(freshChoice.label) != selectedLabelKey) {
+      if (accountLabelKey(freshChoice.label) != selectedLabelKey) {
         _show(
           turn,
           _signedIn(
@@ -1340,12 +1259,38 @@ class AppRootState extends State<AppRoot> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     for (final item in open)
-                      TextButton(
-                        onPressed: _saving
-                            ? null
-                            : () => _openAccount(item.session),
-                        style: touchTarget(),
-                        child: Text(item.label, textAlign: TextAlign.center),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Semantics(
+                            button: true,
+                            enabled: item.explanation == null && !_saving,
+                            label: item.label,
+                            hint: item.explanation,
+                            child: ExcludeSemantics(
+                              child: TextButton(
+                                onPressed: _saving || item.explanation != null
+                                    ? null
+                                    : () => _openAccount(item.session),
+                                style: touchTarget(),
+                                child: Text(
+                                  item.label,
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (item.explanation case final explanation?)
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: tokens.space4,
+                              ),
+                              child: Text(
+                                explanation,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                        ],
                       ),
                   ],
                 ),

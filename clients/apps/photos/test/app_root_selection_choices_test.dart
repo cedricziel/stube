@@ -204,7 +204,7 @@ void main() {
       expect(stored()['account'], bea.record.accountKey);
     });
 
-    testWidgets('identical_accounts_get_distinct_labels_without_any_id', (
+    testWidgets('identical_accounts_remain_ambiguous_without_any_id_or_order', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -224,14 +224,12 @@ void main() {
         ),
       );
 
-      final first = 'Open Alex (account 1) on $home';
-      final last = 'Open Alex (account 2) on $home';
-      expect(button(first), findsOneWidget);
-      expect(button(last), findsOneWidget);
-      for (final label in [first, last]) {
-        expect(tester.getSemantics(button(label)).label, label);
-        expect(tester.getSize(button(label)).height, greaterThanOrEqualTo(48));
+      final label = 'Open Alex on $home';
+      expect(button(label), findsNWidgets(2));
+      for (final choice in tester.widgetList<TextButton>(button(label))) {
+        expect(choice.onPressed, isNull);
       }
+      expect(find.textContaining('cannot be distinguished'), findsNWidgets(2));
       for (final said in [
         ...spoken(tester),
         ...find
@@ -242,12 +240,97 @@ void main() {
         expect(said, isNot(contains('stube:identity')));
         expect(said, isNot(contains(one.record.accountKey)));
         expect(said, isNot(contains(two.record.accountKey)));
+        expect(said, isNot(contains('(account ')));
       }
-
-      await tap(tester, button(last));
-      expect(stored()['account'], two.record.accountKey, reason: 'exactly it');
+      expect(stored()['account'], dan.accountKey);
       semantics.dispose();
     });
+
+    testWidgets(
+      'recovery_account_labels_do_not_expose_unneeded_email_or_order_and_only_distinct_choices_open',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final semantics = tester.ensureSemantics();
+        await startWithBase(tester);
+        final sharedOne = live(
+          'shared-one',
+          name: 'Alex',
+          email: 'shared@example.org',
+        );
+        final sharedTwo = live(
+          'shared-two',
+          name: 'Alex',
+          email: 'shared@example.org',
+        );
+        final unique = live(
+          'unique',
+          name: 'Alex',
+          email: 'unique@example.org',
+        );
+        final single = live('single', name: 'Bea', email: 'bea@example.org');
+        final unavailable = gone('unavailable');
+        writeSelection(unavailable.accountKey);
+        final before = selectionFile().readAsStringSync();
+
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [sharedOne, sharedTwo, unique, single],
+            unavailable: [
+              UnavailableAccount(unavailable, UnavailableReason.pendingAdopt),
+            ],
+          ),
+        );
+
+        final sharedLabel = 'Open Alex on $home';
+        final uniqueLabel = 'Open Alex (unique@example.org) on $home';
+        final singleLabel = 'Open Bea on $home';
+        expect(button(sharedLabel), findsNWidgets(2));
+        expect(button(uniqueLabel), findsOneWidget);
+        expect(button(singleLabel), findsOneWidget);
+        for (final ambiguous in tester.widgetList<TextButton>(
+          button(sharedLabel),
+        )) {
+          expect(ambiguous.onPressed, isNull);
+        }
+        expect(
+          find.textContaining('cannot be distinguished'),
+          findsNWidgets(2),
+        );
+        expect(
+          tester.getSemantics(button(sharedLabel).first).hint,
+          contains('cannot be distinguished'),
+        );
+        expect(find.textContaining('shared@example.org'), findsNothing);
+        expect(find.textContaining('bea@example.org'), findsNothing);
+        expect(find.textContaining('(account '), findsNothing);
+        expect(selectionFile().readAsStringSync(), before);
+        final privateKeys = [
+          sharedOne.record.accountKey,
+          sharedTwo.record.accountKey,
+          unique.record.accountKey,
+          single.record.accountKey,
+          unavailable.accountKey,
+        ];
+        for (final spokenLabel in spoken(tester)) {
+          expect(spokenLabel, isNot(contains('stube:identity')));
+          for (final key in privateKeys) {
+            expect(spokenLabel, isNot(contains(key)));
+          }
+        }
+
+        final choice = button(uniqueLabel);
+        await tester.ensureVisible(choice);
+        expect(tester.getSemantics(choice).label, uniqueLabel);
+        await tap(tester, choice);
+        expect(stored()['account'], unique.record.accountKey);
+        semantics.dispose();
+      },
+    );
 
     testWidgets('a_label_says_name_then_email_then_the_server', (tester) async {
       await startWithBase(tester);
@@ -271,13 +354,16 @@ void main() {
       );
 
       for (final label in [
-        'Open Alex (alex@example.org) on $home',
+        'Open Alex on $home',
         'Open Bea on $home',
-        'Open cy@example.org on $home',
-        'Open Account 1 on $home',
-        'Open Account 2 on $home',
+        'Open Account (cy@example.org) on $home',
+        'Open Account on $home',
       ]) {
-        expect(button(label), findsOneWidget, reason: label);
+        expect(
+          button(label),
+          label == 'Open Account on $home' ? findsNWidgets(2) : findsOneWidget,
+          reason: label,
+        );
       }
     });
 
