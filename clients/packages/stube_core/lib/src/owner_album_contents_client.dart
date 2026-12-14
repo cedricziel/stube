@@ -1,0 +1,132 @@
+import 'package:http/http.dart' as http;
+import 'package:stube_api/stube_api.dart';
+
+import 'account_session_auth_handler.dart';
+import 'account_sessions.dart';
+
+/// Authenticated, account-bound reads for one owner's album contents.
+///
+/// Each call reads one page. Opening or refreshing an album passes no cursor;
+/// callers use the returned cursor only to request subsequent pages.
+class OwnerAlbumContentsClient {
+  /// Creates a client bound to one exact account session.
+  const OwnerAlbumContentsClient({
+    required this.session,
+    required this.httpClient,
+    required this.isCurrent,
+    required this.onAuthenticationFailure,
+  });
+
+  /// The account and server whose album contents can be read.
+  final AccountSession session;
+
+  /// Shared HTTP transport.
+  final http.Client httpClient;
+
+  /// Whether this exact session is still active in its app.
+  final bool Function() isCurrent;
+
+  /// Account-scoped session end after a refresh and replay both fail.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Reads one page of owner-only assets for [albumId].
+  ///
+  /// A null [cursor] always makes a fresh first-page request. The API does not
+  /// currently support conditional page validators.
+  Future<PhotosAlbumAssetPage> listAlbumAssets({
+    required String albumId,
+    String? cursor,
+    int? limit,
+  }) async {
+    await _prepareRequest();
+    final api = PhotosApi(_client());
+    final page = await api.listAlbumAssets(
+      id: albumId,
+      cursor: cursor,
+      limit: limit,
+    );
+    _checkCurrent();
+    return page;
+  }
+
+  /// Opens the authenticated thumbnail stream for an owner album asset.
+  ///
+  /// The stream is checked as it is consumed, so switching sessions while the
+  /// response is in flight prevents old-account bytes from reaching the UI.
+  Future<Stream<List<int>>> getAssetThumbnail({
+    required String assetId,
+    required String variant,
+    String? version,
+  }) async {
+    await _prepareRequest();
+    final stream = await PhotosApi(_client())
+        .getAssetThumbnail(id: assetId, variant: variant, v: version);
+    if (!isCurrent()) {
+      await _cancelStream(stream);
+      throw StateError('account session is no longer active');
+    }
+    return _guardStream(stream);
+  }
+
+  StubeClient _client() => StubeClient(
+    baseUrl: session.server.origin,
+    httpClient: httpClient,
+    auth: AccountSessionAuthHandler(
+      session,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+  );
+
+  Future<void> _prepareRequest() async {
+    _checkCurrent();
+    final String? token;
+    try {
+      token = await session.tokens.accessTokenFor();
+    } on Object {
+      _checkCurrent();
+      if (session.tokens.serverConfirmedRevocation) {
+        await onAuthenticationFailure(session);
+        throw const StubeProblem(
+          type: 'urn:stube:problem:unauthenticated',
+          title: 'Sign in required',
+          status: 401,
+        );
+      }
+      throw sessionRefreshUnavailable;
+    }
+    if (token == null) {
+      _checkCurrent();
+      if (session.tokens.serverConfirmedRevocation) {
+        await onAuthenticationFailure(session);
+        throw const StubeProblem(
+          type: 'urn:stube:problem:unauthenticated',
+          title: 'Sign in required',
+          status: 401,
+        );
+      }
+      throw sessionRefreshUnavailable;
+    }
+    _checkCurrent();
+  }
+
+  void _checkCurrent() {
+    if (!isCurrent()) throw StateError('account session is no longer active');
+  }
+
+  Stream<List<int>> _guardStream(Stream<List<int>> source) async* {
+    await for (final bytes in source) {
+      _checkCurrent();
+      yield bytes;
+    }
+    _checkCurrent();
+  }
+
+  Future<void> _cancelStream(Stream<List<int>> source) async {
+    try {
+      await source.listen((_) {}).cancel();
+    } on Object {
+      // Preserve the stale-session error while still attempting body cleanup.
+    }
+  }
+}

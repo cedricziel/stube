@@ -1,0 +1,293 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late Directory temp;
+  late _Store store;
+  late AccountSession session;
+  OwnerAlbumContentsClient client(
+    http.Client transport, {
+    bool Function()? isCurrent,
+    Future<void> Function(AccountSession)? onAuthenticationFailure,
+  }) => OwnerAlbumContentsClient(
+    session: session,
+    httpClient: transport,
+    isCurrent: isCurrent ?? () => true,
+    onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
+  );
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('owner-album-contents');
+    store = _Store();
+    final server = Server(
+      origin: Uri.parse('https://photos.example.test'),
+      info: ServerInfo(name: 'Photos', version: '1', modules: const {}),
+    );
+    final tokens = TokenManager.forAccount(
+      secrets: store,
+      accountId: 'stube:identity:account:photos',
+      server: server.origin,
+      tokenEndpoint: Uri.parse('https://photos.example.test/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+    );
+    await tokens.adopt(
+      TokenSet(
+        accessToken: 'active-token',
+        refreshToken: 'refresh-token',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['openid'],
+      ),
+      const SignedInAccount(
+        subject: 'stube:identity:account:photos',
+        sessionId: 'session-1',
+      ),
+      server: server.origin,
+    );
+    session = AccountSession(
+      record: AccountRecord(
+        server: Uri.parse('https://photos.example.test'),
+        accountId: 'stube:identity:account:photos',
+      ),
+      server: server,
+      tokens: tokens,
+    );
+  });
+
+  tearDown(() => temp.delete(recursive: true));
+
+  test('owner_album_pages_and_thumbnails_use_active_session', () async {
+    final requests = <http.Request>[];
+    final contents = client(
+      MockClient((request) async {
+        requests.add(request);
+        if (request.url.path.endsWith('/thumbnail/small')) {
+          return http.Response.bytes([1, 2, 3], 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'items': [_asset('asset-1')],
+            'next_cursor': 'next',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final page = await contents.listAlbumAssets(albumId: 'album-1');
+    await contents.listAlbumAssets(albumId: 'album-1', cursor: page.nextCursor);
+    final thumbnail = await contents.getAssetThumbnail(
+      assetId: page.items.single.id,
+      variant: 'small',
+      version: page.items.single.thumbV,
+    );
+
+    expect(page.items.single.id, 'asset-1');
+    expect(
+      await thumbnail.fold<List<int>>([], (all, bytes) => all..addAll(bytes)),
+      [1, 2, 3],
+    );
+    expect(requests, hasLength(3));
+    expect(
+      requests.every(
+        (request) => request.headers['authorization'] == 'Bearer active-token',
+      ),
+      isTrue,
+    );
+    expect(requests.first.url.path, endsWith('/albums/album-1/assets'));
+    expect(requests[1].url.queryParameters['cursor'], 'next');
+    expect(requests.first.headers, isNot(contains('if-none-match')));
+  });
+
+  test(
+    'owner_album_open_and_refresh_fetch_first_page_unconditionally',
+    () async {
+      final requests = <http.Request>[];
+      final contents = client(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response(
+            '{"items":[]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      await contents.listAlbumAssets(albumId: 'album-1');
+      await contents.listAlbumAssets(albumId: 'album-1');
+
+      expect(requests, hasLength(2));
+      expect(
+        requests.every((request) => request.url.queryParameters.isEmpty),
+        isTrue,
+      );
+      expect(
+        requests.every(
+          (request) => !request.headers.containsKey('if-none-match'),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test('late_album_request_after_session_replacement_is_ignored', () async {
+    final response = Completer<http.Response>();
+    var current = true;
+    var authFailures = 0;
+    final contents = client(
+      MockClient((_) => response.future),
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+    final pending = contents.listAlbumAssets(albumId: 'album-1');
+    await Future<void>.delayed(Duration.zero);
+    current = false;
+    response.complete(
+      http.Response(
+        jsonEncode({
+          'items': [_asset('stale')],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+
+    await expectLater(pending, throwsStateError);
+    expect(authFailures, 0);
+  });
+
+  test(
+    'late_auth_failure_after_session_replacement_cannot_end_session',
+    () async {
+      var current = true;
+      var authFailures = 0;
+      final contents = client(
+        MockClient((_) async {
+          current = false;
+          return http.Response(
+            '{"type":"urn:stube:problem:unauthenticated","title":"Sign in required","status":401}',
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }),
+        isCurrent: () => current,
+        onAuthenticationFailure: (_) async => authFailures++,
+      );
+
+      await expectLater(
+        contents.listAlbumAssets(albumId: 'album-1'),
+        throwsA(isA<StubeProblem>()),
+      );
+      expect(authFailures, 0);
+    },
+  );
+
+  test('thumbnail_bytes_are_discarded_after_session_replacement', () async {
+    var current = true;
+    final contents = client(
+      MockClient((_) async => http.Response.bytes([9, 8, 7], 200)),
+      isCurrent: () => current,
+    );
+    final stream = await contents.getAssetThumbnail(
+      assetId: 'asset-1',
+      variant: 'small',
+    );
+    current = false;
+
+    await expectLater(stream.toList(), throwsStateError);
+  });
+
+  test('stale_thumbnail_response_body_is_canceled_before_rejection', () async {
+    final response = Completer<http.StreamedResponse>();
+    final cancellation = Completer<void>();
+    var current = true;
+    var authFailures = 0;
+    final body = StreamController<List<int>>(
+      onCancel: () {
+        cancellation.complete();
+      },
+    );
+    body.add([1, 2, 3]);
+    final transport = _HeldResponseClient(response);
+    final contents = client(
+      transport,
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+    final pending = contents.getAssetThumbnail(
+      assetId: 'asset-1',
+      variant: 'small',
+    );
+    await Future<void>.delayed(Duration.zero);
+    current = false;
+    response.complete(http.StreamedResponse(body.stream, 200));
+
+    await expectLater(pending, throwsStateError);
+    await cancellation.future;
+    expect(authFailures, 0);
+    await body.close();
+  });
+
+  test('denied_owner_contents_and_thumbnail_are_not_retried', () async {
+    var requests = 0;
+    final contents = client(
+      MockClient((request) async {
+        requests++;
+        return http.Response(
+          '{"type":"about:blank","title":"Forbidden","status":403}',
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }),
+    );
+
+    await expectLater(
+      contents.listAlbumAssets(albumId: 'album-1'),
+      throwsA(isA<StubeProblem>()),
+    );
+    await expectLater(
+      contents.getAssetThumbnail(assetId: 'asset-1', variant: 'small'),
+      throwsA(isA<StubeProblem>()),
+    );
+    expect(requests, 2);
+  });
+}
+
+Map<String, Object?> _asset(String id) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': id,
+  'kind': 'photo',
+  'taken_local': '2026-01-01T00:00:00',
+  'thumb_v': 'revision-1',
+};
+
+class _Store implements SecretStore {
+  @override
+  Future<String?> read(String key) async => null;
+
+  @override
+  Future<void> write(String key, String value) async {}
+
+  @override
+  Future<void> delete(String key) async {}
+}
+
+class _HeldResponseClient extends http.BaseClient {
+  _HeldResponseClient(this.response);
+
+  final Completer<http.StreamedResponse> response;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      response.future;
+}
