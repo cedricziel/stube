@@ -1703,6 +1703,7 @@ class AppRootState extends State<AppRoot> {
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,
+          httpClient: widget.httpClient,
           onSignOut: _signOut,
           notice: notice,
           accountChoices: accountChoices,

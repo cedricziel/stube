@@ -1,7 +1,9 @@
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_albums_section.dart';
 import 'touch_target.dart';
 
 /// A saved account offered by the signed-in account picker.
@@ -17,6 +19,7 @@ class SignedInScreen extends StatelessWidget {
   /// Creates the screen for [session].
   const SignedInScreen({
     required this.session,
+    this.httpClient,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -26,6 +29,9 @@ class SignedInScreen extends StatelessWidget {
 
   /// The signed-in account.
   final AccountSession session;
+
+  /// The app's shared client for authenticated Photos requests.
+  final http.Client? httpClient;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -92,6 +98,17 @@ class SignedInScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (httpClient case final client?)
+                  StubeSettingsGroup(
+                    title: 'Albums',
+                    children: <Widget>[
+                      OwnerAlbumsSection(
+                        key: ObjectKey(session),
+                        session: session,
+                        httpClient: client,
+                      ),
+                    ],
+                  ),
                 StubeSettingsGroup(
                   title: 'Backup',
                   children: const <Widget>[

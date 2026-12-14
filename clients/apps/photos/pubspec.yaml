@@ -16,6 +16,7 @@ dependencies:
   material_ui: ^1.13.0
   path_provider: ^2.1.6
   photo_manager: ^3.12.0
+  stube_api: ^0.1.0
   stube_core: ^0.1.0
   stube_ui: ^0.1.0
   unorm_dart: ^0.3.4
