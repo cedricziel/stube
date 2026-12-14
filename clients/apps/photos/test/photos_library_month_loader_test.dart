@@ -45,9 +45,9 @@ void main() {
 
   test('photos_library_replaces_smaller_month_body_and_keeps_empty', () async {
     const orderedIds = [
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
       'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
       'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
-      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
     ];
     var monthReads = 0;
     final loader = _loader(
@@ -379,6 +379,44 @@ void main() {
     expect(loader.loadedMonths.keys, ['2026-08']);
   });
 
+  test(
+    'photos_library_deduplicates_refresh_until_active_body_settles',
+    () async {
+      final bodyStarted = Completer<void>();
+      final body = Completer<PhotosTimelineBucketContents>();
+      var indexReads = 0;
+      var monthReads = 0;
+      final loader = _loader(
+        readBuckets: () async {
+          indexReads++;
+          return _bucketList();
+        },
+        readMonth: (key) {
+          monthReads++;
+          if (!bodyStarted.isCompleted) bodyStarted.complete();
+          return body.future;
+        },
+      );
+      addTearDown(loader.dispose);
+
+      final first = loader.loadLatest();
+      var firstSettled = false;
+      unawaited(first.then((_) => firstSettled = true));
+      await bodyStarted.future;
+      final second = loader.loadLatest();
+
+      expect(identical(first, second), isTrue);
+      expect(indexReads, 1);
+      expect(monthReads, 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(firstSettled, isFalse);
+
+      body.complete(_month('2026-07'));
+      await Future.wait<void>([first, second]);
+      expect(firstSettled, isTrue);
+    },
+  );
+
   test('photos_library_refresh_hides_old_month_bodies_before_reload', () async {
     final replacementStarted = Completer<void>();
     final replacement = Completer<PhotosTimelineBucketContents>();
@@ -608,6 +646,76 @@ void main() {
       expect(olderReads, ['2026-07', '2026-07']);
       expect(olderLoader.activeMonthKey, '2026-07');
       olderLoader.dispose();
+    },
+  );
+
+  test(
+    'photos_library_activation_drops_context_after_refresh_listener',
+    () async {
+      final monthReads = <String>[];
+      var indexReads = 0;
+      final loader = _loader(
+        readBuckets: () async {
+          indexReads++;
+          return indexReads == 1 ? _bucketList() : _bucketListFor(['2026-08']);
+        },
+        readMonth: (key) async {
+          monthReads.add(key);
+          return _month(key);
+        },
+      );
+      await loader.loadLatest();
+      var didRefresh = false;
+      Future<void>? refresh;
+      loader.addListener(() {
+        if (!didRefresh && loader.activeMonthKey == '2026-06') {
+          didRefresh = true;
+          refresh = loader.loadLatest();
+        }
+      });
+
+      await loader.activateMonth('2026-06');
+      await refresh;
+
+      expect(indexReads, 2);
+      expect(monthReads, ['2026-07', '2026-08']);
+      expect(loader.activeMonthKey, '2026-08');
+      loader.dispose();
+    },
+  );
+
+  test(
+    'photos_library_window_move_drops_context_after_refresh_listener',
+    () async {
+      final monthReads = <String>[];
+      var indexReads = 0;
+      final loader = _loader(
+        readBuckets: () async {
+          indexReads++;
+          return indexReads == 1 ? _bucketList() : _bucketListFor(['2026-08']);
+        },
+        readMonth: (key) async {
+          monthReads.add(key);
+          return _month(key);
+        },
+      );
+      await loader.loadLatest();
+      var didRefresh = false;
+      Future<void>? refresh;
+      loader.addListener(() {
+        if (!didRefresh && loader.activeMonthKey == '2026-06') {
+          didRefresh = true;
+          refresh = loader.loadLatest();
+        }
+      });
+
+      await loader.loadOlderThan('2026-06');
+      await refresh;
+
+      expect(indexReads, 2);
+      expect(monthReads, ['2026-07', '2026-08']);
+      expect(loader.activeMonthKey, '2026-08');
+      loader.dispose();
     },
   );
 }

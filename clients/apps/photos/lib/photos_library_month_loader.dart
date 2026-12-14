@@ -74,7 +74,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         !_isCurrent(generation, refresh)) {
       return Future<void>.value();
     }
-    if (_indexRequest != null) {
+    if (_hasUnacceptedIndex) {
       return _activateMonthAfterIndex(key, generation, refresh);
     }
     return _activateMonthInCurrentIndex(key, generation, refresh);
@@ -95,7 +95,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     int refresh,
   ) {
     if (!_hasCapturedContext(generation, refresh) ||
-        _indexRequest != null ||
+        _hasUnacceptedIndex ||
         _indexError != null) {
       return Future<void>.value();
     }
@@ -106,7 +106,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _pruneRetainedData();
     _notify();
     if (!_hasCapturedContext(generation, refresh) ||
-        _indexRequest != null ||
+        _hasUnacceptedIndex ||
         _indexError != null ||
         !_containsMonth(key)) {
       return Future<void>.value();
@@ -124,7 +124,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         !_isCurrent(generation, refresh)) {
       return Future<void>.value();
     }
-    if (_indexRequest != null) {
+    if (_hasUnacceptedIndex) {
       return _loadOlderAfterIndex(key, generation, refresh);
     }
     return _loadOlderInCurrentIndex(key, generation, refresh);
@@ -145,7 +145,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     int refresh,
   ) {
     if (!_hasCapturedContext(generation, refresh) ||
-        _indexRequest != null ||
+        _hasUnacceptedIndex ||
         _indexError != null) {
       return Future<void>.value();
     }
@@ -159,7 +159,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       _pruneRetainedData();
       _notify();
       if (!_hasCapturedContext(generation, refresh) ||
-          _indexRequest != null ||
+          _hasUnacceptedIndex ||
           _indexError != null ||
           _monthKeys.indexOf(key) + 1 != _monthKeys.indexOf(olderKey)) {
         return Future<void>.value();
@@ -178,7 +178,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         !_isCurrent(generation, refresh)) {
       return Future<void>.value();
     }
-    if (_indexRequest != null) {
+    if (_hasUnacceptedIndex) {
       return _loadMonthAfterIndex(key, generation, refresh);
     }
     return _loadMonthInCurrentIndex(key, generation, refresh);
@@ -199,7 +199,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     int refresh,
   ) {
     if (!_hasCapturedContext(generation, refresh) ||
-        _indexRequest != null ||
+        _hasUnacceptedIndex ||
         _indexError != null) {
       return Future<void>.value();
     }
@@ -320,6 +320,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       }
     } finally {
       if (identical(_indexRequest, request)) {
+        _indexRequest = null;
         _loadingIndex = false;
         _settleIndexRequest(request);
         _notify();
@@ -438,8 +439,11 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       _contextRefreshGeneration == refresh &&
       _isCurrent(generation, refresh);
 
+  bool get _hasUnacceptedIndex =>
+      _indexRequest != null && !_indexRequest!.indexSettled.isCompleted;
+
   Future<void> _waitForIndexAcceptance(int generation, int refresh) async {
-    while (_hasCapturedContext(generation, refresh) && _indexRequest != null) {
+    while (_hasCapturedContext(generation, refresh) && _hasUnacceptedIndex) {
       final pending = _indexRequest!;
       await pending.indexSettled.future;
     }
@@ -493,7 +497,6 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   }
 
   void _settleIndexRequest(_IndexRequest request) {
-    if (identical(_indexRequest, request)) _indexRequest = null;
     if (!request.indexSettled.isCompleted) request.indexSettled.complete();
   }
 
