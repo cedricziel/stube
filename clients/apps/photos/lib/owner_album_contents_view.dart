@@ -143,23 +143,30 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         onAuthenticationFailure: widget.onAuthenticationFailure,
       ).listAlbumAssets(albumId: widget.album.id, limit: _pageSize);
       if (!_current(generation)) return;
-      final visibleItems = page.items.where((item) {
+      final pageCandidates = page.items.where((item) {
         final deniedAt = _deniedBeforePageRequest[item.id];
         return deniedAt == null || pageRequestId > deniedAt;
       }).toList();
+      final awaitingThumbnails = pageCandidates
+          .where((item) => _deniedBeforePageRequest.containsKey(item.id))
+          .map((item) => item.id)
+          .toSet();
       final thumbnailGeneration = ++_generation;
       setState(() {
         _assets
           ..clear()
-          ..addAll(visibleItems);
+          ..addAll(pageCandidates);
         _thumbnails.clear();
         _requestedThumbnails.clear();
+        _awaitingThumbnailAuthorization
+          ..clear()
+          ..addAll(awaitingThumbnails);
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
         _loading = false;
       });
-      for (final asset in visibleItems) {
+      for (final asset in pageCandidates) {
         unawaited(_loadThumbnail(asset, thumbnailGeneration));
       }
     } on Object catch (error) {
@@ -255,7 +262,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         } else {
           setState(() {
             _deniedBeforePageRequest[asset.id] = _pageRequestId;
-            _awaitingThumbnailAuthorization.add(asset.id);
+            _awaitingThumbnailAuthorization.remove(asset.id);
             _assets.removeWhere((item) => item.id == asset.id);
             _thumbnails.remove(asset.id);
             _requestedThumbnails.remove(asset.id);
@@ -286,6 +293,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   Widget build(BuildContext context) {
     final error = _error;
+    final visibleAssets = _assets
+        .where((asset) => !_awaitingThumbnailAuthorization.contains(asset.id))
+        .toList();
+    final awaitingThumbnail = _assets.length != visibleAssets.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -314,6 +325,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           const StubeLoading(label: 'Loading album contents'),
         if (_loading && _assets.isNotEmpty)
           const StubeLoading(label: 'Refreshing album contents'),
+        if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
+          const StubeLoading(label: 'Checking album access'),
         if (_waitingForDeadline && _assets.isEmpty && error == null)
           Column(
             mainAxisSize: MainAxisSize.min,
@@ -331,12 +344,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             onRetry: _accessLost ? null : _retry,
             now: widget.now ?? DateTime.now,
           ),
-        if (_hasLoadedContents && _assets.isEmpty && error == null && !_loading)
+        if (_hasLoadedContents &&
+            visibleAssets.isEmpty &&
+            !awaitingThumbnail &&
+            error == null &&
+            !_loading)
           const StubeEmptyState(
             title: 'No photos in this album',
             description: 'Photos added to this album will appear here.',
           ),
-        if (_assets.isNotEmpty) ...[
+        if (visibleAssets.isNotEmpty) ...[
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
@@ -344,7 +361,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 StubeMediaSection(
                   title: '',
                   items: [
-                    for (final asset in _assets)
+                    for (final asset in visibleAssets)
                       StubeMediaItem(
                         id: asset.id,
                         caption: asset.id,

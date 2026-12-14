@@ -242,6 +242,8 @@ void main() {
     final twoRequested = Completer<void>();
     final oneDenied = Completer<http.Response>();
     final twoDenied = Completer<http.Response>();
+    final repeatedDenial = Completer<http.Response>();
+    final repeatedDenialRequested = Completer<void>();
     final recoveryThumbnail = Completer<http.Response>();
     final recoveryRequested = Completer<void>();
     var contentsCalls = 0;
@@ -256,9 +258,15 @@ void main() {
       }
       if (request.url.path.endsWith('/assets')) {
         contentsCalls++;
-        return contentsCalls == 1
-            ? page([asset('one'), asset('two'), asset('sibling')])
-            : refreshing.future;
+        if (contentsCalls == 1) {
+          return page([asset('one'), asset('two'), asset('sibling')]);
+        }
+        if (contentsCalls == 2) return refreshing.future;
+        return page([
+          asset('two', thumbhash: 'AQID'),
+          asset('sibling'),
+          asset('new'),
+        ]);
       }
       if (request.url.path.endsWith(onePath)) {
         oneRequested.complete();
@@ -269,6 +277,10 @@ void main() {
         if (twoThumbnailCalls == 1) {
           twoRequested.complete();
           return twoDenied.future;
+        }
+        if (twoThumbnailCalls == 2) {
+          repeatedDenialRequested.complete();
+          return repeatedDenial.future;
         }
         recoveryRequested.complete();
         return recoveryThumbnail.future;
@@ -319,15 +331,43 @@ void main() {
     await tester.tap(find.byTooltip('Refresh album contents'));
     await tester.pump();
     await settle(tester);
+    await tester.runAsync(() => repeatedDenialRequested.future);
+    final rendered = tester
+        .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
+        .sections
+        .single
+        .items
+        .map((item) => item.id)
+        .toList();
+    expect(rendered, [_assetId('sibling'), _assetId('new')]);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    repeatedDenial.complete(
+      http.Response(
+        '{"type":"about:blank","title":"Not found","status":404}',
+        404,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.pump();
+    await settle(tester);
     await tester.runAsync(() => recoveryRequested.future);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
     final withheld = tester
         .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
         .sections
         .single
         .items
-        .singleWhere((item) => item.id == _assetId('two'));
-    expect(withheld.thumbhash, isNull);
-    expect(withheld.thumb, isNull);
+        .map((item) => item.id)
+        .toList();
+    expect(withheld, [_assetId('sibling'), _assetId('new')]);
     recoveryThumbnail.complete(http.Response.bytes([1, 2, 3], 200));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
@@ -335,10 +375,14 @@ void main() {
         .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
         .sections
         .single
-        .items
-        .singleWhere((item) => item.id == _assetId('two'));
-    expect(authorized.thumbhash, 'AQID');
-    expect(authorized.thumb, isNotNull);
+        .items;
+    expect(authorized.map((item) => item.id), [
+      _assetId('two'),
+      _assetId('sibling'),
+      _assetId('new'),
+    ]);
+    expect(authorized.first.thumbhash, 'AQID');
+    expect(authorized.first.thumb, isNotNull);
     client.close();
   });
 
