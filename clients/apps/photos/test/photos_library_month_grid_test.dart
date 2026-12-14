@@ -294,6 +294,41 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('month_grid_tile_retry_overlay_disabled_and_enabled', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 880);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final items = _assets(4);
+    var retries = 0;
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-04',
+          items: items,
+          retryForAsset: (item) => item.id == items[0].id
+              ? const PhotosLibraryTileRetry()
+              : item.id == items[1].id
+              ? PhotosLibraryTileRetry(onRetry: () => retries++)
+              : null,
+        ),
+        textScale: 2,
+      ),
+    );
+
+    final buttons = find.widgetWithText(FilledButton, 'Retry');
+    expect(buttons, findsNWidgets(2));
+    expect(tester.widget<FilledButton>(buttons.at(0)).onPressed, isNull);
+    expect(tester.widget<FilledButton>(buttons.at(1)).onPressed, isNotNull);
+    expect(tester.takeException(), isNull, reason: 'no overflow at 2x text');
+    await tester.ensureVisible(buttons.at(1));
+    await tester.pump();
+    expect(tester.getSize(buttons.at(1)).height, greaterThanOrEqualTo(48));
+    await tester.tap(buttons.at(1));
+    await tester.tap(buttons.at(0), warnIfMissed: false);
+    expect(retries, 1, reason: 'the disabled one does nothing');
+  });
 }
 
 Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
