@@ -24,6 +24,8 @@ class OwnerAlbumContentsClient {
     required this.httpClient,
     required this.isCurrent,
     required this.onAuthenticationFailure,
+    this.endSessionOnAuthenticationFailure = true,
+    this.onReauthenticationRequired,
   });
 
   /// The account and server whose album contents can be read.
@@ -37,6 +39,14 @@ class OwnerAlbumContentsClient {
 
   /// Account-scoped session end after a refresh and replay both fail.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Reports a Library-scoped reauthentication state without ending the session.
+  final Future<void> Function(AccountSession session)?
+  onReauthenticationRequired;
+
+  /// Whether a confirmed authentication failure ends this account session.
+  /// Library reads disable this and return the 401 to their scoped caller.
+  final bool endSessionOnAuthenticationFailure;
 
   /// Reads one page of owner-only assets for [albumId].
   ///
@@ -58,6 +68,41 @@ class OwnerAlbumContentsClient {
     return page;
   }
 
+  /// Reads the server's current online timeline bucket index.
+  Future<PhotosTimelineBucketList> listTimelineBuckets({
+    bool Function()? isFresh,
+  }) async {
+    await _prepareReadForPolicy(isFresh: isFresh);
+    try {
+      final result = await PhotosApi(
+        _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
+      ).listTimelineBuckets();
+      _checkCurrent(isFresh: isFresh);
+      return result;
+    } on Object {
+      _checkCurrent(isFresh: isFresh);
+      rethrow;
+    }
+  }
+
+  /// Reads one complete online timeline bucket.
+  Future<PhotosTimelineBucketContents> getTimelineBucket({
+    required String key,
+    bool Function()? isFresh,
+  }) async {
+    await _prepareReadForPolicy(isFresh: isFresh);
+    try {
+      final result = await PhotosApi(
+        _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
+      ).getTimelineBucket(key: key);
+      _checkCurrent(isFresh: isFresh);
+      return result;
+    } on Object {
+      _checkCurrent(isFresh: isFresh);
+      rethrow;
+    }
+  }
+
   /// Opens the authenticated thumbnail stream for an owner album asset.
   ///
   /// The stream is checked as it is consumed, so switching sessions while the
@@ -70,44 +115,90 @@ class OwnerAlbumContentsClient {
     required String variant,
     String? version,
     bool Function()? canSendRequest,
+    bool Function()? isFresh,
   }) async {
     final localId = _localAssetId(assetId);
-    await _prepareRequest();
-    final requestTransport = canSendRequest == null
-        ? httpClient
-        : _OwnerAlbumThumbnailSendGuard(
-            httpClient,
-            isCurrent: isCurrent,
-            canSendRequest: canSendRequest,
-          );
-    final stream = await PhotosApi(_client(transport: requestTransport))
-        .getAssetThumbnail(id: localId, variant: variant, v: version);
+    await _prepareReadForPolicy(isFresh: isFresh);
+    final Stream<List<int>> stream;
+    try {
+      final requestTransport = _guardedTransport(
+        isFresh,
+        canSendRequest: canSendRequest,
+      );
+      stream = await PhotosApi(
+        _client(transport: requestTransport, isFresh: isFresh),
+      ).getAssetThumbnail(id: localId, variant: variant, v: version);
+    } on Object {
+      if (!endSessionOnAuthenticationFailure) {
+        _checkCurrent(isFresh: isFresh);
+      }
+      rethrow;
+    }
     if (!isCurrent()) {
       unawaited(_cancelStream(stream));
       throw StateError('account session is no longer active');
     }
-    return _guardStream(stream);
+    if (isFresh != null && !isFresh()) {
+      unawaited(_cancelStream(stream));
+      throw StateError('request refresh generation is no longer current');
+    }
+    return _guardStream(stream, isFresh: isFresh);
   }
 
-  StubeClient _client({http.Client? transport}) => StubeClient(
-    baseUrl: session.server.origin,
-    httpClient: transport ?? httpClient,
-    auth: AccountSessionAuthHandler(
-      session,
-      isCurrent: isCurrent,
-      onAuthenticationFailure: onAuthenticationFailure,
-    ),
-  );
+  StubeClient _client({http.Client? transport, bool Function()? isFresh}) =>
+      StubeClient(
+        baseUrl: session.server.origin,
+        httpClient: transport ?? httpClient,
+        auth: AccountSessionAuthHandler(
+          session,
+          isCurrent: isCurrent,
+          isFresh: isFresh,
+          onAuthenticationFailure: _handleAuthenticationFailure,
+        ),
+      );
 
-  Future<void> _prepareRequest() async {
-    _checkCurrent();
+  http.Client _guardedTransport(
+    bool Function()? isFresh, {
+    bool Function()? canSendRequest,
+  }) => isFresh == null && canSendRequest == null
+      ? httpClient
+      : _OwnerAlbumThumbnailSendGuard(
+          httpClient,
+          isCurrent: isCurrent,
+          isFresh: isFresh ?? () => true,
+          canSendRequest: canSendRequest ?? () => true,
+        );
+
+  Future<void> _handleAuthenticationFailure(AccountSession activeSession) {
+    if (endSessionOnAuthenticationFailure) {
+      return onAuthenticationFailure(activeSession);
+    }
+    return onReauthenticationRequired?.call(activeSession) ??
+        Future<void>.value();
+  }
+
+  Future<void> _prepareReadForPolicy({bool Function()? isFresh}) async {
+    if (endSessionOnAuthenticationFailure) {
+      await _prepareRequest(isFresh: isFresh);
+      return;
+    }
+    try {
+      await _prepareRequest(isFresh: isFresh);
+    } on Object {
+      _checkCurrent(isFresh: isFresh);
+      rethrow;
+    }
+  }
+
+  Future<void> _prepareRequest({bool Function()? isFresh}) async {
+    _checkCurrent(isFresh: isFresh);
     final String? token;
     try {
       token = await session.tokens.accessTokenFor();
     } on Object {
-      _checkCurrent();
+      _checkCurrent(isFresh: isFresh);
       if (session.tokens.serverConfirmedRevocation) {
-        await onAuthenticationFailure(session);
+        await _handleAuthenticationFailure(session);
         throw const StubeProblem(
           type: 'urn:stube:problem:unauthenticated',
           title: 'Sign in required',
@@ -117,9 +208,9 @@ class OwnerAlbumContentsClient {
       throw sessionRefreshUnavailable;
     }
     if (token == null) {
-      _checkCurrent();
+      _checkCurrent(isFresh: isFresh);
       if (session.tokens.serverConfirmedRevocation) {
-        await onAuthenticationFailure(session);
+        await _handleAuthenticationFailure(session);
         throw const StubeProblem(
           type: 'urn:stube:problem:unauthenticated',
           title: 'Sign in required',
@@ -128,14 +219,20 @@ class OwnerAlbumContentsClient {
       }
       throw sessionRefreshUnavailable;
     }
-    _checkCurrent();
+    _checkCurrent(isFresh: isFresh);
   }
 
-  void _checkCurrent() {
+  void _checkCurrent({bool Function()? isFresh}) {
     if (!isCurrent()) throw StateError('account session is no longer active');
+    if (isFresh != null && !isFresh()) {
+      throw StateError('request refresh generation is no longer current');
+    }
   }
 
-  Stream<List<int>> _guardStream(Stream<List<int>> source) {
+  Stream<List<int>> _guardStream(
+    Stream<List<int>> source, {
+    bool Function()? isFresh,
+  }) {
     final events = Queue<(List<int>?, Object?, StackTrace?)>();
     late StreamSubscription<List<int>> sourceSubscription;
     Future<void>? cancellation;
@@ -170,7 +267,7 @@ class OwnerAlbumContentsClient {
       while (events.isNotEmpty && !paused && !canceled && !closed) {
         final (bytes, error, stackTrace) = events.removeFirst();
         try {
-          _checkCurrent();
+          _checkCurrent(isFresh: isFresh);
         } on Object catch (staleError, staleStackTrace) {
           failStale(staleError, staleStackTrace);
           return;
@@ -183,7 +280,7 @@ class OwnerAlbumContentsClient {
       }
       if (sourceDone && events.isEmpty && !paused && !closed && !canceled) {
         try {
-          _checkCurrent();
+          _checkCurrent(isFresh: isFresh);
         } on Object catch (error, stackTrace) {
           failStale(error, stackTrace);
           return;
@@ -278,16 +375,21 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
   _OwnerAlbumThumbnailSendGuard(
     this._delegate, {
     required this.isCurrent,
+    required this.isFresh,
     required this.canSendRequest,
   });
 
   final http.Client _delegate;
   final bool Function() isCurrent;
+  final bool Function() isFresh;
   final bool Function() canSendRequest;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     if (!isCurrent()) throw StateError('account session is no longer active');
+    if (!isFresh()) {
+      throw StateError('request refresh generation is no longer current');
+    }
     if (!canSendRequest()) {
       throw const OwnerAlbumThumbnailRequestDeferred();
     }
