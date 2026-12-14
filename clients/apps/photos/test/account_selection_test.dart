@@ -234,6 +234,26 @@ void main() {
       expect(stored(), {'account': 'chosen', 'pendingServer': null});
     });
 
+    test('same_key_replacement_intent_supersedes_stale_rollback', () async {
+      final oldStore = AccountSelection(file, log: logged.add);
+      final oldAttempt = await oldStore.beginSignOut(
+        'same-account',
+        'https://home.example.org',
+      );
+      final replacement = AccountSelection(file, log: logged.add);
+      final newAttempt = await replacement.beginSignOut(
+        'same-account',
+        'https://home.example.org',
+      );
+
+      expect(newAttempt.marker.attemptId, isNot(oldAttempt.marker.attemptId));
+      expect(await oldStore.rollbackSignOut(oldAttempt), isFalse);
+      expect(
+        (await AccountSelection(file, log: logged.add).load()).signOutRecovery,
+        newAttempt.marker,
+      );
+    });
+
     test('only_a_sign_in_selection_releases_a_revoked_account', () async {
       await store.beginSignOut('revoked', 'https://home.example.org');
       await store.recordRevokedSignOut('revoked');
@@ -296,6 +316,7 @@ void main() {
       await store.beginSignOut('alex', 'https://home.example.org');
       await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
       await store.recordRevokedSignOut('already-suppressed');
+      final priorRecovery = stored()['signOutRecovery'];
       final attempt = await store.beginSignOut(
         'bea',
         'https://other.example.org',
@@ -307,11 +328,7 @@ void main() {
       expect(stored()['account'], 'alex');
       expect(stored()['pendingServer'], 'https://next.example.org');
       expect(stored()['suppressedAccounts'], ['alex', 'already-suppressed']);
-      expect(stored()['signOutRecovery'], {
-        'accountKey': 'alex',
-        'server': 'https://home.example.org',
-        'status': 'revokedSecret',
-      });
+      expect(stored()['signOutRecovery'], priorRecovery);
     });
 
     test(

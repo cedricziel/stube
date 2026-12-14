@@ -28,6 +28,7 @@ class StubeApp extends StatefulWidget {
     this.selectionLog,
     this.selectionWrite,
     this.selectionRead,
+    this.selectionAfterWrite,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -62,6 +63,10 @@ class StubeApp extends StatefulWidget {
   /// Reads the selection file; a test can fail one read and then recover.
   final Future<String> Function(File file)? selectionRead;
 
+  /// Runs after a selection write has released its cross-instance transaction lock.
+  @visibleForTesting
+  final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -91,6 +96,7 @@ class _StubeAppState extends State<StubeApp> {
         selectionLog: widget.selectionLog,
         selectionWrite: widget.selectionWrite,
         selectionRead: widget.selectionRead,
+        selectionAfterWrite: widget.selectionAfterWrite,
       ),
     );
   }

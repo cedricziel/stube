@@ -59,6 +59,7 @@ class SignOutRecovery {
     required this.accountKey,
     required this.server,
     this.status = SignOutRecoveryStatus.pending,
+    this.attemptId,
   });
 
   /// Internal account key of the session that was explicitly signed out.
@@ -70,15 +71,19 @@ class SignOutRecovery {
   /// The last safely persisted outcome.
   final SignOutRecoveryStatus status;
 
+  /// Unique identity for this intent, preventing a same-account retry from matching stale work.
+  final String? attemptId;
+
   @override
   bool operator ==(Object other) =>
       other is SignOutRecovery &&
       other.accountKey == accountKey &&
       other.server == server &&
-      other.status == status;
+      other.status == status &&
+      other.attemptId == attemptId;
 
   @override
-  int get hashCode => Object.hash(accountKey, server, status);
+  int get hashCode => Object.hash(accountKey, server, status, attemptId);
 }
 
 /// A bounded handle for rolling back a sign-out that did not reach cleanup.
@@ -91,7 +96,6 @@ class SignOutRecoveryAttempt {
   const SignOutRecoveryAttempt._({
     required this.marker,
     required this.previous,
-    required this._generation,
   });
 
   /// The marker persisted for this sign-out attempt.
@@ -99,8 +103,6 @@ class SignOutRecoveryAttempt {
 
   /// The previous recovery marker to restore after a safe no-op.
   final SignOutRecovery? previous;
-
-  final int _generation;
 }
 
 /// Non-secret sign-out outcome kept for truthful recovery after relaunch.
@@ -212,6 +214,7 @@ class AccountSelection {
     void Function(String code)? log,
     Future<void> Function(File file, String contents)? writeFile,
     Future<String> Function(File file)? readFile,
+    this.afterWrite,
   }) : _log = log ?? ((code) => debugPrint('photos.selection:$code')),
        _writeFile = writeFile ?? writeSelectionFile,
        _readFile = readFile ?? ((file) => file.readAsString());
@@ -222,11 +225,14 @@ class AccountSelection {
   final void Function(String code) _log;
   final Future<void> Function(File file, String contents) _writeFile;
   final Future<String> Function(File file) _readFile;
+
+  /// Test hook called after the file-scoped transaction has been released.
+  @visibleForTesting
+  final Future<void> Function(File file, String contents)? afterWrite;
+  static final _fileTails = <String, Future<void>>{};
   final _logged = <String>{};
   Future<void> _queue = Future<void>.value();
   var _loaded = false;
-  var _nextSignOutGeneration = 0;
-  var _currentSignOutGeneration = 0;
   Selection _current = Selection.none;
 
   /// Reports whether a later change can safely preserve the stored choice.
@@ -252,6 +258,28 @@ class AccountSelection {
     final result = _queue.then((_) => run());
     _queue = result.then((_) {}, onError: (_) {});
     return result;
+  }
+
+  /// Serializes transactions by absolute file path across replacement app roots in this
+  /// process. The short critical section contains only reread, comparison and durable write;
+  /// post-write observers run after it has been released.
+  Future<T> _withFileLock<T>(Future<T> Function() run) {
+    final path = file.absolute.path;
+    final previous = _fileTails[path] ?? Future<void>.value();
+    final release = Completer<void>();
+    final tail = release.future;
+    _fileTails[path] = tail;
+    return () async {
+      await previous;
+      try {
+        return await run();
+      } finally {
+        release.complete();
+        if (identical(_fileTails[path], tail)) {
+          _fileTails.removeWhere((key, _) => key == path);
+        }
+      }
+    }();
   }
 
   /// Reads the file once every earlier change is written. A missing file is nothing chosen; an
@@ -347,13 +375,26 @@ class AccountSelection {
         accountKey: key,
         server: server,
         status: SignOutRecoveryStatus.interrupted,
+        attemptId: _attemptId(value['attemptId']),
       );
     }
     return SignOutRecovery(
       accountKey: key,
       server: server,
       status: status.first,
+      attemptId: _attemptId(value['attemptId']),
     );
+  }
+
+  String? _attemptId(Object? value) =>
+      value is String && value.isNotEmpty ? value : null;
+
+  String _newAttemptId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
   }
 
   String? _field(Object? value, String code, bool Function(String) valid) {
@@ -412,6 +453,7 @@ class AccountSelection {
               accountKey: recovery.accountKey,
               server: recovery.server,
               status: SignOutRecoveryStatus.revokedSecret,
+              attemptId: recovery.attemptId,
             ),
       suppressedAccounts: {...s.suppressedAccounts, accountKey},
     );
@@ -452,33 +494,26 @@ class AccountSelection {
       throw ArgumentError('A valid account and origin are needed.');
     }
     SignOutRecovery? previous;
-    var generation = 0;
-    final marker = SignOutRecovery(accountKey: accountKey, server: server);
-    await _change(
-      (s) {
-        final suppressed = {...s.suppressedAccounts};
-        final prior = s.signOutRecovery;
-        previous = prior;
-        if (prior != null && needsReauthentication(prior.status)) {
-          suppressed.add(prior.accountKey);
-        }
-        return Selection(
-          account: s.account,
-          pendingServer: s.pendingServer,
-          suppressedAccounts: suppressed,
-          signOutRecovery: marker,
-        );
-      },
-      afterPersist: () {
-        generation = ++_nextSignOutGeneration;
-        _currentSignOutGeneration = generation;
-      },
+    final marker = SignOutRecovery(
+      accountKey: accountKey,
+      server: server,
+      attemptId: _newAttemptId(),
     );
-    return SignOutRecoveryAttempt._(
-      marker: marker,
-      previous: previous,
-      generation: generation,
-    );
+    await _change((s) {
+      final suppressed = {...s.suppressedAccounts};
+      final prior = s.signOutRecovery;
+      previous = prior;
+      if (prior != null && needsReauthentication(prior.status)) {
+        suppressed.add(prior.accountKey);
+      }
+      return Selection(
+        account: s.account,
+        pendingServer: s.pendingServer,
+        suppressedAccounts: suppressed,
+        signOutRecovery: marker,
+      );
+    });
+    return SignOutRecoveryAttempt._(marker: marker, previous: previous);
   }
 
   /// Restores the prior recovery marker only while [attempt]'s marker is still current.
@@ -488,25 +523,24 @@ class AccountSelection {
   /// attempt marker remains durable and the error is surfaced to the caller.
   Future<bool> rollbackSignOut(SignOutRecoveryAttempt attempt) =>
       _enqueue(() async {
-        if (!_loaded) {
-          await _read();
+        final (restored, written) = await _withFileLock(() async {
+          final current = await _read();
           if (!_loaded) throw const SelectionUnavailable();
-        }
-        final current = _current;
-        if (current.signOutRecovery != attempt.marker ||
-            _currentSignOutGeneration != attempt._generation) {
-          return false;
-        }
-        final next = Selection(
-          account: current.account,
-          pendingServer: current.pendingServer,
-          signOutRecovery: attempt.previous,
-          suppressedAccounts: current.suppressedAccounts,
-        );
-        await _persist(next);
-        _current = next;
-        _currentSignOutGeneration = 0;
-        return true;
+          if (current.signOutRecovery != attempt.marker) {
+            return (false, null);
+          }
+          final next = Selection(
+            account: current.account,
+            pendingServer: current.pendingServer,
+            signOutRecovery: attempt.previous,
+            suppressedAccounts: current.suppressedAccounts,
+          );
+          final contents = await _persist(next);
+          _current = next;
+          return (true, contents);
+        });
+        if (written != null) await afterWrite?.call(file, written);
+        return restored;
       });
 
   /// Records a non-secret cleanup outcome without changing the prior choice.
@@ -523,6 +557,7 @@ class AccountSelection {
                   accountKey: recovery.accountKey,
                   server: recovery.server,
                   status: status,
+                  attemptId: recovery.attemptId,
                 ),
         );
       });
@@ -538,25 +573,21 @@ class AccountSelection {
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
   /// been read yet, and writes the result.
-  Future<void> _change(
-    Selection Function(Selection latest) transform, {
-    void Function()? afterPersist,
-  }) {
+  Future<void> _change(Selection Function(Selection latest) transform) {
     return _enqueue(() async {
-      if (!_loaded) {
-        await _read();
-        if (!_loaded) {
-          throw const SelectionUnavailable();
-        }
-      }
-      final next = transform(_current);
-      await _persist(next);
-      _current = next;
-      afterPersist?.call();
+      late String contents;
+      await _withFileLock(() async {
+        final latest = await _read();
+        if (!_loaded) throw const SelectionUnavailable();
+        final next = transform(latest);
+        contents = await _persist(next);
+        _current = next;
+      });
+      await afterWrite?.call(file, contents);
     });
   }
 
-  Future<void> _persist(Selection selection) async {
+  Future<String> _persist(Selection selection) async {
     try {
       final contents = <String, Object?>{
         'account': selection.account,
@@ -566,11 +597,14 @@ class AccountSelection {
             'accountKey': recovery.accountKey,
             'server': recovery.server,
             'status': recovery.status.name,
+            if (recovery.attemptId != null) 'attemptId': recovery.attemptId!,
           },
         if (selection.suppressedAccounts.isNotEmpty)
           'suppressedAccounts': selection.suppressedAccounts.toList()..sort(),
       };
-      await _writeFile(file, jsonEncode(contents));
+      final encoded = jsonEncode(contents);
+      await _writeFile(file, encoded);
+      return encoded;
     } on Object {
       throw const SelectionWriteException();
     }

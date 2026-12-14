@@ -255,7 +255,7 @@ After a stale-session check or an SDK blocked/live-secret no-op, Photos SHALL re
 
 ### Requirement: Photos confirms active-account sign-out
 
-Photos SHALL confirm sign-out and explain its local cache and backup-ledger outcome. Before `AccountSessions.signOut`, it SHALL atomically persist an optional `signOutRecovery` marker containing only the account key, canonical origin and non-secret status, while preserving the previous account choice and pending server. A failed marker write SHALL leave the session untouched; old `{account, pendingServer}` files remain valid.
+Photos SHALL confirm sign-out and explain its local cache and backup-ledger outcome. Before `AccountSessions.signOut`, it SHALL atomically persist an optional `signOutRecovery` marker with the account key, canonical origin, non-secret status and unique attempt identity, preserving the prior choice and pending server. A failed marker write SHALL leave the session untouched. Old `{account, pendingServer}` files remain valid.
 
 #### Scenario: Photos sign-out is cancelled or cannot save its marker
 
@@ -274,7 +274,7 @@ Photos SHALL confirm sign-out and explain its local cache and backup-ledger outc
 
 ### Requirement: Photos routes after explicit sign-out
 
-A stored `signOutRecovery` marker SHALL override automatic account selection after interruption or sign-out. Photos SHALL offer an explicit choice for every openable account, even one, and offer sign-in again when there are no other sessions. A kept sign-in or explicit account open consumes the marker after cleanup may have changed state. Photos may clear it after a stale-session check or an SDK blocked no-op, restoring prior selection. Startup without a marker keeps its existing routing.
+A stored `signOutRecovery` marker SHALL prevent automatic account selection after interruption or sign-out. Photos SHALL offer explicit open choices for all openable accounts, even one, and offer sign-in when none remain. An explicit open or kept sign-in consumes the marker. A stale-session check or SDK blocked no-op restores the prior marker only while its exact attempt identity remains current. Startup without a marker keeps its existing routing.
 
 #### Scenario: Photos restarts with other accounts after sign-out
 
@@ -300,6 +300,15 @@ A stored `signOutRecovery` marker SHALL override automatic account selection aft
 
 - **WHEN** sign-out is safely blocked because Photos could not read the account lock
 - **THEN** Photos keeps the session and says it could not verify sign-out state, without saying another task is using the account
+
+### Requirement: Photos selection updates serialize by file path
+
+Selection mutations SHALL serialize by selection-file path across replacement app roots in this process and reread the durable value before comparison and write. Rollback SHALL compare the exact unique attempt identity, including a same-account replacement, and preserve the latest choice, pending server and suppression keys.
+
+#### Scenario: a replacement root saves a newer choice during a paused rollback
+
+- **WHEN** an old root pauses after writing its sign-out intent and a replacement root opens another account
+- **THEN** the replacement choice is durable before the old root resumes, and the old rollback leaves that choice and its suppression keys unchanged
 
 ### Requirement: Start shows the first page that fits
 

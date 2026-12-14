@@ -165,6 +165,7 @@ void main() {
     String? selectedAccount,
     String? pendingServer,
     bool preserveSelection = false,
+    List<String>? selectionLogs,
     Future<String> Function(File file)? selectionRead,
     Completer<void>? gate,
     Completer<void>? freshStarted,
@@ -173,6 +174,7 @@ void main() {
     Completer<void>? allowSignOut,
     Completer<void>? markerWritten,
     Completer<void>? allowMarkerWrite,
+    Future<void> Function(File file, String contents)? selectionAfterWrite,
     List<Server>? restoreServers,
     http.Client? httpClient,
     BrowserAuthenticator? browser,
@@ -205,19 +207,23 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
+        selectionLog: selectionLogs?.add,
         selectionWrite: (file, contents) async {
           writes++;
           if (failWrite || failWriteCalls.contains(writes)) {
             throw const SelectionWriteException();
           }
-          await file.writeAsString(contents);
+          file.writeAsStringSync(contents);
+        },
+        selectionAfterWrite: (file, contents) async {
           if ((jsonDecode(contents) as Map).containsKey('signOutRecovery') &&
               markerWritten?.isCompleted == false) {
             markerWritten!.complete();
             await allowMarkerWrite?.future;
           }
+          await selectionAfterWrite?.call(file, contents);
         },
-        selectionRead: selectionRead,
+        selectionRead: selectionRead ?? (file) async => file.readAsStringSync(),
         createSessions: (folder) {
           restored = _Restored(
             folder,
@@ -1592,6 +1598,96 @@ void main() {
     expect(find.text('Signed in as Bea'), findsNothing);
     expect(find.textContaining('Open Bea'), findsOneWidget);
   });
+
+  testWidgets(
+    'replacement_root_selection_wins_while_disposed_root_waits_after_marker_write',
+    (tester) async {
+      final [alex, bea] = await pair(tester);
+      final markerWritten = Completer<void>();
+      final allowMarkerWrite = Completer<void>();
+      await start(
+        tester,
+        [alex, bea],
+        selectedAccount: bea.record.accountKey,
+        markerWritten: markerWritten,
+        allowMarkerWrite: allowMarkerWrite,
+      );
+      final oldSessions = restored;
+      expect(find.text('Signed in as Bea'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Sign out'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('backup history stays'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pump();
+      await settle(
+        tester,
+        done: () =>
+            markerWritten.isCompleted ||
+            find
+                .textContaining("Couldn't save the next account choice")
+                .evaluate()
+                .isNotEmpty,
+      );
+      expect(
+        markerWritten.isCompleted,
+        isTrue,
+        reason:
+            'writes=$writes; ${find.textContaining("Couldn't save the next account choice").evaluate()}',
+      );
+      expect(storedSignOutRecovery()['accountKey'], bea.record.accountKey);
+
+      await tester.pumpWidget(const SizedBox());
+      final alexWritten = Completer<void>();
+      final selectionLogs = <String>[];
+      await start(
+        tester,
+        [alex, bea],
+        preserveSelection: true,
+        selectionLogs: selectionLogs,
+        selectionAfterWrite: (file, contents) async {
+          final selection = jsonDecode(contents) as Map<String, dynamic>;
+          if (selection['account'] == alex.record.accountKey) {
+            alexWritten.complete();
+          }
+        },
+      );
+      expect(find.textContaining('Open Alex'), findsOneWidget);
+      final alexButton = tester.widget<TextButton>(
+        find.ancestor(
+          of: find.textContaining('Open Alex'),
+          matching: find.byType(TextButton),
+        ),
+      );
+      expect(alexButton.onPressed, isNotNull);
+      await tester.tap(find.textContaining('Open Alex'));
+      await settle(
+        tester,
+        done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      );
+      await settle(
+        tester,
+        done: () => alexWritten.isCompleted || selectionLogs.isNotEmpty,
+      );
+      expect(alexWritten.isCompleted, isTrue, reason: 'logs=$selectionLogs');
+      expect(
+        stored()['account'],
+        alex.record.accountKey,
+        reason: 'writes=$writes logs=$selectionLogs',
+      );
+      expect(stored()['signOutRecovery'], isNull);
+      expect(stored()['suppressedAccounts'], [bea.record.accountKey]);
+
+      allowMarkerWrite.complete();
+      await settle(tester);
+
+      expect(stored()['account'], alex.record.accountKey);
+      expect(stored()['signOutRecovery'], isNull);
+      expect(stored()['suppressedAccounts'], [bea.record.accountKey]);
+      expect(oldSessions.signOutCalls, 0);
+    },
+  );
 
   testWidgets(
     'a_transient_selection_read_failure_keeps_the_persisted_sign_out_chooser',

@@ -185,6 +185,7 @@ class AppRoot extends StatefulWidget {
     this.selectionLog,
     this.selectionWrite,
     this.selectionRead,
+    this.selectionAfterWrite,
     super.key,
   });
 
@@ -218,6 +219,10 @@ class AppRoot extends StatefulWidget {
 
   /// Reads the selection file; a test can fail one read and then recover.
   final Future<String> Function(File file)? selectionRead;
+
+  /// Runs after a selection write has released its cross-instance transaction lock.
+  @visibleForTesting
+  final Future<void> Function(File file, String contents)? selectionAfterWrite;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -338,6 +343,7 @@ class AppRootState extends State<AppRoot> {
         log: widget.selectionLog,
         writeFile: widget.selectionWrite,
         readFile: widget.selectionRead,
+        afterWrite: widget.selectionAfterWrite,
       ),
     );
   }
