@@ -73,13 +73,26 @@ void main() {
   testWidgets('sign_in_step_fits_320dp_at_2x_with_every_exit', (tester) async {
     phone(tester, textScale: 2);
     await c.followHomeWithDan(tester);
+    final sessions = c.phone.sessions();
     await real(
       tester,
-      () => c.phone.sessions().adopt(
+      () => sessions.adopt(
         serverAt(home),
         signedIn(account: carlSubject, name: 'Carl', sid: 'sid-carl'),
       ),
     );
+    await real(tester, () async {
+      for (var i = 0; i < 4; i++) {
+        await sessions.adopt(
+          serverAt(home),
+          signedIn(
+            account: 'stube:identity:account:extra-$i',
+            name: 'Account $i',
+            sid: 'sid-extra-$i',
+          ),
+        );
+      }
+    });
     await c.pumpApp(tester);
 
     expect(c.text(_notice), findsOneWidget);
