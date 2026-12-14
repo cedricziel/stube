@@ -378,7 +378,7 @@ void main() {
     await settle(tester);
     expect(secondThumbnailCalls, 0);
 
-    now = deadline!.add(const Duration(seconds: 1));
+    now = deadline!.add(const Duration(seconds: 2));
     await tester.pump(const Duration(seconds: 31));
     await tester.runAsync(() => secondThumbnailRequested.future);
     await tester.runAsync(
@@ -441,7 +441,7 @@ void main() {
         clockReads++;
         return clockReads <= 4
             ? now
-            : deadline!.add(const Duration(seconds: 1));
+            : deadline!.add(const Duration(seconds: 2));
       },
       retryDeadline: (_) => deadline,
       onRetryAfter: (_, value) => deadline = value,
@@ -603,7 +603,7 @@ void main() {
       isTrue,
     );
 
-    now = deadline!.add(const Duration(seconds: 1));
+    now = deadline!.add(const Duration(seconds: 2));
     await tester.pump(const Duration(seconds: 31));
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
@@ -1109,7 +1109,7 @@ void main() {
     final retry = find.widgetWithText(TextButton, 'Retry');
     expect(tester.widget<TextButton>(retry).onPressed, isNull);
 
-    now = deadline.add(const Duration(seconds: 1));
+    now = deadline.add(const Duration(seconds: 2));
     await tester.pump(const Duration(seconds: 31));
     expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
     await tapAndSettle(tester, find.text('Retry'));
@@ -1144,7 +1144,7 @@ void main() {
     await tester.pump();
     await settle(tester);
     await tapAndSettle(tester, find.text('Back to Albums'));
-    now = deadline.add(const Duration(seconds: 1));
+    now = deadline.add(const Duration(seconds: 2));
     await tester.pump(const Duration(seconds: 31));
 
     expect(find.text('Family'), findsOneWidget);
@@ -1403,6 +1403,8 @@ void main() {
   );
   Future<void> openPreview(WidgetTester t, [String key = 'one']) async =>
       tapAndSettle(t, find.bySemanticsLabel(_assetId(key)));
+  List<Map<String, Object?>> scrollAssets(int first, int count) =>
+      List.generate(count, (index) => asset('scroll-${first + index}'));
   http.Client previewClient({
     FutureOr<http.Response> Function(int)? contents,
     FutureOr<http.Response> Function(int)? preview,
@@ -1457,21 +1459,41 @@ void main() {
       final requests = <http.Request>[];
       final client = previewClient(
         requests: requests,
-        contents: (n) => n == 1
-            ? page([asset('one')], cursor: 'page-2')
-            : page([asset('two')]),
+        contents: (n) => switch (n) {
+          1 => page(scrollAssets(1, 20), cursor: 'page-2'),
+          2 => page(scrollAssets(21, 20), cursor: 'page-3'),
+          _ => page(scrollAssets(41, 20)),
+        },
       );
       await startPreviewTest(t, client);
-      await settle(t, done: () => mediaItems(t).single.thumb != null);
+      await tapAndSettle(t, find.text('Load more album contents'));
+      await settle(t, done: () => mediaItems(t).length == 40);
       final grid = t.state(find.byType(StubeMediaGrid));
-      final thumb = mediaItems(t).single.thumb;
-      await openPreview(t);
+      final thumb = mediaItems(t).first.thumb;
+      final scrollable = find
+          .descendant(
+            of: find.byType(StubeMediaGrid),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final position = t.state<ScrollableState>(scrollable).position;
+      await t.drag(scrollable, const Offset(0, -240));
+      await t.pumpAndSettle();
+      final offset = position.pixels;
+      expect(offset, greaterThan(0));
+      final tile = find.byType(StubeMediaTile).first;
+      await t.ensureVisible(tile);
+      await t.pumpAndSettle();
+      final visibleOffset = position.pixels;
+      await t.tap(tile);
+      await t.pump();
       await tapAndSettle(t, find.text('Back to album contents'));
       expect(identical(t.state(find.byType(StubeMediaGrid)), grid), isTrue);
-      expect(identical(mediaItems(t).single.thumb, thumb), isTrue);
+      expect(identical(mediaItems(t).first.thumb, thumb), isTrue);
+      expect(position.pixels, visibleOffset);
       expect(
         requests.where((r) => r.url.path.endsWith('/assets')),
-        hasLength(1),
+        hasLength(2),
       );
       await tapAndSettle(t, find.text('Load more album contents'));
       expect(
@@ -1480,12 +1502,9 @@ void main() {
             .last
             .url
             .queryParameters['cursor'],
-        'page-2',
+        'page-3',
       );
-      expect(mediaItems(t).map((i) => i.id), [
-        _assetId('one'),
-        _assetId('two'),
-      ]);
+      expect(mediaItems(t).length, 60);
       client.close();
     },
   );
@@ -1517,7 +1536,11 @@ void main() {
       expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
       expect(mediaItems(t).single.id, _assetId('two'));
       await tapAndSettle(t, find.byTooltip('Refresh album contents'));
-      expect(mediaItems(t).single.id, _assetId('two'));
+      await settle(t, done: () => mediaItems(t).length == 2);
+      expect(mediaItems(t).map((i) => i.id), [
+        _assetId('one'),
+        _assetId('two'),
+      ]);
       await tapAndSettle(t, find.text('Load more album contents'));
       expect(
         requests
@@ -1714,6 +1737,89 @@ void main() {
       client.close();
     },
   );
+
+  testWidgets('owner_album_preview_is_invalidated_by_album_access_loss', (
+    t,
+  ) async {
+    final refresh = Completer<http.Response>();
+    var pageCalls = 0;
+    final client = previewClient(
+      contents: (_) => ++pageCalls == 1
+          ? page([asset('one'), asset('two')])
+          : refresh.future,
+    );
+    await startPreviewTest(t, client);
+    await t.tap(find.byTooltip('Refresh album contents'));
+    await t.pump();
+    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.pump();
+    refresh.complete(
+      previewProblem('urn:stube:problem:forbidden', 'Album unavailable', 403),
+    );
+    await settle(t);
+    expect(find.text('Still preview'), findsNothing);
+    expect(find.text('Album unavailable'), findsOneWidget);
+    expect(find.text('Back to album contents'), findsOneWidget);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.text('Album unavailable'), findsOneWidget);
+    expect(find.text('Back to Albums'), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('selected_thumbnail_denial_invalidates_held_preview', (t) async {
+    final thumbnail = Completer<http.Response>();
+    final preview = Completer<http.Response>();
+    final client = MockClient((r) async {
+      if (r.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (r.url.path.endsWith('/assets')) {
+        return page([asset('one'), asset('two')]);
+      }
+      if (r.url.path.endsWith('/thumbnail/thumb') &&
+          r.url.path.contains(_assetId('one').split(':').last)) {
+        return thumbnail.future;
+      }
+      if (r.url.path.endsWith('/thumbnail/preview')) return preview.future;
+      return previewImage();
+    });
+    await startPreviewTest(t, client);
+    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.pump();
+    thumbnail.complete(
+      previewProblem('urn:stube:problem:forbidden', 'Preview unavailable', 403),
+    );
+    await settle(t);
+    expect(find.text('Still preview'), findsNothing);
+    expect(find.text('Preview unavailable'), findsWidgets);
+    expect(find.text('Back to album contents'), findsOneWidget);
+    preview.complete(previewImage());
+    await settle(t);
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(mediaItems(t).map((i) => i.id), [_assetId('two')]);
+    client.close();
+  });
+
+  testWidgets('owner_album_preview_not_found_clears_selected_metadata', (
+    t,
+  ) async {
+    final client = previewClient(
+      preview: (_) => previewProblem(
+        'urn:stube:problem:not-found',
+        'Still unavailable',
+        404,
+      ),
+    );
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    expect(find.text('Still preview'), findsNothing);
+    expect(find.text('Still unavailable'), findsOneWidget);
+    expect(find.text('Back to album contents'), findsOneWidget);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    client.close();
+  });
 }
 
 Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
@@ -1724,16 +1830,21 @@ Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
   await settle(tester);
 }
 
-String _assetId(String name) =>
-    'stube:photos:asset:00000000-0000-7000-8000-00000000000${switch (name) {
-      'one' => '1',
-      'two' => '2',
-      'old' => '3',
-      'new' => '4',
-      'stale' => '5',
-      'sibling' => '6',
-      _ => throw ArgumentError.value(name),
-    }}';
+String _assetId(String name) {
+  final id = switch (name) {
+    'one' => 1,
+    'two' => 2,
+    'old' => 3,
+    'new' => 4,
+    'stale' => 5,
+    'sibling' => 6,
+    _ when name.startsWith('scroll-') => int.parse(
+      name.substring('scroll-'.length),
+    ),
+    _ => throw ArgumentError.value(name),
+  };
+  return 'stube:photos:asset:00000000-0000-7000-8000-${id.toRadixString(16).padLeft(12, '0')}';
+}
 
 http.StreamedResponse _stream(http.Response response) => http.StreamedResponse(
   Stream<List<int>>.value(response.bodyBytes),
