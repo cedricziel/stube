@@ -72,8 +72,8 @@ class OwnerAlbumContentsClient {
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     bool Function()? isFresh,
   }) async {
-    await _prepareRequest(isFresh: isFresh);
     try {
+      await _prepareRequest(isFresh: isFresh);
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
       ).listTimelineBuckets();
@@ -90,8 +90,8 @@ class OwnerAlbumContentsClient {
     required String key,
     bool Function()? isFresh,
   }) async {
-    await _prepareRequest(isFresh: isFresh);
     try {
+      await _prepareRequest(isFresh: isFresh);
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
       ).getTimelineBucket(key: key);
@@ -118,13 +118,13 @@ class OwnerAlbumContentsClient {
     bool Function()? isFresh,
   }) async {
     final localId = _localAssetId(assetId);
-    await _prepareRequest(isFresh: isFresh);
-    final requestTransport = _guardedTransport(
-      isFresh,
-      canSendRequest: canSendRequest,
-    );
     final Stream<List<int>> stream;
     try {
+      await _prepareRequest(isFresh: isFresh);
+      final requestTransport = _guardedTransport(
+        isFresh,
+        canSendRequest: canSendRequest,
+      );
       stream = await PhotosApi(
         _client(transport: requestTransport, isFresh: isFresh),
       ).getAssetThumbnail(id: localId, variant: variant, v: version);
