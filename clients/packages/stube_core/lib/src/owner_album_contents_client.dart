@@ -96,18 +96,28 @@ final class ThumbnailTransfer {
       unawaited(controller.close());
     };
     _bodies.add(cancelBody);
+    var failed = false;
+    // The error handler, not Dart's `cancelOnError`, owns cancelling the
+    // source, so a failing cleanup is caught by [stopSource] rather than
+    // escaping as an uncaught async error.
     subscription = source.listen(
-      controller.add,
+      (bytes) {
+        if (failed || stopping != null) return;
+        controller.add(bytes);
+      },
       onError: (Object error, StackTrace stackTrace) {
+        if (failed || stopping != null) return;
+        failed = true;
         controller.addError(error, stackTrace);
         unawaited(stopSource());
         unawaited(controller.close());
       },
       onDone: () {
+        if (failed || stopping != null) return;
         settle();
         unawaited(controller.close());
       },
-      cancelOnError: true,
+      cancelOnError: false,
     )..pause();
     controller
       ..onListen = subscription.resume

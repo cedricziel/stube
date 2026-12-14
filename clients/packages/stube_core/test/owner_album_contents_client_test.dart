@@ -1217,6 +1217,61 @@ void main() {
       );
     }
 
+    for (final cleanupFails in [true, false]) {
+      test('thumbnail_transfer_body_error_owns_source_cancellation_cleanup_'
+          '${cleanupFails ? 'throws' : 'succeeds'}', () async {
+        final uncaught = <Object>[];
+        final events = <Object>[];
+        var releasedWhileHeld = true;
+        var releasedAfterCleanup = false;
+        var downstreamDone = false;
+        await runZonedGuarded(() async {
+          final cleanup = Completer<void>();
+          final body = StreamController<List<int>>(
+            onCancel: () => cleanup.future,
+          );
+          addTearDown(body.close);
+          final transfer = ThumbnailTransfer();
+          final stream =
+              await client(
+                _Transport(
+                  (_, _) async => http.StreamedResponse(body.stream, 200),
+                ),
+              ).getAssetThumbnail(
+                assetId: localAssetUuid,
+                variant: 'thumb',
+                transfer: transfer,
+              );
+          stream.listen(
+            events.add,
+            onError: events.add,
+            onDone: () => downstreamDone = true,
+          );
+          body.add([1]);
+          body.addError(const SocketException('reset'));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          releasedWhileHeld = await settles(transfer.released);
+
+          if (cleanupFails) {
+            cleanup.completeError(StateError('cleanup failed'));
+          } else {
+            cleanup.complete();
+          }
+          await transfer.released.timeout(timeout);
+          releasedAfterCleanup = true;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }, (error, _) => uncaught.add(error));
+
+        expect(events, hasLength(2), reason: 'one chunk, the error once');
+        expect(events[0], [1]);
+        expect(events[1], isA<SocketException>());
+        expect(releasedWhileHeld, isFalse, reason: 'cleanup was still held');
+        expect(releasedAfterCleanup, isTrue);
+        expect(downstreamDone, isTrue);
+        expect(uncaught, isEmpty, reason: 'no uncaught zone errors');
+      });
+    }
+
     test('thumbnail_without_a_transfer_sends_the_plain_request', () async {
       final transport = _Transport(
         (_, _) async => http.StreamedResponse(Stream.value([1]), 200),
