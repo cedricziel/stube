@@ -194,26 +194,48 @@ class _Source {
 
 class _Harness {
   _Harness(this.items, this.source) {
-    loader = PhotosLibraryThumbnailLoader(accountKey: 'a', fetch: source.fetch);
+    loader = loaderFor(source);
+  }
+
+  PhotosLibraryThumbnailLoader loaderFor(_Source source, {String key = 'a'}) {
+    final loader = PhotosLibraryThumbnailLoader(
+      accountKey: key,
+      fetch: source.fetch,
+    );
+    addTearDown(loader.dispose);
+    return loader;
   }
 
   List<PhotosTimelineBucketItem> items;
   final _Source source;
-  late final PhotosLibraryThumbnailLoader loader;
+  late PhotosLibraryThumbnailLoader loader;
   final removed = <PhotosTimelineBucketItem>[];
   var reauthentications = 0;
+
+  /// Runs inside `onRemoved`, as the screen's handler would.
+  void Function(PhotosTimelineBucketItem item)? onRemovedHook;
+  final _rebuild = ValueNotifier<int>(0);
+
+  /// Rebuilds the widget with the current [items] and [loader].
+  void rebuild() => _rebuild.value++;
 
   Widget get widget => MaterialApp(
     theme: StubeTheme.light(),
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('en', 'US')],
     home: Scaffold(
-      body: PhotosLibraryMonthThumbnails(
-        bucketKey: '2026-01',
-        items: items,
-        loader: loader,
-        onRemoved: removed.add,
-        onReauthenticate: () => reauthentications++,
+      body: ListenableBuilder(
+        listenable: _rebuild,
+        builder: (context, _) => PhotosLibraryMonthThumbnails(
+          bucketKey: '2026-01',
+          items: items,
+          loader: loader,
+          onRemoved: (item) {
+            removed.add(item);
+            onRemovedHook?.call(item);
+          },
+          onReauthenticate: () => reauthentications++,
+        ),
       ),
     ),
   );
@@ -250,11 +272,18 @@ Future<_Harness> _mount(
   WidgetTester tester,
   List<PhotosTimelineBucketItem> items, [
   Map<String, StubeProblem> failures = const {},
+  bool preload = false,
+  void Function(_Harness h)? beforeMount,
 ]) async {
   _phone(tester);
   final source = (await tester.runAsync(() => _Source.create(failures)))!;
   final h = _Harness(items, source);
-  addTearDown(h.loader.dispose);
+  if (preload) {
+    // The loader holds every outcome before the widget first looks.
+    items.forEach(h.loader.demand);
+    await _settle(tester, h);
+  }
+  beforeMount?.call(h);
   await tester.pumpWidget(h.widget);
   await _settle(tester, h);
   return h;
@@ -391,5 +420,115 @@ void main() {
     expect(h.loader.imageFor(items[1]), isNotNull);
     expect(h.reauthentications, 1);
     expect(tester.takeException(), isNull);
+  });
+
+  group('failure reports belong to the current loader', () {
+    final items = [for (var i = 1; i <= 3; i++) _item(i)];
+
+    Future<_Source> source(
+      WidgetTester tester, [
+      Map<String, StubeProblem> failures = const {},
+    ]) async => (await tester.runAsync(() => _Source.create(failures)))!;
+
+    /// A loader that already holds its outcomes when the widget meets it.
+    Future<PhotosLibraryThumbnailLoader> preloaded(
+      WidgetTester tester,
+      _Harness h,
+      Map<String, StubeProblem> failures,
+    ) async {
+      final loader = h.loaderFor(await source(tester, failures));
+      items.forEach(loader.demand);
+      for (var i = 0; i < 100 && (loader.inFlight > 0 || i < 5); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      return loader;
+    }
+
+    Future<void> swapTo(
+      WidgetTester tester,
+      _Harness h,
+      PhotosLibraryThumbnailLoader loader,
+    ) async {
+      h.loader = loader;
+      h.rebuild();
+      await tester.pump();
+      await _settle(tester, h);
+    }
+
+    testWidgets(
+      'month_thumbnails_replacement_loader_forwards_its_own_removal',
+      (tester) async {
+        final failures = {_key(items[0], 'v1'): _problem(_forbidden, 403)};
+        final h = await _mount(tester, items, failures);
+        expect(h.removed, [items[0]]);
+
+        final b = await preloaded(tester, h, failures);
+        await swapTo(tester, h, b);
+
+        expect(h.removed, [items[0], items[0]], reason: 'once more, for B');
+      },
+    );
+
+    testWidgets(
+      'month_thumbnails_replacement_loader_forwards_its_own_reauthentication',
+      (tester) async {
+        final failures = {
+          _key(items[0], 'v1'): _problem(_unauthenticated, 401),
+        };
+        final h = await _mount(tester, items, failures);
+        expect(h.reauthentications, 1);
+
+        final b = await preloaded(tester, h, failures);
+        await swapTo(tester, h, b);
+
+        expect(h.reauthentications, 2);
+      },
+    );
+
+    for (final key in ['a', 'b']) {
+      testWidgets('month_thumbnails_reset_inside_on_removed_drops_stale_events'
+          '_${key == 'a' ? 'same' : 'other'}_account', (tester) async {
+        final failures = {
+          _key(items[0], 'v1'): _problem(_forbidden, 403),
+          _key(items[1], 'v1'): _problem(_notFound, 404),
+          _key(items[2], 'v1'): _problem(_unauthenticated, 401),
+        };
+        final fresh = await source(tester, {
+          _key(items[0], 'v1'): _problem(_forbidden, 403),
+        });
+        final h = await _mount(tester, items, failures, true, (h) {
+          h.onRemovedHook = (item) {
+            h.onRemovedHook = null;
+            h.loader.reset(accountKey: key, fetch: fresh.fetch);
+          };
+        });
+
+        expect(h.removed, [items[0], items[0]], reason: 'Y never, X again');
+        expect(h.reauthentications, 1, reason: 'none from the old generation');
+      });
+    }
+
+    testWidgets('month_thumbnails_swap_inside_on_removed_drops_stale_events', (
+      tester,
+    ) async {
+      final failures = {
+        _key(items[0], 'v1'): _problem(_forbidden, 403),
+        _key(items[1], 'v1'): _problem(_notFound, 404),
+      };
+      final b = (await source(tester));
+      final h = await _mount(tester, items, failures, true, (h) {
+        final loaderB = h.loaderFor(b);
+        h.onRemovedHook = (item) {
+          h.onRemovedHook = null;
+          h.loader = loaderB;
+          h.rebuild();
+        };
+      });
+
+      expect(h.removed, [items[0]], reason: 'nothing from A after the swap');
+      expect(h.reauthentications, 0);
+    });
   });
 }
