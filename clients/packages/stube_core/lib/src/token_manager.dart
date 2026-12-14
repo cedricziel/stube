@@ -125,12 +125,17 @@ class TokenManager {
   String? _accessToken;
   DateTime? _expiresAt;
   String? _household;
+  bool _serverConfirmedRevocation = false;
 
   /// The household the current access token is bound to, from its `hh` claim.
   String? get household => _household;
 
   /// The access token this isolate holds; never persisted.
   String? get accessToken => _accessToken;
+
+  /// Whether this manager has observed the server reject its refresh token
+  /// with `invalid_grant`; temporary refresh failures never set this.
+  bool get serverConfirmedRevocation => _serverConfirmedRevocation;
 
   /// When [accessToken] expires, when one is held.
   DateTime? get accessTokenExpiresAt => _expiresAt;
@@ -249,6 +254,7 @@ class TokenManager {
       }
       await _end(steps, committed: true);
       _accessToken = tokens.accessToken;
+      _serverConfirmedRevocation = false;
       _expiresAt = tokens.expiresAt;
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
@@ -383,6 +389,7 @@ class TokenManager {
       }
       final expiresIn = json?['expires_in'];
       _accessToken = access;
+      _serverConfirmedRevocation = false;
       _expiresAt = _clock().add(
         Duration(seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0),
       );
@@ -552,6 +559,7 @@ class TokenManager {
   /// `invalid_grant` again and retries the delete. Nothing about the token is
   /// kept in the failure or logged.
   Future<void> _revoked() async {
+    _serverConfirmedRevocation = true;
     try {
       try {
         await _secrets.delete(_refreshKey);

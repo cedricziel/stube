@@ -178,6 +178,7 @@ void main() {
     List<Server>? restoreServers,
     http.Client? httpClient,
     BrowserAuthenticator? browser,
+    DateTime Function()? now,
   }) async {
     final actualRestore = realRestore
         ? await real(
@@ -206,6 +207,7 @@ void main() {
         browser: browser,
         openStorage: phone.open,
         secrets: phone.secrets,
+        now: now,
         lockTimeout: const Duration(milliseconds: 200),
         selectionLog: selectionLogs?.add,
         selectionWrite: (file, contents) async {
@@ -298,6 +300,83 @@ void main() {
   }
 
   String label(String who, [String origin = home]) => '$who on $origin';
+  Future<void> checkConfirmedRevocationCleanupFailure(
+    WidgetTester tester, {
+    required bool failFollowupRead,
+    bool blocked = false,
+  }) async {
+    final [seededAlex, bea] = await pair(tester);
+    final tokenClient = MockClient(
+      (_) async => http.Response('{"error":"invalid_grant"}', 400),
+    );
+    final tokens = TokenManager.forAccount(
+      server: seededAlex.server.origin,
+      accountId: seededAlex.record.accountId,
+      secrets: phone.secrets,
+      httpClient: tokenClient,
+      tokenEndpoint: seededAlex.server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: Directory('${phone.accounts.path}/locks'),
+    );
+    await real(
+      tester,
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: 'expired-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(
+          subject: seededAlex.record.accountId,
+          sessionId: 'session-revoked-alex',
+          household: 'stube:identity:household:home',
+        ),
+        server: seededAlex.server.origin,
+      ),
+    );
+    final alex = AccountSession(
+      record: seededAlex.record,
+      server: seededAlex.server,
+      tokens: tokens,
+    );
+    // The failed invalid_grant cleanup is followed by either an SDK read error
+    // or a second delete error in AccountSessions.signOut.
+    phone.secrets.failDeletes = true;
+    if (failFollowupRead) phone.secrets.failReadOnCall = 2;
+    final appClient = MockClient((_) async => http.Response('{}', 500));
+    await start(tester, [alex, bea], httpClient: appClient);
+    if (blocked) {
+      restored.signOutOutcome = const AccountSignOutBlocked(
+        SignOutBlock.accountLocked,
+      );
+    }
+    await tester.tap(find.text('Load albums'));
+    await tester.pump();
+    await settle(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(storedSignOutRecovery()['status'], 'revokedSecret');
+    expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(alex.record.accountKey)),
+      reason: 'the UI must suppress the confirmed revoked secret even when local cleanup fails',
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [alex, bea], preserveSelection: true);
+    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.textContaining('server ended this session'), findsOneWidget);
+    expect(find.textContaining('Open Alex'), findsNothing);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+    tokenClient.close();
+    appClient.close();
+  }
+
   String semanticsText(WidgetTester tester) => tester
       .binding
       .renderViews
@@ -2137,6 +2216,248 @@ void main() {
     expect(find.textContaining('Open Bea'), findsOneWidget);
     expect(restored.signOutCalls, 1);
   });
+
+  testWidgets('terminal_album_auth_failure_drains_after_rejected_switch', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    await start(tester, [alex, bea]);
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, restored.targetStarted);
+
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    await screen.onAuthenticationFailure!(alex);
+    expect(restored.signOutCalls, 0);
+
+    restored.targetResult.complete(const RestoreResult(sessions: []));
+    await settle(
+      tester,
+      done: () =>
+          restored.signOutCalls == 1 &&
+          find.text('Sign in').evaluate().isNotEmpty,
+    );
+    expect(restored.signOutCalls, 1);
+    expect(
+      phone.secrets.values.keys,
+      isNot(contains(phone.secretKeyOf(alex.record.accountId))),
+    );
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(bea.record.accountKey)),
+    );
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+  });
+
+  testWidgets('app_root_retry_deadline_follows_account_across_switches', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      final cursor = request.url.queryParameters['cursor'];
+      if (request.url.origin == home) {
+        if (cursor == 'next') {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:rate-limited',
+              'title': 'Slow down',
+              'status': 429,
+            }),
+            429,
+            headers: {
+              'content-type': 'application/problem+json',
+              'retry-after': '30',
+            },
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'count': 1,
+                'description': '',
+                'id': 'album-alex',
+                'role': 'owner',
+                'shared': false,
+                'title': 'Alex albums',
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
+            ],
+            'next_cursor': 'next',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'items': [
+            {
+              'count': 1,
+              'description': '',
+              'id': 'album-bea',
+              'role': 'owner',
+              'shared': false,
+              'title': 'Bea albums',
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+          ],
+          'next_cursor': null,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    await start(
+      tester,
+      [alex, bea],
+      httpClient: client,
+      now: tester.binding.clock.now,
+    );
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    await tester.tap(find.text('Load more albums'));
+    await settle(tester);
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect(requests, hasLength(2));
+
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, restored.targetStarted);
+    restored.targetFreshResult = RestoreResult(sessions: [bea]);
+    restored.targetResult.complete(restored.targetFreshResult!);
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    expect(find.text('Bea albums'), findsOneWidget);
+    expect(requests, hasLength(3), reason: 'B is not gated by A’s deadline');
+
+    await picker(tester);
+    await tester.tap(find.text(label('Alex')));
+    await revalidationStarted(tester, restored.targetStarted);
+    restored.targetFreshResult = RestoreResult(sessions: [alex]);
+    restored.targetResult.complete(restored.targetFreshResult!);
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+    );
+    expect(find.text('Try again later'), findsOneWidget);
+    expect(find.text('Load albums'), findsNothing);
+    expect(requests, hasLength(3), reason: 'A cannot request before expiry');
+
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text('Load albums'), findsOneWidget);
+    await tester.tap(find.text('Load albums'));
+    await settle(tester);
+    expect(requests, hasLength(4));
+    expect(requests.last.headers['authorization'], 'Bearer $accessToken');
+    expect(requests.last.url.queryParameters['cursor'], isNull);
+    client.close();
+  });
+
+  testWidgets('invalid_grant_owner_list_uses_production_app_root_sign_out', (
+    tester,
+  ) async {
+    final [seededAlex, bea] = await pair(tester);
+    final tokenClient = MockClient(
+      (_) async => http.Response('{"error":"invalid_grant"}', 400),
+    );
+    final tokens = TokenManager.forAccount(
+      server: seededAlex.server.origin,
+      accountId: seededAlex.record.accountId,
+      secrets: phone.secrets,
+      httpClient: tokenClient,
+      tokenEndpoint: seededAlex.server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: Directory('${phone.accounts.path}/locks'),
+    );
+    await real(
+      tester,
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: 'expired-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(
+          subject: seededAlex.record.accountId,
+          sessionId: 'session-revoked-alex',
+          household: 'stube:identity:household:home',
+        ),
+        server: seededAlex.server.origin,
+      ),
+    );
+    final alex = AccountSession(
+      record: seededAlex.record,
+      server: seededAlex.server,
+      tokens: tokens,
+    );
+    var apiRequests = 0;
+    final appClient = MockClient((_) async {
+      apiRequests++;
+      return http.Response('{}', 500);
+    });
+    await start(tester, [alex, bea], httpClient: appClient);
+    await tester.tap(find.text('Load albums'));
+    await tester.pump();
+    await settle(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+    );
+
+    expect(apiRequests, 0);
+    expect(tokens.serverConfirmedRevocation, isTrue);
+    expect(restored.signOutCalls, 1);
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(bea.record.accountKey)),
+    );
+    expect(
+      phone.secrets.values.keys,
+      isNot(contains(refreshTokenKey(alex.record.accountKey))),
+    );
+    expect(storedSignOutRecovery()['status'], 'completed');
+    expect(
+      find.textContaining('Signed out. Choose an account'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [bea], preserveSelection: true);
+    expect(
+      find.textContaining('Signed out on this phone. Choose an account'),
+      findsOneWidget,
+    );
+    tokenClient.close();
+    appClient.close();
+  });
+
+  testWidgets(
+    'confirmed_invalid_grant_with_secret_delete_failure_stays_suppressed_after_relaunch',
+    (tester) =>
+        checkConfirmedRevocationCleanupFailure(tester, failFollowupRead: false),
+  );
+
+  testWidgets(
+    'confirmed_invalid_grant_with_followup_secret_read_failure_stays_suppressed_after_relaunch',
+    (tester) =>
+        checkConfirmedRevocationCleanupFailure(tester, failFollowupRead: true),
+  );
+
+  testWidgets(
+    'confirmed_invalid_grant_with_blocked_cleanup_does_not_claim_session_is_live',
+    (tester) => checkConfirmedRevocationCleanupFailure(
+      tester,
+      failFollowupRead: false,
+      blocked: true,
+    ),
+  );
 
   testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (
     tester,

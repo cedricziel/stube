@@ -29,6 +29,7 @@ class StubeApp extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.now,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -67,6 +68,9 @@ class StubeApp extends StatefulWidget {
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
 
+  /// Clock used by session-scoped owner album retry deadlines.
+  final DateTime Function()? now;
+
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
 
@@ -97,6 +101,7 @@ class _StubeAppState extends State<StubeApp> {
         selectionWrite: widget.selectionWrite,
         selectionRead: widget.selectionRead,
         selectionAfterWrite: widget.selectionAfterWrite,
+        now: widget.now,
       ),
     );
   }

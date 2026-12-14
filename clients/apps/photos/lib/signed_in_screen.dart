@@ -1,7 +1,9 @@
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_albums_section.dart';
 import 'touch_target.dart';
 
 /// A saved account offered by the signed-in account picker.
@@ -17,6 +19,12 @@ class SignedInScreen extends StatelessWidget {
   /// Creates the screen for [session].
   const SignedInScreen({
     required this.session,
+    this.httpClient,
+    this.isSessionActive,
+    this.onAuthenticationFailure,
+    this.now,
+    this.retryDeadline,
+    this.onRetryAfter,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -26,6 +34,24 @@ class SignedInScreen extends StatelessWidget {
 
   /// The signed-in account.
   final AccountSession session;
+
+  /// The app's shared client for authenticated Photos requests.
+  final http.Client? httpClient;
+
+  /// Confirms requests and auth callbacks still belong to the active app session.
+  final bool Function(AccountSession session)? isSessionActive;
+
+  /// Routes an expired account through account-scoped sign-out and recovery.
+  final Future<void> Function(AccountSession session)? onAuthenticationFailure;
+
+  /// Clock used by album retry countdowns, with wall time as the default.
+  final DateTime Function()? now;
+
+  /// Latest session-scoped owner album retry deadline.
+  final DateTime? Function(AccountSession session)? retryDeadline;
+
+  /// Records a server retry deadline for this account and server.
+  final void Function(AccountSession session, DateTime deadline)? onRetryAfter;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -92,6 +118,24 @@ class SignedInScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (httpClient != null &&
+                    isSessionActive != null &&
+                    onAuthenticationFailure != null)
+                  StubeSettingsGroup(
+                    title: 'Albums',
+                    children: <Widget>[
+                      OwnerAlbumsSection(
+                        key: ObjectKey(session),
+                        session: session,
+                        httpClient: httpClient!,
+                        isSessionActive: isSessionActive!,
+                        onAuthenticationFailure: onAuthenticationFailure!,
+                        retryDeadline: retryDeadline ?? (_) => null,
+                        onRetryAfter: onRetryAfter ?? (_, _) {},
+                        now: now,
+                      ),
+                    ],
+                  ),
                 StubeSettingsGroup(
                   title: 'Backup',
                   children: const <Widget>[

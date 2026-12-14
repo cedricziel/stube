@@ -186,6 +186,7 @@ class AppRoot extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.now,
     super.key,
   });
 
@@ -223,6 +224,9 @@ class AppRoot extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// Clock used by session-scoped owner album retry deadlines.
+  final DateTime Function()? now;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -268,6 +272,8 @@ class AppRootState extends State<AppRoot> {
   /// own pop scope and by the address screen's `holdBack`, on first run too. Whoever sets it
   /// clears it when the action ends, however it ends.
   bool _saving = false;
+  AccountSession? _pendingAuthenticationFailure;
+  final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
@@ -297,7 +303,44 @@ class AppRootState extends State<AppRoot> {
     } else {
       _saving = saving;
     }
+    if (!saving) scheduleMicrotask(_drainPendingAuthenticationFailure);
   }
+
+  Future<void> _drainPendingAuthenticationFailure() async {
+    if (!mounted || _saving || _checking) return;
+    final session = _pendingAuthenticationFailure;
+    if (session == null) return;
+    _pendingAuthenticationFailure = null;
+    if (_isActiveSession(session)) {
+      await _signOut(session, authenticationFailure: true);
+    }
+  }
+
+  String _albumScope(AccountSession session) =>
+      '${canonicalOrigin(session.record.server)}\u0000${session.record.accountId}';
+
+  DateTime? _ownerAlbumRetryDeadline(AccountSession session) {
+    final key = _albumScope(session);
+    final deadline = _ownerAlbumRetryDeadlines[key];
+    if (deadline != null && !deadline.isAfter(_now)) {
+      _ownerAlbumRetryDeadlines.remove(key);
+      return null;
+    }
+    return deadline;
+  }
+
+  void _rememberOwnerAlbumRetryDeadline(
+    AccountSession session,
+    DateTime deadline,
+  ) {
+    final key = _albumScope(session);
+    final previous = _ownerAlbumRetryDeadlines[key];
+    if (previous == null || deadline.isAfter(previous)) {
+      _ownerAlbumRetryDeadlines[key] = deadline;
+    }
+  }
+
+  DateTime get _now => widget.now?.call() ?? DateTime.now();
 
   AccountSessions _newSessions(Directory base) {
     final factory = widget.createSessions;
@@ -1331,15 +1374,30 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
+  bool _isActiveSession(AccountSession session) =>
+      mounted &&
+      _page is _SignedIn &&
+      isCurrentSignOutSession(session, (_page as _SignedIn).session);
+
   /// Confirms the still-active session, persists its safe next route, then delegates all
   /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
-  Future<void> _signOut(AccountSession session) async {
+  Future<void> _authenticationFailure(AccountSession session) =>
+      _signOut(session, authenticationFailure: true);
+
+  Future<void> _signOut(
+    AccountSession session, {
+    bool authenticationFailure = false,
+  }) async {
     final page = _page;
-    if (_saving ||
-        _checking ||
-        page is! _SignedIn ||
-        !isCurrentSignOutSession(session, page.session)) {
+    if (page is! _SignedIn || !isCurrentSignOutSession(session, page.session)) {
       return;
+    }
+    if (_saving || _checking) {
+      if (authenticationFailure) _pendingAuthenticationFailure = session;
+      return;
+    }
+    if (identical(_pendingAuthenticationFailure, session)) {
+      _pendingAuthenticationFailure = null;
     }
     final turn = ++_choice;
     final store = _services!.selection;
@@ -1381,27 +1439,16 @@ class AppRootState extends State<AppRoot> {
     final wasAuthenticatedThisRun = _authenticatedThisRun.remove(
       session.record.accountKey,
     );
+    final serverConfirmedRevocation = session.tokens.serverConfirmedRevocation;
     SignOutRecoveryStatus? recoveryStatus;
     String? recoveryNotice;
     try {
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
-        final markerRestored = await rollbackAttempt();
-        if (markerRestored && wasAuthenticatedThisRun) {
-          _authenticatedThisRun.add(session.record.accountKey);
-        }
-        _show(
-          turn,
-          _signedIn(
-            session,
-            notice: switch (outcome.reason) {
-              SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
-              SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
-            },
-          ),
-        );
-      } else if (outcome case AccountSignOutPartial(:final leftover)) {
-        if (leftover == SignOutLeftover.secret) {
+        if (serverConfirmedRevocation) {
+          recoveryStatus = SignOutRecoveryStatus.revokedSecret;
+          recoveryNotice = 'The server ended this session, but Photos could not verify or remove its saved sign-out token. Choose an account or sign in again.';
+        } else {
           final markerRestored = await rollbackAttempt();
           if (markerRestored && wasAuthenticatedThisRun) {
             _authenticatedThisRun.add(session.record.accountKey);
@@ -1410,9 +1457,31 @@ class AppRootState extends State<AppRoot> {
             turn,
             _signedIn(
               session,
-              notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+              notice: switch (outcome.reason) {
+                SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
+                SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
+              },
             ),
           );
+        }
+      } else if (outcome case AccountSignOutPartial(:final leftover)) {
+        if (leftover == SignOutLeftover.secret) {
+          if (serverConfirmedRevocation) {
+            recoveryStatus = SignOutRecoveryStatus.revokedSecret;
+            recoveryNotice = 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.';
+          } else {
+            final markerRestored = await rollbackAttempt();
+            if (markerRestored && wasAuthenticatedThisRun) {
+              _authenticatedThisRun.add(session.record.accountKey);
+            }
+            _show(
+              turn,
+              _signedIn(
+                session,
+                notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+              ),
+            );
+          }
         } else {
           recoveryStatus = switch (leftover) {
             SignOutLeftover.revokedSecret =>
@@ -1429,10 +1498,11 @@ class AppRootState extends State<AppRoot> {
           };
         }
       } else if (outcome case AccountSignedOut(:final revoked)) {
-        recoveryStatus = revoked
+        final revocationConfirmed = revoked || serverConfirmedRevocation;
+        recoveryStatus = revocationConfirmed
             ? SignOutRecoveryStatus.completed
             : SignOutRecoveryStatus.revocationUnconfirmed;
-        recoveryNotice = revoked
+        recoveryNotice = revocationConfirmed
             ? 'Signed out. Choose an account to open or sign in again.'
             : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
       }
@@ -1703,6 +1773,12 @@ class AppRootState extends State<AppRoot> {
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,
+          httpClient: widget.httpClient,
+          isSessionActive: _isActiveSession,
+          onAuthenticationFailure: _authenticationFailure,
+          retryDeadline: _ownerAlbumRetryDeadline,
+          onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+          now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
           notice: notice,
           accountChoices: accountChoices,
