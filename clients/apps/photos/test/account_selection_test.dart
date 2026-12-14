@@ -316,6 +316,35 @@ void main() {
       },
     );
 
+    test(
+      'same_store_sign_in_after_safe_rollback_uses_the_restored_marker',
+      () async {
+        seed(account: 'alex');
+        final initial = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(initial);
+
+        final sameStore = AccountSelection(file, log: logged.add);
+        await sameStore.load();
+        final retry = await sameStore.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        expect(await sameStore.rollbackSignOut(retry), isTrue);
+        // No load here: rollback's completed write must refresh this store's read authority.
+        await sameStore.selectAfterSignIn('alex');
+
+        final relaunched = await AccountSelection(file, log: logged.add).load();
+        expect(relaunched.account, 'alex');
+        expect(relaunched.signOutRecovery, isNull);
+        expect(relaunched.suppressedAccounts, isEmpty);
+        expect(relaunched.revokedAccounts, isEmpty);
+        expect(relaunched.authenticatedAccounts, {'alex'});
+      },
+    );
+
     test('only_a_sign_in_selection_releases_a_revoked_account', () async {
       final attempt = await store.beginSignOut(
         'revoked',
@@ -811,6 +840,75 @@ void main() {
       expect(relaunched.authenticatedAccounts, isEmpty);
       expect(relaunched.signOutFences['alex'], newerAlex.marker.attemptId);
     });
+
+    test(
+      'bea_rollback_is_first_writer_after_a_displaced_stale_alex_release',
+      () async {
+        seed(account: 'alex');
+        final initial = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(initial);
+
+        var failReads = false;
+        final afterWriteStarted = Completer<void>();
+        final releaseAfterWrite = Completer<void>();
+        final adoptingRoot = AccountSelection(
+          file,
+          log: logged.add,
+          afterWrite: (_, _) async {
+            afterWriteStarted.complete();
+            await releaseAfterWrite.future;
+          },
+          readFile: (target) async {
+            if (failReads) {
+              throw const FileSystemException('temporary read failure');
+            }
+            return target.readAsString();
+          },
+        );
+        await adoptingRoot.load();
+        final heldWrite = adoptingRoot.followPending(_origin);
+        await afterWriteStarted.future;
+        final staleAdoptionSave = adoptingRoot.selectAfterSignIn('alex');
+
+        final alexRoot = AccountSelection(file, log: logged.add);
+        final newerAlex = await alexRoot.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        final beaRoot = AccountSelection(file, log: logged.add);
+        final beaAttempt = await beaRoot.beginSignOut(
+          'bea',
+          'https://bea.example.org',
+        );
+        expect(beaAttempt.previous, newerAlex.marker);
+
+        failReads = true;
+        releaseAfterWrite.complete();
+        await heldWrite;
+        await expectLater(
+          staleAdoptionSave,
+          throwsA(isA<SelectionUnavailable>()),
+        );
+        failReads = false;
+
+        // This is the first successful durable write after the stale release failed to read.
+        expect(await beaRoot.rollbackSignOut(beaAttempt), isTrue);
+        expect(await alexRoot.recordRevokedSignOut(newerAlex), isTrue);
+        final relaunched = await AccountSelection(file, log: logged.add).load();
+        expect(relaunched.signOutRecovery?.accountKey, 'alex');
+        expect(
+          relaunched.signOutRecovery?.attemptId,
+          newerAlex.marker.attemptId,
+        );
+        expect(relaunched.suppressedAccounts, {'alex'});
+        expect(relaunched.revokedAccounts, {'alex'});
+        expect(relaunched.authenticatedAccounts, isEmpty);
+        expect(relaunched.signOutFences['alex'], newerAlex.marker.attemptId);
+      },
+    );
 
     test('a_failed_reauthentication_release_is_applied_by_a_late_outcome_across_stores', () async {
       seed(account: 'alex');
