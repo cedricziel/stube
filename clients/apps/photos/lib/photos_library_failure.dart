@@ -120,6 +120,19 @@ PhotosLibraryFailure photosLibraryFailure(
         'Photos is unavailable',
         'Try again in a moment.',
       );
+    case 'urn:stube:problem:conflict':
+      // The problem view never shows Retry for this type, so the status
+      // carries an RFC 9457 `about:blank` problem that it will.
+      return PhotosLibraryShowStatus(
+        PhotosLibraryRetryable(
+          _safe(
+            error,
+            'Your library changed',
+            'Try again to load the latest version.',
+            type: 'about:blank',
+          ),
+        ),
+      );
     default:
       return _retryable(error, 'Something went wrong', 'Try again.');
   }
@@ -133,10 +146,15 @@ PhotosLibraryShowStatus _retryable(
   PhotosLibraryRetryable(_safe(error, title, detail)),
 );
 
-StubeProblem _safe(StubeProblem error, String title, String detail) {
+StubeProblem _safe(
+  StubeProblem error,
+  String title,
+  String detail, {
+  String? type,
+}) {
   final trace = error.extensions['trace_id'];
   return StubeProblem(
-    type: error.type,
+    type: type ?? error.type,
     title: title,
     status: error.status,
     detail: detail,
