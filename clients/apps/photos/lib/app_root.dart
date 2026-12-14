@@ -1331,6 +1331,11 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
+  bool _isActiveSession(AccountSession session) =>
+      mounted &&
+      _page is _SignedIn &&
+      isCurrentSignOutSession(session, (_page as _SignedIn).session);
+
   /// Confirms the still-active session, persists its safe next route, then delegates all
   /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
   Future<void> _signOut(AccountSession session) async {
@@ -1704,6 +1709,8 @@ class AppRootState extends State<AppRoot> {
         SignedInScreen(
           session: session,
           httpClient: widget.httpClient,
+          isSessionActive: _isActiveSession,
+          onAuthenticationFailure: _signOut,
           onSignOut: _signOut,
           notice: notice,
           accountChoices: accountChoices,

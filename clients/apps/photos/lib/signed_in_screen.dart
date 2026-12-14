@@ -20,6 +20,9 @@ class SignedInScreen extends StatelessWidget {
   const SignedInScreen({
     required this.session,
     this.httpClient,
+    this.isSessionActive,
+    this.onAuthenticationFailure,
+    this.now,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -32,6 +35,15 @@ class SignedInScreen extends StatelessWidget {
 
   /// The app's shared client for authenticated Photos requests.
   final http.Client? httpClient;
+
+  /// Confirms requests and auth callbacks still belong to the active app session.
+  final bool Function(AccountSession session)? isSessionActive;
+
+  /// Routes an expired account through account-scoped sign-out and recovery.
+  final Future<void> Function(AccountSession session)? onAuthenticationFailure;
+
+  /// Clock used by album retry countdowns, with wall time as the default.
+  final DateTime Function()? now;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -98,14 +110,19 @@ class SignedInScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (httpClient case final client?)
+                if (httpClient != null &&
+                    isSessionActive != null &&
+                    onAuthenticationFailure != null)
                   StubeSettingsGroup(
                     title: 'Albums',
                     children: <Widget>[
                       OwnerAlbumsSection(
                         key: ObjectKey(session),
                         session: session,
-                        httpClient: client,
+                        httpClient: httpClient!,
+                        isSessionActive: isSessionActive!,
+                        onAuthenticationFailure: onAuthenticationFailure!,
+                        now: now,
                       ),
                     ],
                   ),

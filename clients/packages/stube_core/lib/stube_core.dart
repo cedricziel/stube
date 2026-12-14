@@ -1,6 +1,9 @@
 /// Shared foundation for the Stube apps.
 library;
 
+export 'package:stube_api/stube_api.dart'
+    show PhotosAlbumPage, PhotosAlbumSummary, StubeProblem;
+
 export 'src/account_directory.dart';
 export 'src/account_record.dart';
 export 'src/account_sessions.dart';
@@ -10,6 +13,7 @@ export 'src/household_scope.dart';
 export 'src/lock_file.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
+export 'src/owner_album_list_client.dart';
 export 'src/secret_store.dart';
 export 'src/server.dart';
 export 'src/server_info.dart';

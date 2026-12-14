@@ -27,13 +27,16 @@ void main() {
     WidgetTester tester, {
     String account = subject,
     String token = accessToken,
+    FakeSecrets? secrets,
+    http.Client? tokenClient,
   }) async {
     final server = serverAt(home);
     final tokens = TokenManager.forAccount(
       server: server.origin,
       accountId: account,
-      secrets: FakeSecrets(),
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
+      secrets: secrets ?? FakeSecrets(),
+      httpClient:
+          tokenClient ?? MockClient((_) async => http.Response('{}', 500)),
       tokenEndpoint: server.metadata!.tokenEndpoint,
       clientId: 'stube-app-photos',
       lockDirectory: locks,
@@ -65,14 +68,33 @@ void main() {
     );
   }
 
+  http.Response unauthenticated() => http.Response(
+    jsonEncode({
+      'type': 'urn:stube:problem:unauthenticated',
+      'title': 'Sign in required',
+      'status': 401,
+    }),
+    401,
+    headers: {'content-type': 'application/problem+json'},
+  );
+
   Future<void> pump(
     WidgetTester tester,
     AccountSession session,
-    http.Client client,
-  ) => tester.pumpWidget(
+    http.Client client, {
+    bool Function(AccountSession session)? isSessionActive,
+    Future<void> Function(AccountSession session)? onAuthenticationFailure,
+    DateTime Function()? now,
+  }) => tester.pumpWidget(
     MaterialApp(
       theme: StubeTheme.light(),
-      home: SignedInScreen(session: session, httpClient: client),
+      home: SignedInScreen(
+        session: session,
+        httpClient: client,
+        isSessionActive: isSessionActive ?? (_) => true,
+        onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
+        now: now,
+      ),
     ),
   );
 
@@ -99,6 +121,14 @@ void main() {
     await settle(tester);
   }
 
+  Finder refreshButton() => find.ancestor(
+    of: find.byIcon(Icons.refresh),
+    matching: find.byType(IconButton),
+  );
+
+  Future<void> loadAlbums(WidgetTester tester) =>
+      tapAndSettle(tester, find.text('Load albums'));
+
   testWidgets('loads_owner_albums_by_cursor', (tester) async {
     final requests = <http.Request>[];
     final client = MockClient((request) async {
@@ -107,6 +137,7 @@ void main() {
     });
     final active = await session(tester);
     await pump(tester, active, client);
+    await loadAlbums(tester);
     await settle(tester);
 
     expect(find.text('Family'), findsOneWidget);
@@ -122,12 +153,18 @@ void main() {
   testWidgets(
     'empty_owner_list_shows_standalone_state_without_create_affordance',
     (tester) async {
-      final client = MockClient((_) async => page([]));
+      var titles = <Map<String, Object?>>[];
+      final client = MockClient((_) async => page(titles));
       await pump(tester, await session(tester), client);
+      await loadAlbums(tester);
       await settle(tester);
       expect(find.text('No albums yet'), findsOneWidget);
       expect(find.textContaining('Create'), findsNothing);
       expect(find.text('Load more albums'), findsNothing);
+      expect(tester.widget<IconButton>(refreshButton()).onPressed, isNotNull);
+      titles = [album('a2', 'Newly shared')];
+      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      expect(find.text('Newly shared'), findsOneWidget);
       client.close();
     },
   );
@@ -158,7 +195,13 @@ void main() {
             )
           : page([album('a1', 'Family')]),
     );
-    await pump(tester, await session(tester), client);
+    await pump(
+      tester,
+      await session(tester),
+      client,
+      now: tester.binding.clock.now,
+    );
+    await loadAlbums(tester);
     await settle(tester);
     expect(find.text('Access denied'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
@@ -173,6 +216,195 @@ void main() {
     client.close();
   });
 
+  testWidgets('refresh_then_replay_401_signs_out_only_the_expired_account', (
+    tester,
+  ) async {
+    final secrets = FakeSecrets();
+    final tokenRequests = <http.Request>[];
+    final tokenClient = MockClient((request) async {
+      tokenRequests.add(request);
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access-refreshed',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      );
+    });
+    final expired = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+    );
+    final other = await session(
+      tester,
+      account: 'stube:identity:account:bea',
+      token: 'access-bea',
+      secrets: secrets,
+    );
+    final storage = FileAccountStorage(File('${locks.path}/accounts.json'));
+    await tester.runAsync(() async {
+      await storage.upsert(expired.record);
+      await storage.upsert(other.record);
+    });
+    final accountSessions = AccountSessions(
+      base: locks,
+      secrets: secrets,
+      hooks: const AccountSignOutHooks.none(),
+      httpClient: MockClient((_) async => http.Response('{}', 404)),
+    );
+    final requests = <http.Request>[];
+    var signOutCalls = 0;
+    AccountSession? expiredByAuth;
+    final client = MockClient((request) async {
+      requests.add(request);
+      return unauthenticated();
+    });
+    await pump(
+      tester,
+      expired,
+      client,
+      onAuthenticationFailure: (session) async {
+        signOutCalls++;
+        expiredByAuth = session;
+      },
+    );
+    await loadAlbums(tester);
+
+    expect(tokenRequests, hasLength(1));
+    expect(requests.map((request) => request.headers['authorization']), [
+      'Bearer $accessToken',
+      'Bearer access-refreshed',
+    ]);
+    expect(signOutCalls, 1);
+    expect(identical(expiredByAuth, expired), isTrue);
+    final outcome = await tester.runAsync(
+      () => accountSessions.signOut(expiredByAuth!),
+    );
+    expect(outcome, isA<AccountSignedOut>());
+    expect(expired.tokens.accessToken, isNull);
+    expect(other.tokens.accessToken, 'access-bea');
+    expect(
+      await secrets.read(refreshTokenKey(expired.record.accountKey)),
+      isNull,
+    );
+    expect(
+      await secrets.read(refreshTokenKey(other.record.accountKey)),
+      'refresh-stube:identity:account:bea',
+    );
+    final remaining = (await tester.runAsync(storage.load))!;
+    expect(remaining.map((record) => record.accountKey), [
+      other.record.accountKey,
+    ]);
+    tokenClient.close();
+    client.close();
+  });
+
+  Future<void> staleReplayDoesNotSignOutReplacement(
+    WidgetTester tester, {
+    required bool sameAccount,
+  }) async {
+    final secrets = FakeSecrets();
+    final replayStarted = Completer<void>();
+    final replay = Completer<http.Response>();
+    final tokenClient = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'access_token': 'access-refreshed',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      ),
+    );
+    final old = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+    );
+    final replacement = await session(
+      tester,
+      account: sameAccount ? subject : 'stube:identity:account:bea',
+      token: 'access-new',
+      secrets: secrets,
+    );
+    final storage = FileAccountStorage(File('${locks.path}/accounts.json'));
+    await tester.runAsync(() async {
+      await storage.upsert(old.record);
+      await storage.upsert(replacement.record);
+    });
+    final client = MockClient((request) async {
+      switch (request.headers['authorization']) {
+        case 'Bearer $accessToken':
+          return unauthenticated();
+        case 'Bearer access-refreshed':
+          if (!replayStarted.isCompleted) replayStarted.complete();
+          return replay.future;
+        case 'Bearer access-new':
+          return page([album('new', 'Replacement account')]);
+        default:
+          return http.Response('unexpected token', 500);
+      }
+    });
+    var active = old;
+    var signOutCalls = 0;
+    await pump(
+      tester,
+      old,
+      client,
+      isSessionActive: (candidate) => identical(active, candidate),
+      onAuthenticationFailure: (session) async {
+        signOutCalls++;
+      },
+    );
+    await loadAlbums(tester);
+    await settle(tester, done: () => replayStarted.isCompleted);
+    expect(replayStarted.isCompleted, isTrue);
+
+    active = replacement;
+    await pump(
+      tester,
+      replacement,
+      client,
+      isSessionActive: (candidate) => identical(active, candidate),
+      onAuthenticationFailure: (session) async {
+        signOutCalls++;
+      },
+    );
+    await loadAlbums(tester);
+    replay.complete(unauthenticated());
+    await tester.pump();
+    await settle(tester);
+
+    expect(signOutCalls, 0);
+    expect(replacement.tokens.accessToken, 'access-new');
+    expect(
+      await secrets.read(refreshTokenKey(replacement.record.accountKey)),
+      sameAccount ? 'refresh-rotated' : 'refresh-stube:identity:account:bea',
+    );
+    expect(
+      (await tester.runAsync(storage.load))!.map((record) => record.accountKey),
+      sameAccount
+          ? [replacement.record.accountKey]
+          : [old.record.accountKey, replacement.record.accountKey],
+    );
+    tokenClient.close();
+    client.close();
+  }
+
+  testWidgets('old_account_replay_after_switch_cannot_end_new_session', (
+    tester,
+  ) async {
+    await staleReplayDoesNotSignOutReplacement(tester, sameAccount: false);
+  });
+
+  testWidgets('old_account_replay_after_same_account_replacement_is_ignored', (
+    tester,
+  ) async {
+    await staleReplayDoesNotSignOutReplacement(tester, sameAccount: true);
+  });
+
   testWidgets('retry_loads_failed_page', (tester) async {
     var secondPageFails = true;
     final client = MockClient((request) async {
@@ -183,12 +415,64 @@ void main() {
       return page([album('a1', 'Family')], cursor: 'next');
     });
     await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
     await settle(tester);
     await tapAndSettle(tester, find.text('Load more albums'));
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     secondPageFails = false;
     await tapAndSettle(tester, find.text('Retry'));
+    expect(find.text('Family'), findsOneWidget);
+    expect(find.text('Trips'), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('page_retry_after_gates_same_cursor_without_load_more', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.url.queryParameters['cursor'] == null) {
+        return page([album('a1', 'Family')], cursor: 'next');
+      }
+      if (requests.length == 2) {
+        return http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:rate-limited',
+            'title': 'Slow down',
+            'status': 429,
+          }),
+          429,
+          headers: {
+            'content-type': 'application/problem+json',
+            'retry-after': '30',
+          },
+        );
+      }
+      return page([album('a2', 'Trips')]);
+    });
+    await pump(
+      tester,
+      await session(tester),
+      client,
+      now: tester.binding.clock.now,
+    );
+    await loadAlbums(tester);
+    await settle(tester);
+    await tapAndSettle(tester, find.text('Load more albums'));
+
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect(find.text('Load more albums'), findsNothing);
+    expect(tester.widget<IconButton>(refreshButton()).onPressed, isNull);
+    await tester.pump(const Duration(seconds: 29));
+    expect(find.text('Retry in 1 s'), findsOneWidget);
+    expect(requests, hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Retry'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(requests, hasLength(3));
+    expect(requests.last.url.queryParameters['cursor'], 'next');
     expect(find.text('Trips'), findsOneWidget);
     client.close();
   });
@@ -199,6 +483,7 @@ void main() {
       (_) async => page(visible ? [album('a1', 'Family')] : []),
     );
     await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
     await settle(tester);
     expect(find.text('Family'), findsOneWidget);
     visible = false;
@@ -232,16 +517,22 @@ void main() {
       token: 'access-sam',
     );
     await pump(tester, first, client);
+    await loadAlbums(tester);
     await settle(tester);
     expect(find.text('Old account'), findsOneWidget);
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await pump(tester, second, client);
     await tester.pump();
+    expect(find.text('Old account'), findsNothing);
+    expect(find.text('Load more albums'), findsNothing);
     if (holdNewFirstPage) {
-      expect(find.text('Old account'), findsNothing);
-      expect(find.text('Load more albums'), findsNothing);
+      expect(find.text('Load albums'), findsOneWidget);
+      await tester.tap(find.text('Load albums'));
+      await tester.pump();
       expect(find.byType(StubeLoading), findsOneWidget);
+    } else {
+      await loadAlbums(tester);
     }
     oldPage.complete(page([album('late', 'Late old result')]));
     await tester.pump();
