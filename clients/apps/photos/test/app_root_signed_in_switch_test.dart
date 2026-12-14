@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
+import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'support/app_fixture.dart';
@@ -12,20 +14,39 @@ import 'support/app_fixture.dart';
 const _second = 'https://second.example.org';
 
 class _Restored extends AccountSessions {
-  _Restored(Directory base, SecretStore secrets, this.result)
-    : super(
-        base: base,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-      );
-  final RestoreResult result;
+  _Restored(
+    Directory base,
+    SecretStore secrets,
+    this.result, {
+    this.gate,
+    this.freshStarted,
+  }) : super(
+         base: base,
+         secrets: secrets,
+         hooks: const AccountSignOutHooks.none(),
+         restoreLockTimeout: const Duration(milliseconds: 60),
+         storageLockTimeout: const Duration(milliseconds: 60),
+       );
+  RestoreResult result;
+  RestoreResult? freshResult;
+  final Completer<void>? gate;
+  final Completer<void>? freshStarted;
+  var restores = 0;
   @override
-  Future<RestoreResult> restore(List<Server> servers) async => result;
+  Future<RestoreResult> restore(List<Server> servers) async {
+    final first = restores++ == 0;
+    if (first) return result;
+    if (!first && freshStarted?.isCompleted == false) freshStarted!.complete();
+    await gate?.future;
+    return freshResult ?? result;
+  }
 }
 
 void main() {
   late Phone phone;
   late AccountSession base;
+  late AccountSession beaSession;
+  late _Restored restored;
   var writes = 0;
   setUp(() async => phone = await Phone.create());
   tearDown(() => phone.dispose());
@@ -60,7 +81,19 @@ void main() {
     List<UnavailableAccount> unavailable = const [],
     bool unreadable = false,
     bool failWrite = false,
+    bool realRestore = false,
+    String? selectedAccount,
+    Completer<void>? gate,
+    Completer<void>? freshStarted,
   }) async {
+    final actualRestore = realRestore
+        ? await real(
+            tester,
+            () => phone
+                .sessions(lock: const Duration(milliseconds: 60))
+                .restore([serverAt(home), serverAt(_second)]),
+          )
+        : null;
     phone.accounts.createSync(recursive: true);
     if (unreadable) {
       if (selectionFile().existsSync()) selectionFile().deleteSync();
@@ -68,7 +101,7 @@ void main() {
     } else {
       selectionFile().writeAsStringSync(
         jsonEncode({
-          'account': accounts.first.record.accountKey,
+          'account': selectedAccount ?? accounts.first.record.accountKey,
           'pendingServer': null,
         }),
       );
@@ -85,11 +118,17 @@ void main() {
           if (failWrite) throw const SelectionWriteException();
           await file.writeAsString(contents);
         },
-        createSessions: (folder) => _Restored(
-          folder,
-          phone.secrets,
-          RestoreResult(sessions: accounts, unavailable: unavailable),
-        ),
+        createSessions: (folder) {
+          restored = _Restored(
+            folder,
+            phone.secrets,
+            actualRestore ??
+                RestoreResult(sessions: accounts, unavailable: unavailable),
+            gate: gate,
+            freshStarted: freshStarted,
+          );
+          return restored;
+        },
       ),
     );
     await settle(tester);
@@ -101,15 +140,46 @@ void main() {
       tester,
       () => phone.seed(servers: [serverAt(home), serverAt(_second)]),
     ))!;
-    return [
-      account('alex', name: 'Alex'),
-      account('bea', origin: _second, name: 'Bea'),
-    ];
+    final second = await real(
+      tester,
+      () => phone.sessions().adopt(
+        serverAt(_second),
+        signedIn(account: 'stube:identity:account:bea', name: 'Bea'),
+      ),
+    );
+    beaSession = (second as SessionAdopted).session;
+    return [base, beaSession];
   }
+
+  Future<RestoreResult> restoreFromDisk(WidgetTester tester) => real(
+    tester,
+    () => phone.sessions(lock: const Duration(milliseconds: 60)).restore([
+      serverAt(home),
+      serverAt(_second),
+    ]),
+  );
 
   Future<void> picker(WidgetTester tester) async {
     await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> finishRestore(
+    WidgetTester tester, {
+    bool Function()? done,
+  }) async {
+    await tester.pump();
+    await elapse(tester);
+    await settle(tester, done: done);
+  }
+
+  Future<void> revalidationStarted(
+    WidgetTester tester,
+    Completer<void> started,
+  ) async {
+    await tester.pump();
+    await elapse(tester);
+    expect(started.isCompleted, isTrue);
   }
 
   String label(String who, [String origin = home]) => '$who on $origin';
@@ -126,6 +196,12 @@ void main() {
     await start(tester, [alex, bea]);
     final before = selectionFile().readAsStringSync();
     await picker(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+
+    await picker(tester);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Signed in as Alex'), findsOneWidget);
@@ -133,13 +209,21 @@ void main() {
 
     await picker(tester);
     await tester.tap(find.text(label('Bea', _second)));
-    await settle(
+    await finishRestore(
       tester,
       done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
     );
     await elapse(tester);
     expect(find.text('Signed in as Bea'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
+    await tester.pumpWidget(const SizedBox());
+    await start(
+      tester,
+      [alex, bea],
+      realRestore: true,
+      selectedAccount: bea.record.accountKey,
+    );
+    expect(find.text('Signed in as Bea'), findsOneWidget);
   });
 
   testWidgets('unavailable_and_unreadable_choices_keep_current_account', (
@@ -197,11 +281,107 @@ void main() {
     expect(stored()['account'], alex.record.accountKey);
   });
 
+  testWidgets('revalidation_rejects_a_target_whose_token_was_removed', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, started);
+    phone.secrets.values.remove(refreshTokenKey(bea.record.accountKey));
+    restored.freshResult = await restoreFromDisk(tester);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .textContaining("isn't available to switch")
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+  });
+
+  testWidgets('revalidation_rejects_a_target_locked_after_restore', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+    final key = base64Url
+        .encode(utf8.encode(bea.record.accountKey))
+        .replaceAll('=', '');
+    LockFile? lock;
+    try {
+      await picker(tester);
+      await tester.tap(find.text(label('Bea', _second)));
+      await revalidationStarted(tester, started);
+      lock = await real(
+        tester,
+        () => LockFile.acquire(
+          File('${phone.accounts.path}/locks/$key.lock'),
+          timeout: const Duration(milliseconds: 60),
+        ),
+      );
+      restored.freshResult = await restoreFromDisk(tester);
+      gate.complete();
+      await finishRestore(
+        tester,
+        done: () => find
+            .textContaining("isn't available to switch")
+            .evaluate()
+            .isNotEmpty,
+      );
+    } finally {
+      if (lock != null) await real(tester, lock.release);
+    }
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+  });
+
+  testWidgets('repeated_selection_during_revalidation_opens_once', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    restored.freshResult = await restoreFromDisk(tester);
+    await tester.pumpAndSettle();
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    expect(screen.busy, isFalse);
+    final select = screen.accountChoices
+        .singleWhere((choice) => choice.accountKey == bea.record.accountKey)
+        .onSelected!;
+    select();
+    select();
+    await revalidationStarted(tester, started);
+    expect(restored.restores, 2);
+    expect(writes, 0);
+    restored.freshResult = await restoreFromDisk(tester);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    expect(restored.restores, 2);
+    expect(writes, 1);
+  });
+
   testWidgets('email_disambiguation_privacy_and_compact_accessibility', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(640, 1280);
     tester.view.devicePixelRatio = 2;
+    tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 56);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
@@ -221,7 +401,7 @@ void main() {
     );
     final duplicate = account(
       'duplicate',
-      name: 'Alex',
+      name: 'Al\u200Bex',
       email: 'alex-one@example.org',
     );
     final bea = account(
@@ -230,7 +410,16 @@ void main() {
       name: 'Bea',
       email: 'bea@example.org',
     );
-    await start(tester, [alex, other, duplicate, bea]);
+    final many = [
+      for (var i = 0; i < 10; i++)
+        account(
+          'member-$i',
+          origin: _second,
+          name: 'Member $i',
+          email: 'member$i@example.org',
+        ),
+    ];
+    await start(tester, [alex, other, duplicate, bea, ...many]);
     final mainText = find
         .byType(Text)
         .evaluate()
@@ -241,10 +430,25 @@ void main() {
 
     final distinct = label('Alex (alex-two@example.org)');
     final ambiguous = label('Alex (alex-one@example.org)');
+    final explanation =
+        'This account looks like another saved account and cannot be distinguished.';
     final sheet = find.byType(Scrollable).last;
+    expect(find.text(distinct).hitTestable(), findsOneWidget);
+    final firstRect = tester.getRect(find.text(distinct));
+    expect(firstRect.top, greaterThanOrEqualTo(24));
+    expect(firstRect.bottom, lessThanOrEqualTo(612));
     for (final choice in [distinct, ambiguous, label('Bea', _second)]) {
       await tester.scrollUntilVisible(find.text(choice), 80, scrollable: sheet);
+      await tester.ensureVisible(find.text(choice));
+      await tester.pumpAndSettle();
       expect(find.text(choice), findsOneWidget);
+      if (choice != ambiguous) {
+        expect(find.text(choice).hitTestable(), findsOneWidget);
+      } else {
+        await tester.ensureVisible(find.text(explanation));
+        await tester.pumpAndSettle();
+        expect(semanticsText(tester), contains('cannot be'));
+      }
       expect(
         tester
             .getSize(
@@ -257,15 +461,15 @@ void main() {
         greaterThanOrEqualTo(48),
       );
     }
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    for (var i = 0; i < 5 && cancel.evaluate().isEmpty; i++) {
+      await tester.drag(sheet, const Offset(0, -400));
+      await tester.pumpAndSettle();
+    }
+    expect(cancel.hitTestable(), findsOneWidget);
+    expect(tester.getSize(cancel).height, greaterThanOrEqualTo(48));
+    expect(tester.getRect(cancel).bottom, lessThanOrEqualTo(612));
     expect(find.text('bea@example.org'), findsNothing);
-    final explanation =
-        'This account looks like another saved account and cannot be distinguished.';
-    await tester.scrollUntilVisible(
-      find.text(explanation),
-      80,
-      scrollable: sheet,
-    );
-    expect(semanticsText(tester), contains('cannot be'));
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.widgetWithText(TextButton, 'Switch account')).height,

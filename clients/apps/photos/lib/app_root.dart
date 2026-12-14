@@ -892,11 +892,14 @@ class AppRootState extends State<AppRoot> {
       for (final account in unavailable)
         if (seen.add(account.record.accountKey)) (account.record, null),
     ];
+    String clean(String? value) => (value ?? '')
+        .replaceAll(RegExp(r'[\u00ad\u200b\u2060\ufeff]'), '')
+        .trim();
     String label(AccountRecord record, {bool email = false}) {
-      final name = record.name?.trim();
-      final savedEmail = record.email?.trim();
-      final who = name == null || name.isEmpty ? 'Account' : name;
-      return '$who${email && savedEmail?.isNotEmpty == true && savedEmail != name ? ' ($savedEmail)' : ''} on ${canonicalOrigin(record.server)}';
+      final name = clean(record.name);
+      final savedEmail = clean(record.email);
+      final who = name.isEmpty ? 'Account' : name;
+      return '$who${email && savedEmail.isNotEmpty && savedEmail != name ? ' ($savedEmail)' : ''} on ${canonicalOrigin(record.server)}';
     }
 
     final bases = [for (final entry in entries) label(entry.$1)];
@@ -910,6 +913,7 @@ class AppRootState extends State<AppRoot> {
     return [
       for (var i = 1; i < entries.length; i++)
         (
+          accountKey: entries[i].$1.accountKey,
           label: labels[i],
           explanation: entries[i].$2 == null
               ? "This account isn't available right now."
@@ -929,12 +933,12 @@ class AppRootState extends State<AppRoot> {
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
-  Future<void> _openAccount(AccountSession session) async {
-    if (_saving) {
+  Future<void> _openAccount(AccountSession session, {int? turn}) async {
+    if (_saving && turn == null) {
       return;
     }
     _saving = true;
-    final turn = ++_choice;
+    turn ??= ++_choice;
     _restoredSessions = [
       for (final existing in _restoredSessions)
         if (existing.record.accountKey != session.record.accountKey) existing,
@@ -964,30 +968,73 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
-  Future<void> _switchAccount(AccountSession session) async {
+  Future<void> _switchAccount(AccountSession selected) async {
     if (_saving || _checking || _page is! _SignedIn) {
       return;
     }
     final current = _page as _SignedIn;
     final turn = ++_choice;
     _setSaving(true);
-    final readable = await _services!.selection.ensureReadable();
-    if (!_isCurrent(turn)) {
-      _setSaving(false);
-      return;
-    }
-    if (!readable) {
-      _setSaving(false);
-      setState(
-        () => _page = _signedIn(
+    try {
+      if (!await _services!.selection.ensureReadable()) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: "Couldn't read the saved account choice. This account wasn't switched.",
+          ),
+        );
+        return;
+      }
+      if (!_isCurrent(turn)) return;
+      final result = await _services!.sessions.restore(
+        _services!.registry.servers,
+      );
+      if (!_isCurrent(turn)) return;
+      AccountSession? fresh;
+      for (final session in result.sessions) {
+        if (session.record.accountKey == selected.record.accountKey) {
+          fresh = session;
+          break;
+        }
+      }
+      SignedInAccountChoice? freshChoice;
+      for (final choice in _switchChoices(
+        current.session,
+        result.sessions,
+        result.unavailable,
+      )) {
+        if (choice.accountKey == selected.record.accountKey) {
+          freshChoice = choice;
+          break;
+        }
+      }
+      if (result.storage != RestoreStorage.ok ||
+          fresh == null ||
+          freshChoice?.onSelected == null) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: "This account isn't available to switch to right now.",
+          ),
+        );
+        return;
+      }
+      _restoredSessions = result.sessions;
+      _unavailableAccounts = result.unavailable;
+      await _openAccount(fresh, turn: turn);
+    } on Object {
+      _show(
+        turn,
+        _signedIn(
           current.session,
-          notice: "Couldn't read the saved account choice. This account wasn't switched.",
+          notice: "Couldn't recheck this account. It wasn't switched.",
         ),
       );
-      return;
+    } finally {
+      _setSaving(false);
     }
-    _setSaving(false);
-    await _openAccount(session);
   }
 
   /// Leaves [from] for the address screen; the system's back comes back to it.

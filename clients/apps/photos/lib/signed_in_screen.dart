@@ -6,6 +6,7 @@ import 'touch_target.dart';
 
 /// A saved account offered by the signed-in account picker.
 typedef SignedInAccountChoice = ({
+  String accountKey,
   String label,
   String? explanation,
   VoidCallback? onSelected,
@@ -108,34 +109,55 @@ class SignedInScreen extends StatelessWidget {
   void _pickAccount(BuildContext context) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (context) => SafeArea(
-      child: ListView(
-        primary: false,
-        shrinkWrap: true,
-        padding: EdgeInsets.all(
-          Theme.of(context).extension<StubeTokens>()!.space4,
-        ),
-        children: [
-          for (final choice in accountChoices)
-            ListTile(
-              title: Text(choice.label),
-              subtitle: choice.explanation == null
-                  ? null
-                  : Text(choice.explanation!),
-              enabled: choice.onSelected != null && !busy,
-              onTap: choice.onSelected == null || busy
-                  ? null
-                  : () {
-                      Navigator.pop(context);
-                      choice.onSelected!();
-                    },
+    useSafeArea: true,
+    builder: (context) {
+      final tokens = Theme.of(context).extension<StubeTokens>()!;
+      final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+      return SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.9,
             ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: ListView(
+                      primary: false,
+                      shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      children: [
+                        for (final choice in accountChoices)
+                          ListTile(
+                            title: Text(choice.label),
+                            subtitle: choice.explanation == null
+                                ? null
+                                : Text(choice.explanation!),
+                            enabled: choice.onSelected != null && !busy,
+                            onTap: choice.onSelected == null || busy
+                                ? null
+                                : () {
+                                    Navigator.pop(context);
+                                    choice.onSelected!();
+                                  },
+                          ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ],
-      ),
-    ),
+        ),
+      );
+    },
   );
 }
