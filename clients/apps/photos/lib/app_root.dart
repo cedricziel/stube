@@ -503,6 +503,7 @@ class AppRootState extends State<AppRoot> {
       pendingServer: pending,
       signOutRecovery: stored.signOutRecovery,
       suppressedAccounts: suppressed,
+      signOutFences: stored.signOutFences,
     );
   }
 

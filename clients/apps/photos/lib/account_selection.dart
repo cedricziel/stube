@@ -18,6 +18,7 @@ class Selection {
     this.suppressedAccounts = const {},
     this.authenticatedAccounts = const {},
     this.revokedAccounts = const {},
+    this.signOutFences = const {},
   });
 
   /// Nothing chosen: the app falls back to its default order.
@@ -37,7 +38,8 @@ class Selection {
       other.signOutRecovery == signOutRecovery &&
       setEquals(other.suppressedAccounts, suppressedAccounts) &&
       setEquals(other.authenticatedAccounts, authenticatedAccounts) &&
-      setEquals(other.revokedAccounts, revokedAccounts);
+      setEquals(other.revokedAccounts, revokedAccounts) &&
+      mapEquals(other.signOutFences, signOutFences);
 
   @override
   int get hashCode => Object.hash(
@@ -47,6 +49,10 @@ class Selection {
     Object.hashAll(suppressedAccounts.toList()..sort()),
     Object.hashAll(authenticatedAccounts.toList()..sort()),
     Object.hashAll(revokedAccounts.toList()..sort()),
+    Object.hashAll([
+      for (final key in signOutFences.keys.toList()..sort())
+        Object.hash(key, signOutFences[key]),
+    ]),
   );
 
   /// A confirmed sign-out's durable instruction to require an explicit next choice.
@@ -60,6 +66,10 @@ class Selection {
 
   /// Accounts with a confirmed server revocation, even if a newer chooser owns the marker.
   final Set<String> revokedAccounts;
+
+  /// Latest sign-out attempt ID for each account, retained when another account replaces the
+  /// single recovery marker so delayed authentication releases cannot outrun newer intent.
+  final Map<String, String> signOutFences;
 }
 
 /// A durable, non-secret sign-out route. The origin is canonical and the key scopes it to one
@@ -170,10 +180,15 @@ class SelectionUnavailable implements Exception {
 }
 
 class _PendingAuthenticationRelease {
-  const _PendingAuthenticationRelease(this.accountKey, this.recovery);
+  const _PendingAuthenticationRelease(
+    this.accountKey,
+    this.intentFence,
+    this.legacyRecovery,
+  );
 
   final String accountKey;
-  final SignOutRecovery? recovery;
+  final String? intentFence;
+  final SignOutRecovery? legacyRecovery;
 }
 
 /// Whether [value] is a canonical origin: an http(s) address with a host and nothing after it,
@@ -339,6 +354,11 @@ class AccountSelection {
       _note('selection_invalid');
       return _lastReadable = _current = Selection.none;
     }
+    final recovery = _recovery(decoded['signOutRecovery']);
+    final signOutFences = _signOutFences(decoded['signOutFences']);
+    if (recovery?.attemptId case final attemptId?) {
+      signOutFences.putIfAbsent(recovery!.accountKey, () => attemptId);
+    }
     return _lastReadable = _current = Selection(
       account: _field(decoded['account'], 'selection_account_invalid', (v) {
         return v.trim().isNotEmpty;
@@ -348,7 +368,7 @@ class AccountSelection {
         'selection_pending_invalid',
         isCanonicalOrigin,
       ),
-      signOutRecovery: _recovery(decoded['signOutRecovery']),
+      signOutRecovery: recovery,
       suppressedAccounts: _suppressed(decoded['suppressedAccounts']),
       authenticatedAccounts: _accountKeys(
         decoded['authenticatedAccounts'],
@@ -358,6 +378,7 @@ class AccountSelection {
         decoded['revokedAccounts'],
         'selection_revoked_invalid',
       ),
+      signOutFences: signOutFences,
     );
   }
 
@@ -397,6 +418,28 @@ class AccountSelection {
     }
     if (invalid) _note(code);
     return keys;
+  }
+
+  Map<String, String> _signOutFences(Object? value) {
+    if (value == null) return {};
+    if (value is! Map) {
+      _note('selection_sign_out_fence_invalid');
+      return {};
+    }
+    final fences = <String, String>{};
+    for (final entry in value.entries) {
+      final key = entry.key;
+      final attemptId = entry.value;
+      if (key is String &&
+          key.trim().isNotEmpty &&
+          attemptId is String &&
+          attemptId.trim().isNotEmpty) {
+        fences[key] = attemptId;
+      } else {
+        _note('selection_sign_out_fence_invalid');
+      }
+    }
+    return fences;
   }
 
   SignOutRecovery? _recovery(Object? value) {
@@ -474,6 +517,7 @@ class AccountSelection {
         suppressedAccounts: suppressed,
         authenticatedAccounts: s.authenticatedAccounts,
         revokedAccounts: s.revokedAccounts,
+        signOutFences: s.signOutFences,
       );
     });
   }
@@ -485,9 +529,33 @@ class AccountSelection {
       return Future<void>.error(ArgumentError('An account key is needed.'));
     }
     final lastReadable = _lastReadable;
+    final intentFence = lastReadable?.signOutFences[accountKey];
+    final legacyRecovery = lastReadable?.signOutRecovery;
+    final capturedLegacyRecovery =
+        legacyRecovery?.accountKey == accountKey &&
+            legacyRecovery?.attemptId == null
+        ? legacyRecovery
+        : null;
     var pendingReleaseNeeded = false;
     await _change(
       (s) {
+        if (!_authenticationReleaseIsCurrent(
+          accountKey,
+          intentFence,
+          capturedLegacyRecovery,
+          s,
+        )) {
+          pendingReleaseNeeded = false;
+          return Selection(
+            account: s.account,
+            pendingServer: s.pendingServer,
+            signOutRecovery: s.signOutRecovery,
+            suppressedAccounts: s.suppressedAccounts,
+            authenticatedAccounts: s.authenticatedAccounts,
+            revokedAccounts: s.revokedAccounts,
+            signOutFences: s.signOutFences,
+          );
+        }
         final suppressed = {...s.suppressedAccounts};
         final recovery = s.signOutRecovery;
         if (recovery != null && needsReauthentication(recovery.status)) {
@@ -510,11 +578,16 @@ class AccountSelection {
           suppressedAccounts: suppressed,
           authenticatedAccounts: authenticated,
           revokedAccounts: revoked,
+          signOutFences: s.signOutFences,
         );
       },
-      onPersistenceFailure: (latest) {
+      onPersistenceFailure: (_) {
         if (pendingReleaseNeeded) {
-          _rememberAuthenticationRelease(accountKey, latest.signOutRecovery);
+          _rememberAuthenticationRelease(
+            accountKey,
+            intentFence,
+            capturedLegacyRecovery,
+          );
         }
       },
       onReadFailure: () {
@@ -524,7 +597,8 @@ class AccountSelection {
                 lastReadable.signOutRecovery?.accountKey == accountKey)) {
           _rememberAuthenticationRelease(
             accountKey,
-            lastReadable.signOutRecovery,
+            intentFence,
+            capturedLegacyRecovery,
           );
         }
       },
@@ -572,6 +646,7 @@ class AccountSelection {
               suppressedAccounts: suppressed,
               authenticatedAccounts: current.authenticatedAccounts,
               revokedAccounts: revoked,
+              signOutFences: current.signOutFences,
             ),
             current,
           );
@@ -603,6 +678,7 @@ class AccountSelection {
         suppressedAccounts: s.suppressedAccounts,
         authenticatedAccounts: s.authenticatedAccounts,
         revokedAccounts: s.revokedAccounts,
+        signOutFences: s.signOutFences,
       ),
     );
   }
@@ -615,6 +691,7 @@ class AccountSelection {
       suppressedAccounts: s.suppressedAccounts,
       authenticatedAccounts: s.authenticatedAccounts,
       revokedAccounts: s.revokedAccounts,
+      signOutFences: s.signOutFences,
     ),
   );
 
@@ -646,6 +723,7 @@ class AccountSelection {
         suppressedAccounts: suppressed,
         authenticatedAccounts: authenticated,
         revokedAccounts: s.revokedAccounts,
+        signOutFences: {...s.signOutFences, accountKey: marker.attemptId!},
         signOutRecovery: marker,
       );
     }, invalidatesAuthenticationFor: accountKey);
@@ -673,6 +751,7 @@ class AccountSelection {
           suppressedAccounts: effective.suppressedAccounts,
           authenticatedAccounts: effective.authenticatedAccounts,
           revokedAccounts: effective.revokedAccounts,
+          signOutFences: effective.signOutFences,
         );
         final contents = await _persist(next);
         _current = next;
@@ -721,6 +800,7 @@ class AccountSelection {
           suppressedAccounts: current.suppressedAccounts,
           authenticatedAccounts: current.authenticatedAccounts,
           revokedAccounts: current.revokedAccounts,
+          signOutFences: current.signOutFences,
           signOutRecovery: SignOutRecovery(
             accountKey: attempt.marker.accountKey,
             server: attempt.marker.server,
@@ -747,6 +827,7 @@ class AccountSelection {
       suppressedAccounts: s.suppressedAccounts,
       authenticatedAccounts: s.authenticatedAccounts,
       revokedAccounts: s.revokedAccounts,
+      signOutFences: s.signOutFences,
     ),
   );
 
@@ -798,14 +879,17 @@ class AccountSelection {
     for (final entry in pending.values) {
       final key = entry.accountKey;
       if (key == invalidatesAuthenticationFor ||
-          !_releaseIsCurrent(key, entry.recovery, latest.signOutRecovery)) {
+          !_releaseIsCurrent(entry, latest)) {
         continue;
       }
       suppressed.remove(key);
       authenticated.add(key);
       revoked.remove(key);
       if (recovery?.accountKey == key &&
-          _sameSignOutAttempt(recovery, entry.recovery)) {
+          (entry.intentFence != null
+              ? recovery?.attemptId == entry.intentFence
+              : entry.legacyRecovery != null &&
+                    _sameSignOutAttempt(recovery, entry.legacyRecovery))) {
         recovery = null;
       }
     }
@@ -816,16 +900,18 @@ class AccountSelection {
       suppressedAccounts: suppressed,
       authenticatedAccounts: authenticated,
       revokedAccounts: revoked,
+      signOutFences: selection.signOutFences,
     );
   }
 
   void _rememberAuthenticationRelease(
     String accountKey,
-    SignOutRecovery? recovery,
+    String? intentFence,
+    SignOutRecovery? legacyRecovery,
   ) {
     final path = file.absolute.path;
     (_pendingAuthenticationReleases[path] ??= {})[accountKey] =
-        _PendingAuthenticationRelease(accountKey, recovery);
+        _PendingAuthenticationRelease(accountKey, intentFence, legacyRecovery);
   }
 
   void _consumePendingAuthenticationReleases() {
@@ -834,12 +920,33 @@ class AccountSelection {
   }
 
   bool _releaseIsCurrent(
+    _PendingAuthenticationRelease release,
+    Selection latest,
+  ) {
+    final currentFence = latest.signOutFences[release.accountKey];
+    if (release.intentFence != null) {
+      return currentFence == release.intentFence &&
+          (latest.signOutRecovery?.accountKey != release.accountKey ||
+              latest.signOutRecovery?.attemptId == release.intentFence);
+    }
+    if (currentFence != null) return false;
+    final recovery = latest.signOutRecovery;
+    if (recovery?.accountKey == release.accountKey) {
+      return release.legacyRecovery != null &&
+          _sameSignOutAttempt(recovery, release.legacyRecovery);
+    }
+    return true;
+  }
+
+  bool _authenticationReleaseIsCurrent(
     String accountKey,
-    SignOutRecovery? captured,
-    SignOutRecovery? current,
-  ) =>
-      current?.accountKey != accountKey ||
-      _sameSignOutAttempt(current, captured);
+    String? intentFence,
+    SignOutRecovery? legacyRecovery,
+    Selection latest,
+  ) => _releaseIsCurrent(
+    _PendingAuthenticationRelease(accountKey, intentFence, legacyRecovery),
+    latest,
+  );
 
   bool _sameSignOutAttempt(SignOutRecovery? first, SignOutRecovery? second) {
     if (first == null || second == null) return first == second;
@@ -874,6 +981,11 @@ class AccountSelection {
             ..sort(),
         if (selection.revokedAccounts.isNotEmpty)
           'revokedAccounts': selection.revokedAccounts.toList()..sort(),
+        if (selection.signOutFences.isNotEmpty)
+          'signOutFences': {
+            for (final key in selection.signOutFences.keys.toList()..sort())
+              key: selection.signOutFences[key],
+          },
       };
       final encoded = jsonEncode(contents);
       await _writeFile(file, encoded);

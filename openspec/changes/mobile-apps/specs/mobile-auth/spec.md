@@ -203,7 +203,7 @@ An I/O failure reading `selection.json` SHALL show Retry before account fallback
 
 ### Requirement: Photos persists non-secret sign-out routing state
 
-The selection file SHALL hold optional sign-out recovery metadata and account keys for suppression, confirmed revocation, and successful reauthentication after a sign-out intent. It SHALL NOT hold credentials or opaque server identifiers outside the account key.
+The selection file SHALL hold optional sign-out recovery metadata, suppression and revocation account keys, successful reauthentication state, and the latest non-secret sign-out attempt ID for each account. Per-account attempt IDs SHALL remain when another account replaces the single recovery marker, so delayed work can be fenced against newer intent. It SHALL NOT hold credentials or opaque server identifiers outside the account key.
 
 #### Scenario: Sign-out routing state survives restart
 
@@ -233,6 +233,11 @@ When a server revoked an account but its local sign-out token could not be remov
 
 - **WHEN** a successful reauthentication's selection write fails while an earlier sign-out outcome is still pending, and another app root later records that outcome
 - **THEN** the outcome write carries the release forward using the same sign-out attempt identity across status changes, and a later successful explicit selection persists the release unless a newer sign-out intent superseded it
+
+#### Scenario: A displaced newer intent fences a delayed adoption release
+
+- **WHEN** Photos reads Alex's recovery chooser, Alex is successfully adopted, a newer Alex sign-out intent is saved and then displaced by Bea's sign-out marker, and the adoption selection read fails
+- **THEN** the selection file retains Alex's newer attempt ID, so Bea's rollback and Alex's delayed outcome preserve Alex's suppression and require an explicit choice after relaunch
 
 #### Scenario: A reauthentication release survives a transient selection read failure
 
@@ -264,7 +269,7 @@ After a stale-session check or an SDK blocked/live-secret no-op, Photos SHALL re
 
 #### Scenario: A blocked sign-out does not restore a chooser released by reauthentication
 
-- **WHEN** Alex successfully reauthenticates while Bea's sign-out is pending and Alex's selection write fails, then Bea's sign-out is safely blocked and its rollback is saved
+- **WHEN** Alex successfully reauthenticates while Alex's prior recovery chooser is current, Alex's selection write fails, then Bea begins sign-out and it is safely blocked
 - **THEN** rollback applies Alex's release before choosing the prior marker, so Alex's obsolete chooser stays cleared after relaunch
 
 #### Scenario: A stale rollback cannot replace a newer recovery
