@@ -191,6 +191,59 @@ void main() {
     }
   });
 
+  testWidgets('native_launch_failure_shows_safe_diagnostic_and_keeps_nothing', (
+    tester,
+  ) async {
+    const said =
+        "The system couldn't start sign-in. Return to Stube and try again. "
+        '[AUTH_SESSION_START_REJECTED]';
+    await followHome(tester);
+    browser.failure = const BrowserAuthenticationException(
+      BrowserAuthenticationFailure.sessionStartRejected,
+    );
+    await pumpApp(tester);
+    final selection = selectionFile().readAsStringSync();
+    final files = phone.files();
+    final secrets = Map.of(phone.secrets.values);
+
+    await attempt(tester, said);
+
+    await expectNothingChanged(
+      tester,
+      said,
+      selection: selection,
+      files: files,
+      secrets: secrets,
+    );
+  });
+
+  testWidgets(
+    'native_cancellation_shows_neutral_diagnostic_and_keeps_nothing',
+    (tester) async {
+      const said =
+          "Sign-in didn't complete. Try again if you still want to sign in. "
+          '[AUTH_SESSION_CANCELLED]';
+      await followHome(tester);
+      browser.failure = const BrowserAuthenticationException(
+        BrowserAuthenticationFailure.sessionCancelled,
+      );
+      await pumpApp(tester);
+      final selection = selectionFile().readAsStringSync();
+      final files = phone.files();
+      final secrets = Map.of(phone.secrets.values);
+
+      await attempt(tester, said);
+
+      await expectNothingChanged(
+        tester,
+        said,
+        selection: selection,
+        files: files,
+        secrets: secrets,
+      );
+    },
+  );
+
   group('a sign-in this phone cannot keep', () {
     final copies = <AdoptFailure, String>{
       AdoptFailure.serverNotReady: "This server's sign-in setup isn't ready. Try again, or use a different address.",
@@ -238,8 +291,8 @@ void main() {
     }
   });
 
-  group('closing the browser', () {
-    testWidgets('says it was cancelled and changes nothing', (tester) async {
+  group('an incomplete browser flow', () {
+    testWidgets('offers another try and changes nothing', (tester) async {
       final semantics = tester.ensureSemantics();
       await followHome(tester);
       await pumpApp(tester);
@@ -248,11 +301,13 @@ void main() {
       final files = phone.files();
       final secrets = Map.of(phone.secrets.values);
 
-      await attempt(tester, 'Sign-in was cancelled.');
+      const said =
+          "Sign-in didn't complete. Try again if you still want to sign in.";
+      await attempt(tester, said);
 
       await expectNothingChanged(
         tester,
-        'Sign-in was cancelled.',
+        said,
         selection: selection,
         files: files,
         secrets: secrets,

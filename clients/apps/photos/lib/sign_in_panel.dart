@@ -237,9 +237,14 @@ class _SignInPanelState extends State<SignInPanel> {
               said = _adoptCopy(failure);
           }
         case SignInCancelled():
-          said = 'Sign-in was cancelled.';
-        case SignInFailed(:final problem):
-          said = _problemCopy(problem);
+          said = "Sign-in didn't complete. Try again if you still want to sign in.";
+        case SignInFailed(:final problem, :final message):
+          said = switch (problem) {
+            SignInProblem.browserLaunchFailed ||
+            SignInProblem.authenticationSessionFailed ||
+            SignInProblem.authenticationSessionCancelled => message,
+            _ => _problemCopy(problem),
+          };
         case null:
           said = _unknown;
       }
@@ -293,6 +298,10 @@ String _problemCopy(SignInProblem problem) => switch (problem) {
   SignInProblem.tokenRequestFailed =>
     "The server didn't finish the sign-in. Try again.",
   SignInProblem.invalidIdToken => "The server's answer couldn't be trusted, so nothing was kept. Try again, or use a different address.",
+  SignInProblem.browserLaunchFailed ||
+  SignInProblem.authenticationSessionFailed ||
+  SignInProblem.authenticationSessionCancelled =>
+    "Sign-in couldn't start. Return to Stube and try again.",
 };
 
 /// What the person reads when a sign-in could not be kept on this phone. Nothing was kept.

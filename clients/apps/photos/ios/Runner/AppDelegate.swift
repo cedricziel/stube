@@ -13,6 +13,25 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
+    AuthenticationMethodHandler.shared.register(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
+  }
+
+  @available(iOS, deprecated: 26.0)
+  override func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    if AuthenticationMethodHandler.shared.handleUserActivity(userActivity) {
+      return true
+    }
+    return super.application(
+      application,
+      continue: userActivity,
+      restorationHandler: restorationHandler
+    )
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:

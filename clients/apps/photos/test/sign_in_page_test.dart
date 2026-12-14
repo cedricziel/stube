@@ -217,13 +217,12 @@ void main() {
     c.browser.answer = FakeBrowser.close;
 
     await tester.tap(c.signIn());
-    await settle(
-      tester,
-      done: () => c.text('Sign-in was cancelled.').evaluate().isNotEmpty,
-    );
+    const said =
+        "Sign-in didn't complete. Try again if you still want to sign in.";
+    await settle(tester, done: () => c.text(said).evaluate().isNotEmpty);
     await elapse(tester);
 
-    expect(c.text('Sign-in was cancelled.'), findsOneWidget);
+    expect(c.text(said), findsOneWidget);
     expect(tester.widget<FilledButton>(c.signIn()).focusNode!.hasFocus, isTrue);
   });
 
