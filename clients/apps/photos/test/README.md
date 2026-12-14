@@ -7,7 +7,7 @@ Captures are real-widget renders using only the app's fake storage, a synthetic 
 From `clients/`, choose a screen and an explicit destination. This command regenerates the empty owned-albums state; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, or `album-contents` to select another screen:
 
 ```sh
-PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports ${FLUTTER_BIN:-flutter} test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
+PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
 ```
 
 Use a Flutter SDK with its Material Icons font cached and `FLUTTER_ROOT` set (the `flutter` command does this). If `flutter` is not on `PATH`, set `FLUTTER_BIN` to that SDK's `bin/flutter` executable before running the command.

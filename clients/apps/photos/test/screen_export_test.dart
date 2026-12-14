@@ -131,6 +131,7 @@ void main() {
                   httpClient: client,
                   isSessionActive: (_) => true,
                   onAuthenticationFailure: (_) async {},
+                  onSignOut: (_) async {},
                 ),
               ),
       ),
