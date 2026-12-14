@@ -49,6 +49,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _albums = <PhotosAlbumSummary>[];
   String? _nextCursor;
   String? _failedCursor;
+  bool _failedFirstPage = false;
   StubeProblem? _error;
   bool _started = false;
   bool _loading = false;
@@ -98,9 +99,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     final generation = ++_generation;
     setState(() {
       _started = true;
-      _albums.clear();
-      _nextCursor = null;
       _failedCursor = null;
+      _failedFirstPage = false;
       _error = null;
       _loading = true;
       _loadingMore = false;
@@ -140,6 +140,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         _albums.addAll(page.items);
         _nextCursor = page.nextCursor;
         _failedCursor = null;
+        _failedFirstPage = false;
         _error = null;
         _loading = false;
         _loadingMore = false;
@@ -155,18 +156,27 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             );
       final accessDenied = problem.type == 'urn:stube:problem:forbidden';
       final authenticationFailed = problem.status == 401;
+      final sessionRefreshFailed =
+          problem.type == 'urn:stube:problem:session-refresh-unavailable';
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
         widget.onRetryAfter(session, _now.add(retryAfter));
         WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
       }
       setState(() {
-        if (accessDenied || authenticationFailed) {
+        if (accessDenied || authenticationFailed || sessionRefreshFailed) {
           _albums.clear();
           _nextCursor = null;
           _failedCursor = null;
+          _failedFirstPage = false;
         } else {
-          _failedCursor = cursor;
+          if (cursor == null) {
+            _failedFirstPage = true;
+            _failedCursor = null;
+          } else {
+            _failedFirstPage = false;
+            _failedCursor = cursor;
+          }
         }
         _error = problem;
         _loading = false;
@@ -179,7 +189,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
       tooltip: 'Refresh albums',
-      onPressed: _loadingMore || error != null || _remaining != null
+      onPressed: _loading || _loadingMore || error != null || _remaining != null
           ? null
           : _loadFirstPage,
       icon: const Icon(Icons.refresh),
@@ -206,7 +216,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               ),
       );
     }
-    if (_loading) return const StubeLoading(label: 'Loading albums');
+    if (_loading && _albums.isEmpty) {
+      return const StubeLoading(label: 'Loading albums');
+    }
     final error = _error;
     if (_albums.isEmpty && error != null) {
       return Column(
@@ -228,6 +240,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_loading) const StubeLoading(label: 'Refreshing albums'),
         _refreshButton(error),
         if (_albums.isEmpty)
           const StubeEmptyState(
@@ -243,11 +256,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         if (error != null)
           StubeProblemView(
             problem: error,
-            onRetry: _loadNextPage,
+            onRetry: _failedFirstPage ? _loadFirstPage : _loadNextPage,
             now: widget.now ?? DateTime.now,
           ),
         if (error == null &&
             remaining == null &&
+            !_loading &&
             !_loadingMore &&
             (_nextCursor != null || _failedCursor != null))
           TextButton(

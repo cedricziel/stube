@@ -29,6 +29,7 @@ void main() {
     String token = accessToken,
     FakeSecrets? secrets,
     http.Client? tokenClient,
+    DateTime? expiresAt,
   }) async {
     final server = serverAt(home);
     final tokens = TokenManager.forAccount(
@@ -46,7 +47,7 @@ void main() {
         TokenSet(
           accessToken: token,
           refreshToken: 'refresh-$account',
-          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          expiresAt: expiresAt ?? DateTime.now().add(const Duration(hours: 1)),
           scopes: const ['photos:read'],
         ),
         SignedInAccount(
@@ -154,6 +155,55 @@ void main() {
     client.close();
   });
 
+  testWidgets('refresh_failure_retains_pages_and_retry_replaces_from_first', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    var call = 0;
+    final client = MockClient((request) async {
+      requests.add(request);
+      call++;
+      return switch (call) {
+        1 => page([album('one', 'First page')], cursor: 'page-2'),
+        2 => page([album('two', 'Second page')], cursor: 'page-3'),
+        3 => http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:unavailable',
+            'title': 'Try again',
+            'status': 503,
+          }),
+          503,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+        _ => page([album('new', 'Updated first page')], cursor: 'new-page-2'),
+      };
+    });
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+
+    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+    expect(find.text('Load more albums'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Retry'));
+
+    expect(requests, hasLength(4));
+    expect(requests[2].url.queryParameters['cursor'], isNull);
+    expect(requests[3].url.queryParameters['cursor'], isNull);
+    expect(find.text('Updated first page'), findsOneWidget);
+    expect(find.text('First page'), findsNothing);
+    expect(find.text('Second page'), findsNothing);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(requests.last.url.queryParameters['cursor'], 'new-page-2');
+    client.close();
+  });
+
   testWidgets(
     'empty_owner_list_shows_standalone_state_without_create_affordance',
     (tester) async {
@@ -215,7 +265,7 @@ void main() {
     unauthenticated = true;
     await tapAndSettle(tester, find.byTooltip('Refresh albums'));
     expect(find.text('Family'), findsNothing);
-    expect(find.text('Sign in required'), findsOneWidget);
+    expect(find.text('Could not refresh the account session'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
     client.close();
   });
@@ -382,6 +432,146 @@ void main() {
     expect(remaining.map((record) => record.accountKey), [
       other.record.accountKey,
     ]);
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('invalid_grant_before_request_uses_sdk_revocation_signal', (
+    tester,
+  ) async {
+    final secrets = FakeSecrets();
+    final tokenClient = MockClient(
+      (_) async => http.Response(
+        jsonEncode({'error': 'invalid_grant'}),
+        400,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    final active = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+      expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+    );
+    var apiRequests = 0;
+    var signOutCalls = 0;
+    final client = MockClient((_) async {
+      apiRequests++;
+      return page([album('never', 'Should not load')]);
+    });
+    await pump(
+      tester,
+      active,
+      client,
+      onAuthenticationFailure: (session) async {
+        signOutCalls++;
+        expect(identical(session, active), isTrue);
+      },
+    );
+    await loadAlbums(tester);
+    expect(apiRequests, 0);
+    expect(active.tokens.serverConfirmedRevocation, isTrue);
+    expect(signOutCalls, 1);
+    expect(
+      await secrets.read(refreshTokenKey(active.record.accountKey)),
+      isNull,
+    );
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('invalid_grant_during_auth_handler_refresh_signs_out', (
+    tester,
+  ) async {
+    final secrets = FakeSecrets();
+    final tokenClient = MockClient(
+      (_) async => http.Response(
+        jsonEncode({'error': 'invalid_grant'}),
+        400,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    final active = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+    );
+    var apiRequests = 0;
+    var signOutCalls = 0;
+    final client = MockClient((_) async {
+      apiRequests++;
+      return unauthenticated();
+    });
+    await pump(
+      tester,
+      active,
+      client,
+      onAuthenticationFailure: (session) async {
+        signOutCalls++;
+        expect(identical(session, active), isTrue);
+      },
+    );
+    await loadAlbums(tester);
+    expect(apiRequests, 1);
+    expect(active.tokens.serverConfirmedRevocation, isTrue);
+    expect(signOutCalls, 1);
+    expect(
+      await secrets.read(refreshTokenKey(active.record.accountKey)),
+      isNull,
+    );
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('temporary_refresh_failure_keeps_session_and_retries', (
+    tester,
+  ) async {
+    final secrets = FakeSecrets();
+    var tokenRequests = 0;
+    final tokenClient = MockClient((_) async {
+      tokenRequests++;
+      if (tokenRequests == 1) return http.Response('{}', 500);
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access-recovered',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      );
+    });
+    final active = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+      expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+    );
+    var apiRequests = 0;
+    var signOutCalls = 0;
+    final client = MockClient((request) async {
+      apiRequests++;
+      expect(request.headers['authorization'], 'Bearer access-recovered');
+      return page([album('recovered', 'Recovered albums')]);
+    });
+    await pump(
+      tester,
+      active,
+      client,
+      onAuthenticationFailure: (_) async => signOutCalls++,
+    );
+    await loadAlbums(tester);
+    expect(apiRequests, 0);
+    expect(signOutCalls, 0);
+    expect(active.tokens.serverConfirmedRevocation, isFalse);
+    expect(
+      await secrets.read(refreshTokenKey(active.record.accountKey)),
+      'refresh-$subject',
+    );
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(tokenRequests, 2);
+    expect(apiRequests, 1);
+    expect(signOutCalls, 0);
+    expect(find.text('Recovered albums'), findsOneWidget);
     tokenClient.close();
     client.close();
   });

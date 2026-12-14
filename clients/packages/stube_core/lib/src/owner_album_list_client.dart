@@ -28,12 +28,23 @@ class OwnerAlbumListClient {
   /// Reads one owner-only page, refreshing once through the API client.
   Future<PhotosAlbumPage> listAlbums({String? cursor, int? limit}) async {
     if (!isCurrent()) throw StateError('account session is no longer active');
-    if (await session.tokens.accessTokenFor() == null) {
-      throw const StubeProblem(
-        type: 'urn:stube:problem:unauthenticated',
-        title: 'Sign in required',
-        status: 401,
-      );
+    final token = await session.tokens.accessTokenFor();
+    if (token == null) {
+      final revoked = session.tokens.serverConfirmedRevocation;
+      if (revoked && isCurrent()) {
+        await onAuthenticationFailure(session);
+      }
+      throw revoked
+          ? const StubeProblem(
+              type: 'urn:stube:problem:unauthenticated',
+              title: 'Sign in required',
+              status: 401,
+            )
+          : const StubeProblem(
+              type: 'urn:stube:problem:session-refresh-unavailable',
+              title: 'Could not refresh the account session',
+              status: 503,
+            );
     }
     if (!isCurrent()) throw StateError('account session is no longer active');
     return PhotosApi(
@@ -68,6 +79,18 @@ class _AccountSessionAuthHandler implements AuthHandler {
   Future<String?> refresh() async {
     if (!isCurrent()) return null;
     final token = await session.tokens.refresh();
+    if (token == null) {
+      if (!isCurrent()) return null;
+      if (session.tokens.serverConfirmedRevocation) {
+        await onAuthenticationFailure(session);
+        return null;
+      }
+      throw const StubeProblem(
+        type: 'urn:stube:problem:session-refresh-unavailable',
+        title: 'Could not refresh the account session',
+        status: 503,
+      );
+    }
     return isCurrent() ? token : null;
   }
 

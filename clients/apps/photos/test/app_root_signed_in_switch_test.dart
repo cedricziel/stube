@@ -2171,6 +2171,72 @@ void main() {
     expect(find.textContaining('Open Bea'), findsOneWidget);
   });
 
+  testWidgets('invalid_grant_owner_list_uses_production_app_root_sign_out', (
+    tester,
+  ) async {
+    final [seededAlex, bea] = await pair(tester);
+    final tokenClient = MockClient(
+      (_) async => http.Response('{"error":"invalid_grant"}', 400),
+    );
+    final tokens = TokenManager.forAccount(
+      server: seededAlex.server.origin,
+      accountId: seededAlex.record.accountId,
+      secrets: phone.secrets,
+      httpClient: tokenClient,
+      tokenEndpoint: seededAlex.server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: Directory('${phone.accounts.path}/locks'),
+    );
+    await real(
+      tester,
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: 'expired-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(
+          subject: seededAlex.record.accountId,
+          sessionId: 'session-revoked-alex',
+          household: 'stube:identity:household:home',
+        ),
+        server: seededAlex.server.origin,
+      ),
+    );
+    final alex = AccountSession(
+      record: seededAlex.record,
+      server: seededAlex.server,
+      tokens: tokens,
+    );
+    var apiRequests = 0;
+    final appClient = MockClient((_) async {
+      apiRequests++;
+      return http.Response('{}', 500);
+    });
+    await start(tester, [alex, bea], httpClient: appClient);
+    await tester.tap(find.text('Load albums'));
+    await tester.pump();
+    await settle(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+    );
+
+    expect(apiRequests, 0);
+    expect(tokens.serverConfirmedRevocation, isTrue);
+    expect(restored.signOutCalls, 1);
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(bea.record.accountKey)),
+    );
+    expect(
+      phone.secrets.values.keys,
+      isNot(contains(refreshTokenKey(alex.record.accountKey))),
+    );
+    tokenClient.close();
+    appClient.close();
+  });
+
   testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (
     tester,
   ) async {
