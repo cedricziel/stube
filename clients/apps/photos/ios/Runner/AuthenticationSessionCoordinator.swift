@@ -28,6 +28,7 @@ enum AuthenticationSessionFailure: Error, Equatable {
   case presentationAnchorMissing
   case sessionStartRejected
   case cancelled
+  case invalidCallback
   case sessionFailed
 
   var flutterCode: String {
@@ -38,6 +39,8 @@ enum AuthenticationSessionFailure: Error, Equatable {
       return "AUTH_SESSION_START_REJECTED"
     case .cancelled:
       return "AUTH_SESSION_CANCELLED"
+    case .invalidCallback:
+      return "AUTH_CALLBACK_INVALID"
     case .sessionFailed:
       return "AUTH_SESSION_FAILED"
     }
@@ -87,20 +90,20 @@ final class AuthenticationSessionCoordinator {
     let sessionCompletion: Completion = { [weak self] outcome in
       self?.receive(outcome, for: id)
     }
+    attempt.isStarting = true
     guard let session = makeSession(sessionCompletion) else {
       finish(.failure(.sessionFailed), for: id)
       return
     }
     attempt.session = session
-    attempt.isStarting = true
     let accepted = session.start()
-    attempt.isStarting = false
 
     guard accepted else {
       finish(.failure(.sessionStartRejected), for: id)
       session.cancel()
       return
     }
+    attempt.isStarting = false
     if let deferredOutcome = attempt.deferredOutcome {
       finish(deferredOutcome, for: id)
     }
@@ -120,16 +123,19 @@ final class AuthenticationSessionCoordinator {
     guard let (id, _) = attempts.first(where: { $0.value.expectation.matches(url) }) else {
       return false
     }
-    finish(.success(url), for: id)
+    receive(.success(url), for: id)
     return true
   }
 
-  private func receive(_ outcome: Outcome, for id: UUID) {
+  private func receive(_ receivedOutcome: Outcome, for id: UUID) {
     guard let attempt = attempts[id] else {
       return
     }
-    if case .success(let url) = outcome, !attempt.expectation.matches(url) {
-      return
+    let outcome: Outcome
+    if case .success(let url) = receivedOutcome, !attempt.expectation.matches(url) {
+      outcome = .failure(.invalidCallback)
+    } else {
+      outcome = receivedOutcome
     }
     if attempt.isStarting {
       if attempt.deferredOutcome == nil {

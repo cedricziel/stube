@@ -58,6 +58,7 @@ class PhotosBrowserAuthenticator implements BrowserAuthenticator {
           BrowserAuthenticationFailure.sessionStartRejected,
         'AUTH_SESSION_CANCELLED' =>
           BrowserAuthenticationFailure.sessionCancelled,
+        'AUTH_CALLBACK_INVALID' => BrowserAuthenticationFailure.invalidCallback,
         _ => BrowserAuthenticationFailure.sessionFailed,
       };
       throw BrowserAuthenticationException(failure);

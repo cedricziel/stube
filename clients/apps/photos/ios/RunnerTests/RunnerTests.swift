@@ -1,6 +1,7 @@
 import Flutter
 import Testing
 import UIKit
+
 @testable import Runner
 
 struct RunnerTests {
@@ -16,12 +17,18 @@ struct RunnerTests {
       accepted: false,
       completesDuringStart: .success(callbackURL)
     )
+    var creationActivityClaimed = false
     var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+    fake.duringStart = {
+      _ = coordinator.handleUserActivity(activity(callbackURL))
+      fake.complete(.success(callbackURL))
+    }
 
     coordinator.start(
       presentationAnchorAvailable: true,
       expectation: expectation,
       makeSession: {
+        creationActivityClaimed = coordinator.handleUserActivity(activity(callbackURL))
         fake.install($0)
         return fake
       },
@@ -32,7 +39,9 @@ struct RunnerTests {
 
     #expect(fake.startCount == 1)
     #expect(fake.cancelCount == 1)
+    #expect(creationActivityClaimed)
     #expect(lateActivityConsumed)
+    #expect(outcomes.count == 1)
     #expect(outcomes == [.failure(.sessionStartRejected)])
   }
 
@@ -95,6 +104,69 @@ struct RunnerTests {
     #expect(outcomes == [.success(callbackURL)])
   }
 
+  @Test func unmatchedActivitiesAreForwardedAndLeaveTheAttemptPending() {
+    let coordinator = AuthenticationSessionCoordinator()
+    let fake = FakeAuthenticationSession(accepted: true)
+    var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+    var forwarded: [NSUserActivity] = []
+
+    coordinator.start(
+      presentationAnchorAvailable: true,
+      expectation: expectation,
+      makeSession: {
+        fake.install($0)
+        return fake
+      },
+      completion: { outcomes.append($0) }
+    )
+    let unrelated = activity(
+      URL(string: "https://example.org/a/deep/link?state=not-this-attempt")!
+    )
+
+    AuthenticationActivityRouter.forwardUnlessClaimed(
+      unrelated,
+      handle: coordinator.handleUserActivity,
+      forward: { forwarded.append($0) }
+    )
+
+    #expect(forwarded.count == 1)
+    #expect(forwarded.first === unrelated)
+    #expect(outcomes.isEmpty)
+    #expect(coordinator.handleUserActivity(activity(callbackURL)))
+    #expect(outcomes == [.success(callbackURL)])
+  }
+
+  @Test func invalidTerminalSessionCallbacksFailExactlyOnce() {
+    let invalidURLs = [
+      URL(string: "https://other.example.org/oauth/app-callback/photos?state=state-1")!,
+      URL(string: "https://stube.58lab.org/oauth/app-callback/general?state=state-1")!,
+      URL(string: "https://stube.58lab.org/oauth/app-callback/photos")!,
+      URL(string: "https://stube.58lab.org/oauth/app-callback/photos?state=state-1&state=state-1")!,
+      URL(string: "https://stube.58lab.org/oauth/app-callback/photos?state=wrong")!,
+    ]
+
+    for invalidURL in invalidURLs {
+      let coordinator = AuthenticationSessionCoordinator()
+      let fake = FakeAuthenticationSession(accepted: true)
+      var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+      coordinator.start(
+        presentationAnchorAvailable: true,
+        expectation: expectation,
+        makeSession: {
+          fake.install($0)
+          return fake
+        },
+        completion: { outcomes.append($0) }
+      )
+
+      fake.complete(.success(invalidURL))
+      fake.complete(.success(callbackURL))
+
+      #expect(outcomes.count == 1)
+      #expect(outcomes == [.failure(.invalidCallback)])
+    }
+  }
+
   @Test func acceptedSessionCancellationStaysDistinctFromLaunchFailure() {
     let coordinator = AuthenticationSessionCoordinator()
     let fake = FakeAuthenticationSession(accepted: true)
@@ -153,6 +225,7 @@ private final class FakeAuthenticationSession: NativeAuthenticationSession {
   private let accepted: Bool
   private let completesDuringStart: AuthenticationSessionCoordinator.Outcome?
   private var completion: AuthenticationSessionCoordinator.Completion?
+  var duringStart: (() -> Void)?
   private(set) var startCount = 0
   private(set) var cancelCount = 0
 
@@ -170,6 +243,7 @@ private final class FakeAuthenticationSession: NativeAuthenticationSession {
 
   func start() -> Bool {
     startCount += 1
+    duringStart?()
     if let completesDuringStart {
       completion?(completesDuringStart)
     }

@@ -330,6 +330,26 @@ void main() {
     expect(flow.server.tokenRequests, 0);
   });
 
+  test('missing_or_duplicate_state_makes_no_token_request', () async {
+    for (final duplicate in [false, true]) {
+      final flow = _flow(key: key);
+      flow.browser.respond = (request) {
+        final state = Uri.encodeQueryComponent(
+          request.queryParameters['state']!,
+        );
+        final stateItems = duplicate ? 'state=$state&state=$state&' : '';
+        return Uri.parse(
+          '$_callback?code=code-1&${stateItems}iss=${Uri.encodeQueryComponent(_issuer)}',
+        );
+      };
+
+      final result = await flow.client.signIn();
+
+      expect((result as SignInFailed).problem, SignInProblem.stateMismatch);
+      expect(flow.server.tokenRequests, 0);
+    }
+  });
+
   test('wrong_iss_makes_no_token_request', () async {
     for (final iss in ['https://other.example', '']) {
       final flow = _flow(key: key);

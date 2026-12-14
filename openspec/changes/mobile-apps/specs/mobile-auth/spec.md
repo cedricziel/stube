@@ -70,8 +70,8 @@ Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `
 
 #### Scenario: Person cancels
 
-- **WHEN** the person closes the browser sheet
-- **THEN** the app returns to the sign-in step, says quietly that sign-in was cancelled, keeps nothing and puts focus back on Sign in
+- **WHEN** the platform authentication flow returns no callback or reports cancellation
+- **THEN** the app returns to the sign-in step, says "Sign-in didn't complete. Try again if you still want to sign in." without claiming why it ended, keeps nothing and puts focus back on Sign in
 
 #### Scenario: Photos iOS cannot present or start the authentication session
 
@@ -91,12 +91,22 @@ Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `
 #### Scenario: Photos receives the claimed callback as a browsing-web activity
 
 - **WHEN** iOS delivers a browsing-web activity through the Photos scene or application delegate while a sign-in is active
-- **THEN** the same native coordinator accepts it only when its HTTPS origin, exact callback path and single `state` value match the active attempt, completes that attempt at most once across the activity and session routes, ignores unrelated, mismatched and late activities, and returns a matching callback to the existing OAuth checks
+- **THEN** the same native coordinator accepts it only when its HTTPS origin, exact callback path and single `state` value match the active attempt; completes at most once across activity and session routes; and forwards unclaimed scene activities to Flutter scene plugins and unclaimed application activities to the superclass
+
+#### Scenario: Terminal authentication callback is invalid
+
+- **WHEN** the authentication session completes with a URL from the wrong origin or path, or with missing, duplicate or wrong `state`
+- **THEN** the coordinator resolves once with fixed code `AUTH_CALLBACK_INVALID`, and OAuth makes no token request or account write
 
 #### Scenario: Invalid callbacks keep OAuth validation unchanged
 
-- **WHEN** the callback has a different `state`, `iss`, or callback origin or path, or its ID token fails validation
-- **THEN** the app discards it, makes no token request, and keeps no credentials
+- **WHEN** the callback has a different `state` or `iss`, a different origin or path, or a missing or duplicate `state`
+- **THEN** the app discards it before exchange, makes no token request, and keeps no credentials
+
+#### Scenario: Invalid ID token after code exchange
+
+- **WHEN** the token endpoint returns an ID token that fails validation after the code is exchanged
+- **THEN** the app rejects the sign-in and keeps no token, account, or selection state
 
 #### Scenario: Access denied by the server
 

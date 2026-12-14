@@ -98,6 +98,12 @@ enum BrowserAuthenticationFailure {
     cancellation: true,
   ),
 
+  /// iOS returned a terminal callback that did not match the active attempt.
+  invalidCallback(
+    'AUTH_CALLBACK_INVALID',
+    'The system returned an invalid sign-in response. Try again.',
+  ),
+
   /// The accepted authentication session failed before returning a callback.
   sessionFailed('AUTH_SESSION_FAILED', "Sign-in couldn't complete. Try again.");
 
@@ -346,7 +352,8 @@ class OAuthClient {
     // `state` and `iss` are checked before the error branch: a callback that
     // names another attempt or another issuer is a mix-up, whatever it says.
     final params = callback.queryParameters;
-    if (params['state'] != state) {
+    final callbackStates = callback.queryParametersAll['state'] ?? const [];
+    if (callbackStates.length != 1 || callbackStates.single != state) {
       return const SignInFailed(
         SignInProblem.stateMismatch,
         'Sign-in failed, try again',

@@ -88,6 +88,29 @@ void main() {
 
     messenger.setMockMethodCallHandler(_channel, (call) async {
       throw PlatformException(
+        code: 'AUTH_CALLBACK_INVALID',
+        message: 'raw callback details',
+        details: 'private callback detail',
+      );
+    });
+    await expectLater(
+      PhotosBrowserAuthenticator().authenticate(
+        Uri.https('home.example.org', '/authorize', {
+          'redirect_uri': _redirect,
+          'state': 'state-1',
+        }),
+      ),
+      throwsA(
+        isA<BrowserAuthenticationException>().having(
+          (error) => error.failure,
+          'fixed failure',
+          BrowserAuthenticationFailure.invalidCallback,
+        ),
+      ),
+    );
+
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      throw PlatformException(
         code: 'UNEXPECTED_NATIVE_ERROR',
         message: 'raw native text',
         details: 'private detail',
