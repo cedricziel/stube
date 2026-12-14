@@ -111,6 +111,55 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the signed-in account changes before an owner-list page answers
 - **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
 
+### Requirement: Owner album contents
+
+The signed-in Photos app SHALL load album pages and thumbnails through the account-bound `stube_core` SDK path using the active `AccountSession` and generated Photos API methods. It SHALL display only server-returned assets and preserve the Photos API's existing owner-only authorization across clients and surfaces. It SHALL make no reads for guest or link sessions and SHALL NOT persist album content or thumbnail copies.
+
+#### Scenario: Open contents from the active owner's list
+
+- **WHEN** a signed-in owner opens one of the albums returned by that account's owner list
+- **THEN** the app requests `GET /albums/{id}/assets` through generated `PhotosApi.listAlbumAssets`, requests each next page with the returned cursor, displays server-returned assets in order, and loads visible previews through `PhotosApi.getAssetThumbnail` using the same account-bound SDK session
+
+#### Scenario: Empty owner album contents
+
+- **WHEN** the contents endpoint returns no assets and no next cursor
+- **THEN** the app shows a standalone empty album state and a usable Back to Albums control
+
+#### Scenario: Album contents are denied or unavailable
+
+- **WHEN** the contents endpoint answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the app displays no contents or thumbnails, shows that the album is unavailable, and offers Back to Albums
+
+#### Scenario: Guest or link session cannot load owner album contents
+
+- **WHEN** the current app session is a guest or link session rather than the signed-in owner account
+- **THEN** the app makes no album-contents or thumbnail request and shows no cached album contents
+
+#### Scenario: Retry a failed contents page
+
+- **WHEN** a later cursor page fails with a retryable problem after earlier pages loaded
+- **THEN** the app retains the visible pages and failed cursor, and Retry requests that same cursor before appending the returned page
+
+#### Scenario: Return to Albums
+
+- **WHEN** the person activates Back to Albums from album contents
+- **THEN** the app returns to the owner album list without issuing another contents request
+
+#### Scenario: Owner loses album access while contents are open
+
+- **WHEN** a contents page request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the app immediately clears that album's visible contents and cursor, shows that the album is unavailable, and offers Back to Albums
+
+#### Scenario: Switch albums while contents are loading
+
+- **WHEN** navigation changes to another album before the current page or thumbnail answers
+- **THEN** the app immediately clears the prior album's contents and cursor before requesting the new album, and ignores every late page or thumbnail response for the album left
+
+#### Scenario: Switch accounts while contents are loading
+
+- **WHEN** the signed-in `AccountSession` changes before a contents page or thumbnail answers
+- **THEN** the app immediately clears the prior session's contents and cursor before requesting the new active owner's first page, and ignores every late prior-session page or thumbnail response
+
 #### Scenario: Create album from selection
 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
