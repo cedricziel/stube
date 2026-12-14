@@ -1,0 +1,307 @@
+// Opt-in host captures of the production Photos app. See test/README.md.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/app_root.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+
+const _screens = {
+  'find-your-stube',
+  'connected-sign-in',
+  'albums',
+  'album-contents',
+  'albums-empty',
+};
+const _size = Size(393, 852);
+const _pixelRatio = 3.0;
+const _fontFamily = 'Atkinson Hyperlegible Next';
+const _fontPath = '/System/Library/Fonts/Supplemental/Arial.ttf';
+
+void main() {
+  final output = Platform.environment['PHOTOS_SCREEN_EXPORT_DIR'];
+  const screen = String.fromEnvironment('PHOTOS_SCREEN');
+  late Phone phone;
+  late Directory locks;
+
+  setUp(() async {
+    phone = await Phone.create();
+    locks = await Directory.systemTemp.createTemp('photos-screen-locks');
+    final font = await File(_fontPath).readAsBytes();
+    final loader = FontLoader(_fontFamily)
+      ..addFont(Future.value(ByteData.sublistView(font)));
+    await loader.load();
+  });
+  tearDown(() async {
+    await phone.dispose();
+    await locks.delete(recursive: true);
+  });
+
+  testWidgets('exports a settled production Photos screen', (tester) async {
+    expect(_screens, contains(screen));
+    tester.view.physicalSize = _size * _pixelRatio;
+    tester.view.devicePixelRatio = _pixelRatio;
+    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return _json(
+          screen == 'albums-empty'
+              ? []
+              : [
+                  _album('11111111-1111-7111-8111-111111111111', 'Family'),
+                  _album('22222222-2222-7222-8222-222222222222', 'Garden'),
+                ],
+        );
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return _json([
+          _asset('00000000-0000-7000-8000-000000000001'),
+          _asset('00000000-0000-7000-8000-000000000002'),
+          _asset('00000000-0000-7000-8000-000000000003'),
+        ]);
+      }
+      if (request.url.path.contains('/thumbnail/')) {
+        return http.Response.bytes(await _thumbnail(request.url.path), 200);
+      }
+      return http.Response('', 404);
+    });
+    AccountSession? activeSession;
+
+    if (screen == 'connected-sign-in') {
+      await real(tester, () async {
+        await phone.seed();
+        phone.secrets.values.clear();
+      });
+    } else if (screen == 'albums' ||
+        screen == 'album-contents' ||
+        screen == 'albums-empty') {
+      activeSession = await _session(tester, locks);
+    }
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: const ValueKey('photos-screen-capture'),
+        child: activeSession == null
+            ? MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: StubeTheme.light(),
+                darkTheme: StubeTheme.dark(),
+                themeMode: ThemeMode.light,
+                home: AppRoot(
+                  httpClient: client,
+                  openStorage: phone.open,
+                  secrets: phone.secrets,
+                  browser: _NoBrowser(),
+                  lockTimeout: const Duration(milliseconds: 200),
+                ),
+              )
+            : MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: StubeTheme.light(),
+                home: SignedInScreen(
+                  session: activeSession,
+                  httpClient: client,
+                  isSessionActive: (_) => true,
+                  onAuthenticationFailure: (_) async {},
+                ),
+              ),
+      ),
+    );
+    await settle(tester);
+
+    switch (screen) {
+      case 'find-your-stube':
+        expect(find.text('Find your Stube'), findsOneWidget);
+        break;
+      case 'connected-sign-in':
+        expect(find.text('Sign in to $home'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+        break;
+      case 'albums':
+      case 'albums-empty':
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
+            .onPressed!
+            .call();
+        await tester.pump();
+        await settle(tester);
+        if (screen == 'albums-empty') {
+          expect(find.text('No albums yet'), findsOneWidget);
+          expect(find.text('Albums you own will appear here.'), findsOneWidget);
+          expect(find.text('Not available yet'), findsOneWidget);
+        } else {
+          expect(find.text('Signed in as Alex'), findsOneWidget);
+          expect(find.text('Family'), findsOneWidget);
+          expect(find.text('Garden'), findsOneWidget);
+        }
+        break;
+      case 'album-contents':
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
+            .onPressed!
+            .call();
+        await tester.pump();
+        await settle(tester);
+        tester
+            .widget<ListTile>(find.widgetWithText(ListTile, 'Family'))
+            .onTap!
+            .call();
+        await tester.pump();
+        await settle(tester);
+        expect(find.text('Family'), findsOneWidget);
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        await settle(
+          tester,
+          done: () =>
+              find
+                  .byType(RawImage)
+                  .evaluate()
+                  .map((element) => (element.widget as RawImage).image)
+                  .whereType<ui.Image>()
+                  .length >=
+              3,
+        );
+        final thumbnails = find
+            .byType(RawImage)
+            .evaluate()
+            .map((element) => (element.widget as RawImage).image)
+            .whereType<ui.Image>();
+        expect(
+          thumbnails,
+          hasLength(3),
+          reason: 'synthetic thumbnails are decoded',
+        );
+        break;
+    }
+
+    expect(find.byType(StubeLoading), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('photos-screen-capture'))),
+      _size,
+    );
+
+    final directory = Directory(output!);
+    await tester.runAsync(() => directory.create(recursive: true));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const ValueKey('photos-screen-capture')),
+    );
+    final image = await boundary.toImage(pixelRatio: _pixelRatio);
+    final data = await tester.runAsync(
+      () => image.toByteData(format: ui.ImageByteFormat.png),
+    );
+    final bytes = data!.buffer.asUint8List();
+    final codec = (await tester.runAsync(
+      () => ui.instantiateImageCodec(bytes),
+    ))!;
+    final frame = (await tester.runAsync(() => codec.getNextFrame()))!;
+    expect(frame.image.width, 1179);
+    expect(frame.image.height, 2556);
+    await tester.runAsync(
+      () => File('${directory.path}/$screen.png').writeAsBytes(bytes),
+    );
+    frame.image.dispose();
+    codec.dispose();
+    image.dispose();
+  }, skip: output == null);
+}
+
+class _NoBrowser implements BrowserAuthenticator {
+  @override
+  Future<Uri?> authenticate(Uri authorizationUrl) async => null;
+}
+
+http.Response _json(List<Map<String, Object?>> items) => http.Response(
+  jsonEncode({'items': items, 'next_cursor': null}),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
+  final server = serverAt(home);
+  final tokens = TokenManager.forAccount(
+    server: server.origin,
+    accountId: subject,
+    secrets: FakeSecrets(),
+    httpClient: MockClient((_) async => http.Response('{}', 500)),
+    tokenEndpoint: server.metadata!.tokenEndpoint,
+    clientId: 'stube-app-photos',
+    lockDirectory: locks,
+  );
+  await real(
+    tester,
+    () => tokens.adopt(
+      TokenSet(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: const ['photos:read'],
+      ),
+      SignedInAccount(subject: subject, sessionId: 'synthetic-session'),
+      server: server.origin,
+    ),
+  );
+  return AccountSession(
+    record: AccountRecord(
+      server: Uri.parse(home),
+      accountId: subject,
+      name: 'Alex',
+    ),
+    server: server,
+    tokens: tokens,
+  );
+}
+
+Map<String, Object?> _album(String id, String title) => {
+  'count': 3,
+  'description': 'Synthetic example album',
+  'id': id,
+  'role': 'owner',
+  'shared': false,
+  'title': title,
+  'updated_at': '2026-01-01T00:00:00Z',
+};
+
+Map<String, Object?> _asset(String id) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': 'stube:photos:asset:$id',
+  'kind': 'photo',
+  'taken_local': '2026-01-01T00:00:00',
+  'thumb_v': 'synthetic-v1',
+  'thumbhash': 'AQID',
+};
+
+Future<Uint8List> _thumbnail(String seed) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  final color = seed.hashCode;
+  canvas.drawColor(
+    ui.Color(0xff000000 | (color & 0x00ffffff)),
+    ui.BlendMode.src,
+  );
+  final paint = ui.Paint()..color = const ui.Color(0xfff5e6ca);
+  canvas.drawCircle(const ui.Offset(22, 24), 12, paint);
+  canvas.drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(64, 64);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  final result = bytes!.buffer.asUint8List();
+  image.dispose();
+  picture.dispose();
+  return result;
+}
