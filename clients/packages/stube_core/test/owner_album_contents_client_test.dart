@@ -320,6 +320,47 @@ void main() {
     },
   );
 
+  test('owner_album_thumbnail_replay_preserves_401_after_sign_out', () async {
+    tokenResponse = (_) async => http.Response(
+      jsonEncode({
+        'access_token': 'refreshed-access',
+        'refresh_token': 'rotated-refresh',
+        'expires_in': 3600,
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+    var current = true;
+    var requests = 0;
+    var authenticationFailures = 0;
+    final contents = client(
+      MockClient((_) async {
+        requests++;
+        return http.Response(
+          '{"type":"urn:stube:problem:unauthenticated",'
+          '"title":"Sign in required","status":401}',
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }),
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async {
+        authenticationFailures++;
+        current = false;
+      },
+    );
+
+    await expectLater(
+      contents.getAssetThumbnail(assetId: localAssetUuid, variant: 'thumb'),
+      throwsA(
+        isA<StubeProblem>().having((problem) => problem.status, 'status', 401),
+      ),
+    );
+    expect(requests, 2);
+    expect(authenticationFailures, 1);
+    expect(current, isFalse);
+  });
+
   test('thumbnail_bytes_are_discarded_after_session_replacement', () async {
     var current = true;
     final contents = client(

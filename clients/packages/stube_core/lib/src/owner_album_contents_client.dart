@@ -129,7 +129,9 @@ class OwnerAlbumContentsClient {
         _client(transport: requestTransport, isFresh: isFresh),
       ).getAssetThumbnail(id: localId, variant: variant, v: version);
     } on Object {
-      _checkCurrent(isFresh: isFresh);
+      if (!endSessionOnAuthenticationFailure) {
+        _checkCurrent(isFresh: isFresh);
+      }
       rethrow;
     }
     if (!isCurrent()) {
