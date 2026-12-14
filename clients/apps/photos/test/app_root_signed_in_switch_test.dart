@@ -1,0 +1,1051 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart';
+import 'package:photos/main.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'support/app_fixture.dart';
+
+const _second = 'https://second.example.org';
+
+class _Restored extends AccountSessions {
+  _Restored(
+    Directory base,
+    SecretStore secrets,
+    this.result, {
+    this.gate,
+    this.freshStarted,
+  }) : super(
+         base: base,
+         secrets: secrets,
+         hooks: const AccountSignOutHooks.none(),
+         restoreLockTimeout: const Duration(milliseconds: 60),
+         storageLockTimeout: const Duration(milliseconds: 60),
+       );
+  RestoreResult result;
+  final Completer<void>? gate;
+  final Completer<void>? freshStarted;
+  Completer<void> targetStarted = Completer<void>();
+  Completer<RestoreResult> targetResult = Completer<RestoreResult>();
+  RestoreResult? targetFreshResult;
+  late String targetAccountKey;
+  late List<Server> targetServers;
+  var restores = 0;
+  @override
+  Future<RestoreResult> restore(List<Server> servers) async {
+    final first = restores++ == 0;
+    if (first) return result;
+    if (!first && freshStarted?.isCompleted == false) freshStarted!.complete();
+    await gate?.future;
+    return result;
+  }
+
+  @override
+  Future<RestoreResult> restoreAccount(
+    String accountKey,
+    List<Server> servers,
+  ) {
+    if (targetStarted.isCompleted) {
+      targetStarted = Completer<void>();
+      targetResult = Completer<RestoreResult>();
+    }
+    targetAccountKey = accountKey;
+    targetServers = servers;
+    if (!targetStarted.isCompleted) targetStarted.complete();
+    return targetResult.future;
+  }
+
+  Future<RestoreResult> restoreTargetFresh() async =>
+      targetFreshResult ??
+      await super.restoreAccount(targetAccountKey, targetServers);
+}
+
+void main() {
+  late Phone phone;
+  late AccountSession base;
+  late AccountSession beaSession;
+  late _Restored restored;
+  var writes = 0;
+  setUp(() async => phone = await Phone.create());
+  tearDown(() => phone.dispose());
+  File selectionFile() => File('${phone.accounts.path}/selection.json');
+  Map<String, Object?> stored() =>
+      jsonDecode(selectionFile().readAsStringSync()) as Map<String, Object?>;
+  AccountSession account(
+    String id, {
+    String origin = home,
+    String? name,
+    String? email,
+    String? household,
+    String? rawServer,
+  }) {
+    final server = serverAt(origin, name: 'Family server');
+    return AccountSession(
+      record: AccountRecord(
+        server: Uri.parse(rawServer ?? origin),
+        accountId: 'stube:identity:account:$id',
+        name: name,
+        email: email,
+        household: household,
+      ),
+      server: server,
+      tokens: base.tokens,
+    );
+  }
+
+  AccountSession withRecord(
+    AccountSession session, {
+    String? name,
+    String? email,
+  }) {
+    final old = session.record;
+    return AccountSession(
+      record: AccountRecord(
+        server: old.server,
+        accountId: old.accountId,
+        household: old.household,
+        name: name ?? old.name,
+        email: email ?? old.email,
+        sessionId: old.sessionId,
+      ),
+      server: session.server,
+      tokens: session.tokens,
+    );
+  }
+
+  Future<void> start(
+    WidgetTester tester,
+    List<AccountSession> accounts, {
+    List<UnavailableAccount> unavailable = const [],
+    bool unreadable = false,
+    bool failWrite = false,
+    bool realRestore = false,
+    String? selectedAccount,
+    Completer<void>? gate,
+    Completer<void>? freshStarted,
+  }) async {
+    final actualRestore = realRestore
+        ? await real(
+            tester,
+            () => phone
+                .sessions(lock: const Duration(milliseconds: 60))
+                .restore([serverAt(home), serverAt(_second)]),
+          )
+        : null;
+    phone.accounts.createSync(recursive: true);
+    if (unreadable) {
+      if (selectionFile().existsSync()) selectionFile().deleteSync();
+      Directory(selectionFile().path).createSync();
+    } else {
+      selectionFile().writeAsStringSync(
+        jsonEncode({
+          'account': selectedAccount ?? accounts.first.record.accountKey,
+          'pendingServer': null,
+        }),
+      );
+    }
+    writes = 0;
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: silentNetwork(),
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        lockTimeout: const Duration(milliseconds: 200),
+        selectionWrite: (file, contents) async {
+          writes++;
+          if (failWrite) throw const SelectionWriteException();
+          await file.writeAsString(contents);
+        },
+        createSessions: (folder) {
+          restored = _Restored(
+            folder,
+            phone.secrets,
+            actualRestore ??
+                RestoreResult(sessions: accounts, unavailable: unavailable),
+            gate: gate,
+            freshStarted: freshStarted,
+          );
+          return restored;
+        },
+      ),
+    );
+    await settle(tester);
+    await elapse(tester);
+  }
+
+  Future<List<AccountSession>> pair(WidgetTester tester) async {
+    base = (await real(
+      tester,
+      () => phone.seed(servers: [serverAt(home), serverAt(_second)]),
+    ))!;
+    final second = await real(
+      tester,
+      () => phone.sessions().adopt(
+        serverAt(_second),
+        signedIn(account: 'stube:identity:account:bea', name: 'Bea'),
+      ),
+    );
+    beaSession = (second as SessionAdopted).session;
+    return [base, beaSession];
+  }
+
+  Future<void> picker(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> finishRestore(
+    WidgetTester tester, {
+    bool Function()? done,
+  }) async {
+    await tester.pump();
+    await elapse(tester);
+    await restored.targetStarted.future;
+    final fresh = await real(tester, restored.restoreTargetFresh);
+    restored.targetResult.complete(fresh);
+    await elapse(tester);
+    await settle(tester, done: done);
+  }
+
+  Future<void> revalidationStarted(
+    WidgetTester tester,
+    Completer<void> started,
+  ) async {
+    await tester.pump();
+    await elapse(tester);
+    expect(started.isCompleted, isTrue);
+  }
+
+  String label(String who, [String origin = home]) => '$who on $origin';
+  String semanticsText(WidgetTester tester) => tester
+      .binding
+      .renderViews
+      .first
+      .owner!
+      .semanticsOwner!
+      .rootSemanticsNode!
+      .toStringDeep();
+  testWidgets('explicit_choice_and_cancel_preserve_selection', (tester) async {
+    final [alex, bea] = await pair(tester);
+    await start(tester, [alex, bea]);
+    final before = selectionFile().readAsStringSync();
+    await picker(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+
+    await picker(tester);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    expect(find.text('Signed in as Bea'), findsOneWidget);
+    expect(stored()['account'], bea.record.accountKey);
+    await tester.pumpWidget(const SizedBox());
+    await start(
+      tester,
+      [alex, bea],
+      realRestore: true,
+      selectedAccount: bea.record.accountKey,
+    );
+    expect(find.text('Signed in as Bea'), findsOneWidget);
+  });
+
+  testWidgets('unavailable_and_unreadable_choices_keep_current_account', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final dana = account('dana', origin: _second, name: 'Dana').record;
+    await start(
+      tester,
+      [alex],
+      unavailable: [
+        UnavailableAccount(dana, UnavailableReason.keystoreUnavailable),
+      ],
+    );
+    final before = selectionFile().readAsStringSync();
+    await picker(tester);
+    final unavailable = label('Dana', _second);
+    await tester.tap(find.text(unavailable));
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(
+      find.text("This account isn't available right now."),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [alex, bea], unreadable: true);
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await tester.pumpAndSettle();
+    await elapse(tester);
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(
+      find.text(
+        "Couldn't read the saved account choice. This account wasn't switched.",
+      ),
+      findsOneWidget,
+    );
+    expect(writes, 0);
+  });
+
+  testWidgets('selection_write_failure_keeps_target_and_notice', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    await start(tester, [alex, bea], failWrite: true);
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    expect(
+      find.textContaining("This phone couldn't save which account to open"),
+      findsOneWidget,
+    );
+    expect(stored()['account'], alex.record.accountKey);
+  });
+
+  testWidgets('revalidation_rejects_a_target_whose_token_was_removed', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, started);
+    phone.secrets.values.remove(refreshTokenKey(bea.record.accountKey));
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .textContaining("isn't available to switch")
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    final current = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    expect(
+      current.accountChoices.any(
+        (choice) => choice.accountKey == bea.record.accountKey,
+      ),
+      isFalse,
+    );
+    expect(find.widgetWithText(TextButton, 'Switch account'), findsNothing);
+  });
+
+  testWidgets('revalidation_rejects_a_target_locked_after_restore', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+    final key = base64Url
+        .encode(utf8.encode(bea.record.accountKey))
+        .replaceAll('=', '');
+    LockFile? lock;
+    try {
+      await picker(tester);
+      await tester.tap(find.text(label('Bea', _second)));
+      await revalidationStarted(tester, started);
+      lock = await real(
+        tester,
+        () => LockFile.acquire(
+          File('${phone.accounts.path}/locks/$key.lock'),
+          timeout: const Duration(milliseconds: 60),
+        ),
+      );
+      gate.complete();
+      await finishRestore(
+        tester,
+        done: () => find
+            .textContaining("isn't available to switch")
+            .evaluate()
+            .isNotEmpty,
+      );
+    } finally {
+      if (lock != null) await real(tester, lock.release);
+    }
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    await picker(tester);
+    final beaChoice = find.ancestor(
+      of: find.text(label('Bea', _second)),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(beaChoice).enabled, isFalse);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('repeated_selection_during_revalidation_opens_once', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    await tester.pumpAndSettle();
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    expect(screen.busy, isFalse);
+    final select = screen.accountChoices
+        .singleWhere((choice) => choice.accountKey == bea.record.accountKey)
+        .onSelected!;
+    select();
+    select();
+    await revalidationStarted(tester, started);
+    expect(restored.restores, 2);
+    expect(writes, 0);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    expect(restored.restores, 2);
+    expect(writes, 1);
+  });
+
+  testWidgets('format_controls_cannot_distinguish_accounts_without_email', (
+    tester,
+  ) async {
+    await pair(tester);
+    final alex = account('current', name: 'Alex');
+    final formatted = account(
+      'formatted',
+      name: 'Al\u200E\u2066\u200B\uFEFFex',
+    );
+    final visible = account('visible', name: 'José');
+    await start(tester, [alex, formatted, visible]);
+
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final choices = screen.accountChoices;
+    final duplicate = choices.singleWhere(
+      (choice) => choice.accountKey == formatted.record.accountKey,
+    );
+    final legitimate = choices.singleWhere(
+      (choice) => choice.accountKey == visible.record.accountKey,
+    );
+    expect(duplicate.label, label('Alex'));
+    expect(duplicate.onSelected, isNull);
+    expect(duplicate.explanation, contains('cannot be distinguished'));
+    expect(legitimate.label, label('José'));
+    expect(legitimate.onSelected, isNotNull);
+
+    await picker(tester);
+    expect(find.text(label('Alex')), findsOneWidget);
+    expect(find.text(label('José')).hitTestable(), findsOneWidget);
+    final visibleText =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\\n')}\\n${semanticsText(tester)}';
+    expect(visibleText, contains('José'));
+    for (final invisible in ['\u200E', '\u2066', '\u200B', '\uFEFF']) {
+      expect(visibleText, isNot(contains(invisible)));
+    }
+    expect(
+      find.text(
+        'This account looks like another saved account and cannot be distinguished.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('canonical_name_equivalents_without_email_stay_ambiguous', (
+    tester,
+  ) async {
+    final composed = account('jose-composed', name: 'Jos\u00e9');
+    final decomposed = account('jose-decomposed', name: 'Jose\u0301');
+    await start(tester, [composed, decomposed]);
+
+    final choice = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(choice.label, label('Jose\u0301'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+  });
+
+  testWidgets('a_shared_email_is_not_shown_to_disambiguate_a_pair', (
+    tester,
+  ) async {
+    final current = account(
+      'shared-current',
+      name: 'Alex',
+      email: 'shared@example.org',
+    );
+    final other = account(
+      'shared-other',
+      name: 'Alex',
+      email: 'shared@example.org',
+    );
+    await start(tester, [current, other]);
+
+    final choice = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(choice.label, label('Alex'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+
+    await picker(tester);
+    final rendered =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
+    expect(rendered, isNot(contains('shared@example.org')));
+  });
+
+  testWidgets('only_a_unique_email_is_shown_in_a_multi_account_group', (
+    tester,
+  ) async {
+    final current = account(
+      'group-current',
+      name: 'Alex',
+      email: 'jos\u00e9@example.org',
+    );
+    final shared = account(
+      'group-shared',
+      name: 'Alex',
+      email: 'jose\u0301@example.org',
+    );
+    final unique = account(
+      'group-unique',
+      name: 'Alex',
+      email: 'alex.unique@example.org',
+    );
+    await start(tester, [current, shared, unique]);
+
+    final choices = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices;
+    final sharedChoice = choices.singleWhere(
+      (choice) => choice.accountKey == shared.record.accountKey,
+    );
+    final uniqueChoice = choices.singleWhere(
+      (choice) => choice.accountKey == unique.record.accountKey,
+    );
+    expect(sharedChoice.label, label('Alex'));
+    expect(sharedChoice.onSelected, isNull);
+    expect(uniqueChoice.label, label('Alex (alex.unique@example.org)'));
+    expect(uniqueChoice.onSelected, isNotNull);
+
+    await picker(tester);
+    final rendered =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
+    expect(rendered, contains('alex.unique@example.org'));
+    expect(rendered, isNot(contains('jos\u00e9@example.org')));
+    expect(rendered, isNot(contains('jose\u0301@example.org')));
+    expect(
+      find.text(
+        'This account looks like another saved account and cannot be distinguished.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('revalidation_uses_the_fresh_current_record_for_name_groups', (
+    tester,
+  ) async {
+    await pair(tester);
+    final maria = account('maria', name: 'Maria');
+    final jose = account('jose', name: 'Jos\u00e9');
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [maria, jose], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+
+    await picker(tester);
+    await tester.tap(find.text(label('Jos\u00e9')));
+    await revalidationStarted(tester, started);
+    final freshMaria = withRecord(maria, name: 'Jose\u0301');
+    restored.result = RestoreResult(
+      sessions: [jose],
+      unavailable: [
+        UnavailableAccount(
+          freshMaria.record,
+          UnavailableReason.keystoreUnavailable,
+        ),
+      ],
+    );
+    restored.targetFreshResult = RestoreResult(sessions: [jose]);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .textContaining("isn't available to switch")
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Maria'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    await picker(tester);
+    final choice = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(choice.accountKey, jose.record.accountKey);
+    expect(choice.label, label('Jos\u00e9'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('revalidation_uses_newly_shared_emails_for_disambiguation', (
+    tester,
+  ) async {
+    await pair(tester);
+    final current = account(
+      'email-current',
+      name: 'Alex',
+      email: 'alex.current@example.org',
+    );
+    final target = account(
+      'email-target',
+      name: 'Alex',
+      email: 'alex.target@example.org',
+    );
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [current, target], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+
+    await picker(tester);
+    await tester.tap(find.text(label('Alex (alex.target@example.org)')));
+    await revalidationStarted(tester, started);
+    final freshEmail = 'alex.shared@example.org';
+    final freshCurrent = withRecord(current, email: freshEmail);
+    final freshTarget = withRecord(target, email: freshEmail);
+    restored.result = RestoreResult(
+      sessions: [freshTarget],
+      signedOut: [freshCurrent.record],
+    );
+    restored.targetFreshResult = RestoreResult(sessions: [freshTarget]);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .textContaining("isn't available to switch")
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    await picker(tester);
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final choice = screen.accountChoices.single;
+    expect(choice.accountKey, target.record.accountKey);
+    expect(choice.label, label('Alex'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+    final rendered =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
+    expect(rendered, isNot(contains(freshEmail)));
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a_changed_label_requires_a_fresh_deliberate_choice', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    await start(tester, [alex, bea], gate: gate, freshStarted: started);
+    final before = selectionFile().readAsStringSync();
+
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, started);
+    final casey = withRecord(bea, name: 'Casey');
+    restored.result = RestoreResult(sessions: [alex, casey]);
+    restored.targetFreshResult = RestoreResult(sessions: [casey]);
+    gate.complete();
+    await finishRestore(
+      tester,
+      done: () => find
+          .text('This account changed while the picker was open. Choose again.')
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
+    expect(writes, 0);
+    expect(
+      find.text(
+        'This account changed while the picker was open. Choose again.',
+      ),
+      findsOneWidget,
+    );
+    await picker(tester);
+    final refreshed = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(refreshed.accountKey, bea.record.accountKey);
+    expect(refreshed.label, label('Casey', _second));
+    expect(refreshed.onSelected, isNotNull);
+
+    await tester.tap(find.text(label('Casey', _second)));
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Casey').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    expect(find.text('Signed in as Casey'), findsOneWidget);
+    expect(stored()['account'], bea.record.accountKey);
+    expect(writes, 1);
+  });
+
+  testWidgets('generated_email_suffix_collision_stays_ambiguous', (
+    tester,
+  ) async {
+    await pair(tester);
+    final literalCurrent = account(
+      'literal-current',
+      name: 'Alex (alex.one@example.org)',
+    );
+    final generated = account(
+      'generated',
+      name: 'Alex',
+      email: 'alex.one@example.org',
+    );
+    final otherGenerated = account(
+      'other-generated',
+      name: 'Alex',
+      email: 'alex.two@example.org',
+    );
+    await start(tester, [literalCurrent, generated, otherGenerated]);
+
+    final choices = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices;
+    final collided = choices.singleWhere(
+      (choice) => choice.accountKey == generated.record.accountKey,
+    );
+    final distinct = choices.singleWhere(
+      (choice) => choice.accountKey == otherGenerated.record.accountKey,
+    );
+    expect(collided.label, label('Alex'));
+    expect(collided.onSelected, isNull);
+    expect(collided.explanation, contains('cannot be distinguished'));
+    expect(distinct.label, label('Alex (alex.two@example.org)'));
+    expect(distinct.onSelected, isNotNull);
+
+    final literalCurrentSemantics = semanticsText(tester);
+    await picker(tester);
+    expect(
+      find.text('Signed in as Alex (alex.one@example.org)'),
+      findsOneWidget,
+    );
+    expect(find.text(label('Alex (alex.one@example.org)')), findsNothing);
+    final generatedTile = find.ancestor(
+      of: find.text(label('Alex')),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(generatedTile).enabled, isFalse);
+    expect(
+      tester.getSemantics(generatedTile).toStringDeep(),
+      isNot(contains('alex.one@example.org')),
+    );
+    expect(
+      find.text(label('Alex (alex.two@example.org)')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      literalCurrentSemantics,
+      contains('Signed in as Alex (alex.one@example.org)'),
+    );
+  });
+
+  testWidgets(
+    'generated_email_suffix_collision_with_literal_row_is_ambiguous',
+    (tester) async {
+      await pair(tester);
+      final current = account('literal-row-current', name: 'Current');
+      final generated = account(
+        'literal-row-generated',
+        name: 'Alex',
+        email: 'alex.literal@example.org',
+      );
+      final otherGenerated = account(
+        'literal-row-other-generated',
+        name: 'Alex',
+        email: 'alex.other@example.org',
+      );
+      final literal = account(
+        'literal-row',
+        name: 'Alex (alex.literal@example.org)',
+      );
+      await start(tester, [current, generated, otherGenerated, literal]);
+
+      final choices = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .accountChoices;
+      final collided = choices.singleWhere(
+        (choice) => choice.accountKey == generated.record.accountKey,
+      );
+      final literalChoice = choices.singleWhere(
+        (choice) => choice.accountKey == literal.record.accountKey,
+      );
+      final distinct = choices.singleWhere(
+        (choice) => choice.accountKey == otherGenerated.record.accountKey,
+      );
+      expect(collided.label, label('Alex'));
+      expect(collided.onSelected, isNull);
+      expect(collided.explanation, contains('cannot be distinguished'));
+      expect(literalChoice.label, label('Alex (alex.literal@example.org)'));
+      expect(literalChoice.onSelected, isNull);
+      expect(literalChoice.explanation, contains('cannot be distinguished'));
+      expect(distinct.onSelected, isNotNull);
+
+      await picker(tester);
+      final generatedTile = find.ancestor(
+        of: find.text(label('Alex')),
+        matching: find.byType(ListTile),
+      );
+      final literalTile = find.ancestor(
+        of: find.text(label('Alex (alex.literal@example.org)')),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.widget<ListTile>(generatedTile).enabled, isFalse);
+      expect(tester.widget<ListTile>(literalTile).enabled, isFalse);
+      expect(
+        find.text(label('Alex (alex.literal@example.org)')),
+        findsOneWidget,
+      );
+      final generatedSemantics = tester
+          .getSemantics(generatedTile)
+          .toStringDeep();
+      expect(generatedSemantics, isNot(contains('alex.literal@example.org')));
+      expect(
+        tester.getSemantics(literalTile).toStringDeep(),
+        contains('alex.literal@example.org'),
+      );
+    },
+  );
+
+  testWidgets('generated_email_suffix_cascades_are_removed_until_stable', (
+    tester,
+  ) async {
+    await pair(tester);
+    final current = account('cascade-current', name: 'Alex');
+    final withA = account('cascade-a', name: 'Alex', email: 'a@example.org');
+    final withB = account(
+      'cascade-b',
+      name: 'Alex (a@example.org)',
+      email: 'b@example.org',
+    );
+    final withC = account(
+      'cascade-c',
+      name: 'Alex (a@example.org)',
+      email: 'c@example.org',
+    );
+    final literal = account(
+      'cascade-literal',
+      name: 'Alex (a@example.org) (b@example.org)',
+    );
+    await start(tester, [current, withA, withB, withC, literal]);
+
+    final choices = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices;
+    final choiceA = choices.singleWhere(
+      (choice) => choice.accountKey == withA.record.accountKey,
+    );
+    final choiceB = choices.singleWhere(
+      (choice) => choice.accountKey == withB.record.accountKey,
+    );
+    final choiceC = choices.singleWhere(
+      (choice) => choice.accountKey == withC.record.accountKey,
+    );
+    final literalChoice = choices.singleWhere(
+      (choice) => choice.accountKey == literal.record.accountKey,
+    );
+    expect(choiceA.label, label('Alex'));
+    expect(choiceA.onSelected, isNull);
+    expect(choiceB.label, label('Alex (a@example.org)'));
+    expect(choiceB.onSelected, isNull);
+    expect(choiceC.label, label('Alex (a@example.org) (c@example.org)'));
+    expect(choiceC.onSelected, isNotNull);
+    expect(literalChoice.label, label('Alex (a@example.org) (b@example.org)'));
+    expect(literalChoice.onSelected, isNull);
+
+    await picker(tester);
+    for (final (labelText, hidden) in [
+      (label('Alex'), 'a@example.org'),
+      (label('Alex (a@example.org)'), 'b@example.org'),
+    ]) {
+      final tile = find.ancestor(
+        of: find.text(labelText),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(tester.getSemantics(tile).toStringDeep(), isNot(contains(hidden)));
+    }
+    expect(
+      find.text(label('Alex (a@example.org) (c@example.org)')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.text(label('Alex (a@example.org) (b@example.org)')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('email_disambiguation_privacy_and_compact_accessibility', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 1280);
+    tester.view.devicePixelRatio = 2;
+    tester.view.viewPadding = const FakeViewPadding(top: 160, bottom: 56);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final semantics = tester.ensureSemantics();
+    await pair(tester);
+    final alex = account(
+      'SECRET_ACCOUNT_CURRENT',
+      name: 'Alex',
+      email: 'alex-one@example.org',
+      household: 'stube:identity:household:SECRET_HOUSEHOLD',
+      rawServer: 'https://uri-user:uri-password@home.example.org/private-path?access_token=query-token#fragment-token',
+    );
+    final other = account(
+      'SECRET_ACCOUNT_OTHER',
+      name: 'Alex',
+      email: 'alex-two@example.org',
+    );
+    final duplicate = account(
+      'duplicate',
+      name: 'Al\u200Eex',
+      email: 'alex-one@example.org',
+    );
+    final bea = account(
+      'bea',
+      origin: _second,
+      name: 'Bea',
+      email: 'bea@example.org',
+    );
+    final many = [
+      for (var i = 0; i < 10; i++)
+        account(
+          'member-$i',
+          origin: _second,
+          name: 'Member $i',
+          email: 'member$i@example.org',
+        ),
+    ];
+    await start(tester, [alex, other, duplicate, bea, ...many]);
+    final mainText = find
+        .byType(Text)
+        .evaluate()
+        .map((e) => (e.widget as Text).data ?? '')
+        .join('\n');
+    final mainSemantics = semanticsText(tester);
+    await picker(tester);
+
+    final distinct = label('Alex (alex-two@example.org)');
+    final ambiguous = label('Alex');
+    final explanation =
+        'This account looks like another saved account and cannot be distinguished.';
+    final sheet = find.byType(Scrollable).last;
+    expect(find.text(distinct).hitTestable(), findsOneWidget);
+    final firstRect = tester.getRect(find.text(distinct));
+    expect(firstRect.top, greaterThanOrEqualTo(96));
+    expect(firstRect.bottom, lessThanOrEqualTo(612));
+    for (final choice in [distinct, ambiguous, label('Bea', _second)]) {
+      await tester.scrollUntilVisible(find.text(choice), 80, scrollable: sheet);
+      await tester.ensureVisible(find.text(choice));
+      await tester.pumpAndSettle();
+      expect(find.text(choice), findsOneWidget);
+      if (choice != ambiguous) {
+        expect(find.text(choice).hitTestable(), findsOneWidget);
+      } else {
+        await tester.ensureVisible(find.text(explanation));
+        await tester.pumpAndSettle();
+        expect(semanticsText(tester), contains('cannot be'));
+      }
+      expect(
+        tester
+            .getSize(
+              find.ancestor(
+                of: find.text(choice),
+                matching: find.byType(ListTile),
+              ),
+            )
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+    }
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    for (var i = 0; i < 5 && cancel.evaluate().isEmpty; i++) {
+      await tester.drag(sheet, const Offset(0, -400));
+      await tester.pumpAndSettle();
+    }
+    expect(cancel.hitTestable(), findsOneWidget);
+    expect(tester.getSize(cancel).height, greaterThanOrEqualTo(48));
+    expect(tester.getRect(cancel).bottom, lessThanOrEqualTo(612));
+    expect(find.text('bea@example.org'), findsNothing);
+    expect(find.text('alex-one@example.org'), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.widgetWithText(TextButton, 'Switch account')).height,
+      greaterThanOrEqualTo(48),
+    );
+    final allText =
+        '$mainText\n${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}';
+    final spoken = semanticsText(tester);
+    final visible = '$allText\n$mainSemantics\n$spoken';
+    expect(
+      visible,
+      isNot(
+        contains(
+          RegExp(
+            [
+              'uri-user',
+              'uri-password',
+              'private-path',
+              'query-token',
+              'fragment-token',
+              'SECRET_ACCOUNT_CURRENT',
+              'SECRET_ACCOUNT_OTHER',
+              'stube:identity:household:SECRET_HOUSEHOLD',
+              'SECRET_HOUSEHOLD',
+            ].join('|'),
+          ),
+        ),
+      ),
+    );
+    expect(mainSemantics, contains(home));
+    expect(spoken, contains(home));
+    expect(spoken, contains('This account looks like another saved account'));
+    semantics.dispose();
+  });
+}
