@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
@@ -134,66 +135,114 @@ class OwnerAlbumContentsClient {
     if (!isCurrent()) throw StateError('account session is no longer active');
   }
 
-  Stream<List<int>> _guardStream(Stream<List<int>> source) =>
-      Stream<List<int>>.multi((controller) {
-        StreamSubscription<List<int>>? subscription;
-        var canceled = false;
-        var closed = false;
-        var cancelRequested = false;
+  Stream<List<int>> _guardStream(Stream<List<int>> source) {
+    final events = Queue<(List<int>?, Object?, StackTrace?)>();
+    late StreamSubscription<List<int>> sourceSubscription;
+    Future<void>? cancellation;
+    Future<void>? observedCancellation;
+    late StreamController<List<int>> output;
+    var paused = false;
+    var canceled = false;
+    var closed = false;
+    var sourceDone = false;
+    var drainScheduled = false;
+    var preserveCancellationFailure = false;
 
-        Future<void> cancelSource() async {
-          cancelRequested = true;
-          await subscription?.cancel();
+    Future<void> cancelSource({required bool preserveStaleError}) {
+      preserveCancellationFailure |= preserveStaleError;
+      cancellation ??= Future<void>.sync(sourceSubscription.cancel);
+      observedCancellation ??= cancellation!.then<void>(
+        (_) {},
+        onError: (_, _) {},
+      );
+      return preserveCancellationFailure
+          ? observedCancellation!
+          : cancellation!;
+    }
+
+    void failStale(Object error, StackTrace stackTrace) {
+      if (canceled || closed) return;
+      events.clear();
+      closed = true;
+      unawaited(cancelSource(preserveStaleError: true));
+      output.addError(error, stackTrace);
+      unawaited(output.close());
+    }
+
+    void drain() {
+      if (paused || canceled || closed) return;
+      while (events.isNotEmpty && !paused && !canceled && !closed) {
+        final (bytes, error, stackTrace) = events.removeFirst();
+        try {
+          _checkCurrent();
+        } on Object catch (staleError, staleStackTrace) {
+          failStale(staleError, staleStackTrace);
+          return;
         }
-
-        void failStale(Object error, StackTrace stackTrace) {
-          if (canceled || closed) return;
-          closed = true;
-          controller.addError(error, stackTrace);
-          controller.close();
-          unawaited(cancelSource());
+        if (error == null) {
+          output.add(bytes!);
+        } else {
+          output.addError(error, stackTrace!);
         }
+      }
+      if (sourceDone && events.isEmpty && !paused && !closed && !canceled) {
+        try {
+          _checkCurrent();
+        } on Object catch (error, stackTrace) {
+          failStale(error, stackTrace);
+          return;
+        }
+        closed = true;
+        unawaited(output.close());
+      }
+    }
 
-        controller.onCancel = () async {
-          canceled = true;
-          await cancelSource();
-        };
+    void scheduleDrain() {
+      if (drainScheduled || paused || canceled || closed) return;
+      drainScheduled = true;
+      scheduleMicrotask(() {
+        drainScheduled = false;
+        drain();
+      });
+    }
 
-        subscription = source.listen(
+    output = StreamController<List<int>>(
+      sync: true,
+      onListen: () {
+        sourceSubscription = source.listen(
           (bytes) {
             if (canceled || closed) return;
-            try {
-              _checkCurrent();
-            } on Object catch (error, stackTrace) {
-              failStale(error, stackTrace);
-              return;
-            }
-            controller.add(bytes);
+            events.add((bytes, null, null));
+            scheduleDrain();
           },
           onError: (Object error, StackTrace stackTrace) {
             if (canceled || closed) return;
-            try {
-              _checkCurrent();
-            } on Object catch (staleError, staleStackTrace) {
-              failStale(staleError, staleStackTrace);
-              return;
-            }
-            controller.addError(error, stackTrace);
+            events.add((null, error, stackTrace));
+            scheduleDrain();
           },
           onDone: () {
-            if (canceled || closed) return;
-            try {
-              _checkCurrent();
-            } on Object catch (error, stackTrace) {
-              failStale(error, stackTrace);
-              return;
-            }
-            closed = true;
-            controller.close();
+            sourceDone = true;
+            scheduleDrain();
           },
         );
-        if (cancelRequested) unawaited(subscription.cancel());
-      });
+      },
+      onPause: () {
+        paused = true;
+        sourceSubscription.pause();
+      },
+      onResume: () {
+        paused = false;
+        sourceSubscription.resume();
+        scheduleDrain();
+      },
+      onCancel: () {
+        canceled = true;
+        events.clear();
+        return cancelSource(preserveStaleError: false);
+      },
+    );
+    return output.stream;
+  }
 
   Future<void> _cancelStream(Stream<List<int>> source) async {
     try {

@@ -281,6 +281,83 @@ void main() {
     },
   );
 
+  test(
+    'paused_guarded_stream_checks_freshness_before_resuming_bytes',
+    () async {
+      final sourcePaused = Completer<void>();
+      final source = StreamController<List<int>>(
+        onPause: sourcePaused.complete,
+      );
+      final response = Completer<http.StreamedResponse>()
+        ..complete(http.StreamedResponse(source.stream, 200));
+      var current = true;
+      final heldContents = client(
+        _HeldResponseClient(response),
+        isCurrent: () => current,
+      );
+      final stream = await heldContents.getAssetThumbnail(
+        assetId: localAssetUuid,
+        variant: 'preview',
+      );
+      final received = <List<int>>[];
+      final failure = Completer<Object>();
+      final subscription = stream.listen(
+        received.add,
+        onError: (Object error, StackTrace _) => failure.complete(error),
+      );
+      subscription.pause();
+      await sourcePaused.future.timeout(const Duration(seconds: 1));
+      source.add([4, 5, 6]);
+      current = false;
+      subscription.resume();
+
+      final error = await failure.future.timeout(const Duration(seconds: 1));
+      expect(error, isA<StateError>());
+      expect(received, isEmpty);
+      await subscription.cancel();
+      unawaited(source.close());
+    },
+  );
+
+  test(
+    'stale_guard_cancellation_failure_is_observed_without_masking_stale',
+    () async {
+      final cancellationStarted = Completer<void>();
+      final source = StreamController<List<int>>(
+        onCancel: () async {
+          cancellationStarted.complete();
+          throw StateError('cleanup failed');
+        },
+      );
+      final response = Completer<http.StreamedResponse>()
+        ..complete(http.StreamedResponse(source.stream, 200));
+      var current = true;
+      final heldContents = client(
+        _HeldResponseClient(response),
+        isCurrent: () => current,
+      );
+      final stream = await heldContents.getAssetThumbnail(
+        assetId: localAssetUuid,
+        variant: 'preview',
+      );
+      final failure = Completer<Object>();
+      final subscription = stream.listen(
+        (_) {},
+        onError: (Object error, StackTrace _) => failure.complete(error),
+      );
+      current = false;
+      source.add([1]);
+
+      final error = await failure.future.timeout(const Duration(seconds: 1));
+      expect(error, isA<StateError>());
+      expect(error.toString(), contains('account session is no longer active'));
+      await cancellationStarted.future.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      await subscription.cancel();
+      unawaited(source.close());
+    },
+  );
+
   test('stale_thumbnail_response_body_is_canceled_before_rejection', () async {
     final response = Completer<http.StreamedResponse>();
     final cancellation = Completer<void>();
