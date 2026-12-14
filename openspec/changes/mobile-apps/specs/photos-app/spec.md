@@ -216,12 +216,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Preview access to one asset is lost
 
 - **WHEN** the selected preview request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** the app immediately clears that selection and its preview bytes, displays an unavailable state with Back, and preserves unrelated loaded album contents and their cursor
+- **THEN** the app immediately clears that selection and its preview bytes, quarantines that asset from the retained album contents across Back so it has no tile, semantics label, thumbnail request, or reopen action, and preserves sibling order, other loaded pages, and the cursor
 
 #### Scenario: Preview derivative is temporarily unavailable
 
 - **WHEN** the selected preview request answers 404 `urn:stube:problem:derivative-unavailable`
-- **THEN** the app keeps the selection and shows a retryable preview-unavailable state without treating the asset as denied or falling back to a thumbnail, original, or motion clip; Retry requests the same preview through the active account-bound SDK session
+- **THEN** the app keeps the selection and album asset unquarantined, shows a retryable preview-unavailable state, and does not fall back to a thumbnail, original, or motion clip; Retry requests the same preview through the active account-bound SDK session
 
 #### Scenario: Back or a new selection makes preview results stale
 
@@ -232,6 +232,16 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** the active `AccountSession` changes while a still preview is open or its request is pending
 - **THEN** the app immediately clears the selected still and all preview bytes, returns through the new account's owner-list path, and ignores every late old-session preview success or error without affecting the new session
+
+#### Scenario: Decoded preview cache follows the selection lifetime
+
+- **WHEN** the person leaves a still preview by Back, asset or session change, or preview access loss
+- **THEN** the decoded Flutter image-cache entry is evicted or invalidated so the old preview cannot be reused for a later selection, and no preview bytes are persisted
+
+#### Scenario: A held preview body finishes after Back
+
+- **WHEN** preview response headers have arrived but the response body is still pending when the person activates Back
+- **THEN** the app cancels or discards that body and does not display, cache, or announce any late bytes or error in the album contents
 
 #### Scenario: Still preview does not open the full viewer
 
