@@ -46,7 +46,7 @@ After the person confirms a switch to `public_url`, the app SHALL discard every 
 
 ### Requirement: Sign-in uses the platform browser with PKCE
 
-Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` and `resource`, run in the platform's authentication browser (never an embedded webview), and redirect as the next requirement states. The app SHALL reject a callback with a different `state` or `iss`, or an ID token that fails validation.
+Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `resource` in the platform authentication browser, never an embedded webview. The app SHALL validate the callback and ID token before exchanging or storing credentials. Photos SHALL use its app-owned iOS authenticator; the shared Flutter authenticator SHALL remain plugin-backed.
 
 #### Scenario: Passkey sign-in
 
@@ -72,6 +72,31 @@ Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` a
 
 - **WHEN** the person closes the browser sheet
 - **THEN** the app returns to the sign-in step, says quietly that sign-in was cancelled, keeps nothing and puts focus back on Sign in
+
+#### Scenario: Photos iOS cannot present or start the authentication session
+
+- **WHEN** Photos iOS has no presentation anchor or `ASWebAuthenticationSession.start()` returns false
+- **THEN** the sign-in step shows a fixed safe diagnostic code and an actionable retry message, makes no token request, changes no account, token or selection state, and allows a later retry
+
+#### Scenario: Explicit Photos browser override and shared platform default
+
+- **WHEN** Photos is composed with an explicit `BrowserAuthenticator`, or another caller uses the shared Flutter authenticator on Android
+- **THEN** the supplied Photos authenticator remains authoritative and the shared authenticator stays plugin-backed
+
+#### Scenario: Accepted iOS authentication session completes with canceledLogin
+
+- **WHEN** an accepted Photos iOS authentication session completes with Apple's `canceledLogin` result
+- **THEN** the sign-in step says the sign-in did not complete and may be retried, without claiming the browser was visible or that the person dismissed it; nothing is kept
+
+#### Scenario: Photos receives the claimed callback as a browsing-web activity
+
+- **WHEN** iOS delivers a browsing-web activity through the Photos scene or application delegate while a sign-in is active
+- **THEN** the same native coordinator accepts it only when its HTTPS origin, exact callback path and single `state` value match the active attempt, completes that attempt at most once across the activity and session routes, ignores unrelated, mismatched and late activities, and returns a matching callback to the existing OAuth checks
+
+#### Scenario: Invalid callbacks keep OAuth validation unchanged
+
+- **WHEN** the callback has a different `state`, `iss`, or callback origin or path, or its ID token fails validation
+- **THEN** the app discards it, makes no token request, and keeps no credentials
 
 #### Scenario: Access denied by the server
 

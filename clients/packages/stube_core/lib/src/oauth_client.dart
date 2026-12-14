@@ -119,16 +119,6 @@ enum BrowserAuthenticationFailure {
 
   /// Whether the native session ended with its cancellation result.
   final bool cancellation;
-
-  /// Resolves only codes owned by the app's native bridge.
-  static BrowserAuthenticationFailure? fromDiagnosticCode(String code) {
-    for (final failure in values) {
-      if (failure.diagnosticCode == code) {
-        return failure;
-      }
-    }
-    return null;
-  }
 }
 
 /// A native authentication failure whose code and message are fixed by Stube.

@@ -2,6 +2,28 @@ import AuthenticationServices
 import Flutter
 import UIKit
 
+struct AuthenticationCallbackExpectation {
+  let host: String
+  let path: String
+  let state: String
+
+  func matches(_ url: URL) -> Bool {
+    guard
+      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.scheme?.lowercased() == "https",
+      parts.host?.lowercased() == host.lowercased(),
+      parts.path == path,
+      parts.port == nil,
+      parts.user == nil,
+      parts.password == nil
+    else {
+      return false
+    }
+    let states = parts.queryItems?.filter { $0.name == "state" } ?? []
+    return states.count == 1 && states[0].value == state
+  }
+}
+
 enum AuthenticationSessionFailure: Error, Equatable {
   case presentationAnchorMissing
   case sessionStartRejected
@@ -33,20 +55,24 @@ final class AuthenticationSessionCoordinator {
   typealias SessionFactory = (@escaping Completion) -> NativeAuthenticationSession?
 
   private final class Attempt {
+    let expectation: AuthenticationCallbackExpectation
     let completion: Completion
     var session: NativeAuthenticationSession?
     var isStarting = false
     var deferredOutcome: Outcome?
 
-    init(completion: @escaping Completion) {
+    init(expectation: AuthenticationCallbackExpectation, completion: @escaping Completion) {
+      self.expectation = expectation
       self.completion = completion
     }
   }
 
   private var attempts: [UUID: Attempt] = [:]
+  private var finishedExpectations: [AuthenticationCallbackExpectation] = []
 
   func start(
     presentationAnchorAvailable: Bool,
+    expectation: AuthenticationCallbackExpectation,
     makeSession: SessionFactory,
     completion: @escaping Completion
   ) {
@@ -56,12 +82,11 @@ final class AuthenticationSessionCoordinator {
     }
 
     let id = UUID()
-    let attempt = Attempt(completion: completion)
+    let attempt = Attempt(expectation: expectation, completion: completion)
     attempts[id] = attempt
     let sessionCompletion: Completion = { [weak self] outcome in
       self?.receive(outcome, for: id)
     }
-
     guard let session = makeSession(sessionCompletion) else {
       finish(.failure(.sessionFailed), for: id)
       return
@@ -81,12 +106,35 @@ final class AuthenticationSessionCoordinator {
     }
   }
 
+  @discardableResult
+  func handleUserActivity(_ activity: NSUserActivity) -> Bool {
+    guard
+      activity.activityType == NSUserActivityTypeBrowsingWeb,
+      let url = activity.webpageURL
+    else {
+      return false
+    }
+    if finishedExpectations.contains(where: { $0.matches(url) }) {
+      return true
+    }
+    guard let (id, _) = attempts.first(where: { $0.value.expectation.matches(url) }) else {
+      return false
+    }
+    finish(.success(url), for: id)
+    return true
+  }
+
   private func receive(_ outcome: Outcome, for id: UUID) {
     guard let attempt = attempts[id] else {
       return
     }
+    if case .success(let url) = outcome, !attempt.expectation.matches(url) {
+      return
+    }
     if attempt.isStarting {
-      attempt.deferredOutcome = outcome
+      if attempt.deferredOutcome == nil {
+        attempt.deferredOutcome = outcome
+      }
       return
     }
     finish(outcome, for: id)
@@ -96,11 +144,17 @@ final class AuthenticationSessionCoordinator {
     guard let attempt = attempts.removeValue(forKey: id) else {
       return
     }
+    finishedExpectations.append(attempt.expectation)
+    if finishedExpectations.count > 16 {
+      finishedExpectations.removeFirst()
+    }
     attempt.completion(outcome)
   }
 }
 
 final class AuthenticationMethodHandler {
+  static let shared = AuthenticationMethodHandler()
+
   private let coordinator = AuthenticationSessionCoordinator()
 
   func register(messenger: FlutterBinaryMessenger) {
@@ -117,6 +171,11 @@ final class AuthenticationMethodHandler {
     }
   }
 
+  @discardableResult
+  func handleUserActivity(_ activity: NSUserActivity) -> Bool {
+    coordinator.handleUserActivity(activity)
+  }
+
   private func authenticate(_ arguments: Any?, result: @escaping FlutterResult) {
     guard
       let arguments = arguments as? [String: Any],
@@ -128,26 +187,33 @@ final class AuthenticationMethodHandler {
       let host = options["httpsHost"] as? String,
       !host.isEmpty,
       let path = options["httpsPath"] as? String,
-      path.hasPrefix("/")
+      path.hasPrefix("/"),
+      let states = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter({
+        $0.name == "state"
+      }),
+      states.count == 1,
+      let state = states[0].value,
+      !state.isEmpty
     else {
       result(FlutterError(code: "AUTH_REQUEST_INVALID", message: nil, details: nil))
       return
     }
 
     let anchor = activePresentationWindow()
+    let expected = AuthenticationCallbackExpectation(host: host, path: path, state: state)
     coordinator.start(
       presentationAnchorAvailable: anchor != nil,
+      expectation: expected,
       makeSession: { completion in
         guard let anchor else {
           return nil
         }
-        let session = WebAuthenticationSessionHandle(
+        return WebAuthenticationSessionHandle(
           url: url,
           callback: .https(host: host, path: path),
           anchor: anchor,
           completion: completion
         )
-        return session
       },
       completion: { outcome in
         switch outcome {
@@ -162,8 +228,9 @@ final class AuthenticationMethodHandler {
 
   private func activePresentationWindow() -> UIWindow? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let scene = scenes.first { $0.activationState == .foregroundActive }
-    return scene?.windows.first { $0.isKeyWindow }
+    return scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first(
+      where: \.isKeyWindow
+    )
   }
 }
 

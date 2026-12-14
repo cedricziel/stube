@@ -77,30 +77,6 @@ class FlutterBrowserAuthenticator implements BrowserAuthenticator {
         'carries no https redirect_uri',
       );
     }
-    if (Platform.isIOS) {
-      try {
-        final callback = await const MethodChannel('dev.stube.photos/auth')
-            .invokeMethod<String>('authenticate', {
-              'url': authorizationUrl.toString(),
-              'callbackUrlScheme': redirect.scheme,
-              'options': {
-                'preferEphemeral': false,
-                'useWebview': false,
-                'httpsHost': redirect.host,
-                'httpsPath': redirect.path,
-              },
-            });
-        return callback == null ? null : Uri.tryParse(callback);
-      } on PlatformException catch (error) {
-        final failure = BrowserAuthenticationFailure.fromDiagnosticCode(
-          error.code,
-        );
-        if (failure != null) {
-          throw BrowserAuthenticationException(failure);
-        }
-        rethrow;
-      }
-    }
     try {
       final callback = await FlutterWebAuth2.authenticate(
         url: authorizationUrl.toString(),

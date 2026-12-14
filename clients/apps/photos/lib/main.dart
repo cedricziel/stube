@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
 import 'app_storage.dart';
+import 'photos_browser_authenticator.dart';
 
 /// The Stube Photos app (mobile-apps design D1): backups from the device library and the household's photos.
 void main() {
@@ -95,7 +96,7 @@ class _StubeAppState extends State<StubeApp> {
         secrets: _secrets,
         lockTimeout: widget.lockTimeout,
         createSessions: widget.createSessions,
-        browser: widget.browser ?? const FlutterBrowserAuthenticator(),
+        browser: widget.browser ?? defaultPhotosBrowserAuthenticator(),
         debugServers: widget.debugServers,
         selectionLog: widget.selectionLog,
         selectionWrite: widget.selectionWrite,

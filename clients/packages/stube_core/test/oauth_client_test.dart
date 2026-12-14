@@ -374,6 +374,25 @@ void main() {
     expect(flow.server.tokenRequests, 0);
   });
 
+  test('callback_on_another_origin_is_refused', () async {
+    final flow = _flow(key: key);
+    flow.browser.respond = (request) => Uri(
+      scheme: 'https',
+      host: 'other.example.org',
+      path: '/oauth/app-callback/photos',
+      queryParameters: {
+        'code': 'code-1',
+        'state': request.queryParameters['state']!,
+        'iss': _issuer,
+      },
+    );
+
+    final result = await flow.client.signIn();
+
+    expect((result as SignInFailed).problem, SignInProblem.authorizationFailed);
+    expect(flow.server.tokenRequests, 0);
+  });
+
   test('id_token_with_wrong_nonce_is_rejected', () async {
     final flow = _flow(key: key);
     flow.browser.respond = (url) {
