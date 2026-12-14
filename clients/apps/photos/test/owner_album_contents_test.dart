@@ -1385,6 +1385,335 @@ void main() {
     expect(find.byType(StubeMediaGrid), findsNothing);
     client.close();
   });
+
+  const previewPng =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
+  http.Response previewImage() =>
+      http.Response.bytes(base64Decode(previewPng), 200);
+  http.Response previewProblem(String type, String title, int status) =>
+      http.Response(
+        jsonEncode({'type': type, 'title': title, 'status': status}),
+        status,
+        headers: {'content-type': 'application/problem+json'},
+      );
+  Image previewWidget(WidgetTester t) => t.widget<Image>(
+    find.byWidgetPredicate(
+      (w) => w is Image && w.semanticLabel == 'Photo preview',
+    ),
+  );
+  Future<void> openPreview(WidgetTester t, [String key = 'one']) async =>
+      tapAndSettle(t, find.bySemanticsLabel(_assetId(key)));
+  http.Client previewClient({
+    FutureOr<http.Response> Function(int)? contents,
+    FutureOr<http.Response> Function(int)? preview,
+    List<http.Request>? requests,
+    String Function()? title,
+  }) {
+    var pageCall = 0, previewCall = 0;
+    return MockClient((r) async {
+      requests?.add(r);
+      if (r.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', title?.call() ?? 'Family')]);
+      }
+      if (r.url.path.endsWith('/assets')) {
+        return await contents?.call(++pageCall) ?? page([asset('one')]);
+      }
+      if (r.url.path.endsWith('/thumbnail/preview')) {
+        return await preview?.call(++previewCall) ?? previewImage();
+      }
+      return previewImage();
+    });
+  }
+
+  Future<void> startPreviewTest(WidgetTester t, http.Client client) async {
+    await pump(t, await session(t, subject), client);
+    await openAlbum(t, 'Family');
+  }
+
+  testWidgets('owner_album_still_preview_uses_authenticated_preview_rendition', (
+    t,
+  ) async {
+    final requests = <http.Request>[],
+        client = previewClient(requests: requests);
+    final active = await session(t, subject);
+    await pump(t, active, client);
+    await openAlbum(t, 'Family');
+    await openPreview(t);
+    final r = requests.singleWhere(
+      (r) => r.url.path.endsWith('/thumbnail/preview'),
+    );
+    expect(
+      r.url.path,
+      '/api/photos/v1/assets/${_assetId('one').split(':').last}/thumbnail/preview',
+    );
+    expect(r.url.queryParameters['v'], 'v1');
+    expect(r.headers['authorization'], 'Bearer $accessToken');
+    client.close();
+  });
+
+  testWidgets(
+    'owner_album_still_preview_back_retains_loaded_pages_and_cursor',
+    (t) async {
+      final requests = <http.Request>[];
+      final client = previewClient(
+        requests: requests,
+        contents: (n) => n == 1
+            ? page([asset('one')], cursor: 'page-2')
+            : page([asset('two')]),
+      );
+      await startPreviewTest(t, client);
+      await settle(t, done: () => mediaItems(t).single.thumb != null);
+      final grid = t.state(find.byType(StubeMediaGrid));
+      final thumb = mediaItems(t).single.thumb;
+      await openPreview(t);
+      await tapAndSettle(t, find.text('Back to album contents'));
+      expect(identical(t.state(find.byType(StubeMediaGrid)), grid), isTrue);
+      expect(identical(mediaItems(t).single.thumb, thumb), isTrue);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/assets')),
+        hasLength(1),
+      );
+      await tapAndSettle(t, find.text('Load more album contents'));
+      expect(
+        requests
+            .where((r) => r.url.path.endsWith('/assets'))
+            .last
+            .url
+            .queryParameters['cursor'],
+        'page-2',
+      );
+      expect(mediaItems(t).map((i) => i.id), [
+        _assetId('one'),
+        _assetId('two'),
+      ]);
+      client.close();
+    },
+  );
+
+  testWidgets('owner_album_still_preview_bytes_are_memory_only', (t) async {
+    final client = previewClient();
+    await startPreviewTest(t, client);
+    await openPreview(t);
+    expect(previewWidget(t).image, isA<MemoryImage>());
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    client.close();
+  });
+
+  testWidgets(
+    'owner_album_still_preview_denial_quarantines_asset_from_retained_album',
+    (t) async {
+      final requests = <http.Request>[];
+      final client = previewClient(
+        requests: requests,
+        contents: (_) => page([asset('one'), asset('two')], cursor: 'later'),
+        preview: (_) =>
+            previewProblem('urn:stube:problem:forbidden', 'Denied', 403),
+      );
+      await startPreviewTest(t, client);
+      await openPreview(t);
+      expect(find.text('Denied'), findsOneWidget);
+      await tapAndSettle(t, find.text('Back to album contents'));
+      expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+      expect(mediaItems(t).single.id, _assetId('two'));
+      await tapAndSettle(t, find.byTooltip('Refresh album contents'));
+      expect(mediaItems(t).single.id, _assetId('two'));
+      await tapAndSettle(t, find.text('Load more album contents'));
+      expect(
+        requests
+            .where((r) => r.url.path.endsWith('/assets'))
+            .last
+            .url
+            .queryParameters['cursor'],
+        'later',
+      );
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'owner_album_still_preview_derivative_unavailable_keeps_asset_and_retries',
+    (t) async {
+      final requests = <http.Request>[];
+      final client = previewClient(
+        requests: requests,
+        preview: (n) => n == 1
+            ? previewProblem(
+                'urn:stube:problem:derivative-unavailable',
+                'Preparing',
+                404,
+              )
+            : previewImage(),
+      );
+      await startPreviewTest(t, client);
+      final thumbs = requests
+          .where((r) => r.url.path.endsWith('/thumbnail/thumb'))
+          .length;
+      await openPreview(t);
+      expect(find.text('Preparing'), findsOneWidget);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/thumbnail/thumb')),
+        hasLength(thumbs),
+      );
+      await tapAndSettle(t, find.text('Retry'));
+      expect(
+        requests.where((r) => r.url.path.endsWith('/thumbnail/preview')),
+        hasLength(2),
+      );
+      await tapAndSettle(t, find.text('Back to album contents'));
+      expect(mediaItems(t).single.id, _assetId('one'));
+      client.close();
+    },
+  );
+
+  testWidgets('late_owner_album_still_preview_after_back_is_ignored', (
+    t,
+  ) async {
+    final pending = Completer<http.Response>();
+    final client = previewClient(preview: (_) => pending.future);
+    await startPreviewTest(t, client);
+    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.pump();
+    await tapAndSettle(t, find.text('Back to album contents'));
+    pending.complete(previewImage());
+    await settle(t);
+    expect(find.text('Still preview'), findsNothing);
+    expect(mediaItems(t).single.id, _assetId('one'));
+    client.close();
+  });
+
+  testWidgets('late_owner_album_still_preview_after_asset_change_is_ignored', (
+    t,
+  ) async {
+    final pending = Completer<http.Response>();
+    var calls = 0;
+    final client = previewClient(
+      contents: (_) => page([asset('one'), asset('two')]),
+      preview: (_) => ++calls == 1 ? pending.future : previewImage(),
+    );
+    await startPreviewTest(t, client);
+    await t.tap(find.bySemanticsLabel(_assetId('one')));
+    await t.pump();
+    await tapAndSettle(t, find.text('Back to album contents'));
+    await openPreview(t, 'two');
+    pending.complete(
+      previewProblem('urn:stube:problem:forbidden', 'Stale denial', 403),
+    );
+    await settle(t);
+    expect(find.text('Stale denial'), findsNothing);
+    expect(find.text('Still preview'), findsOneWidget);
+    await tapAndSettle(t, find.text('Back to album contents'));
+    expect(mediaItems(t).map((i) => i.id), [_assetId('one'), _assetId('two')]);
+    client.close();
+  });
+
+  testWidgets(
+    'late_owner_album_still_preview_after_session_switch_is_ignored',
+    (t) async {
+      final pending = Completer<http.Response>();
+      var active = subject, title = 'Family';
+      final client = previewClient(
+        title: () => title,
+        preview: (_) => pending.future,
+      );
+      final a = await session(t, subject);
+      await pump(t, a, client, isActive: (s) => s.record.accountId == active);
+      await openAlbum(t, 'Family');
+      await t.tap(find.bySemanticsLabel(_assetId('one')));
+      await t.pump();
+      active = 'stube:identity:account:sam';
+      title = 'Travel';
+      await pump(
+        t,
+        await session(t, active),
+        client,
+        isActive: (s) => s.record.accountId == active,
+      );
+      await tapAndSettle(t, find.text('Load albums'));
+      pending.complete(
+        previewProblem('urn:stube:problem:forbidden', 'Stale denial', 403),
+      );
+      await settle(t);
+      expect(find.text('Travel'), findsOneWidget);
+      expect(find.text('Stale denial'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'owner_album_still_preview_evicts_decoded_image_cache_after_lifetime_end',
+    (t) async {
+      final client = previewClient();
+      await startPreviewTest(t, client);
+      await openPreview(t);
+      final provider = previewWidget(t).image;
+      expect(t.binding.imageCache.containsKey(provider), isTrue);
+      await tapAndSettle(t, find.text('Back to album contents'));
+      await t.pump();
+      expect(t.binding.imageCache.containsKey(provider), isFalse);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'late_preview_response_body_after_back_is_discarded_without_render_or_announcement',
+    (t) async {
+      var canceled = false;
+      final body = StreamController<List<int>>(onCancel: () => canceled = true);
+      final client = _StreamingClient((r) async {
+        if (r.url.path.endsWith('/thumbnail/preview')) {
+          return http.StreamedResponse(body.stream, 200);
+        }
+        final response = r.url.path == '/api/photos/v1/albums'
+            ? page([album('a1', 'Family')])
+            : r.url.path.endsWith('/assets')
+            ? page([asset('one')])
+            : previewImage();
+        return _stream(response);
+      });
+      await startPreviewTest(t, client);
+      await t.tap(find.bySemanticsLabel(_assetId('one')));
+      await t.pump();
+      await tapAndSettle(t, find.text('Back to album contents'));
+      body.add(base64Decode(previewPng));
+      await body.close();
+      await settle(t);
+      expect(canceled, isTrue);
+      expect(find.text('Still preview'), findsNothing);
+      expect(find.text('Could not load preview'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'owner_album_still_preview_has_no_original_playback_share_files_or_adjacent_navigation',
+    (t) async {
+      final requests = <http.Request>[],
+          video = asset('two')..['kind'] = 'video';
+      final client = previewClient(
+        requests: requests,
+        contents: (_) => page([asset('one'), video]),
+      );
+      await startPreviewTest(t, client);
+      await openPreview(t);
+      expect(find.text('Share'), findsNothing);
+      expect(find.text('Play'), findsNothing);
+      expect(requests.where((r) => r.url.path.endsWith('/original')), isEmpty);
+      await tapAndSettle(t, find.text('Back to album contents'));
+      await tapAndSettle(
+        t,
+        find.byWidgetPredicate(
+          (w) => w is StubeMediaTile && w.item.id == _assetId('two'),
+        ),
+      );
+      expect(find.text('Still preview'), findsNothing);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/thumbnail/preview')),
+        hasLength(1),
+      );
+      client.close();
+    },
+  );
 }
 
 Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
