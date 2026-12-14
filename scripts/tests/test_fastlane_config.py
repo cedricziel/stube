@@ -2,6 +2,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import textwrap
 import unittest
@@ -20,6 +21,7 @@ APPS = {
 SIGNING_WORKFLOW = ROOT / ".github" / "workflows" / "ios-signing.yml"
 RELEASE_PLEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-please.yml"
 RUBY = Path("/usr/bin/ruby")
+ENTITLEMENTS_HELPER = ROOT / "clients" / "fastlane" / "signed_entitlements.rb"
 BAD_VERSIONS = [
     "",
     "01.2.3",
@@ -45,6 +47,22 @@ def run_blocks(workflow):
     for match in re.finditer(r"(?m)^( *)run: \|\n((?:\1 +.*\n|\n)+)", workflow):
         blocks.append(textwrap.dedent(match.group(2)))
     return blocks
+
+
+def run_helper(script, stdin=""):
+    """Run a Ruby snippet with the entitlements helper loaded; return parsed JSON."""
+    ruby = shutil.which("ruby") or str(RUBY)
+    if not Path(ruby).exists():
+        raise unittest.SkipTest("ruby is not installed")
+    prelude = f'require "json"; require {str(ENTITLEMENTS_HELPER)!r}; '
+    result = subprocess.run(
+        [ruby, "-e", prelude + script],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)
 
 
 class FastlaneConfigTest(unittest.TestCase):
@@ -355,6 +373,81 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual(info["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
         self.assertEqual(list(runner.rglob("InfoPlist.strings")), [])
         self.assertEqual(list(runner.rglob("InfoPlist.xcstrings")), [])
+
+
+    def test_signed_entitlements_helper_accepts_matching_and_rejects_mismatches(self):
+        good = {
+            "application-identifier": "WPW3QSLZ2F.dev.stube.photos",
+            "com.apple.developer.team-identifier": "WPW3QSLZ2F",
+            "com.apple.developer.associated-domains": [
+                "applinks:stube.58lab.org",
+                "webcredentials:stube.58lab.org",
+            ],
+        }
+        domains = "com.apple.developer.associated-domains"
+        cases = {
+            "valid": (good, 0),
+            "wrong app id": ({**good, "application-identifier": "OTHERTEAM.dev.stube.photos"}, 1),
+            "wrong team": ({**good, "com.apple.developer.team-identifier": "OTHERTEAM"}, 1),
+            "missing team": ({k: v for k, v in good.items() if k != "com.apple.developer.team-identifier"}, 1),
+            "missing domains": ({k: v for k, v in good.items() if k != domains}, 2),
+            "only applinks": ({**good, domains: ["applinks:stube.58lab.org"]}, 1),
+            "only webcredentials": ({**good, domains: ["webcredentials:stube.58lab.org"]}, 1),
+            "other domain": ({**good, domains: ["applinks:evil.example", "webcredentials:evil.example"]}, 2),
+            "domains not an array": ({**good, domains: "applinks:stube.58lab.org"}, 1),
+            "not a hash": (["nope"], 1),
+        }
+        script = (
+            'e = JSON.parse(STDIN.read); '
+            'puts JSON.generate(SignedEntitlements.problems(e, team_id: "WPW3QSLZ2F", '
+            'bundle_id: "dev.stube.photos", domain: "stube.58lab.org"))'
+        )
+        for name, (entitlements, minimum) in cases.items():
+            with self.subTest(case=name):
+                problems = run_helper(script, json.dumps(entitlements))
+                if minimum == 0:
+                    self.assertEqual(problems, [])
+                    continue
+                self.assertGreaterEqual(len(problems), minimum)
+                for problem in problems:
+                    self.assertLess(len(problem), 120)
+                    self.assertNotIn("OTHERTEAM", problem)
+                    self.assertNotIn("evil.example", problem)
+
+    def test_signed_entitlements_domain_comes_from_release_xcconfig(self):
+        script = (
+            'begin; puts JSON.generate(SignedEntitlements.app_link_domain(STDIN.read)); '
+            'rescue => e; puts JSON.generate({"error" => e.class.name}); end'
+        )
+        release = (ROOT / "clients/apps/photos/ios/Flutter/Release.xcconfig").read_text()
+        self.assertEqual(run_helper(script, release), "stube.58lab.org")
+        self.assertEqual(run_helper(script, "// APP_LINK_DOMAIN = no.example\nAPP_LINK_DOMAIN = a.example // x\n"), "a.example")
+        for name, text in {
+            "missing": "OTHER = 1\n",
+            "commented out": "// APP_LINK_DOMAIN = a.example\n",
+            "empty": "APP_LINK_DOMAIN =\n",
+            "path": "APP_LINK_DOMAIN = stube.58lab.org/evil\n",
+            "variable": "APP_LINK_DOMAIN = $(X)\n",
+            "no dot": "APP_LINK_DOMAIN = localhost\n",
+        }.items():
+            with self.subTest(case=name):
+                self.assertEqual(run_helper(script, text), {"error": "ArgumentError"})
+
+    def test_testflight_lane_verifies_photos_entitlements_before_upload(self):
+        fastfile = FASTFILE.read_text()
+        self.assertIn('require_relative "signed_entitlements"', fastfile)
+        self.assertEqual(fastfile.count("verify_entitlements: true"), 1)
+        photos = fastfile.split("photos: {", 1)[1].split("general: {", 1)[0]
+        self.assertIn("verify_entitlements: true", photos)
+        lane = fastfile.split("lane :testflight", 1)[1].split("private_lane :build_signed_app", 1)[0]
+        build = lane.index("build_signed_app(")
+        verify = lane.index("verify_signed_entitlements")
+        upload = lane.index("upload_to_testflight(")
+        self.assertLess(build, verify)
+        self.assertLess(verify, upload)
+        self.assertIn("app[:verify_entitlements]", lane)
+        for tool in ("/usr/bin/codesign", "/usr/bin/unzip", "/usr/bin/plutil"):
+            self.assertIn(tool, fastfile)
 
 
 if __name__ == "__main__":
