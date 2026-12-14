@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:collection';
+
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
@@ -80,7 +83,7 @@ class OwnerAlbumContentsClient {
     final stream = await PhotosApi(_client(transport: requestTransport))
         .getAssetThumbnail(id: localId, variant: variant, v: version);
     if (!isCurrent()) {
-      await _cancelStream(stream);
+      unawaited(_cancelStream(stream));
       throw StateError('account session is no longer active');
     }
     return _guardStream(stream);
@@ -132,12 +135,109 @@ class OwnerAlbumContentsClient {
     if (!isCurrent()) throw StateError('account session is no longer active');
   }
 
-  Stream<List<int>> _guardStream(Stream<List<int>> source) async* {
-    await for (final bytes in source) {
-      _checkCurrent();
-      yield bytes;
+  Stream<List<int>> _guardStream(Stream<List<int>> source) {
+    final events = Queue<(List<int>?, Object?, StackTrace?)>();
+    late StreamSubscription<List<int>> sourceSubscription;
+    Future<void>? cancellation;
+    Future<void>? observedCancellation;
+    late StreamController<List<int>> output;
+    var paused = false;
+    var canceled = false;
+    var closed = false;
+    var sourceDone = false;
+    var drainScheduled = false;
+
+    Future<void> cancelSource() {
+      cancellation ??= Future<void>.sync(sourceSubscription.cancel);
+      observedCancellation ??= cancellation!.then<void>(
+        (_) {},
+        onError: (_, _) {},
+      );
+      return observedCancellation!;
     }
-    _checkCurrent();
+
+    void failStale(Object error, StackTrace stackTrace) {
+      if (canceled || closed) return;
+      events.clear();
+      closed = true;
+      unawaited(cancelSource());
+      output.addError(error, stackTrace);
+      unawaited(output.close());
+    }
+
+    void drain() {
+      if (paused || canceled || closed) return;
+      while (events.isNotEmpty && !paused && !canceled && !closed) {
+        final (bytes, error, stackTrace) = events.removeFirst();
+        try {
+          _checkCurrent();
+        } on Object catch (staleError, staleStackTrace) {
+          failStale(staleError, staleStackTrace);
+          return;
+        }
+        if (error == null) {
+          output.add(bytes!);
+        } else {
+          output.addError(error, stackTrace!);
+        }
+      }
+      if (sourceDone && events.isEmpty && !paused && !closed && !canceled) {
+        try {
+          _checkCurrent();
+        } on Object catch (error, stackTrace) {
+          failStale(error, stackTrace);
+          return;
+        }
+        closed = true;
+        unawaited(output.close());
+      }
+    }
+
+    void scheduleDrain() {
+      if (drainScheduled || paused || canceled || closed) return;
+      drainScheduled = true;
+      scheduleMicrotask(() {
+        drainScheduled = false;
+        drain();
+      });
+    }
+
+    output = StreamController<List<int>>(
+      sync: true,
+      onListen: () {
+        sourceSubscription = source.listen(
+          (bytes) {
+            if (canceled || closed) return;
+            events.add((bytes, null, null));
+            scheduleDrain();
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (canceled || closed) return;
+            events.add((null, error, stackTrace));
+            scheduleDrain();
+          },
+          onDone: () {
+            sourceDone = true;
+            scheduleDrain();
+          },
+        );
+      },
+      onPause: () {
+        paused = true;
+        sourceSubscription.pause();
+      },
+      onResume: () {
+        paused = false;
+        sourceSubscription.resume();
+        scheduleDrain();
+      },
+      onCancel: () {
+        canceled = true;
+        events.clear();
+        unawaited(cancelSource());
+      },
+    );
+    return output.stream;
   }
 
   Future<void> _cancelStream(Stream<List<int>> source) async {
