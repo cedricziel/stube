@@ -16,6 +16,7 @@ class AccountSessionAuthHandler implements AuthHandler {
     this.session, {
     required this.isCurrent,
     required this.onAuthenticationFailure,
+    this.isFresh,
   });
 
   /// Session whose credentials are used for requests.
@@ -27,17 +28,23 @@ class AccountSessionAuthHandler implements AuthHandler {
   /// Ends the matching account session after confirmed authentication failure.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
 
+  /// Whether this request's captured generation is still current.
+  final bool Function()? isFresh;
+
+  bool get _requestIsCurrent => isCurrent() && (isFresh == null || isFresh!());
+
   @override
-  String? get accessToken => isCurrent() ? session.tokens.accessToken : null;
+  String? get accessToken =>
+      _requestIsCurrent ? session.tokens.accessToken : null;
 
   @override
   Future<String?> refresh() async {
-    if (!isCurrent()) return null;
+    if (!_requestIsCurrent) return null;
     final String? token;
     try {
       token = await session.tokens.refresh();
     } on Object {
-      if (!isCurrent()) return null;
+      if (!_requestIsCurrent) return null;
       if (session.tokens.serverConfirmedRevocation) {
         await onAuthenticationFailure(session);
         return null;
@@ -45,14 +52,14 @@ class AccountSessionAuthHandler implements AuthHandler {
       throw sessionRefreshUnavailable;
     }
     if (token == null) {
-      if (!isCurrent()) return null;
+      if (!_requestIsCurrent) return null;
       if (session.tokens.serverConfirmedRevocation) {
         await onAuthenticationFailure(session);
         return null;
       }
       throw sessionRefreshUnavailable;
     }
-    return isCurrent() ? token : null;
+    return _requestIsCurrent ? token : null;
   }
 
   @override
@@ -60,6 +67,6 @@ class AccountSessionAuthHandler implements AuthHandler {
 
   @override
   Future<void> signOut() async {
-    if (isCurrent()) await onAuthenticationFailure(session);
+    if (_requestIsCurrent) await onAuthenticationFailure(session);
   }
 }

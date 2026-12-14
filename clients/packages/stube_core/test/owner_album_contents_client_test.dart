@@ -243,6 +243,41 @@ void main() {
     },
   );
 
+  test('owner_album_terminal_401_ends_matching_account_session', () async {
+    tokenResponse = (_) async => http.Response(
+      jsonEncode({
+        'access_token': 'refreshed-access',
+        'refresh_token': 'rotated-refresh',
+        'expires_in': 3600,
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+    var requests = 0;
+    var authenticationFailures = 0;
+    final contents = client(
+      MockClient((_) async {
+        requests++;
+        return http.Response(
+          '{"type":"urn:stube:problem:unauthenticated",'
+          '"title":"Sign in required","status":401}',
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }),
+      onAuthenticationFailure: (_) async => authenticationFailures++,
+    );
+
+    await expectLater(
+      contents.listAlbumAssets(albumId: 'album-1'),
+      throwsA(
+        isA<StubeProblem>().having((problem) => problem.status, 'status', 401),
+      ),
+    );
+    expect(requests, 2);
+    expect(authenticationFailures, 1);
+  });
+
   test('thumbnail_bytes_are_discarded_after_session_replacement', () async {
     var current = true;
     final contents = client(

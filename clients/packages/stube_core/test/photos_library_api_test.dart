@@ -22,7 +22,7 @@ void main() {
     http.Client transport, {
     bool Function()? isCurrent,
     int Function()? refreshGeneration,
-    Future<void> Function(AccountSession)? onAuthenticationFailure,
+    Future<void> Function(AccountSession)? onReauthenticationRequired,
   }) {
     transports.add(transport);
     return PhotosLibraryClient(
@@ -30,7 +30,7 @@ void main() {
       httpClient: transport,
       isCurrent: isCurrent ?? () => true,
       refreshGeneration: refreshGeneration ?? () => 1,
-      onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
+      onReauthenticationRequired: onReauthenticationRequired,
     );
   }
 
@@ -199,6 +199,22 @@ void main() {
     response.complete(http.Response('{"buckets":[]}', 200));
     await expectLater(pendingBuckets, throwsStateError);
 
+    final bucketResponse = Completer<http.Response>();
+    final bucketRequestStarted = Completer<void>();
+    generation = 1;
+    final bucketApi = library(
+      MockClient((_) {
+        bucketRequestStarted.complete();
+        return bucketResponse.future;
+      }),
+      refreshGeneration: () => generation,
+    );
+    final pendingBucket = bucketApi.getTimelineBucket(key: '2026-07');
+    await bucketRequestStarted.future;
+    generation++;
+    bucketResponse.complete(http.Response('{"items":[]}', 200));
+    await expectLater(pendingBucket, throwsStateError);
+
     final body = StreamController<List<int>>();
     final responseStream = Completer<http.StreamedResponse>();
     final sendStarted = Completer<void>();
@@ -219,6 +235,211 @@ void main() {
     await expectLater(pendingThumbnail, throwsStateError);
     await canceled.future;
     await body.close();
+  });
+
+  test('library_discards_stale_bucket_errors', () async {
+    for (final readBucket in [false, true]) {
+      final response = Completer<http.Response>();
+      final requestStarted = Completer<void>();
+      var generation = 1;
+      final api = library(
+        MockClient((_) {
+          requestStarted.complete();
+          return response.future;
+        }),
+        refreshGeneration: () => generation,
+      );
+      final pending = readBucket
+          ? api.getTimelineBucket(key: '2026-07')
+          : api.listTimelineBuckets();
+      await requestStarted.future;
+      generation++;
+      response.complete(
+        http.Response(
+          '{"type":"urn:stube:problem:forbidden",'
+          '"title":"Denied","status":403}',
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await expectLater(pending, throwsStateError);
+    }
+  });
+
+  test('library_discards_stale_thumbnail_errors', () async {
+    final response = Completer<http.Response>();
+    final requestStarted = Completer<void>();
+    var generation = 1;
+    final api = library(
+      MockClient((_) {
+        requestStarted.complete();
+        return response.future;
+      }),
+      refreshGeneration: () => generation,
+    );
+    final pending = api.getAssetThumbnail(
+      assetId: assetId,
+      thumbV: 'revision-1',
+    );
+    await requestStarted.future;
+    generation++;
+    response.complete(
+      http.Response(
+        '{"type":"urn:stube:problem:forbidden",'
+        '"title":"Denied","status":403}',
+        403,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+
+    await expectLater(pending, throwsStateError);
+  });
+
+  test('library_generation_is_checked_before_initial_transport_send', () async {
+    var generation = 1;
+    var sessionChecks = 0;
+    var requests = 0;
+    final api = library(
+      MockClient((_) async {
+        requests++;
+        return http.Response('{"buckets":[]}', 200);
+      }),
+      refreshGeneration: () => generation,
+      isCurrent: () {
+        sessionChecks++;
+        if (sessionChecks == 4) generation++;
+        return true;
+      },
+    );
+    final pending = api.listTimelineBuckets();
+
+    await expectLater(pending, throwsStateError);
+    expect(requests, 0);
+  });
+
+  test('library_session_is_checked_before_initial_transport_send', () async {
+    var sessionChecks = 0;
+    var requests = 0;
+    final api = library(
+      MockClient((_) async {
+        requests++;
+        return http.Response('{"buckets":[]}', 200);
+      }),
+      isCurrent: () {
+        sessionChecks++;
+        return sessionChecks != 4;
+      },
+    );
+
+    await expectLater(api.listTimelineBuckets(), throwsStateError);
+    expect(requests, 0);
+  });
+
+  test('library_generation_is_checked_at_thumbnail_response_headers', () async {
+    final bodyCanceled = Completer<void>();
+    final body = StreamController<List<int>>(onCancel: bodyCanceled.complete);
+    final response = Completer<http.StreamedResponse>();
+    final requestStarted = Completer<void>();
+    var generation = 1;
+    final api = library(
+      _HeldClient(response, onSend: requestStarted.complete),
+      refreshGeneration: () => generation,
+    );
+    final pending = api.getAssetThumbnail(
+      assetId: assetId,
+      thumbV: 'revision-1',
+    );
+    await requestStarted.future;
+    generation++;
+    response.complete(http.StreamedResponse(body.stream, 200));
+
+    await expectLater(pending, throwsStateError);
+    await bodyCanceled.future;
+    await body.close();
+  });
+
+  test('library_generation_change_during_refresh_blocks_auth_replay', () async {
+    final refreshStarted = Completer<void>();
+    final refreshResponse = Completer<http.Response>();
+    tokenResponse = (_) {
+      refreshStarted.complete();
+      return refreshResponse.future;
+    };
+    var generation = 1;
+    var requests = 0;
+    final api = library(
+      MockClient((_) async {
+        requests++;
+        return http.Response(
+          '{"type":"urn:stube:problem:unauthenticated",'
+          '"title":"Sign in required","status":401}',
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }),
+      refreshGeneration: () => generation,
+    );
+    final pending = api.listTimelineBuckets();
+    await refreshStarted.future;
+    generation++;
+    refreshResponse.complete(
+      http.Response(
+        jsonEncode({
+          'access_token': 'refreshed-token',
+          'refresh_token': 'rotated-token',
+          'expires_in': 3600,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+
+    await expectLater(pending, throwsStateError);
+    expect(requests, 1);
+  });
+
+  test('library_terminal_401_surfaces_without_signing_out_account', () async {
+    tokenResponse = (_) async => http.Response(
+      jsonEncode({
+        'access_token': 'refreshed-token',
+        'refresh_token': 'rotated-token',
+        'expires_in': 3600,
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+    var requests = 0;
+    const sessionCurrent = true;
+    var reauthenticationRequired = 0;
+    final api = library(
+      MockClient((_) async {
+        requests++;
+        return http.Response(
+          '{"type":"urn:stube:problem:unauthenticated",'
+          '"title":"Sign in required","status":401}',
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }),
+      isCurrent: () => sessionCurrent,
+      onReauthenticationRequired: (_) async => reauthenticationRequired++,
+    );
+
+    await expectLater(
+      api.listTimelineBuckets(),
+      throwsA(
+        isA<StubeProblem>()
+            .having((problem) => problem.status, 'status', 401)
+            .having(
+              (problem) => problem.type,
+              'type',
+              'urn:stube:problem:unauthenticated',
+            ),
+      ),
+    );
+    expect(requests, 2);
+    expect(sessionCurrent, isTrue);
+    expect(reauthenticationRequired, 1);
   });
 }
 

@@ -16,18 +16,24 @@ class PhotosLibraryClient {
     required http.Client httpClient,
     required bool Function() isCurrent,
     required this.refreshGeneration,
-    required Future<void> Function(AccountSession) onAuthenticationFailure,
+    this.onReauthenticationRequired,
   }) : _client = OwnerAlbumContentsClient(
          session: session,
          httpClient: httpClient,
          isCurrent: isCurrent,
-         onAuthenticationFailure: onAuthenticationFailure,
+         onAuthenticationFailure: (_) async {},
+         endSessionOnAuthenticationFailure: false,
+         onReauthenticationRequired: onReauthenticationRequired,
        );
 
   final OwnerAlbumContentsClient _client;
 
   /// Returns the active account's current Library refresh generation.
   final int Function() refreshGeneration;
+
+  /// Called when this account needs to reauthenticate for Library access.
+  final Future<void> Function(AccountSession session)?
+  onReauthenticationRequired;
 
   /// Reads the current server-provided month index.
   Future<PhotosTimelineBucketList> listTimelineBuckets() {
