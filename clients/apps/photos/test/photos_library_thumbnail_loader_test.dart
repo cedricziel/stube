@@ -15,6 +15,12 @@ final _png = base64Decode(
   '60e6kgAAAABJRU5ErkJggg==',
 );
 
+/// Another 1x1 PNG, so a second account's image differs from the first's.
+final _otherPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/'
+  '5ncLrgAAAABJRU5ErkJggg==',
+);
+
 PhotosTimelineBucketItem _item(int n, {String thumbV = 'v1'}) =>
     PhotosTimelineBucketItem(
       archived: false,
@@ -741,6 +747,37 @@ void main() {
       expect(_cached(image), isTrue);
       return w;
     }
+
+    testWidgets(
+      'thumbnail_account_switch_evicts_decoded_image_and_exposes_nothing',
+      (tester) async {
+        await tester.runAsync(() async {
+          final w = await loaded(tester);
+          final x = _item(1);
+          final oldImage = w.loader.imageFor(x)!;
+          expect(_cached(oldImage), isTrue);
+
+          w.newGeneration(accountKey: 'account-b');
+          await w.settle();
+
+          expect(_cached(oldImage), isFalse);
+          expect(w.loader.imageFor(x), isNull);
+          expect(w.loader.failureFor(x), isNull);
+
+          w.loader.demand(x);
+          await w.settle();
+          expect(w.loader.imageFor(x), isNull, reason: 'b has not answered');
+          expect(w.loader.failureFor(x), isNull);
+
+          await w.calls[1].succeed(_otherPng);
+          await w.settle();
+          final newImage = w.loader.imageFor(x)!;
+          expect(identical(newImage, oldImage), isFalse);
+          expect(newImage == oldImage, isFalse);
+          expect(_bytesOf(newImage), _otherPng);
+        });
+      },
+    );
 
     for (final (name, leave) in <(String, void Function(_World))>[
       ('evict', (w) => w.loader.evict(_item(1).id)),
