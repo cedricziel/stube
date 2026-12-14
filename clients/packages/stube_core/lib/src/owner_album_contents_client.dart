@@ -4,6 +4,12 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
+/// A thumbnail transport was withheld by its owner's active retry deadline.
+final class OwnerAlbumThumbnailRequestDeferred implements Exception {
+  /// Creates the retry-deadline signal.
+  const OwnerAlbumThumbnailRequestDeferred();
+}
+
 /// Authenticated, account-bound reads for one owner's album contents.
 ///
 /// Each call reads one page. Opening or refreshing an album passes no cursor;
@@ -53,14 +59,25 @@ class OwnerAlbumContentsClient {
   ///
   /// The stream is checked as it is consumed, so switching sessions while the
   /// response is in flight prevents old-account bytes from reaching the UI.
+  /// [canSendRequest] is checked immediately before each underlying transport
+  /// send, including a replay after authentication refresh. A false result
+  /// throws [OwnerAlbumThumbnailRequestDeferred] without sending the request.
   Future<Stream<List<int>>> getAssetThumbnail({
     required String assetId,
     required String variant,
     String? version,
+    bool Function()? canSendRequest,
   }) async {
     final localId = _localAssetId(assetId);
     await _prepareRequest();
-    final stream = await PhotosApi(_client())
+    final requestTransport = canSendRequest == null
+        ? httpClient
+        : _OwnerAlbumThumbnailSendGuard(
+            httpClient,
+            isCurrent: isCurrent,
+            canSendRequest: canSendRequest,
+          );
+    final stream = await PhotosApi(_client(transport: requestTransport))
         .getAssetThumbnail(id: localId, variant: variant, v: version);
     if (!isCurrent()) {
       await _cancelStream(stream);
@@ -69,9 +86,9 @@ class OwnerAlbumContentsClient {
     return _guardStream(stream);
   }
 
-  StubeClient _client() => StubeClient(
+  StubeClient _client({http.Client? transport}) => StubeClient(
     baseUrl: session.server.origin,
-    httpClient: httpClient,
+    httpClient: transport ?? httpClient,
     auth: AccountSessionAuthHandler(
       session,
       isCurrent: isCurrent,
@@ -155,4 +172,28 @@ class OwnerAlbumContentsClient {
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
+}
+
+class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
+  _OwnerAlbumThumbnailSendGuard(
+    this._delegate, {
+    required this.isCurrent,
+    required this.canSendRequest,
+  });
+
+  final http.Client _delegate;
+  final bool Function() isCurrent;
+  final bool Function() canSendRequest;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (!isCurrent()) throw StateError('account session is no longer active');
+    if (!canSendRequest()) {
+      throw const OwnerAlbumThumbnailRequestDeferred();
+    }
+    return _delegate.send(request);
+  }
+
+  @override
+  void close() {}
 }
