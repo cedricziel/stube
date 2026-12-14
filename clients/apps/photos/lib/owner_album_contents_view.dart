@@ -61,6 +61,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   // Kept through same-view access resets, then discarded with this view.
   final _deniedBeforePageRequest = <String, int>{};
   final _awaitingThumbnailAuthorization = <String>{};
+  final _deferredThumbnails =
+      <String, ({PhotosTimelineBucketItem asset, int generation})>{};
   bool _loading = true;
   bool _loadingMore = false;
   bool _waitingForDeadline = false;
@@ -119,8 +121,22 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return timer.cancel();
       setState(() {});
-      if (_remaining == null) timer.cancel();
+      if (_remaining == null) {
+        timer.cancel();
+        _resumeDeferredThumbnails();
+      }
     });
+  }
+
+  void _resumeDeferredThumbnails() {
+    if (!mounted || _remaining != null || _deferredThumbnails.isEmpty) return;
+    final deferred = _deferredThumbnails.values.toList();
+    _deferredThumbnails.clear();
+    for (final request in deferred) {
+      if (!_current(request.generation)) continue;
+      _requestedThumbnails.remove(request.asset.id);
+      unawaited(_loadThumbnail(request.asset, request.generation));
+    }
   }
 
   Future<void> _loadPage({String? cursor, bool replace = true}) async {
@@ -176,6 +192,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ..addAll(newItems);
           _thumbnails.clear();
           _requestedThumbnails.clear();
+          _deferredThumbnails.clear();
           _awaitingThumbnailAuthorization
             ..clear()
             ..addAll(awaitingThumbnails);
@@ -215,6 +232,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _assets.clear();
         _thumbnails.clear();
         _requestedThumbnails.clear();
+        _deferredThumbnails.clear();
         _awaitingThumbnailAuthorization.clear();
         _hasLoadedContents = false;
         _nextCursor = null;
@@ -251,6 +269,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     int generation,
   ) async {
     if (!_requestedThumbnails.add(asset.id) || !_current(generation)) return;
+    if (_remaining != null) {
+      _deferredThumbnails[asset.id] = (asset: asset, generation: generation);
+      _watchDeadline();
+      return;
+    }
     try {
       final stream =
           await OwnerAlbumContentsClient(
@@ -282,7 +305,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!_current(generation)) return;
       final problem = error is StubeProblem ? error : null;
       if (problem == null) return;
-      if (problem.status == 401 ||
+      if (problem.type == 'urn:stube:problem:derivative-unavailable') {
+        // The authorized asset exists; only this derived representation is pending.
+        // Keep any prior authorization quarantine until a successful thumbnail read.
+      } else if (problem.status == 401 ||
           problem.status == 403 ||
           problem.status == 404 ||
           problem.type == 'urn:stube:problem:forbidden' ||
@@ -293,6 +319,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _assets.clear();
             _thumbnails.clear();
             _requestedThumbnails.clear();
+            _deferredThumbnails.clear();
             _awaitingThumbnailAuthorization.clear();
             _hasLoadedContents = false;
             _accessLost = true;
@@ -305,6 +332,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _assets.removeWhere((item) => item.id == asset.id);
             _thumbnails.remove(asset.id);
             _requestedThumbnails.remove(asset.id);
+            _deferredThumbnails.remove(asset.id);
           });
         }
       } else if (problem.retryAfter case final delay?

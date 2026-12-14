@@ -272,6 +272,129 @@ void main() {
     client.close();
   });
 
+  testWidgets('derivative_unavailable_keeps_authorized_tile', (tester) async {
+    final thumbnailRequested = Completer<void>();
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return page([asset('one', thumbhash: 'AQID')]);
+      }
+      thumbnailRequested.complete();
+      return http.Response(
+        '{"type":"urn:stube:problem:derivative-unavailable",'
+        '"title":"Thumbnail pending","status":404}',
+        404,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => thumbnailRequested.future);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(find.text('Thumbnail pending'), findsNothing);
+    expect(
+      mediaItems(tester).single.thumbhash,
+      'AQID',
+      reason: 'A pending derivative is not an authorization denial.',
+    );
+    client.close();
+  });
+
+  testWidgets('thumbnail_dispatch_waits_for_shared_retry_after', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 1, 1);
+    DateTime? deadline;
+    final firstThumbnailRequested = Completer<void>();
+    final firstThumbnailResponse = Completer<http.Response>();
+    final secondPageResponse = Completer<http.Response>();
+    final secondThumbnailRequested = Completer<void>();
+    var secondThumbnailCalls = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        return request.url.queryParameters['cursor'] == null
+            ? page([asset('one')], cursor: 'page-2')
+            : secondPageResponse.future;
+      }
+      if (request.url.path.endsWith(
+        '/${_assetId('one').split(':').last}/thumbnail/thumb',
+      )) {
+        firstThumbnailRequested.complete();
+        return firstThumbnailResponse.future;
+      }
+      if (request.url.path.endsWith(
+        '/${_assetId('two').split(':').last}/thumbnail/thumb',
+      )) {
+        secondThumbnailCalls++;
+        secondThumbnailRequested.complete();
+        return http.Response.bytes([1, 2, 3], 200);
+      }
+      return http.Response.bytes([1, 2, 3], 200);
+    });
+    await pump(
+      tester,
+      await session(tester, subject),
+      client,
+      now: () => now,
+      retryDeadline: (_) => deadline,
+      onRetryAfter: (_, value) => deadline = value,
+    );
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => firstThumbnailRequested.future);
+    final loadMore = find.text('Load more album contents');
+    await tester.ensureVisible(loadMore);
+    await tester.pump();
+    await tester.tap(loadMore);
+    await tester.pump();
+
+    firstThumbnailResponse.complete(
+      http.Response(
+        '{"type":"urn:stube:problem:unavailable",'
+        '"title":"Try again","status":429}',
+        429,
+        headers: {
+          'content-type': 'application/problem+json',
+          'retry-after': '30',
+        },
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(deadline, isNotNull);
+
+    secondPageResponse.complete(page([asset('two')]));
+    await settle(tester);
+    expect(secondThumbnailCalls, 0);
+
+    now = deadline!.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 31));
+    await tester.runAsync(() => secondThumbnailRequested.future);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(secondThumbnailCalls, 1);
+    expect(
+      mediaItems(tester)
+          .singleWhere((item) => item.id == _assetId('two'))
+          .thumb,
+      isNotNull,
+    );
+    client.close();
+  });
+
   testWidgets('owner_album_contents_loads_cursor_pages_with_sdk_auth', (
     tester,
   ) async {
@@ -648,7 +771,8 @@ void main() {
     expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
     repeatedDenial.complete(
       http.Response(
-        '{"type":"about:blank","title":"Not found","status":404}',
+        '{"type":"urn:stube:problem:derivative-unavailable",'
+        '"title":"Thumbnail pending","status":404}',
         404,
         headers: {'content-type': 'application/problem+json'},
       ),
@@ -897,28 +1021,75 @@ void main() {
   testWidgets(
     'album_change_clears_contents_before_first_page_and_ignores_late_results',
     (tester) async {
-      final response = Completer<http.Response>();
-      final client = MockClient((request) async {
+      final laterPage = Completer<http.StreamedResponse>();
+      final oldThumbnailRequested = Completer<void>();
+      final oldThumbnailCanceled = Completer<void>();
+      final oldThumbnailBody = StreamController<List<int>>(
+        onCancel: () => oldThumbnailCanceled.complete(),
+      );
+      var firstAlbumPage = true;
+      final client = _StreamingClient((request) async {
         if (request.url.path == '/api/photos/v1/albums') {
-          return page([album('a1', 'Family'), album('a2', 'Travel')]);
+          return _stream(page([album('a1', 'Family'), album('a2', 'Travel')]));
         }
         if (request.url.path.endsWith('/assets')) {
-          if (request.url.path.contains('/a2/')) return response.future;
-          return page([asset('old')]);
+          if (request.url.path.contains('/a2/')) {
+            return _stream(page([asset('new')]));
+          }
+          if (firstAlbumPage) {
+            firstAlbumPage = false;
+            return _stream(page([asset('old')], cursor: 'old-next'));
+          }
+          return laterPage.future;
         }
-        return http.Response.bytes([1], 200);
+        if (request.url.path.endsWith(
+          '/${_assetId('old').split(':').last}/thumbnail/thumb',
+        )) {
+          oldThumbnailRequested.complete();
+          return http.StreamedResponse(oldThumbnailBody.stream, 200);
+        }
+        return _stream(http.Response.bytes([1], 200));
       });
       await pump(tester, await session(tester, subject), client);
       await openAlbum(tester, 'Family');
+      await tester.runAsync(() => oldThumbnailRequested.future);
+      final loadMore = find.text('Load more album contents');
+      await tester.ensureVisible(loadMore);
+      await tester.pump();
+      await tester.tap(loadMore);
+      await tester.pump();
+      expect(find.text('Loading more album contents'), findsOneWidget);
+
       await tapAndSettle(tester, find.text('Back to Albums'));
       await tapAndSettle(tester, find.text('Travel'));
       expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
-      expect(find.text('Loading album contents'), findsOneWidget);
-      response.complete(page([asset('new')]));
+      expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+
+      laterPage.complete(
+        _stream(
+          http.Response(
+            '{"type":"urn:stube:problem:unavailable",'
+            '"title":"Stale album error","status":503}',
+            503,
+            headers: {'content-type': 'application/problem+json'},
+          ),
+        ),
+      );
+      oldThumbnailBody.add([9, 8, 7]);
+      await oldThumbnailBody.close();
+      await tester.runAsync(() => oldThumbnailCanceled.future);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
       await settle(tester);
 
       expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
       expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
+      expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+      expect(find.text('Family'), findsNothing);
+      expect(find.text('Album unavailable'), findsNothing);
+      expect(find.text('Stale album error'), findsNothing);
+      expect(mediaItems(tester).map((item) => item.id), [_assetId('new')]);
       client.close();
     },
   );
