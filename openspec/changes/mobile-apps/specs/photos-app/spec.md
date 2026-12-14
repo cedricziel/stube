@@ -81,6 +81,36 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 
 The app SHALL list albums, create, rename and delete albums, and add and remove assets through the photos module API, sending an `Idempotency-Key` with every mutation.
 
+#### Scenario: Owner album list uses the signed-in account
+
+- **WHEN** a signed-in account opens Albums
+- **THEN** the app requests `GET /albums?filter=owned` for that account and displays only the owner albums returned by the server, paging with the returned cursor without loading album contents
+
+#### Scenario: Empty owner album list
+
+- **WHEN** the owner-list endpoint returns no albums
+- **THEN** the app shows a usable standalone empty Albums state with no create affordance until album creation has shipped
+
+#### Scenario: Owner-list access denied
+
+- **WHEN** the owner-list endpoint answers 403 `urn:stube:problem:forbidden`
+- **THEN** the app shows the problem state with a retry and does not display albums from another account
+
+#### Scenario: Owner-list request can be retried
+
+- **WHEN** a page request fails with a retryable problem
+- **THEN** the app keeps already loaded pages, offers retry for the failed page, and resumes with that page's cursor
+
+#### Scenario: Album access is revoked while the list is open
+
+- **WHEN** the owner loses access to an album and the list is refreshed
+- **THEN** the album disappears from the list with no request for its contents
+
+#### Scenario: Account switch while a page is loading
+
+- **WHEN** the signed-in account changes before an owner-list page answers
+- **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
+
 #### Scenario: Create album from selection
 
 - **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
