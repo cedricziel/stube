@@ -67,6 +67,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _watchDeadline() {
+    if (!mounted) return;
     _deadlineTimer?.cancel();
     if (_remaining == null) return;
     _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -109,7 +110,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   Future<void> _loadNextPage() async {
-    if (_remaining != null) return;
+    if (_remaining != null || _loading || _loadingMore || _failedFirstPage) {
+      return;
+    }
     final cursor = _failedCursor ?? _nextCursor;
     if (cursor == null || _loadingMore) return;
     final generation = _generation;
@@ -156,15 +159,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             );
       final accessDenied = problem.type == 'urn:stube:problem:forbidden';
       final authenticationFailed = problem.status == 401;
-      final sessionRefreshFailed =
-          problem.type == 'urn:stube:problem:session-refresh-unavailable';
+      final authenticatedRequestFailed =
+          problem.type == 'urn:stube:problem:auth-refresh-unavailable';
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
         widget.onRetryAfter(session, _now.add(retryAfter));
         WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
       }
       setState(() {
-        if (accessDenied || authenticationFailed || sessionRefreshFailed) {
+        if (accessDenied ||
+            authenticationFailed ||
+            authenticatedRequestFailed) {
           _albums.clear();
           _nextCursor = null;
           _failedCursor = null;
@@ -241,6 +246,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
+        if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
         _refreshButton(error),
         if (_albums.isEmpty)
           const StubeEmptyState(

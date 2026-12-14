@@ -2233,6 +2233,17 @@ void main() {
       phone.secrets.values.keys,
       isNot(contains(refreshTokenKey(alex.record.accountKey))),
     );
+    expect(storedSignOutRecovery()['status'], 'completed');
+    expect(
+      find.textContaining('Signed out. Choose an account'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [bea], preserveSelection: true);
+    expect(
+      find.textContaining('Signed out on this phone. Choose an account'),
+      findsOneWidget,
+    );
     tokenClient.close();
     appClient.close();
   });

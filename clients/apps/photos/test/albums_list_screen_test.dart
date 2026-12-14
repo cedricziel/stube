@@ -30,8 +30,10 @@ void main() {
     FakeSecrets? secrets,
     http.Client? tokenClient,
     DateTime? expiresAt,
+    DateTime Function()? clock,
   }) async {
     final server = serverAt(home);
+    final tokenClock = clock ?? DateTime.now;
     final tokens = TokenManager.forAccount(
       server: server.origin,
       accountId: account,
@@ -41,13 +43,14 @@ void main() {
       tokenEndpoint: server.metadata!.tokenEndpoint,
       clientId: 'stube-app-photos',
       lockDirectory: locks,
+      clock: tokenClock,
     );
     await tester.runAsync(
       () => tokens.adopt(
         TokenSet(
           accessToken: token,
           refreshToken: 'refresh-$account',
-          expiresAt: expiresAt ?? DateTime.now().add(const Duration(hours: 1)),
+          expiresAt: expiresAt ?? tokenClock().add(const Duration(hours: 1)),
           scopes: const ['photos:read'],
         ),
         SignedInAccount(
@@ -576,6 +579,337 @@ void main() {
     client.close();
   });
 
+  testWidgets(
+    'temporary_auth_refresh_failure_keeps_pages_and_retries_failed_cursor',
+    (tester) async {
+      var now = DateTime.now();
+      var tokenRequests = 0;
+      final tokenClient = MockClient((_) async {
+        tokenRequests++;
+        if (tokenRequests == 1) return http.Response('{}', 500);
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-recovered',
+            'refresh_token': 'refresh-rotated',
+            'expires_in': 3600,
+          }),
+          200,
+        );
+      });
+      final active = await session(
+        tester,
+        tokenClient: tokenClient,
+        clock: () => now,
+        expiresAt: now.add(const Duration(hours: 1)),
+      );
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        return switch (request.url.queryParameters['cursor']) {
+          null => page([album('one', 'First page')], cursor: 'page-2'),
+          'page-2' => page([album('two', 'Second page')], cursor: 'page-3'),
+          'page-3' => page([album('three', 'Third page')]),
+          _ => http.Response('{}', 500),
+        };
+      });
+      await pump(
+        tester,
+        active,
+        client,
+        now: () => now,
+        retryDeadline: (_) => null,
+      );
+      await loadAlbums(tester);
+      await tapAndSettle(tester, find.text('Load more albums'));
+      expect(find.text('First page'), findsOneWidget);
+      expect(find.text('Second page'), findsOneWidget);
+
+      now = now.add(const Duration(hours: 2));
+      expect(active.tokens.accessTokenExpiresAt!.isBefore(now), isTrue);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.ancestor(
+                of: find.text('Load more albums'),
+                matching: find.byType(TextButton),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      tester
+          .widget<TextButton>(
+            find.ancestor(
+              of: find.text('Load more albums'),
+              matching: find.byType(TextButton),
+            ),
+          )
+          .onPressed!();
+      await tester.pump();
+      await settle(tester);
+      expect(tokenRequests, 1);
+      expect(
+        requests,
+        hasLength(2),
+        reason: 'failed refresh sends no album request',
+      );
+      expect(find.text('First page'), findsOneWidget);
+      expect(find.text('Second page'), findsOneWidget);
+      expect(find.text('Load more albums'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.text('Retry'));
+      expect(tokenRequests, 2);
+      expect(requests, hasLength(3));
+      expect(requests.last.url.queryParameters['cursor'], 'page-3');
+      expect(find.text('First page'), findsOneWidget);
+      expect(find.text('Second page'), findsOneWidget);
+      expect(find.text('Third page'), findsOneWidget);
+      tokenClient.close();
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'temporary_auth_refresh_failure_keeps_pages_and_retries_first_page',
+    (tester) async {
+      var now = DateTime.now();
+      var tokenRequests = 0;
+      final tokenClient = MockClient((_) async {
+        tokenRequests++;
+        if (tokenRequests == 1) return http.Response('{}', 500);
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-recovered',
+            'refresh_token': 'refresh-rotated',
+            'expires_in': 3600,
+          }),
+          200,
+        );
+      });
+      final active = await session(
+        tester,
+        tokenClient: tokenClient,
+        clock: () => now,
+        expiresAt: now.add(const Duration(hours: 1)),
+      );
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (requests.length == 1) {
+          return page([album('one', 'First page')], cursor: 'page-2');
+        }
+        if (requests.length == 2) {
+          return page([album('two', 'Second page')], cursor: 'page-3');
+        }
+        return page([album('new', 'Updated first page')], cursor: 'new-page-2');
+      });
+      await pump(tester, active, client);
+      await loadAlbums(tester);
+      await tapAndSettle(tester, find.text('Load more albums'));
+      now = now.add(const Duration(hours: 2));
+
+      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      expect(tokenRequests, 1);
+      expect(
+        requests,
+        hasLength(2),
+        reason: 'failed refresh sends no album request',
+      );
+      expect(find.text('First page'), findsOneWidget);
+      expect(find.text('Second page'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.text('Retry'));
+      expect(tokenRequests, 2);
+      expect(requests, hasLength(3));
+      expect(requests.last.url.queryParameters['cursor'], isNull);
+      expect(find.text('Updated first page'), findsOneWidget);
+      expect(find.text('First page'), findsNothing);
+      expect(find.text('Second page'), findsNothing);
+      expect(find.text('Load more albums'), findsOneWidget);
+      tokenClient.close();
+      client.close();
+    },
+  );
+
+  testWidgets('keystore_read_failure_before_request_keeps_failed_cursor', (
+    tester,
+  ) async {
+    var now = DateTime.now();
+    final secrets = FakeSecrets();
+    var tokenRequests = 0;
+    final tokenClient = MockClient((_) async {
+      tokenRequests++;
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access-recovered',
+          'refresh_token': 'refresh-rotated',
+          'expires_in': 3600,
+        }),
+        200,
+      );
+    });
+    final active = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+      clock: () => now,
+      expiresAt: now.add(const Duration(hours: 1)),
+    );
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return switch (request.url.queryParameters['cursor']) {
+        null => page([album('one', 'First page')], cursor: 'page-2'),
+        'page-2' => page([album('two', 'Second page')], cursor: 'page-3'),
+        'page-3' => page([album('three', 'Third page')]),
+        _ => http.Response('{}', 500),
+      };
+    });
+    await pump(tester, active, client, now: () => now);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    now = now.add(const Duration(hours: 2));
+    secrets.failReads = true;
+    tester
+        .widget<TextButton>(
+          find.ancestor(
+            of: find.text('Load more albums'),
+            matching: find.byType(TextButton),
+          ),
+        )
+        .onPressed!();
+    await tester.pump();
+    await settle(tester);
+    expect(tokenRequests, 0);
+    expect(requests, hasLength(2));
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+    secrets.failReads = false;
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(tokenRequests, 1);
+    expect(requests, hasLength(3));
+    expect(requests.last.url.queryParameters['cursor'], 'page-3');
+    expect(find.text('Third page'), findsOneWidget);
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('keystore_read_failure_after_401_keeps_failed_cursor', (
+    tester,
+  ) async {
+    final secrets = FakeSecrets();
+    var tokenRequests = 0;
+    final tokenClient = MockClient((_) async {
+      tokenRequests++;
+      return http.Response('{}', 500);
+    });
+    final active = await session(
+      tester,
+      secrets: secrets,
+      tokenClient: tokenClient,
+    );
+    final requests = <http.Request>[];
+    var pageRetrySucceeds = false;
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.url.queryParameters['cursor'] == null) {
+        return page([album('one', 'First page')], cursor: 'page-2');
+      }
+      if (!pageRetrySucceeds) return unauthenticated();
+      return page([album('two', 'Second page')]);
+    });
+    await pump(tester, active, client);
+    await loadAlbums(tester);
+    secrets.failReads = true;
+    await tester.tap(find.text('Load more albums'));
+    await tester.pump();
+    await settle(tester);
+    expect(tokenRequests, 0);
+    expect(requests, hasLength(2));
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    secrets.failReads = false;
+    pageRetrySucceeds = true;
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(tokenRequests, 0);
+    expect(requests, hasLength(3));
+    expect(requests.last.url.queryParameters['cursor'], 'page-2');
+    expect(find.text('First page'), findsOneWidget);
+    expect(find.text('Second page'), findsOneWidget);
+    tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('stale_load_more_is_ignored_during_and_after_first_page_retry', (
+    tester,
+  ) async {
+    final pendingRefresh = Completer<http.Response>();
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (requests.length == 1) {
+        return page([album('one', 'First page')], cursor: 'next');
+      }
+      if (requests.length == 2) return pendingRefresh.future;
+      if (request.url.queryParameters['cursor'] != null) {
+        return page([album('unexpected', 'Unexpected page')]);
+      }
+      return page([album('new', 'Updated first page')]);
+    });
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    final staleLoadMore = tester
+        .widget<TextButton>(
+          find.ancestor(
+            of: find.text('Load more albums'),
+            matching: find.byType(TextButton),
+          ),
+        )
+        .onPressed!;
+    tester.widget<IconButton>(refreshButton()).onPressed!();
+    await tester.pump();
+    await settle(tester, done: () => requests.length == 2);
+    staleLoadMore();
+    await tester.pump();
+    expect(requests, hasLength(2));
+
+    pendingRefresh.complete(
+      http.Response(
+        jsonEncode({
+          'type': 'urn:stube:problem:unavailable',
+          'title': 'Try again',
+          'status': 503,
+        }),
+        503,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await settle(tester);
+    expect(find.text('First page'), findsOneWidget);
+    staleLoadMore();
+    await tester.pump();
+    expect(requests, hasLength(2));
+
+    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(requests, hasLength(3));
+    expect(requests.last.url.queryParameters['cursor'], isNull);
+    expect(find.text('Updated first page'), findsOneWidget);
+    expect(find.text('Unexpected page'), findsNothing);
+    client.close();
+  });
+
   Future<void> staleReplayDoesNotSignOutReplacement(
     WidgetTester tester, {
     required bool sameAccount,
@@ -705,6 +1039,23 @@ void main() {
   testWidgets('page_retry_after_gates_same_cursor_without_load_more', (
     tester,
   ) async {
+    final alex = await session(tester);
+    final bea = await session(
+      tester,
+      account: 'stube:identity:account:bea',
+      token: 'access-bea',
+    );
+    final deadlines = <String, DateTime>{};
+    DateTime? retryDeadline(AccountSession value) =>
+        deadlines[value.record.accountKey];
+    void rememberRetryAfter(AccountSession value, DateTime deadline) {
+      deadlines.update(
+        value.record.accountKey,
+        (old) => old.isAfter(deadline) ? old : deadline,
+        ifAbsent: () => deadline,
+      );
+    }
+
     final requests = <http.Request>[];
     final client = MockClient((request) async {
       requests.add(request);
@@ -729,15 +1080,19 @@ void main() {
     });
     await pump(
       tester,
-      await session(tester),
+      alex,
       client,
       now: tester.binding.clock.now,
+      retryDeadline: retryDeadline,
+      onRetryAfter: rememberRetryAfter,
     );
     await loadAlbums(tester);
     await settle(tester);
     await tapAndSettle(tester, find.text('Load more albums'));
 
     expect(find.text('Retry in 30 s'), findsOneWidget);
+    expect(deadlines[alex.record.accountKey], isNotNull);
+    expect(deadlines[bea.record.accountKey], isNull);
     expect(find.text('Load more albums'), findsNothing);
     expect(tester.widget<IconButton>(refreshButton()).onPressed, isNull);
     await tester.pump(const Duration(seconds: 29));
@@ -749,6 +1104,53 @@ void main() {
     expect(requests, hasLength(3));
     expect(requests.last.url.queryParameters['cursor'], 'next');
     expect(find.text('Trips'), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('late_retry_deadline_callback_after_dispose_is_safe', (
+    tester,
+  ) async {
+    final pendingPage = Completer<http.Response>();
+    final client = MockClient((request) async {
+      if (request.url.queryParameters['cursor'] == null) {
+        return page([album('one', 'First page')], cursor: 'next');
+      }
+      return pendingPage.future;
+    });
+    final active = await session(tester);
+    final deadlines = <String, DateTime>{};
+    await pump(
+      tester,
+      active,
+      client,
+      now: tester.binding.clock.now,
+      retryDeadline: (session) => deadlines[session.record.accountKey],
+      onRetryAfter: (session, deadline) =>
+          deadlines[session.record.accountKey] = deadline,
+    );
+    await loadAlbums(tester);
+    await tester.tap(find.text('Load more albums'));
+    await tester.pump();
+    pendingPage.complete(
+      http.Response(
+        jsonEncode({
+          'type': 'urn:stube:problem:rate-limited',
+          'title': 'Slow down',
+          'status': 429,
+        }),
+        429,
+        headers: {
+          'content-type': 'application/problem+json',
+          'retry-after': '30',
+        },
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    expect(deadlines[active.record.accountKey], isNotNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
     client.close();
   });
 

@@ -1439,6 +1439,7 @@ class AppRootState extends State<AppRoot> {
     final wasAuthenticatedThisRun = _authenticatedThisRun.remove(
       session.record.accountKey,
     );
+    final serverConfirmedRevocation = session.tokens.serverConfirmedRevocation;
     SignOutRecoveryStatus? recoveryStatus;
     String? recoveryNotice;
     try {
@@ -1487,10 +1488,11 @@ class AppRootState extends State<AppRoot> {
           };
         }
       } else if (outcome case AccountSignedOut(:final revoked)) {
-        recoveryStatus = revoked
+        final revocationConfirmed = revoked || serverConfirmedRevocation;
+        recoveryStatus = revocationConfirmed
             ? SignOutRecoveryStatus.completed
             : SignOutRecoveryStatus.revocationUnconfirmed;
-        recoveryNotice = revoked
+        recoveryNotice = revocationConfirmed
             ? 'Signed out. Choose an account to open or sign in again.'
             : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
       }

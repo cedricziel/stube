@@ -3,6 +3,12 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_sessions.dart';
 
+const _sessionRefreshUnavailable = StubeProblem(
+  type: 'urn:stube:problem:session-refresh-unavailable',
+  title: 'Could not refresh the account session',
+  status: 503,
+);
+
 /// Authenticated access to the signed-in account's owner album list.
 class OwnerAlbumListClient {
   /// Creates an owner-list client bound to one account session.
@@ -28,7 +34,21 @@ class OwnerAlbumListClient {
   /// Reads one owner-only page, refreshing once through the API client.
   Future<PhotosAlbumPage> listAlbums({String? cursor, int? limit}) async {
     if (!isCurrent()) throw StateError('account session is no longer active');
-    final token = await session.tokens.accessTokenFor();
+    final String? token;
+    try {
+      token = await session.tokens.accessTokenFor();
+    } on Object {
+      if (!isCurrent()) throw StateError('account session is no longer active');
+      if (session.tokens.serverConfirmedRevocation) {
+        await onAuthenticationFailure(session);
+        throw const StubeProblem(
+          type: 'urn:stube:problem:unauthenticated',
+          title: 'Sign in required',
+          status: 401,
+        );
+      }
+      throw _sessionRefreshUnavailable;
+    }
     if (token == null) {
       final revoked = session.tokens.serverConfirmedRevocation;
       if (revoked && isCurrent()) {
@@ -78,7 +98,17 @@ class _AccountSessionAuthHandler implements AuthHandler {
   @override
   Future<String?> refresh() async {
     if (!isCurrent()) return null;
-    final token = await session.tokens.refresh();
+    final String? token;
+    try {
+      token = await session.tokens.refresh();
+    } on Object {
+      if (!isCurrent()) return null;
+      if (session.tokens.serverConfirmedRevocation) {
+        await onAuthenticationFailure(session);
+        return null;
+      }
+      throw _sessionRefreshUnavailable;
+    }
     if (token == null) {
       if (!isCurrent()) return null;
       if (session.tokens.serverConfirmedRevocation) {
@@ -86,7 +116,7 @@ class _AccountSessionAuthHandler implements AuthHandler {
         return null;
       }
       throw const StubeProblem(
-        type: 'urn:stube:problem:session-refresh-unavailable',
+        type: 'urn:stube:problem:auth-refresh-unavailable',
         title: 'Could not refresh the account session',
         status: 503,
       );
