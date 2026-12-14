@@ -53,10 +53,11 @@ void main() {
   });
 
   testWidgets(
-    'photos_library_grid_320dp_two_columns_compacts_heading_and_keeps_last_row_reachable',
+    'photos_library_grid_320dp_two_columns_compacts_heading_and_keeps_last_row_reachable_above_inset',
     (tester) async {
       tester.view.physicalSize = const Size(640, 880);
       tester.view.devicePixelRatio = 2;
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
       addTearDown(tester.view.reset);
       final items = _assets(90);
       await tester.pumpWidget(
@@ -66,6 +67,21 @@ void main() {
           textScale: 2,
         ),
       );
+
+      final albumsDestination = find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Albums'),
+      );
+      await tester.tap(albumsDestination);
+      await tester.pumpAndSettle();
+      expect(find.text('Albums'), findsAtLeastNWidgets(2));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
+      await tester.pumpAndSettle();
 
       final grid = find.byType(PhotosLibraryMonthGrid);
       final heading = tester.widget<Text>(
@@ -116,8 +132,12 @@ void main() {
       final tileSize = tester.getSize(lastTile);
       expect(tileSize.width, closeTo(tileSize.height, 0.01));
       expect(
-        tester.getBottomLeft(lastTile).dy,
+        tester.getRect(lastTile).bottom,
         lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
+      );
+      expect(
+        tester.getRect(lastTile).bottom,
+        lessThanOrEqualTo(tester.view.physicalSize.height / 2 - 24),
       );
       expect(find.text('Library'), findsOneWidget);
       expect(find.text('Friday, 10 April 2026'), findsNothing);
@@ -126,7 +146,7 @@ void main() {
   );
 
   testWidgets(
-    'photos_library_grid_groups_local_days_without_timezone_conversion',
+    'photos_library_grid_formats_local_days_in_active_locale_without_timezone_conversion',
     (tester) async {
       final items = <PhotosTimelineBucketItem>[
         _asset(1, '2026-04-10T23:45:00-11:00'),
@@ -136,22 +156,13 @@ void main() {
       await tester.pumpWidget(
         app(
           PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
-          locale: const Locale('en', 'GB'),
+          locale: const Locale('fr', 'FR'),
         ),
       );
 
-      final localizations = MaterialLocalizations.of(
-        tester.element(find.byType(PhotosLibraryMonthGrid)),
-      );
-      final headings = find.byType(Text).evaluate().where((element) {
-        final text = (element.widget as Text).data;
-        return text == localizations.formatFullDate(DateTime(2026, 4, 10)) ||
-            text == localizations.formatFullDate(DateTime(2026, 4, 9));
-      });
-      expect(headings.map((element) => (element.widget as Text).data), [
-        localizations.formatFullDate(DateTime(2026, 4, 10)),
-        localizations.formatFullDate(DateTime(2026, 4, 9)),
-      ]);
+      expect(find.text('avril 2026'), findsOneWidget);
+      expect(find.text('vendredi 10 avril 2026'), findsOneWidget);
+      expect(find.text('jeudi 9 avril 2026'), findsOneWidget);
       expect(
         tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
@@ -162,25 +173,32 @@ void main() {
   );
 
   testWidgets(
-    'photos_library_grid_uses_loader_thumbnails_and_demands_mounted_items',
+    'photos_library_grid_uses_loader_thumbnails_and_demands_only_visible_tiles',
     (tester) async {
       final image = MemoryImage(
         base64Decode(
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
         ),
       );
-      final demanded = <String>[];
+      final demanded = <String>{};
+      final items = <PhotosTimelineBucketItem>[
+        for (var index = 0; index < 30; index++)
+          _asset(
+            index,
+            '2026-04-${(10 - index ~/ 10).toString().padLeft(2, '0')}T12:00:00',
+          ),
+      ];
       await tester.pumpWidget(
         app(
           PhotosLibraryMonthGrid(
             bucketKey: '2026-04',
-            items: _assets(300),
+            items: items,
             imageForAsset: (asset) => asset.id == _assetId(0) ? image : null,
             onThumbnailDemand: (asset) => demanded.add(asset.id),
           ),
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       final firstTile = tester.widget<StubeMediaTile>(
         find.byWidgetPredicate(
@@ -188,8 +206,31 @@ void main() {
         ),
       );
       expect(identical(firstTile.item.thumb, image), isTrue);
-      expect(demanded, contains(_assetId(0)));
-      expect(demanded.toSet().length, lessThan(300));
+      final firstViewportIds = _visibleTileIds(tester);
+      expect(demanded, firstViewportIds);
+      expect(
+        demanded.any((id) => int.parse(id.split('-').last, radix: 16) > 10),
+        isFalse,
+      );
+
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      position.jumpTo(position.maxScrollExtent / 2);
+      await tester.pumpAndSettle();
+      final secondViewportIds = _visibleTileIds(tester);
+      expect(secondViewportIds.difference(firstViewportIds), isNotEmpty);
+      expect(demanded, firstViewportIds.union(secondViewportIds));
+      expect(
+        demanded.any((id) => int.parse(id.split('-').last, radix: 16) <= 10),
+        isTrue,
+      );
+      expect(
+        demanded.any((id) => int.parse(id.split('-').last, radix: 16) > 10),
+        isTrue,
+      );
     },
   );
 }
@@ -197,6 +238,12 @@ void main() {
 Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
   theme: StubeTheme.light(),
   locale: locale,
+  localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  supportedLocales: const [
+    Locale('en', 'US'),
+    Locale('en', 'GB'),
+    Locale('fr', 'FR'),
+  ],
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context)
         .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -204,6 +251,22 @@ Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
   ),
   home: _GridTestShell(page: page),
 );
+
+Set<String> _visibleTileIds(WidgetTester tester) {
+  final scrollable = find.descendant(
+    of: find.byType(PhotosLibraryMonthGrid),
+    matching: find.byType(Scrollable),
+  );
+  final viewport = tester.getRect(scrollable.first);
+  return find
+      .byType(StubeMediaTile)
+      .evaluate()
+      .where((element) {
+        return tester.getRect(find.byWidget(element.widget)).overlaps(viewport);
+      })
+      .map((element) => (element.widget as StubeMediaTile).item.id)
+      .toSet();
+}
 
 class _GridTestShell extends StatefulWidget {
   const _GridTestShell({required this.page});

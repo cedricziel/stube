@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -43,7 +44,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
         final compactHeading =
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
         final columns = constraints.maxWidth < 360 ? 2 : 3;
-        return CustomScrollView(
+        return _PhotosLibraryVisibilityViewport(
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
@@ -118,6 +119,76 @@ class _PhotosLibraryDayGroup {
   final List<PhotosTimelineBucketItem> items = [];
 }
 
+class _PhotosLibraryVisibilityViewport extends StatefulWidget {
+  const _PhotosLibraryVisibilityViewport({required this.slivers});
+
+  final List<Widget> slivers;
+
+  @override
+  State<_PhotosLibraryVisibilityViewport> createState() =>
+      _PhotosLibraryVisibilityViewportState();
+}
+
+class _PhotosLibraryVisibilityViewportState
+    extends State<_PhotosLibraryVisibilityViewport> {
+  final ScrollController _controller = ScrollController();
+  final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _visibilityChanges.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification _) {
+    _visibilityChanges.value++;
+    return false;
+  }
+
+  bool _onMetrics(ScrollMetricsNotification _) {
+    _visibilityChanges.value++;
+    return false;
+  }
+
+  bool _onSizeChanged(SizeChangedLayoutNotification _) {
+    _visibilityChanges.value++;
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => _PhotosLibraryVisibilitySignal(
+    notifier: _visibilityChanges,
+    child: NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: _onSizeChanged,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onMetrics,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: SizeChangedLayoutNotifier(
+            child: CustomScrollView(
+              controller: _controller,
+              slivers: widget.slivers,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _PhotosLibraryVisibilitySignal
+    extends InheritedNotifier<ValueNotifier<int>> {
+  const _PhotosLibraryVisibilitySignal({
+    required super.notifier,
+    required super.child,
+  });
+
+  static ValueNotifier<int>? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_PhotosLibraryVisibilitySignal>()
+      ?.notifier;
+}
+
 List<_PhotosLibraryDayGroup> _groupByLocalDay(
   List<PhotosTimelineBucketItem> items,
 ) {
@@ -176,10 +247,24 @@ class _PhotosLibraryTile extends StatefulWidget {
 }
 
 class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
+  ValueNotifier<int>? _visibilityChanges;
+  bool _demanded = false;
+
   @override
   void initState() {
     super.initState();
-    _requestMountedThumbnail();
+    _requestVisibleThumbnail();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final changes = _PhotosLibraryVisibilitySignal.maybeOf(context);
+    if (changes == _visibilityChanges) return;
+    _visibilityChanges?.removeListener(_requestVisibleThumbnail);
+    _visibilityChanges = changes;
+    _visibilityChanges?.addListener(_requestVisibleThumbnail);
+    _requestVisibleThumbnail();
   }
 
   @override
@@ -188,17 +273,36 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     if (oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbV != widget.item.thumbV ||
         oldWidget.onThumbnailDemand != widget.onThumbnailDemand) {
-      _requestMountedThumbnail();
+      _demanded = false;
+      _requestVisibleThumbnail();
     }
   }
 
-  void _requestMountedThumbnail() {
-    final asset = widget.item;
-    final demand = widget.onThumbnailDemand;
-    if (demand == null) return;
+  @override
+  void dispose() {
+    _visibilityChanges?.removeListener(_requestVisibleThumbnail);
+    super.dispose();
+  }
+
+  void _requestVisibleThumbnail() {
+    if (!mounted || _demanded || widget.onThumbnailDemand == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) demand(asset);
+      if (!mounted || _demanded || !_intersectsViewport()) return;
+      _demanded = true;
+      widget.onThumbnailDemand?.call(widget.item);
     });
+  }
+
+  bool _intersectsViewport() {
+    final tile = context.findRenderObject();
+    if (tile is! RenderBox || !tile.hasSize) return false;
+    final viewport = RenderAbstractViewport.maybeOf(tile);
+    if (viewport == null) return false;
+    final tileRect = MatrixUtils.transformRect(
+      tile.getTransformTo(viewport),
+      tile.paintBounds,
+    );
+    return tileRect.overlaps(viewport.paintBounds);
   }
 
   @override
