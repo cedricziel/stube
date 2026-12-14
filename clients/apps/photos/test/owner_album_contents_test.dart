@@ -61,6 +61,9 @@ void main() {
     http.Client client, {
     bool Function(AccountSession)? isActive,
     Future<void> Function(AccountSession)? onAuthenticationFailure,
+    DateTime? Function(AccountSession)? retryDeadline,
+    void Function(AccountSession, DateTime)? onRetryAfter,
+    DateTime Function()? now,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: StubeTheme.light(),
@@ -69,6 +72,9 @@ void main() {
         httpClient: client,
         isSessionActive: isActive ?? (_) => true,
         onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
+        retryDeadline: retryDeadline,
+        onRetryAfter: onRetryAfter,
+        now: now,
       ),
     ),
   );
@@ -87,7 +93,7 @@ void main() {
     'archived': false,
     'favourite': false,
     'has_motion': false,
-    'id': id,
+    'id': _assetId(id),
     'kind': 'photo',
     'taken_local': '2026-01-01T00:00:00',
     'thumb_v': 'v1',
@@ -134,11 +140,11 @@ void main() {
       firstContents.headers['authorization'],
       'Bearer ${active.tokens.accessToken}',
     );
-    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
     expect(firstContents.url.queryParameters['cursor'], isNull);
     expect(firstContents.headers, isNot(contains('if-none-match')));
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
-    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
     final refreshed = requests
         .where((r) => r.url.path.endsWith('/assets'))
         .last;
@@ -218,12 +224,85 @@ void main() {
     await openAlbum(tester, 'Family');
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
 
-    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     await tapAndSettle(tester, find.text('Retry'));
     final retry = requests.lastWhere((r) => r.url.path.endsWith('/assets'));
     expect(retry.url.queryParameters['cursor'], isNull);
-    expect(find.bySemanticsLabel('two'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('thumbnail_denials_remove_only_assets_during_refresh', (
+    tester,
+  ) async {
+    final refreshing = Completer<http.Response>();
+    final oneRequested = Completer<void>();
+    final twoRequested = Completer<void>();
+    final oneDenied = Completer<http.Response>();
+    final twoDenied = Completer<http.Response>();
+    var contentsCalls = 0;
+    final onePath =
+        '/assets/${_assetId('one').split(':').last}/thumbnail/thumb';
+    final twoPath =
+        '/assets/${_assetId('two').split(':').last}/thumbnail/thumb';
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        contentsCalls++;
+        return contentsCalls == 1
+            ? page([asset('one'), asset('two'), asset('sibling')])
+            : refreshing.future;
+      }
+      if (request.url.path.endsWith(onePath)) {
+        oneRequested.complete();
+        return oneDenied.future;
+      }
+      if (request.url.path.endsWith(twoPath)) {
+        twoRequested.complete();
+        return twoDenied.future;
+      }
+      return http.Response.bytes([1], 200);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(
+      () => Future.wait([oneRequested.future, twoRequested.future]),
+    );
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.pump();
+    oneDenied.complete(
+      http.Response(
+        '{"type":"urn:stube:problem:forbidden","title":"Unavailable","status":403}',
+        403,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    twoDenied.complete(
+      http.Response(
+        '{"type":"about:blank","title":"Not found","status":404}',
+        404,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
+    expect(find.text('Refreshing album contents'), findsOneWidget);
+
+    refreshing.complete(page([asset('sibling'), asset('new')]));
+    await settle(tester);
+    expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(find.byType(StubeLoading), findsNothing);
     client.close();
   });
 
@@ -243,6 +322,79 @@ void main() {
     expect(find.text('Family'), findsOneWidget);
     expect(contentsRequests, 1);
     expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+
+  testWidgets('album_open_during_refresh_keeps_list_completion_and_rows', (
+    tester,
+  ) async {
+    final refreshing = Completer<http.Response>();
+    var listCalls = 0;
+    final cursors = <String?>[];
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        listCalls++;
+        cursors.add(request.url.queryParameters['cursor']);
+        return listCalls == 1
+            ? page([album('a1', 'Family')])
+            : refreshing.future;
+      }
+      return page([asset('one')]);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await tapAndSettle(tester, find.text('Load albums'));
+    await tester.tap(find.byTooltip('Refresh albums'));
+    await tester.pump();
+    await tester.tap(find.text('Family'));
+    await tester.pump();
+    await settle(tester);
+
+    refreshing.complete(page([album('a2', 'Updated')], cursor: 'fresh-2'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tapAndSettle(tester, find.text('Back to Albums'));
+
+    expect(find.text('Updated'), findsOneWidget);
+    expect(find.byType(StubeLoading), findsNothing);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(listCalls, 3);
+    expect(cursors, [null, null, 'fresh-2']);
+    client.close();
+  });
+
+  testWidgets('album_open_during_pagination_keeps_page_and_cursor', (
+    tester,
+  ) async {
+    final nextPage = Completer<http.Response>();
+    final cursors = <String?>[];
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        final cursor = request.url.queryParameters['cursor'];
+        cursors.add(cursor);
+        if (cursor == null) {
+          return page([album('a1', 'Family')], cursor: 'page-2');
+        }
+        if (cursor == 'page-2') return nextPage.future;
+        return page([album('a3', 'Third')]);
+      }
+      return page([asset('one')]);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await tapAndSettle(tester, find.text('Load albums'));
+    await tester.tap(find.text('Load more albums'));
+    await tester.pump();
+    await tester.tap(find.text('Family'));
+    await tester.pump();
+    await settle(tester);
+
+    nextPage.complete(page([album('a2', 'Second')], cursor: 'page-3'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tapAndSettle(tester, find.text('Back to Albums'));
+
+    expect(find.text('Family'), findsOneWidget);
+    expect(find.text('Second'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Load more albums'));
+    expect(cursors, [null, 'page-2', 'page-3']);
+    expect(find.text('Third'), findsOneWidget);
     client.close();
   });
 
@@ -268,12 +420,90 @@ void main() {
     });
     await pump(tester, await session(tester, subject), client);
     await openAlbum(tester, 'Family');
-    expect(find.bySemanticsLabel('one'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
     await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
 
     expect(find.text('Album unavailable'), findsOneWidget);
-    expect(find.bySemanticsLabel('one'), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
     expect(find.byType(StubeMediaGrid), findsNothing);
+    client.close();
+  });
+
+  testWidgets('inherited_retry_after_waits_then_enables_contents_retry', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 1, 1);
+    DateTime? deadline;
+    var contentsCalls = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        contentsCalls++;
+        return page([asset('one')]);
+      }
+      return http.Response.bytes([1], 200);
+    });
+    await pump(
+      tester,
+      await session(tester, subject),
+      client,
+      now: () => now,
+      retryDeadline: (_) => deadline,
+    );
+    await tapAndSettle(tester, find.text('Load albums'));
+    deadline = now.add(const Duration(seconds: 30));
+    await tester.tap(find.text('Family'));
+    await tester.pump();
+    await settle(tester);
+
+    expect(contentsCalls, 0);
+    expect(find.text('Try again later'), findsOneWidget);
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    expect(tester.widget<TextButton>(retry).onPressed, isNull);
+
+    now = deadline.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 31));
+    expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
+    await tapAndSettle(tester, find.text('Retry'));
+    expect(contentsCalls, 1);
+    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('back_during_inherited_retry_wait_disposes_contents_timer', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 1, 1);
+    DateTime? deadline;
+    var contentsCalls = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) contentsCalls++;
+      return page([]);
+    });
+    await pump(
+      tester,
+      await session(tester, subject),
+      client,
+      now: () => now,
+      retryDeadline: (_) => deadline,
+    );
+    await tapAndSettle(tester, find.text('Load albums'));
+    deadline = now.add(const Duration(seconds: 30));
+    await tester.tap(find.text('Family'));
+    await tester.pump();
+    await settle(tester);
+    await tapAndSettle(tester, find.text('Back to Albums'));
+    now = deadline.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 31));
+
+    expect(find.text('Family'), findsOneWidget);
+    expect(contentsCalls, 0);
+    expect(tester.takeException(), isNull);
     client.close();
   });
 
@@ -295,13 +525,13 @@ void main() {
       await openAlbum(tester, 'Family');
       await tapAndSettle(tester, find.text('Back to Albums'));
       await tapAndSettle(tester, find.text('Travel'));
-      expect(find.bySemanticsLabel('old'), findsNothing);
+      expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
       expect(find.text('Loading album contents'), findsOneWidget);
       response.complete(page([asset('new')]));
       await settle(tester);
 
-      expect(find.bySemanticsLabel('new'), findsOneWidget);
-      expect(find.bySemanticsLabel('old'), findsNothing);
+      expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+      expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
       client.close();
     },
   );
@@ -345,7 +575,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Load albums'), findsOneWidget);
-      expect(find.bySemanticsLabel('stale'), findsNothing);
+      expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
       expect(
         requests.where((r) => r.url.path.endsWith('/assets')),
         hasLength(1),
@@ -359,27 +589,45 @@ void main() {
     tester,
   ) async {
     final thumbnailRequested = Completer<void>();
-    final response = Completer<http.Response>();
-    final active = await session(tester, subject);
-    final client = MockClient((request) async {
+    final canceled = Completer<void>();
+    final body = StreamController<List<int>>(
+      onCancel: () => canceled.complete(),
+    );
+    var active = await session(tester, subject);
+    final replacement = await session(tester, 'stube:identity:account:sam');
+    final client = _StreamingClient((request) async {
       if (request.url.path == '/api/photos/v1/albums') {
-        return page([album('a1', 'Family')]);
+        return _stream(page([album('a1', 'Family')]));
       }
       if (request.url.path.endsWith('/assets')) {
-        return page([asset('one')]);
+        return _stream(page([asset('one')]));
       }
       thumbnailRequested.complete();
-      return response.future;
+      return http.StreamedResponse(body.stream, 200, request: request);
     });
-    await pump(tester, active, client);
+    await pump(
+      tester,
+      active,
+      client,
+      isActive: (session) => identical(session, active),
+    );
     await openAlbum(tester, 'Family');
     await tester.runAsync(() => thumbnailRequested.future);
-    await tapAndSettle(tester, find.text('Back to Albums'));
-    response.complete(http.Response.bytes([1, 2, 3], 200));
-    await settle(tester);
+    active = replacement;
+    await pump(
+      tester,
+      replacement,
+      client,
+      isActive: (session) => identical(session, active),
+    );
+    await tester.pump();
+    body.add([1, 2, 3]);
+    await body.close();
+    await tester.runAsync(() => canceled.future);
+    await tester.pump();
     await tester.pump();
 
-    expect(find.bySemanticsLabel('one'), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
     expect(find.byType(StubeMediaGrid), findsNothing);
     client.close();
   });
@@ -391,4 +639,31 @@ Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
   await tester.tap(target);
   await tester.pump();
   await settle(tester);
+}
+
+String _assetId(String name) =>
+    'stube:photos:asset:00000000-0000-7000-8000-00000000000${switch (name) {
+      'one' => '1',
+      'two' => '2',
+      'old' => '3',
+      'new' => '4',
+      'stale' => '5',
+      'sibling' => '6',
+      _ => throw ArgumentError.value(name),
+    }}';
+
+http.StreamedResponse _stream(http.Response response) => http.StreamedResponse(
+  Stream<List<int>>.value(response.bodyBytes),
+  response.statusCode,
+  headers: response.headers,
+);
+
+class _StreamingClient extends http.BaseClient {
+  _StreamingClient(this.respond);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest) respond;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      respond(request);
 }

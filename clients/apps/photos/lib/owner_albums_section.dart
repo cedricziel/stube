@@ -113,12 +113,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _openOwnerAlbum(PhotosAlbumSummary album) {
-    ++_generation;
     setState(() => _openAlbum = album);
   }
 
   void _returnToAlbums() {
-    ++_generation;
     setState(() => _openAlbum = null);
   }
 

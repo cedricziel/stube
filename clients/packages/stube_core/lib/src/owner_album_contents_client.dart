@@ -58,9 +58,10 @@ class OwnerAlbumContentsClient {
     required String variant,
     String? version,
   }) async {
+    final localId = _localAssetId(assetId);
     await _prepareRequest();
     final stream = await PhotosApi(_client())
-        .getAssetThumbnail(id: assetId, variant: variant, v: version);
+        .getAssetThumbnail(id: localId, variant: variant, v: version);
     if (!isCurrent()) {
       await _cancelStream(stream);
       throw StateError('account session is no longer active');
@@ -129,4 +130,29 @@ class OwnerAlbumContentsClient {
       // Preserve the stale-session error while still attempting body cleanup.
     }
   }
+
+  String _localAssetId(String id) {
+    const globalPrefix = 'stube:photos:asset:';
+    final String localId;
+    if (id.startsWith('stube:')) {
+      if (!id.startsWith(globalPrefix)) {
+        throw ArgumentError.value(
+          id,
+          'assetId',
+          'Expected a Photos asset global ID',
+        );
+      }
+      localId = id.substring(globalPrefix.length);
+    } else {
+      localId = id;
+    }
+    if (!_uuid.hasMatch(localId)) {
+      throw ArgumentError.value(id, 'assetId', 'Expected a UUID');
+    }
+    return localId;
+  }
+
+  static final _uuid = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
 }

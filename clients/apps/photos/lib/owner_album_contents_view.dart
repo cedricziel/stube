@@ -59,6 +59,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _thumbnails = <String, ImageProvider>{};
   final _requestedThumbnails = <String>{};
   bool _loading = true;
+  bool _waitingForDeadline = false;
   bool _accessLost = false;
   StubeProblem? _error;
   int _generation = 0;
@@ -76,7 +77,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPage());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_remaining != null) {
+        setState(() {
+          _loading = false;
+          _waitingForDeadline = true;
+        });
+        _watchDeadline();
+      } else {
+        unawaited(_loadPage());
+      }
+    });
   }
 
   @override
@@ -103,10 +115,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   Future<void> _loadPage() async {
-    if (_remaining != null || (_loading && _assets.isNotEmpty)) return;
+    if (_remaining != null) {
+      setState(() {
+        _loading = false;
+        _waitingForDeadline = true;
+      });
+      _watchDeadline();
+      return;
+    }
+    if (_loading && _assets.isNotEmpty) return;
     final generation = _generation;
     setState(() {
       _loading = true;
+      _waitingForDeadline = false;
       _error = null;
     });
     try {
@@ -143,7 +164,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final accessLost =
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found' ||
-          problem.status == 401;
+          problem.status == 401 ||
+          problem.status == 403 ||
+          problem.status == 404;
       if (accessLost) {
         ++_generation;
         _assets.clear();
@@ -177,7 +200,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             onAuthenticationFailure: widget.onAuthenticationFailure,
           ).getAssetThumbnail(
             assetId: asset.id,
-            variant: 'small',
+            variant: 'thumb',
             version: asset.thumbV,
           );
       if (!_current(generation)) {
@@ -195,16 +218,27 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!_current(generation)) return;
       final problem = error is StubeProblem ? error : null;
       if (problem == null) return;
-      if (problem.type == 'urn:stube:problem:forbidden' ||
-          problem.type == 'urn:stube:problem:not-found' ||
-          problem.status == 401) {
-        ++_generation;
-        setState(() {
-          _assets.clear();
-          _thumbnails.clear();
-          _accessLost = true;
-          _error = problem;
-        });
+      if (problem.status == 401 ||
+          problem.status == 403 ||
+          problem.status == 404 ||
+          problem.type == 'urn:stube:problem:forbidden' ||
+          problem.type == 'urn:stube:problem:not-found') {
+        if (problem.status == 401) {
+          ++_generation;
+          setState(() {
+            _assets.clear();
+            _thumbnails.clear();
+            _requestedThumbnails.clear();
+            _accessLost = true;
+            _error = problem;
+          });
+        } else {
+          setState(() {
+            _assets.removeWhere((item) => item.id == asset.id);
+            _thumbnails.remove(asset.id);
+            _requestedThumbnails.remove(asset.id);
+          });
+        }
       } else if (problem.retryAfter case final delay?
           when delay > Duration.zero) {
         widget.onRetryAfter(widget.session, _now.add(delay));
@@ -258,6 +292,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           const StubeLoading(label: 'Loading album contents'),
         if (_loading && _assets.isNotEmpty)
           const StubeLoading(label: 'Refreshing album contents'),
+        if (_waitingForDeadline && _assets.isEmpty && error == null)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Try again later'),
+              TextButton(
+                onPressed: _remaining == null ? _retry : null,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
         if (error != null)
           StubeProblemView(
             problem: error,
