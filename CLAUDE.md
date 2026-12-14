@@ -18,6 +18,7 @@ These rules exist so a third-party module can do anything a first-party one can,
 - **Boundaries.** Seal secrets by purpose and never log them, require step-up for unsafe `instance:admin` mutations, keep egress off the request path, and treat remote sources as read-only.
 - **Generated stays generated.** `make api-client` owns the OpenAPI document, the fixture and the Dart client; lockfiles come from the package manager. Migrations are schema-only and state their rollback path.
 - **Verify, then ship.** Run `make check` and the `verify` skill before a PR; after merge, wait for the image built from that commit (`sha-<commit>`) before redeploying the home instance.
+- **Keep guidance visual when it helps.** Update user instructions when workflows change; selectively refresh screenshots that help recognize a task or state. Verify captures against shipped UI with synthetic data, label real-widget renders, and put the reproducible command beside the guide. Prefer Flutter host tests and headless web; use a device or simulator for OS-owned UI. Internal changes and screens where images add little need no capture.
 
 ## Commands
 
