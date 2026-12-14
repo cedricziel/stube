@@ -184,6 +184,7 @@ class AppRoot extends StatefulWidget {
     this.debugServers,
     this.selectionLog,
     this.selectionWrite,
+    this.selectionRead,
     super.key,
   });
 
@@ -215,6 +216,9 @@ class AppRoot extends StatefulWidget {
   /// Writes the selection file; a test passes one that fails. The atomic writer when null.
   final Future<void> Function(File file, String contents)? selectionWrite;
 
+  /// Reads the selection file; a test can fail one read and then recover.
+  final Future<String> Function(File file)? selectionRead;
+
   @override
   State<AppRoot> createState() => AppRootState();
 }
@@ -226,6 +230,8 @@ class AppRootState extends State<AppRoot> {
   List<AccountSession> _restoredSessions = const [];
   List<UnavailableAccount> _unavailableAccounts = const [];
   List<AccountRecord> _signedOutAccounts = const [];
+  Set<String> _suppressedAccounts = const {};
+  final Set<String> _authenticatedThisRun = {};
   _Page _shown = const _Opening();
 
   /// What the person sees. An address typed for one person is not kept once an account is open.
@@ -331,6 +337,7 @@ class AppRootState extends State<AppRoot> {
         File('${base.path}/selection.json'),
         log: widget.selectionLog,
         writeFile: widget.selectionWrite,
+        readFile: widget.selectionRead,
       ),
     );
   }
@@ -422,22 +429,37 @@ class AppRootState extends State<AppRoot> {
       );
       return;
     }
-    _restoredSessions = result.storage == RestoreStorage.ok
-        ? result.sessions
+    final Selection selection;
+    if (result.storage == RestoreStorage.ok) {
+      try {
+        selection = await _usableSelection(services, result);
+      } on SelectionUnavailable {
+        _show(
+          turn,
+          const _TryAgain(
+            "Couldn't read the saved account choice. Try again before opening an account.",
+          ),
+        );
+        return;
+      }
+    } else {
+      selection = Selection.none;
+      _suppressedAccounts = const {};
+    }
+    final usable = _withoutSuppressed(result, _suppressedAccounts);
+    _restoredSessions = usable.storage == RestoreStorage.ok
+        ? usable.sessions
         : const [];
-    _unavailableAccounts = result.storage == RestoreStorage.ok
-        ? result.unavailable
+    _unavailableAccounts = usable.storage == RestoreStorage.ok
+        ? usable.unavailable
         : const [];
-    _signedOutAccounts = result.storage == RestoreStorage.ok
-        ? result.signedOut
+    _signedOutAccounts = usable.storage == RestoreStorage.ok
+        ? usable.signedOut
         : const [];
-    final selection = result.storage == RestoreStorage.ok
-        ? await _usableSelection(services, result)
-        : Selection.none;
     _show(
       turn,
       _route(
-        result,
+        usable,
         services.registry,
         selection,
         signOutNotice: signOutNotice,
@@ -456,6 +478,10 @@ class AppRootState extends State<AppRoot> {
   ) async {
     final store = services.selection;
     final stored = await store.load();
+    if (!store.hasLoaded) {
+      throw const SelectionUnavailable();
+    }
+    final suppressed = _applySuppression(stored);
     var account = stored.account;
     var pending = stored.pendingServer;
     if (pending != null && _serverNamed(pending, services.registry) == null) {
@@ -470,8 +496,40 @@ class AppRootState extends State<AppRoot> {
       account: account,
       pendingServer: pending,
       signOutRecovery: stored.signOutRecovery,
+      suppressedAccounts: suppressed,
     );
   }
+
+  Set<String> _applySuppression(Selection selection) {
+    final suppressed = {...selection.suppressedAccounts};
+    final recovery = selection.signOutRecovery;
+    if (recovery != null && needsReauthentication(recovery.status)) {
+      suppressed.add(recovery.accountKey);
+    }
+    suppressed.removeAll(_authenticatedThisRun);
+    _suppressedAccounts = suppressed;
+    return suppressed;
+  }
+
+  static RestoreResult _withoutSuppressed(
+    RestoreResult result,
+    Set<String> suppressed,
+  ) => RestoreResult(
+    sessions: [
+      for (final session in result.sessions)
+        if (!suppressed.contains(session.record.accountKey)) session,
+    ],
+    unavailable: [
+      for (final account in result.unavailable)
+        if (!suppressed.contains(account.record.accountKey)) account,
+    ],
+    signedOut: [
+      for (final account in result.signedOut)
+        if (!suppressed.contains(account.accountKey)) account,
+    ],
+    storage: result.storage,
+    unreadableEntries: result.unreadableEntries,
+  );
 
   static bool _knows(RestoreResult result, String key) =>
       result.sessions.any((s) => s.record.accountKey == key) ||
@@ -720,6 +778,16 @@ class AppRootState extends State<AppRoot> {
           : _SignIn(target, notice, open);
     }
     final key = selection.account;
+    if (key != null && selection.suppressedAccounts.contains(key)) {
+      return _Connect(
+        'This account needs a new sign-in before it can be opened. Enter its server address or open another account.',
+        _opens(
+          result.sessions,
+          (who, origin, email) =>
+              'Open $who${email == null ? '' : ' ($email)'} on $origin',
+        ),
+      );
+    }
     if (key != null) {
       for (final session in result.sessions) {
         if (session.record.accountKey == key) {
@@ -979,9 +1047,13 @@ class AppRootState extends State<AppRoot> {
     final records = <(AccountRecord, AccountSession?)>[
       (restoredCurrent ?? current.record, current),
       for (final session in sessions)
-        if (seen.add(session.record.accountKey)) (session.record, session),
+        if (!_suppressedAccounts.contains(session.record.accountKey) &&
+            seen.add(session.record.accountKey))
+          (session.record, session),
       for (final account in unavailable)
-        if (seen.add(account.record.accountKey)) (account.record, null),
+        if (!_suppressedAccounts.contains(account.record.accountKey) &&
+            seen.add(account.record.accountKey))
+          (account.record, null),
     ];
     final entries = [
       for (final (record, session) in records)
@@ -1030,11 +1102,23 @@ class AppRootState extends State<AppRoot> {
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
-  Future<void> _openAccount(AccountSession session, {int? turn}) async {
+  Future<void> _openAccount(
+    AccountSession session, {
+    int? turn,
+    bool reauthenticated = false,
+  }) async {
+    final key = session.record.accountKey;
+    if (!reauthenticated && _suppressedAccounts.contains(key)) {
+      return;
+    }
     if (_saving && turn == null) {
       return;
     }
     _saving = true;
+    if (reauthenticated) {
+      _authenticatedThisRun.add(key);
+      _suppressedAccounts = {..._suppressedAccounts}..remove(key);
+    }
     turn ??= ++_choice;
     _restoredSessions = [
       for (final existing in _restoredSessions)
@@ -1049,7 +1133,11 @@ class AppRootState extends State<AppRoot> {
     final store = _services!.selection;
     var saved = true;
     try {
-      await store.select(session.record.accountKey);
+      if (reauthenticated) {
+        await store.selectAfterSignIn(key);
+      } else {
+        await store.select(key);
+      }
     } on Object {
       store.noteUnusable('selection_write_failed');
       saved = false;
@@ -1078,14 +1166,26 @@ class AppRootState extends State<AppRoot> {
     }
     final current = _page as _SignedIn;
     final turn = ++_choice;
+    final selectionStore = _services!.selection;
     _setSaving(true);
     try {
-      if (!await _services!.selection.ensureReadable()) {
+      if (!await selectionStore.ensureReadable()) {
         _show(
           turn,
           _signedIn(
             current.session,
             notice: "Couldn't read the saved account choice. This account wasn't switched.",
+          ),
+        );
+        return;
+      }
+      _applySuppression(selectionStore.current);
+      if (_suppressedAccounts.contains(selected.record.accountKey)) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: 'This account needs a new sign-in before it can be opened.',
           ),
         );
         return;
@@ -1100,6 +1200,16 @@ class AppRootState extends State<AppRoot> {
           _signedIn(
             current.session,
             notice: "Couldn't recheck this account. It wasn't switched.",
+          ),
+        );
+        return;
+      }
+      if (_suppressedAccounts.contains(selected.record.accountKey)) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: 'This account needs a new sign-in before it can be opened.',
           ),
         );
         return;
@@ -1119,18 +1229,45 @@ class AppRootState extends State<AppRoot> {
         );
         return;
       }
+      final latestSelection = await selectionStore.load();
+      if (!_isCurrent(turn)) return;
+      if (!selectionStore.hasLoaded) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: "Couldn't recheck this account. It wasn't switched.",
+          ),
+        );
+        return;
+      }
+      _applySuppression(latestSelection);
+      final available = _withoutSuppressed(result, _suppressedAccounts);
+      if (_suppressedAccounts.contains(selected.record.accountKey)) {
+        _restoredSessions = available.sessions;
+        _unavailableAccounts = available.unavailable;
+        _signedOutAccounts = available.signedOut;
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: 'This account needs a new sign-in before it can be opened.',
+          ),
+        );
+        return;
+      }
       final sessions = [
-        for (final session in result.sessions)
+        for (final session in available.sessions)
           if (session.record.accountKey != selected.record.accountKey) session,
         ...latest.sessions,
       ];
       final unavailable = [
-        for (final account in result.unavailable)
+        for (final account in available.unavailable)
           if (account.record.accountKey != selected.record.accountKey) account,
         ...latest.unavailable,
       ];
       final signedOut = [
-        for (final account in result.signedOut)
+        for (final account in available.signedOut)
           if (account.accountKey != selected.record.accountKey) account,
         ...latest.signedOut,
       ];
@@ -1283,10 +1420,22 @@ class AppRootState extends State<AppRoot> {
             : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
       }
       if (recoveryStatus != null) {
-        try {
-          await store.updateSignOutStatus(recoveryStatus);
-        } on Object {
-          // The original durable pending marker still prevents automatic fallback.
+        if (recoveryStatus == SignOutRecoveryStatus.revokedSecret) {
+          _suppressedAccounts = {
+            ..._suppressedAccounts,
+            session.record.accountKey,
+          };
+          try {
+            await store.recordRevokedSignOut(session.record.accountKey);
+          } on Object {
+            // The pending chooser remains and is itself a durable suppression on relaunch.
+          }
+        } else {
+          try {
+            await store.updateSignOutStatus(recoveryStatus);
+          } on Object {
+            // The original durable pending marker still prevents automatic fallback.
+          }
         }
       }
     } on Object {
@@ -1404,7 +1553,7 @@ class AppRootState extends State<AppRoot> {
     busy: _saving,
     declineLabel: declineLabel,
     onDecline: onDecline,
-    onSignedIn: _openAccount,
+    onSignedIn: (session) => _openAccount(session, reauthenticated: true),
     onUseAnotherAddress: useAnotherAddress,
   );
 

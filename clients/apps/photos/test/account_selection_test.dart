@@ -177,11 +177,32 @@ void main() {
 
     test('explicit_select_consumes_sign_out_recovery', () async {
       await store.beginSignOut('current', 'https://home.example.org');
+      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
 
       await store.select('chosen');
 
       expect(store.current, const Selection(account: 'chosen'));
       expect(stored(), {'account': 'chosen', 'pendingServer': null});
+    });
+
+    test('only_a_sign_in_selection_releases_a_revoked_account', () async {
+      await store.beginSignOut('revoked', 'https://home.example.org');
+      await store.recordRevokedSignOut('revoked');
+
+      await store.select('another');
+
+      expect(stored()['account'], 'another');
+      expect(stored()['signOutRecovery'], isNull);
+      expect(stored()['suppressedAccounts'], ['revoked']);
+      expect(
+        await AccountSelection(file, log: logged.add).load(),
+        const Selection(account: 'another', suppressedAccounts: {'revoked'}),
+      );
+
+      await store.selectAfterSignIn('revoked');
+
+      expect(stored()['account'], 'revoked');
+      expect(stored().containsKey('suppressedAccounts'), isFalse);
     });
 
     test('follow_pending_sets_the_server_and_keeps_the_account', () async {

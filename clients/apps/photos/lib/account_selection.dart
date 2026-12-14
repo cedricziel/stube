@@ -11,7 +11,12 @@ import 'package:stube_core/stube_core.dart';
 @immutable
 class Selection {
   /// Creates a selection.
-  const Selection({this.account, this.pendingServer, this.signOutRecovery});
+  const Selection({
+    this.account,
+    this.pendingServer,
+    this.signOutRecovery,
+    this.suppressedAccounts = const {},
+  });
 
   /// Nothing chosen: the app falls back to its default order.
   static const none = Selection();
@@ -27,13 +32,22 @@ class Selection {
       other is Selection &&
       other.account == account &&
       other.pendingServer == pendingServer &&
-      other.signOutRecovery == signOutRecovery;
+      other.signOutRecovery == signOutRecovery &&
+      setEquals(other.suppressedAccounts, suppressedAccounts);
 
   @override
-  int get hashCode => Object.hash(account, pendingServer, signOutRecovery);
+  int get hashCode => Object.hash(
+    account,
+    pendingServer,
+    signOutRecovery,
+    Object.hashAll(suppressedAccounts.toList()..sort()),
+  );
 
   /// A confirmed sign-out's durable instruction to require an explicit next choice.
   final SignOutRecovery? signOutRecovery;
+
+  /// Accounts whose server revoked access but whose local sign-out cleanup was incomplete.
+  final Set<String> suppressedAccounts;
 }
 
 /// A durable, non-secret sign-out route. The origin is canonical and the key scopes it to one
@@ -93,6 +107,12 @@ enum SignOutRecoveryStatus {
   /// The secret and record are gone but cache deletion was incomplete.
   cache,
 }
+
+/// Whether an interrupted sign-out could still leave a usable local session.
+bool needsReauthentication(SignOutRecoveryStatus status) =>
+    status == SignOutRecoveryStatus.pending ||
+    status == SignOutRecoveryStatus.interrupted ||
+    status == SignOutRecoveryStatus.revokedSecret;
 
 /// A selection could not be saved. It carries no path and no cause, so it is safe to log.
 class SelectionWriteException implements Exception {
@@ -191,6 +211,9 @@ class AccountSelection {
   /// What was last read or written in this run.
   Selection get current => _current;
 
+  /// Whether a file or genuine first-run absence was read successfully.
+  bool get hasLoaded => _loaded;
+
   void _note(String code) {
     if (_logged.add(code)) {
       try {
@@ -252,7 +275,18 @@ class AccountSelection {
         isCanonicalOrigin,
       ),
       signOutRecovery: _recovery(decoded['signOutRecovery']),
+      suppressedAccounts: _suppressed(decoded['suppressedAccounts']),
     );
+  }
+
+  Set<String> _suppressed(Object? value) {
+    if (value == null) return const {};
+    if (value is! List ||
+        value.any((item) => item is! String || item.trim().isEmpty)) {
+      _note('selection_suppressed_invalid');
+      return const {};
+    }
+    return value.cast<String>().toSet();
   }
 
   SignOutRecovery? _recovery(Object? value) {
@@ -299,8 +333,49 @@ class AccountSelection {
     if (accountKey.trim().isEmpty) {
       return Future<void>.error(ArgumentError('An account key is needed.'));
     }
-    return _change((_) => Selection(account: accountKey));
+    return _change((s) {
+      final suppressed = {...s.suppressedAccounts};
+      final recovery = s.signOutRecovery;
+      if (recovery != null && needsReauthentication(recovery.status)) {
+        suppressed.add(recovery.accountKey);
+      }
+      return Selection(account: accountKey, suppressedAccounts: suppressed);
+    });
   }
+
+  /// Selects the account just adopted after a genuine successful sign-in, releasing only that
+  /// account's revoked-secret suppression.
+  Future<void> selectAfterSignIn(String accountKey) {
+    if (accountKey.trim().isEmpty) {
+      return Future<void>.error(ArgumentError('An account key is needed.'));
+    }
+    return _change((s) {
+      final suppressed = {...s.suppressedAccounts};
+      final recovery = s.signOutRecovery;
+      if (recovery != null && needsReauthentication(recovery.status)) {
+        suppressed.add(recovery.accountKey);
+      }
+      suppressed.remove(accountKey);
+      return Selection(account: accountKey, suppressedAccounts: suppressed);
+    });
+  }
+
+  /// Records a confirmed server revocation and its remaining local cleanup as one durable change.
+  Future<void> recordRevokedSignOut(String accountKey) => _change((s) {
+    final recovery = s.signOutRecovery;
+    return Selection(
+      account: s.account,
+      pendingServer: s.pendingServer,
+      signOutRecovery: recovery == null
+          ? null
+          : SignOutRecovery(
+              accountKey: recovery.accountKey,
+              server: recovery.server,
+              status: SignOutRecoveryStatus.revokedSecret,
+            ),
+      suppressedAccounts: {...s.suppressedAccounts, accountKey},
+    );
+  });
 
   /// Remembers the server [origin] the person chose to follow, leaving the selected account. A
   /// value that is not a canonical origin is refused with an [ArgumentError] and nothing is
@@ -314,13 +389,18 @@ class AccountSelection {
         account: s.account,
         pendingServer: origin,
         signOutRecovery: s.signOutRecovery,
+        suppressedAccounts: s.suppressedAccounts,
       ),
     );
   }
 
   /// Forgets a pending server, leaving the selected account as it is.
   Future<void> dropPending() => _change(
-    (s) => Selection(account: s.account, signOutRecovery: s.signOutRecovery),
+    (s) => Selection(
+      account: s.account,
+      signOutRecovery: s.signOutRecovery,
+      suppressedAccounts: s.suppressedAccounts,
+    ),
   );
 
   /// Persists the chooser before any irreversible sign-out work starts.
@@ -334,6 +414,7 @@ class AccountSelection {
       (s) => Selection(
         account: s.account,
         pendingServer: s.pendingServer,
+        suppressedAccounts: s.suppressedAccounts,
         signOutRecovery: SignOutRecovery(
           accountKey: accountKey,
           server: server,
@@ -349,6 +430,7 @@ class AccountSelection {
         return Selection(
           account: s.account,
           pendingServer: s.pendingServer,
+          suppressedAccounts: s.suppressedAccounts,
           signOutRecovery: recovery == null
               ? null
               : SignOutRecovery(
@@ -361,7 +443,11 @@ class AccountSelection {
 
   /// Clears the chooser after a safely blocked attempt, keeping both earlier choices.
   Future<void> clearSignOutRecovery() => _change(
-    (s) => Selection(account: s.account, pendingServer: s.pendingServer),
+    (s) => Selection(
+      account: s.account,
+      pendingServer: s.pendingServer,
+      suppressedAccounts: s.suppressedAccounts,
+    ),
   );
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
@@ -385,6 +471,8 @@ class AccountSelection {
               'server': recovery.server,
               'status': recovery.status.name,
             },
+          if (next.suppressedAccounts.isNotEmpty)
+            'suppressedAccounts': next.suppressedAccounts.toList()..sort(),
         };
         await _writeFile(file, jsonEncode(contents));
       } on Object {
