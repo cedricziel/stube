@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "docs/design/stube-mark.svg": {
+      "sha256": "f9b047260d46cf6a0278ad61b658a4b681ca1f1ff50654656834245282b1cd56",
+      "reviews": {
+        "small_size": {
+          "status": "pending",
+          "reviewer": null,
+          "reviewed_at": null,
+          "evidence": null
+        },
+        "monochrome": {
+          "status": "pending",
+          "reviewer": null,
+          "reviewed_at": null,
+          "evidence": null
+        }
+      }
+    },
+    "docs/design/photos-mark-candidate.svg": {
+      "sha256": "e073efbde9fbef818324f54ec78bf4d4a48d3c91fe4750a2e92064e8a7855d67",
+      "reviews": {
+        "small_size": {
+          "status": "pending",
+          "reviewer": null,
+          "reviewed_at": null,
+          "evidence": null
+        },
+        "monochrome": {
+          "status": "pending",
+          "reviewer": null,
+          "reviewed_at": null,
+          "evidence": null
+        }
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@
  * build, with the start URL and scope at `/`, the colours from the design tokens and the Stube
  * mark as a content-hashed icon.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tokens } from "@stube/tokens";
@@ -11,6 +12,8 @@ import type { Plugin } from "vite";
 const MARK = fileURLToPath(
   new URL("../../../docs/design/stube-mark.svg", import.meta.url),
 );
+const LEGACY_PWA_MARK_SHA256 =
+  "f9b047260d46cf6a0278ad61b658a4b681ca1f1ff50654656834245282b1cd56";
 
 export interface WebAppManifest {
   readonly name: string;
@@ -43,15 +46,27 @@ export function webAppManifest(icon: string): WebAppManifest {
 }
 
 /** Emits `manifest.webmanifest` and the icon it names. */
-export function webAppManifestPlugin(): Plugin {
+export function webAppManifestPlugin(markPath = MARK): Plugin {
   return {
     name: "stube:web-app-manifest",
     apply: "build",
     generateBundle() {
+      let mark: Buffer;
+      try {
+        mark = readFileSync(markPath);
+      } catch {
+        this.error(`Legacy PWA mark is missing or unreadable: ${markPath}`);
+      }
+      const digest = createHash("sha256").update(mark).digest("hex");
+      if (digest !== LEGACY_PWA_MARK_SHA256) {
+        this.error(
+          `Legacy PWA mark digest mismatch: expected ${LEGACY_PWA_MARK_SHA256}`,
+        );
+      }
       const ref = this.emitFile({
         type: "asset",
         name: "stube-mark.svg",
-        source: readFileSync(MARK),
+        source: mark,
       });
       const manifest = webAppManifest(`/${this.getFileName(ref)}`);
       this.emitFile({
