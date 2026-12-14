@@ -812,6 +812,24 @@ void main() {
       expect(before.keys.where((k) => k.endsWith('.lock')), isEmpty);
     });
 
+    test('restore_account_rechecks_only_the_requested_saved_account', () async {
+      final record = await signedIn();
+      await signedIn(
+        subject: _other,
+        refresh: 'refresh-OTHER',
+        sid: 'session-other',
+      );
+
+      final result = await sessions().restoreAccount(record.accountKey, [
+        _server(),
+      ]);
+
+      expect(result.storage, RestoreStorage.ok);
+      expect(result.sessions.single.record.accountKey, record.accountKey);
+      expect(result.signedOut, isEmpty);
+      expect(result.unavailable, isEmpty);
+    });
+
     test(
       'a_missing_secret_is_signed_out_and_keeps_record_and_folder',
       () async {

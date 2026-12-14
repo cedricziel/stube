@@ -112,48 +112,47 @@ class SignedInScreen extends StatelessWidget {
     useSafeArea: true,
     builder: (context) {
       final tokens = Theme.of(context).extension<StubeTokens>()!;
+      final topInset = MediaQuery.viewPaddingOf(context).top;
       final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-      return SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(bottom: bottomInset),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.9,
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(tokens.space4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: ListView(
-                      primary: false,
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      children: [
-                        for (final choice in accountChoices)
-                          ListTile(
-                            title: Text(choice.label),
-                            subtitle: choice.explanation == null
-                                ? null
-                                : Text(choice.explanation!),
-                            enabled: choice.onSelected != null && !busy,
-                            onTap: choice.onSelected == null || busy
-                                ? null
-                                : () {
-                                    Navigator.pop(context);
-                                    choice.onSelected!();
-                                  },
-                          ),
-                      ],
-                    ),
+      return Padding(
+        padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: ListView(
+                    primary: false,
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (final choice in accountChoices)
+                        ListTile(
+                          title: Text(choice.label),
+                          subtitle: choice.explanation == null
+                              ? null
+                              : Text(choice.explanation!),
+                          enabled: choice.onSelected != null && !busy,
+                          onTap: choice.onSelected == null || busy
+                              ? null
+                              : () {
+                                  Navigator.pop(context);
+                                  choice.onSelected!();
+                                },
+                        ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                ],
-              ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+              ],
             ),
           ),
         ),

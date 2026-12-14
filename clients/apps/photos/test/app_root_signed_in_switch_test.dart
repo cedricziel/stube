@@ -20,6 +20,7 @@ class _Restored extends AccountSessions {
     this.result, {
     this.gate,
     this.freshStarted,
+    required this.targetStarted,
   }) : super(
          base: base,
          secrets: secrets,
@@ -28,9 +29,12 @@ class _Restored extends AccountSessions {
          storageLockTimeout: const Duration(milliseconds: 60),
        );
   RestoreResult result;
-  RestoreResult? freshResult;
   final Completer<void>? gate;
   final Completer<void>? freshStarted;
+  final Completer<void> targetStarted;
+  final Completer<RestoreResult> targetResult = Completer<RestoreResult>();
+  late String targetAccountKey;
+  late List<Server> targetServers;
   var restores = 0;
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
@@ -38,8 +42,22 @@ class _Restored extends AccountSessions {
     if (first) return result;
     if (!first && freshStarted?.isCompleted == false) freshStarted!.complete();
     await gate?.future;
-    return freshResult ?? result;
+    return result;
   }
+
+  @override
+  Future<RestoreResult> restoreAccount(
+    String accountKey,
+    List<Server> servers,
+  ) {
+    targetAccountKey = accountKey;
+    targetServers = servers;
+    if (!targetStarted.isCompleted) targetStarted.complete();
+    return targetResult.future;
+  }
+
+  Future<RestoreResult> restoreTargetFresh() =>
+      super.restoreAccount(targetAccountKey, targetServers);
 }
 
 void main() {
@@ -86,6 +104,7 @@ void main() {
     Completer<void>? gate,
     Completer<void>? freshStarted,
   }) async {
+    final targetStarted = Completer<void>();
     final actualRestore = realRestore
         ? await real(
             tester,
@@ -126,6 +145,7 @@ void main() {
                 RestoreResult(sessions: accounts, unavailable: unavailable),
             gate: gate,
             freshStarted: freshStarted,
+            targetStarted: targetStarted,
           );
           return restored;
         },
@@ -151,14 +171,6 @@ void main() {
     return [base, beaSession];
   }
 
-  Future<RestoreResult> restoreFromDisk(WidgetTester tester) => real(
-    tester,
-    () => phone.sessions(lock: const Duration(milliseconds: 60)).restore([
-      serverAt(home),
-      serverAt(_second),
-    ]),
-  );
-
   Future<void> picker(WidgetTester tester) async {
     await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
     await tester.pumpAndSettle();
@@ -169,6 +181,10 @@ void main() {
     bool Function()? done,
   }) async {
     await tester.pump();
+    await elapse(tester);
+    await restored.targetStarted.future;
+    final fresh = await real(tester, restored.restoreTargetFresh);
+    restored.targetResult.complete(fresh);
     await elapse(tester);
     await settle(tester, done: done);
   }
@@ -271,9 +287,10 @@ void main() {
     await start(tester, [alex, bea], failWrite: true);
     await picker(tester);
     await tester.tap(find.text(label('Bea', _second)));
-    await tester.pumpAndSettle();
-    await elapse(tester);
-    expect(find.text('Signed in as Bea'), findsOneWidget);
+    await finishRestore(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
     expect(
       find.textContaining("This phone couldn't save which account to open"),
       findsOneWidget,
@@ -293,7 +310,6 @@ void main() {
     await tester.tap(find.text(label('Bea', _second)));
     await revalidationStarted(tester, started);
     phone.secrets.values.remove(refreshTokenKey(bea.record.accountKey));
-    restored.freshResult = await restoreFromDisk(tester);
     gate.complete();
     await finishRestore(
       tester,
@@ -305,6 +321,14 @@ void main() {
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
+    final current = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    expect(
+      current.accountChoices.any(
+        (choice) => choice.accountKey == bea.record.accountKey,
+      ),
+      isFalse,
+    );
+    expect(find.widgetWithText(TextButton, 'Switch account'), findsNothing);
   });
 
   testWidgets('revalidation_rejects_a_target_locked_after_restore', (
@@ -330,7 +354,6 @@ void main() {
           timeout: const Duration(milliseconds: 60),
         ),
       );
-      restored.freshResult = await restoreFromDisk(tester);
       gate.complete();
       await finishRestore(
         tester,
@@ -345,6 +368,14 @@ void main() {
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
+    await picker(tester);
+    final beaChoice = find.ancestor(
+      of: find.text(label('Bea', _second)),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(beaChoice).enabled, isFalse);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('repeated_selection_during_revalidation_opens_once', (
@@ -354,7 +385,6 @@ void main() {
     final gate = Completer<void>();
     final started = Completer<void>();
     await start(tester, [alex, bea], gate: gate, freshStarted: started);
-    restored.freshResult = await restoreFromDisk(tester);
     await tester.pumpAndSettle();
     final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
     expect(screen.busy, isFalse);
@@ -366,7 +396,6 @@ void main() {
     await revalidationStarted(tester, started);
     expect(restored.restores, 2);
     expect(writes, 0);
-    restored.freshResult = await restoreFromDisk(tester);
     gate.complete();
     await finishRestore(
       tester,
@@ -376,12 +405,55 @@ void main() {
     expect(writes, 1);
   });
 
+  testWidgets('format_controls_cannot_distinguish_accounts_without_email', (
+    tester,
+  ) async {
+    await pair(tester);
+    final alex = account('current', name: 'Alex');
+    final formatted = account(
+      'formatted',
+      name: 'Al\u200E\u2066\u200B\uFEFFex',
+    );
+    final visible = account('visible', name: 'José');
+    await start(tester, [alex, formatted, visible]);
+
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final choices = screen.accountChoices;
+    final duplicate = choices.singleWhere(
+      (choice) => choice.accountKey == formatted.record.accountKey,
+    );
+    final legitimate = choices.singleWhere(
+      (choice) => choice.accountKey == visible.record.accountKey,
+    );
+    expect(duplicate.label, label('Alex'));
+    expect(duplicate.onSelected, isNull);
+    expect(duplicate.explanation, contains('cannot be distinguished'));
+    expect(legitimate.label, label('José'));
+    expect(legitimate.onSelected, isNotNull);
+
+    await picker(tester);
+    expect(find.text(label('Alex')), findsOneWidget);
+    expect(find.text(label('José')).hitTestable(), findsOneWidget);
+    final visibleText =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\\n')}\\n${semanticsText(tester)}';
+    expect(visibleText, contains('José'));
+    for (final invisible in ['\u200E', '\u2066', '\u200B', '\uFEFF']) {
+      expect(visibleText, isNot(contains(invisible)));
+    }
+    expect(
+      find.text(
+        'This account looks like another saved account and cannot be distinguished.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('email_disambiguation_privacy_and_compact_accessibility', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(640, 1280);
     tester.view.devicePixelRatio = 2;
-    tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 56);
+    tester.view.viewPadding = const FakeViewPadding(top: 160, bottom: 56);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
@@ -401,7 +473,7 @@ void main() {
     );
     final duplicate = account(
       'duplicate',
-      name: 'Al\u200Bex',
+      name: 'Al\u200Eex',
       email: 'alex-one@example.org',
     );
     final bea = account(
@@ -435,7 +507,7 @@ void main() {
     final sheet = find.byType(Scrollable).last;
     expect(find.text(distinct).hitTestable(), findsOneWidget);
     final firstRect = tester.getRect(find.text(distinct));
-    expect(firstRect.top, greaterThanOrEqualTo(24));
+    expect(firstRect.top, greaterThanOrEqualTo(96));
     expect(firstRect.bottom, lessThanOrEqualTo(612));
     for (final choice in [distinct, ambiguous, label('Bea', _second)]) {
       await tester.scrollUntilVisible(find.text(choice), 80, scrollable: sheet);

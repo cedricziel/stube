@@ -544,6 +544,59 @@ class AccountSessions {
     );
   }
 
+  /// Rechecks one saved account after another asynchronous operation.
+  ///
+  /// Unlike [restore], this reads the current record for [accountKey] and
+  /// checks it last, so a caller can validate a selected account immediately
+  /// before acting on it without waiting for unrelated accounts afterward.
+  /// It uses the same server, pending-marker, account-lock, token-presence,
+  /// and fresh-record checks as [restore].
+  Future<RestoreResult> restoreAccount(
+    String accountKey,
+    List<Server> servers,
+  ) async {
+    try {
+      await _accounts.recoverLock();
+    } on Object {
+      // Recovery is only ever a convenience; reading reports the failure.
+    }
+    final AccountLoad load;
+    try {
+      load = await _accounts.loadResult();
+    } on AccountStorageBusy {
+      return const RestoreResult(storage: RestoreStorage.busy);
+    } on AccountStorageReadError {
+      return const RestoreResult(storage: RestoreStorage.unreadable);
+    }
+    AccountRecord? record;
+    for (final candidate in load.records) {
+      if (candidate.accountKey == accountKey) {
+        record = candidate;
+        break;
+      }
+    }
+    if (record == null) {
+      return RestoreResult(unreadableEntries: load.unreadable);
+    }
+    final outcome = await _restoreOne(record, servers);
+    return switch (outcome) {
+      AccountSession session => RestoreResult(
+        sessions: [session],
+        unreadableEntries: load.unreadable,
+      ),
+      UnavailableAccount account => RestoreResult(
+        unavailable: [account],
+        unreadableEntries: load.unreadable,
+      ),
+      AccountRecord signedOut => RestoreResult(
+        signedOut: [signedOut],
+        unreadableEntries: load.unreadable,
+      ),
+      null => RestoreResult(unreadableEntries: load.unreadable),
+      _ => RestoreResult(unreadableEntries: load.unreadable),
+    };
+  }
+
   /// An [AccountSession], an [UnavailableAccount], an [AccountRecord] for a
   /// signed-out account, or null when the record went away meanwhile.
   Future<Object?> _restoreOne(

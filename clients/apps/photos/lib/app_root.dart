@@ -15,6 +15,14 @@ import 'sign_in_panel.dart';
 import 'signed_in_screen.dart';
 import 'touch_target.dart';
 
+final _accountLabelIgnorables = RegExp(
+  r'[\p{Cf}\p{Default_Ignorable_Code_Point}]',
+  unicode: true,
+);
+
+String _accountLabelValue(String? value) =>
+    (value ?? '').replaceAll(_accountLabelIgnorables, '').trim();
+
 /// What the app has once account storage is granted.
 class _Services {
   _Services(this.registry, this.sessions, this.selection);
@@ -892,12 +900,9 @@ class AppRootState extends State<AppRoot> {
       for (final account in unavailable)
         if (seen.add(account.record.accountKey)) (account.record, null),
     ];
-    String clean(String? value) => (value ?? '')
-        .replaceAll(RegExp(r'[\u00ad\u200b\u2060\ufeff]'), '')
-        .trim();
     String label(AccountRecord record, {bool email = false}) {
-      final name = clean(record.name);
-      final savedEmail = clean(record.email);
+      final name = _accountLabelValue(record.name);
+      final savedEmail = _accountLabelValue(record.email);
       final who = name.isEmpty ? 'Account' : name;
       return '$who${email && savedEmail.isNotEmpty && savedEmail != name ? ' ($savedEmail)' : ''} on ${canonicalOrigin(record.server)}';
     }
@@ -987,31 +992,59 @@ class AppRootState extends State<AppRoot> {
         return;
       }
       if (!_isCurrent(turn)) return;
-      final result = await _services!.sessions.restore(
-        _services!.registry.servers,
+      final servers = _services!.registry.servers;
+      final result = await _services!.sessions.restore(servers);
+      if (!_isCurrent(turn)) return;
+      if (result.storage != RestoreStorage.ok) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: "Couldn't recheck this account. It wasn't switched.",
+          ),
+        );
+        return;
+      }
+      final latest = await _services!.sessions.restoreAccount(
+        selected.record.accountKey,
+        servers,
       );
       if (!_isCurrent(turn)) return;
-      AccountSession? fresh;
-      for (final session in result.sessions) {
-        if (session.record.accountKey == selected.record.accountKey) {
-          fresh = session;
-          break;
-        }
+      if (latest.storage != RestoreStorage.ok) {
+        _show(
+          turn,
+          _signedIn(
+            current.session,
+            notice: "Couldn't recheck this account. It wasn't switched.",
+          ),
+        );
+        return;
       }
+      final sessions = [
+        for (final session in result.sessions)
+          if (session.record.accountKey != selected.record.accountKey) session,
+        ...latest.sessions,
+      ];
+      final unavailable = [
+        for (final account in result.unavailable)
+          if (account.record.accountKey != selected.record.accountKey) account,
+        ...latest.unavailable,
+      ];
+      _restoredSessions = sessions;
+      _unavailableAccounts = unavailable;
+      final fresh = latest.sessions.isEmpty ? null : latest.sessions.single;
       SignedInAccountChoice? freshChoice;
       for (final choice in _switchChoices(
         current.session,
-        result.sessions,
-        result.unavailable,
+        sessions,
+        unavailable,
       )) {
         if (choice.accountKey == selected.record.accountKey) {
           freshChoice = choice;
           break;
         }
       }
-      if (result.storage != RestoreStorage.ok ||
-          fresh == null ||
-          freshChoice?.onSelected == null) {
+      if (fresh == null || freshChoice?.onSelected == null) {
         _show(
           turn,
           _signedIn(
@@ -1021,8 +1054,6 @@ class AppRootState extends State<AppRoot> {
         );
         return;
       }
-      _restoredSessions = result.sessions;
-      _unavailableAccounts = result.unavailable;
       await _openAccount(fresh, turn: turn);
     } on Object {
       _show(
