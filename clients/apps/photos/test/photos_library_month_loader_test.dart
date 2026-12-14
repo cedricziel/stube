@@ -29,6 +29,20 @@ void main() {
     expect(loader.loadedMonths.keys, ['2026-07']);
   });
 
+  test('photos_library_keeps_successful_empty_month_body', () async {
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async =>
+          PhotosTimelineBucketContents.fromJson({'items': <Object>[]}),
+    );
+    addTearDown(loader.dispose);
+
+    await loader.loadLatest();
+
+    expect(loader.loadedMonths, {'2026-07': isEmpty});
+    expect(loader.monthErrors, isEmpty);
+  });
+
   test('photos_library_loads_older_months_on_scroll_in_server_order', () async {
     final calls = <String>[];
     final loader = _loader(
@@ -253,6 +267,205 @@ void main() {
     expect(loader.loadedMonths, isEmpty);
     expect(loader.monthKeys, isEmpty);
   });
+
+  test('photos_library_new_refresh_owns_pending_bucket_index', () async {
+    final firstStarted = Completer<void>();
+    final first = Completer<PhotosTimelineBucketList>();
+    final secondStarted = Completer<void>();
+    final second = Completer<PhotosTimelineBucketList>();
+    var generation = 1;
+    var reads = 0;
+    final loader = _loader(
+      readBuckets: () {
+        reads++;
+        if (reads == 1) {
+          firstStarted.complete();
+          return first.future;
+        }
+        secondStarted.complete();
+        return second.future;
+      },
+      readMonth: (key) async => _month(key),
+      refreshGeneration: () => generation,
+    );
+    addTearDown(loader.dispose);
+
+    final oldRefresh = loader.loadLatest();
+    await firstStarted.future;
+    expect(identical(loader.loadLatest(), oldRefresh), isTrue);
+    generation++;
+    final newRefresh = loader.loadLatest();
+    await secondStarted.future;
+    second.complete(_bucketListFor(['2026-08', '2026-07']));
+    await newRefresh;
+    first.complete(_bucketList());
+    await oldRefresh;
+
+    expect(reads, 2);
+    expect(loader.monthKeys, ['2026-08', '2026-07']);
+    expect(loader.loadedMonths.keys, ['2026-08']);
+  });
+
+  test('photos_library_new_refresh_ignores_old_index_error', () async {
+    final oldStarted = Completer<void>();
+    final oldIndex = Completer<PhotosTimelineBucketList>();
+    var generation = 1;
+    var reads = 0;
+    final loader = _loader(
+      readBuckets: () {
+        if (++reads == 1) {
+          oldStarted.complete();
+          return oldIndex.future;
+        }
+        return Future.value(_bucketListFor(['2026-08']));
+      },
+      readMonth: (key) async => _month(key),
+      refreshGeneration: () => generation,
+    );
+    addTearDown(loader.dispose);
+
+    final oldRefresh = loader.loadLatest();
+    await oldStarted.future;
+    generation++;
+    await loader.loadLatest();
+    oldIndex.completeError(
+      const StubeProblem(
+        type: 'urn:stube:problem:unavailable',
+        title: 'Stale index failure',
+        status: 503,
+      ),
+    );
+    await oldRefresh;
+
+    expect(loader.monthKeys, ['2026-08']);
+    expect(loader.indexError, isNull);
+    expect(loader.loadedMonths.keys, ['2026-08']);
+  });
+
+  test('photos_library_refresh_hides_old_month_bodies_before_reload', () async {
+    final replacementStarted = Completer<void>();
+    final replacement = Completer<PhotosTimelineBucketContents>();
+    var indexReads = 0;
+    final loader = _loader(
+      readBuckets: () async {
+        indexReads++;
+        return indexReads == 1 ? _bucketList() : _bucketListFor(['2026-08']);
+      },
+      readMonth: (key) {
+        if (key == '2026-08') {
+          replacementStarted.complete();
+          return replacement.future;
+        }
+        return Future.value(_month(key));
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+
+    final refresh = loader.loadLatest();
+    await replacementStarted.future;
+    expect(loader.monthKeys, ['2026-08']);
+    expect(loader.loadedMonths, isEmpty);
+
+    replacement.complete(_month('2026-08'));
+    await refresh;
+    expect(loader.loadedMonths.keys, ['2026-08']);
+  });
+
+  test('photos_library_evicted_attempt_does_not_dedupe_on_reentry', () async {
+    final responses = <String, List<Completer<PhotosTimelineBucketContents>>>{
+      for (final key in _keys) key: [Completer<PhotosTimelineBucketContents>()],
+    };
+    final calls = <String, int>{};
+    var maximum = 0;
+    var active = 0;
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) {
+        final count = calls.update(key, (n) => n + 1, ifAbsent: () => 1);
+        if (key == '2026-07') return Future.value(_month(key));
+        if (key == '2026-05' && count == 2) {
+          responses[key]!.add(Completer<PhotosTimelineBucketContents>());
+        }
+        active++;
+        if (active > maximum) maximum = active;
+        return responses[key]![count - 1].future.whenComplete(() => active--);
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+
+    final may = loader.activateMonth('2026-05');
+    final june = loader.loadMonth('2026-06');
+    final april = loader.loadMonth('2026-04');
+    await Future<void>.delayed(Duration.zero);
+    expect(loader.inFlightMonthRequests, 3);
+
+    final movedToJuly = loader.activateMonth('2026-07');
+    final reenteredMay = loader.activateMonth('2026-05');
+    expect(calls['2026-05'], 1);
+    expect(loader.inFlightMonthRequests, 3);
+    await movedToJuly;
+
+    responses['2026-05']![0].complete(_month('2026-05'));
+    await may;
+    await Future<void>.delayed(Duration.zero);
+    expect(calls['2026-05'], 2);
+    expect(loader.inFlightMonthRequests, 3);
+    expect(maximum, 3);
+    expect(loader.loadedMonths.containsKey('2026-05'), isFalse);
+
+    responses['2026-05']![1].complete(_month('2026-05'));
+    responses['2026-06']![0].complete(_month('2026-06'));
+    responses['2026-04']![0].complete(_month('2026-04'));
+    await Future.wait<void>([reenteredMay, june, april]);
+    expect(loader.loadedMonths['2026-05'], isNotNull);
+    expect(maximum, 3);
+  });
+
+  test('photos_library_reentrant_clear_prevents_unowned_dispatch', () async {
+    var bucketReads = 0;
+    final indexLoader = _loader(
+      readBuckets: () async {
+        bucketReads++;
+        return _bucketList();
+      },
+      readMonth: (key) async => _month(key),
+    );
+    var clearedIndex = false;
+    indexLoader.addListener(() {
+      if (!clearedIndex && indexLoader.isLoadingIndex) {
+        clearedIndex = true;
+        indexLoader.clear();
+      }
+    });
+    await indexLoader.loadLatest();
+    expect(bucketReads, 0);
+    expect(indexLoader.monthKeys, isEmpty);
+    indexLoader.dispose();
+
+    var monthReads = 0;
+    final monthLoader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async {
+        monthReads++;
+        return _month(key);
+      },
+    );
+    await monthLoader.loadLatest();
+    var clearedMonth = false;
+    monthLoader.addListener(() {
+      if (!clearedMonth && monthLoader.isLoadingMonth('2026-06')) {
+        clearedMonth = true;
+        monthLoader.clear();
+      }
+    });
+    await monthLoader.loadMonth('2026-06');
+    expect(monthReads, 1);
+    expect(monthLoader.monthKeys, isEmpty);
+    expect(monthLoader.inFlightMonthRequests, 0);
+    monthLoader.dispose();
+  });
 }
 
 PhotosLibraryMonthLoader _loader({
@@ -272,6 +485,13 @@ PhotosTimelineBucketList _bucketList() => PhotosTimelineBucketList.fromJson({
     for (final key in _keys) {'count': 1, 'etag': 'etag-$key', 'key': key},
   ],
 });
+
+PhotosTimelineBucketList _bucketListFor(List<String> keys) =>
+    PhotosTimelineBucketList.fromJson({
+      'buckets': [
+        for (final key in keys) {'count': 1, 'etag': 'etag-$key', 'key': key},
+      ],
+    });
 
 PhotosTimelineBucketContents _month(String key) =>
     PhotosTimelineBucketContents.fromJson({

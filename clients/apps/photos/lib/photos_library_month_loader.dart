@@ -30,34 +30,39 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   /// Revalidates the ordered bucket index and loads the newest available month.
   ///
-  /// Repeated calls share the in-progress index request. A later call starts a
-  /// fresh index read and replaces the active month body when it succeeds.
+  /// Calls in one session and refresh generation share an index request. A
+  /// newer refresh generation supersedes an older pending request.
   Future<void> loadLatest() {
-    final pending = _indexRequest;
-    if (pending != null) return pending;
     if (_disposed) return Future<void>.value();
     if (!isSessionCurrent()) {
       clear();
       return Future<void>.value();
     }
+    final refresh = refreshGeneration();
+    final pending = _indexRequest;
+    if (pending != null &&
+        pending.generation == _generation &&
+        pending.refreshGeneration == refresh) {
+      return pending.completer.future;
+    }
 
     final generation = ++_generation;
-    final refresh = refreshGeneration();
     _contextGeneration = generation;
     _contextRefreshGeneration = refresh;
-    _invalidateQueuedRequests();
+    _invalidateMonthAttempts();
+    _completeIndexRequest();
+    final request = _IndexRequest(generation, refresh);
+    _indexRequest = request;
     _loadingIndex = true;
     _indexError = null;
     _notify();
-
-    final completer = Completer<void>();
-    _indexRequest = completer.future;
-    unawaited(
-      _loadIndex(generation, refresh, completer).catchError((Object error) {
-        if (!completer.isCompleted) completer.completeError(error);
-      }),
-    );
-    return completer.future;
+    if (!_ownsIndexRequest(request) ||
+        !_isCurrent(request.generation, request.refreshGeneration)) {
+      _completeIndexRequest(request);
+      return request.completer.future;
+    }
+    unawaited(_loadIndex(request));
+    return request.completer.future;
   }
 
   /// Makes [key] the active month and requests its body if it is not loaded.
@@ -162,7 +167,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   final _pendingByKey = <String, _MonthRequest>{};
   final Queue<_MonthRequest> _waiting = Queue<_MonthRequest>();
   final Set<_MonthRequest> _activeRequests = {};
-  Future<void>? _indexRequest;
+  _IndexRequest? _indexRequest;
   String? _activeMonthKey;
   Object? _indexError;
   int _generation = 0;
@@ -171,14 +176,10 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   bool _loadingIndex = false;
   bool _disposed = false;
 
-  Future<void> _loadIndex(
-    int generation,
-    int refresh,
-    Completer<void> completer,
-  ) async {
+  Future<void> _loadIndex(_IndexRequest request) async {
     try {
       final result = await readBuckets();
-      if (!_isCurrent(generation, refresh)) return;
+      if (!_ownsCurrentIndexRequest(request)) return;
       final previousActive = _activeMonthKey;
       _monthKeys = List.unmodifiable(
         (result.toJson()['buckets']! as List<dynamic>).map(
@@ -191,26 +192,34 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
           ? previousActive
           : _monthKeys.first;
       _indexError = null;
+      _loadedMonths.clear();
+      _monthErrors.clear();
       _loadingIndex = false;
       _pruneRetainedData();
       _notify();
+      if (!_ownsCurrentIndexRequest(request)) return;
       final active = _activeMonthKey;
       if (active != null) {
-        await _requestMonth(active, generation, refresh, force: true);
+        await _requestMonth(
+          active,
+          request.generation,
+          request.refreshGeneration,
+          force: true,
+        );
       }
     } on Object catch (error) {
-      if (_isCurrent(generation, refresh)) {
+      if (_ownsCurrentIndexRequest(request)) {
         _indexError = error;
         _loadingIndex = false;
         _notify();
       }
     } finally {
-      if (identical(_indexRequest, completer.future)) _indexRequest = null;
-      if (!completer.isCompleted) completer.complete();
-      if (_generation == generation && !_disposed) {
+      if (identical(_indexRequest, request)) {
+        _indexRequest = null;
         _loadingIndex = false;
         _notify();
       }
+      _completeIndexRequest(request);
     }
   }
 
@@ -237,6 +246,12 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _pendingByKey[key] = request;
     _waiting.addLast(request);
     _notify();
+    if (!identical(_pendingByKey[key], request) ||
+        !_isCurrent(generation, refresh) ||
+        !_isRetained(key)) {
+      _retireRequest(request);
+      return request.completer.future;
+    }
     _pumpRequests();
     return request.completer.future;
   }
@@ -254,6 +269,14 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       }
       _activeRequests.add(request);
       _notify();
+      if (!identical(_pendingByKey[request.key], request) ||
+          !_isCurrent(request.generation, request.refreshGeneration) ||
+          !_isRetained(request.key)) {
+        _activeRequests.remove(request);
+        _retireRequest(request);
+        continue;
+      }
+      request.dispatched = true;
       unawaited(_runMonth(request));
     }
   }
@@ -261,14 +284,12 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   Future<void> _runMonth(_MonthRequest request) async {
     try {
       final contents = await readMonth(request.key);
-      if (_isCurrent(request.generation, request.refreshGeneration) &&
-          _isRetained(request.key)) {
+      if (_ownsCurrentMonthRequest(request) && _isRetained(request.key)) {
         _loadedMonths[request.key] = List.unmodifiable(contents.items);
         _monthErrors.remove(request.key);
       }
     } on Object catch (error) {
-      if (_isCurrent(request.generation, request.refreshGeneration) &&
-          _isRetained(request.key)) {
+      if (_ownsCurrentMonthRequest(request) && _isRetained(request.key)) {
         _monthErrors[request.key] = error;
       }
     } finally {
@@ -296,6 +317,17 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return true;
   }
 
+  bool _ownsIndexRequest(_IndexRequest request) =>
+      identical(_indexRequest, request) && request.generation == _generation;
+
+  bool _ownsCurrentIndexRequest(_IndexRequest request) =>
+      _ownsIndexRequest(request) &&
+      _isCurrent(request.generation, request.refreshGeneration);
+
+  bool _ownsCurrentMonthRequest(_MonthRequest request) =>
+      identical(_pendingByKey[request.key], request) &&
+      _isCurrent(request.generation, request.refreshGeneration);
+
   bool _hasCurrentContext() {
     final generation = _contextGeneration;
     final refresh = _contextRefreshGeneration;
@@ -320,24 +352,40 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   void _pruneRetainedData() {
     _loadedMonths.removeWhere((key, _) => !_isRetained(key));
     _monthErrors.removeWhere((key, _) => !_isRetained(key));
-    for (final request in _waiting.toList()) {
+    for (final request in _pendingByKey.values.toList()) {
       if (_isRetained(request.key)) continue;
-      _waiting.remove(request);
-      _completeRequest(request);
+      _retireRequest(request);
     }
   }
 
-  void _invalidateQueuedRequests() {
-    for (final request in _waiting.toList()) {
-      _completeRequest(request);
+  void _invalidateMonthAttempts() {
+    for (final request in _pendingByKey.values.toList()) {
+      _retireRequest(request);
     }
     _waiting.clear();
     _pendingByKey.clear();
   }
 
+  void _retireRequest(_MonthRequest request) {
+    _waiting.remove(request);
+    if (identical(_pendingByKey[request.key], request)) {
+      _pendingByKey.remove(request.key);
+    }
+    if (!request.dispatched) _activeRequests.remove(request);
+    if (!request.completer.isCompleted) request.completer.complete();
+  }
+
+  void _completeIndexRequest([_IndexRequest? expected]) {
+    final request = expected ?? _indexRequest;
+    if (request == null) return;
+    if (identical(_indexRequest, request)) _indexRequest = null;
+    if (!request.completer.isCompleted) request.completer.complete();
+  }
+
   void _resetState() {
     _generation++;
-    _invalidateQueuedRequests();
+    _invalidateMonthAttempts();
+    _completeIndexRequest();
     _monthKeys = [];
     _loadedMonths.clear();
     _monthErrors.clear();
@@ -365,6 +413,15 @@ class _MonthRequest {
   _MonthRequest(this.key, this.generation, this.refreshGeneration);
 
   final String key;
+  final int generation;
+  final int refreshGeneration;
+  final completer = Completer<void>();
+  bool dispatched = false;
+}
+
+class _IndexRequest {
+  _IndexRequest(this.generation, this.refreshGeneration);
+
   final int generation;
   final int refreshGeneration;
   final completer = Completer<void>();
