@@ -25,16 +25,19 @@ final class ThumbnailTransfer {
 
   final _abort = Completer<void>();
   final _released = Completer<void>();
-  final _abandonUnlistened = <void Function()>{};
+  final _bodies = <void Function()>{};
   var _open = 0;
   var _settled = false;
 
-  /// Blocks any further send for this call and aborts an in-flight request.
+  /// Blocks any further send for this call, aborts an in-flight request and
+  /// cancels every response body of this call at its source, so a transport
+  /// that ignores the abort or a paused reader cannot hold the call open. A
+  /// reader still listening gets a [StateError] promptly.
   void cancel() {
     if (_abort.isCompleted) return;
     _abort.complete();
-    for (final abandon in _abandonUnlistened.toList()) {
-      abandon();
+    for (final cancelBody in _bodies.toList()) {
+      cancelBody();
     }
   }
 
@@ -65,27 +68,34 @@ final class ThumbnailTransfer {
   }
 
   /// Follows [source] until it is done, errored or cancelled at its source.
-  Stream<List<int>> _track(Stream<List<int>> source) {
+  _TrackedBody _track(Stream<List<int>> source) {
     final controller = StreamController<List<int>>(sync: true);
     late final StreamSubscription<List<int>> subscription;
+    Future<void>? stopping;
     var settled = false;
-    late final void Function() abandon;
+    late final void Function() cancelBody;
     void settle() {
       if (settled) return;
       settled = true;
-      _abandonUnlistened.remove(abandon);
+      _bodies.remove(cancelBody);
       _sendFinished();
     }
 
-    Future<void> stopSource() =>
-        subscription.cancel().catchError((Object _) {}).whenComplete(settle);
+    Future<void> stopSource() => stopping ??= subscription
+        .cancel()
+        .catchError((Object _) {})
+        .whenComplete(settle);
 
-    abandon = () {
-      if (controller.hasListener) return;
+    cancelBody = () {
+      final listening = controller.hasListener;
       unawaited(stopSource());
+      if (controller.isClosed) return;
+      if (listening) {
+        controller.addError(StateError('thumbnail call was cancelled'));
+      }
       unawaited(controller.close());
     };
-    _abandonUnlistened.add(abandon);
+    _bodies.add(cancelBody);
     subscription = source.listen(
       controller.add,
       onError: (Object error, StackTrace stackTrace) {
@@ -104,9 +114,16 @@ final class ThumbnailTransfer {
       ..onPause = subscription.pause
       ..onResume = subscription.resume
       ..onCancel = stopSource;
-    if (isCancelled) abandon();
-    return controller.stream;
+    if (isCancelled) cancelBody();
+    return _TrackedBody(controller.stream, stopSource);
   }
+}
+
+class _TrackedBody {
+  const _TrackedBody(this.stream, this.stop);
+
+  final Stream<List<int>> stream;
+  final Future<void> Function() stop;
 }
 
 /// Authenticated, account-bound reads for one owner's album contents.
@@ -524,17 +541,25 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (!isCurrent()) throw StateError('account session is no longer active');
-    if (!isFresh()) {
-      throw StateError('request refresh generation is no longer current');
-    }
-    if (!canSendRequest()) {
-      throw const OwnerAlbumThumbnailRequestDeferred();
-    }
+    _checkCanSend();
     final transfer = this.transfer;
     return transfer == null
         ? _delegate.send(request)
         : _sendWith(transfer, request);
+  }
+
+  void _checkCanSend() {
+    _checkCurrent();
+    if (!canSendRequest()) {
+      throw const OwnerAlbumThumbnailRequestDeferred();
+    }
+  }
+
+  void _checkCurrent() {
+    if (!isCurrent()) throw StateError('account session is no longer active');
+    if (!isFresh()) {
+      throw StateError('request refresh generation is no longer current');
+    }
   }
 
   /// Sends a copy of [request] that [transfer] can abort, and follows its body.
@@ -553,6 +578,8 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
           ..maxRedirects = request.maxRedirects
           ..persistentConnection = request.persistentConnection
           ..bodyBytes = await request.finalize().toBytes();
+    // Reading the body took a turn: the call may have gone stale since.
+    _checkCanSend();
     transfer._open++;
     final http.StreamedResponse response;
     try {
@@ -561,8 +588,16 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
       transfer._sendFinished();
       rethrow;
     }
+    final body = transfer._track(response.stream);
+    try {
+      // Never read an error body, or refresh and replay, for a stale call.
+      _checkCurrent();
+    } on Object {
+      unawaited(body.stop());
+      rethrow;
+    }
     return http.StreamedResponse(
-      transfer._track(response.stream),
+      body.stream,
       response.statusCode,
       contentLength: response.contentLength,
       request: response.request,
