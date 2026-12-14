@@ -114,6 +114,114 @@ void main() {
     await settle(tester);
   }
 
+  Future<void> verifyDenialSurvivesContentsAccessLoss(
+    WidgetTester tester,
+  ) async {
+    final deniedThumbnail = Completer<http.Response>();
+    final deniedThumbnailRequested = Completer<void>();
+    final heldThumbnail = Completer<http.Response>();
+    final heldThumbnailRequested = Completer<void>();
+    var contentsCalls = 0;
+    var deniedThumbnailCalls = 0;
+    final deniedPath =
+        '/assets/${_assetId('two').split(':').last}/thumbnail/thumb';
+    final active = await session(tester, subject);
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        contentsCalls++;
+        if (contentsCalls == 1) {
+          return page([
+            asset('two', thumbhash: 'AQID'),
+            asset('sibling', thumbhash: 'BAUG'),
+          ]);
+        }
+        if (contentsCalls == 2) {
+          return http.Response(
+            '{"type":"urn:stube:problem:forbidden","title":"Album unavailable","status":403}',
+            403,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        return page([
+          asset('two', thumbhash: 'AQID'),
+          asset('sibling', thumbhash: 'BAUG'),
+        ]);
+      }
+      if (request.url.path.endsWith(deniedPath)) {
+        deniedThumbnailCalls++;
+        if (deniedThumbnailCalls == 1) {
+          deniedThumbnailRequested.complete();
+          return deniedThumbnail.future;
+        }
+        heldThumbnailRequested.complete();
+        return heldThumbnail.future;
+      }
+      return http.Response.bytes([1, 2, 3], 200);
+    });
+    await pump(tester, active, client);
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => deniedThumbnailRequested.future);
+    deniedThumbnail.complete(
+      http.Response(
+        '{"type":"about:blank","title":"Not found","status":404}',
+        404,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(find.text(_assetId('two')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await settle(tester);
+    expect(find.text('Album unavailable'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.pump();
+    await settle(tester);
+    await tester.runAsync(() => heldThumbnailRequested.future);
+    expect(find.text(_assetId('two')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
+    var rendered = tester
+        .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
+        .sections
+        .single
+        .items;
+    expect(rendered.map((item) => item.id), [_assetId('sibling')]);
+    expect(rendered.single.thumbhash, 'BAUG');
+
+    heldThumbnail.complete(http.Response.bytes([1, 2, 3], 200));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    rendered = tester
+        .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
+        .sections
+        .single
+        .items;
+    expect(rendered.map((item) => item.id), [
+      _assetId('two'),
+      _assetId('sibling'),
+    ]);
+    expect(rendered.first.thumbhash, 'AQID');
+    expect(rendered.first.thumb, isNotNull);
+    expect(find.bySemanticsLabel(_assetId('two')), findsOneWidget);
+    client.close();
+  }
+
+  testWidgets('thumbnail_denial_history_survives_contents_access_loss', (
+    tester,
+  ) async {
+    await verifyDenialSurvivesContentsAccessLoss(tester);
+  });
+
   testWidgets('owner_album_contents_loads_first_page_with_sdk_auth', (
     tester,
   ) async {

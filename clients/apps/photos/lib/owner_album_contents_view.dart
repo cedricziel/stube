@@ -58,6 +58,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _assets = <PhotosTimelineBucketItem>[];
   final _thumbnails = <String, ImageProvider>{};
   final _requestedThumbnails = <String>{};
+  // Kept through same-view access resets, then discarded with this view.
   final _deniedBeforePageRequest = <String, int>{};
   final _awaitingThumbnailAuthorization = <String>{};
   bool _loading = true;
@@ -189,7 +190,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _assets.clear();
         _thumbnails.clear();
         _requestedThumbnails.clear();
-        _deniedBeforePageRequest.clear();
         _awaitingThumbnailAuthorization.clear();
         _hasLoadedContents = false;
       }
@@ -253,7 +253,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _assets.clear();
             _thumbnails.clear();
             _requestedThumbnails.clear();
-            _deniedBeforePageRequest.clear();
             _awaitingThumbnailAuthorization.clear();
             _hasLoadedContents = false;
             _accessLost = true;
