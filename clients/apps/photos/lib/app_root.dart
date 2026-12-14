@@ -223,6 +223,7 @@ class AppRootState extends State<AppRoot> {
   _Services? _services;
   List<AccountSession> _restoredSessions = const [];
   List<UnavailableAccount> _unavailableAccounts = const [];
+  List<AccountRecord> _signedOutAccounts = const [];
   _Page _shown = const _Opening();
 
   /// What the person sees. An address typed for one person is not kept once an account is open.
@@ -412,6 +413,9 @@ class AppRootState extends State<AppRoot> {
         : const [];
     _unavailableAccounts = result.storage == RestoreStorage.ok
         ? result.unavailable
+        : const [];
+    _signedOutAccounts = result.storage == RestoreStorage.ok
+        ? result.signedOut
         : const [];
     final selection = result.storage == RestoreStorage.ok
         ? await _usableSelection(services, result)
@@ -887,17 +891,47 @@ class AppRootState extends State<AppRoot> {
   _SignedIn _signedIn(AccountSession session, {String? notice}) => _SignedIn(
     session,
     notice,
-    _switchChoices(session, _restoredSessions, _unavailableAccounts),
+    _switchChoices(
+      session,
+      _restoredSessions,
+      _unavailableAccounts,
+      _signedOutAccounts,
+    ),
   );
 
   List<SignedInAccountChoice> _switchChoices(
     AccountSession current,
     List<AccountSession> sessions,
     List<UnavailableAccount> unavailable,
+    List<AccountRecord> signedOut,
   ) {
+    final currentKey = current.record.accountKey;
+    AccountRecord? restoredCurrent;
+    for (final session in sessions) {
+      if (session.record.accountKey == currentKey) {
+        restoredCurrent = session.record;
+        break;
+      }
+    }
+    if (restoredCurrent == null) {
+      for (final account in unavailable) {
+        if (account.record.accountKey == currentKey) {
+          restoredCurrent = account.record;
+          break;
+        }
+      }
+    }
+    if (restoredCurrent == null) {
+      for (final account in signedOut) {
+        if (account.accountKey == currentKey) {
+          restoredCurrent = account;
+          break;
+        }
+      }
+    }
     final seen = <String>{current.record.accountKey};
     final records = <(AccountRecord, AccountSession?)>[
-      (current.record, current),
+      (restoredCurrent ?? current.record, current),
       for (final session in sessions)
         if (seen.add(session.record.accountKey)) (session.record, session),
       for (final account in unavailable)
@@ -931,7 +965,8 @@ class AppRootState extends State<AppRoot> {
       }
     }
 
-    final labels = <String>[];
+    final preliminaryLabels = <String>[];
+    final generatedEmails = <bool>[];
     for (final entry in entries) {
       final who = entry.name.isEmpty ? 'Account' : entry.name;
       final group = baseKey(entry.record, who);
@@ -943,8 +978,29 @@ class AppRootState extends State<AppRoot> {
           entry.email.isNotEmpty &&
           emailKey != nameKey &&
           emailIsUnique;
-      labels.add(
+      generatedEmails.add(showEmail);
+      preliminaryLabels.add(
         '$who${showEmail ? ' (${entry.email})' : ''} on ${entry.origin}',
+      );
+    }
+    final preliminaryKeys = [
+      for (final label in preliminaryLabels) _accountLabelKey(label),
+    ];
+    final preliminaryCounts = <String, int>{};
+    for (final key in preliminaryKeys) {
+      preliminaryCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final ambiguous = List<bool>.filled(entries.length, false);
+    final labels = <String>[];
+    for (var i = 0; i < entries.length; i++) {
+      final preliminaryCollision = preliminaryCounts[preliminaryKeys[i]]! > 1;
+      ambiguous[i] = preliminaryCollision;
+      final entry = entries[i];
+      final who = entry.name.isEmpty ? 'Account' : entry.name;
+      labels.add(
+        preliminaryCollision && generatedEmails[i]
+            ? '$who on ${entry.origin}'
+            : preliminaryLabels[i],
       );
     }
     final labelKeys = [for (final label in labels) _accountLabelKey(label)];
@@ -960,11 +1016,13 @@ class AppRootState extends State<AppRoot> {
           label: labels[i],
           explanation: entries[i].session == null
               ? "This account isn't available right now."
-              : labelCounts[labelKeys[i]]! > 1
+              : ambiguous[i] || labelCounts[labelKeys[i]]! > 1
               ? 'This account looks like another saved account and cannot be distinguished.'
               : null,
           onSelected:
-              entries[i].session == null || labelCounts[labelKeys[i]]! > 1
+              entries[i].session == null ||
+                  ambiguous[i] ||
+                  labelCounts[labelKeys[i]]! > 1
               ? null
               : () => unawaited(_switchAccount(entries[i].session!)),
         ),
@@ -985,6 +1043,10 @@ class AppRootState extends State<AppRoot> {
       for (final existing in _restoredSessions)
         if (existing.record.accountKey != session.record.accountKey) existing,
       session,
+    ];
+    _signedOutAccounts = [
+      for (final account in _signedOutAccounts)
+        if (account.accountKey != session.record.accountKey) account,
     ];
     setState(() => _page = _signedIn(session));
     final store = _services!.selection;
@@ -1067,14 +1129,21 @@ class AppRootState extends State<AppRoot> {
           if (account.record.accountKey != selected.record.accountKey) account,
         ...latest.unavailable,
       ];
+      final signedOut = [
+        for (final account in result.signedOut)
+          if (account.accountKey != selected.record.accountKey) account,
+        ...latest.signedOut,
+      ];
       _restoredSessions = sessions;
       _unavailableAccounts = unavailable;
+      _signedOutAccounts = signedOut;
       final fresh = latest.sessions.isEmpty ? null : latest.sessions.single;
       SignedInAccountChoice? freshChoice;
       for (final choice in _switchChoices(
         current.session,
         sessions,
         unavailable,
+        signedOut,
       )) {
         if (choice.accountKey == selected.record.accountKey) {
           freshChoice = choice;
