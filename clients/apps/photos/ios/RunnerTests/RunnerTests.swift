@@ -93,15 +93,109 @@ struct RunnerTests {
     let wrongState = URL(
       string: "https://stube.58lab.org/oauth/app-callback/photos?code=code-1&state=other"
     )!
+    let wrongPort = URL(
+      string: "https://stube.58lab.org:8443/oauth/app-callback/photos?code=code-1&state=state-1"
+    )!
     #expect(!coordinator.handleUserActivity(activity(wrongOrigin)))
     #expect(!coordinator.handleUserActivity(activity(wrongPath)))
     #expect(!coordinator.handleUserActivity(activity(wrongState)))
+    #expect(!coordinator.handleUserActivity(activity(wrongPort)))
     #expect(outcomes.isEmpty)
     #expect(coordinator.handleUserActivity(activity(callbackURL)))
     fake.complete(.success(callbackURL))
     #expect(coordinator.handleUserActivity(activity(callbackURL)))
 
     #expect(outcomes == [.success(callbackURL)])
+  }
+
+  @Test func explicitDefaultPortSessionCompletionIsAccepted() {
+    let coordinator = AuthenticationSessionCoordinator()
+    let fake = FakeAuthenticationSession(accepted: true)
+    var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+
+    coordinator.start(
+      presentationAnchorAvailable: true,
+      expectation: expectation,
+      makeSession: {
+        fake.install($0)
+        return fake
+      },
+      completion: { outcomes.append($0) }
+    )
+    fake.complete(.success(callbackURLWithExplicitDefaultPort))
+
+    #expect(outcomes == [.success(callbackURLWithExplicitDefaultPort)])
+    #expect(fake.cancelCount == 0)
+  }
+
+  @Test func activitySuccessCancelsSessionAfterClaimAndAllowsNextAttempt() {
+    let coordinator = AuthenticationSessionCoordinator()
+    let fake = FakeAuthenticationSession(accepted: true)
+    var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+    fake.duringCancel = { fake.complete(.failure(.cancelled)) }
+
+    coordinator.start(
+      presentationAnchorAvailable: true,
+      expectation: expectation,
+      makeSession: {
+        fake.install($0)
+        return fake
+      },
+      completion: { outcomes.append($0) }
+    )
+    let claimed = coordinator.handleUserActivity(
+      activity(callbackURLWithExplicitDefaultPort)
+    )
+
+    #expect(claimed)
+    #expect(fake.cancelCount == 1)
+    #expect(outcomes.count == 1)
+    #expect(outcomes == [.success(callbackURLWithExplicitDefaultPort)])
+
+    let nextFake = FakeAuthenticationSession(accepted: true)
+    coordinator.start(
+      presentationAnchorAvailable: true,
+      expectation: AuthenticationCallbackExpectation(
+        host: "stube.58lab.org",
+        path: "/oauth/app-callback/photos",
+        state: "state-2"
+      ),
+      makeSession: {
+        nextFake.install($0)
+        return nextFake
+      },
+      completion: { outcomes.append($0) }
+    )
+    #expect(nextFake.startCount == 1)
+    #expect(outcomes == [.success(callbackURLWithExplicitDefaultPort)])
+  }
+
+  @Test func startupBufferedActivityCancelsAfterAcceptAndIgnoresCancelCallback() {
+    let coordinator = AuthenticationSessionCoordinator()
+    let fake = FakeAuthenticationSession(accepted: true)
+    var claimedDuringStart = false
+    var outcomes: [AuthenticationSessionCoordinator.Outcome] = []
+    fake.duringStart = {
+      claimedDuringStart = coordinator.handleUserActivity(
+        activity(callbackURLWithExplicitDefaultPort)
+      )
+    }
+    fake.duringCancel = { fake.complete(.failure(.cancelled)) }
+
+    coordinator.start(
+      presentationAnchorAvailable: true,
+      expectation: expectation,
+      makeSession: {
+        fake.install($0)
+        return fake
+      },
+      completion: { outcomes.append($0) }
+    )
+
+    #expect(claimedDuringStart)
+    #expect(fake.cancelCount == 1)
+    #expect(outcomes.count == 1)
+    #expect(outcomes == [.success(callbackURLWithExplicitDefaultPort)])
   }
 
   @Test func unmatchedActivitiesAreForwardedAndLeaveTheAttemptPending() {
@@ -143,6 +237,7 @@ struct RunnerTests {
       URL(string: "https://stube.58lab.org/oauth/app-callback/photos")!,
       URL(string: "https://stube.58lab.org/oauth/app-callback/photos?state=state-1&state=state-1")!,
       URL(string: "https://stube.58lab.org/oauth/app-callback/photos?state=wrong")!,
+      URL(string: "https://stube.58lab.org:8443/oauth/app-callback/photos?state=state-1")!,
     ]
 
     for invalidURL in invalidURLs {
@@ -214,6 +309,11 @@ private let callbackURL = URL(
     "https://stube.58lab.org/oauth/app-callback/photos?code=code-1&state=state-1&"
     + "iss=https%3A%2F%2Fhome.example.org"
 )!
+private let callbackURLWithExplicitDefaultPort = URL(
+  string:
+    "https://stube.58lab.org:443/oauth/app-callback/photos?code=code-1&state=state-1&"
+    + "iss=https%3A%2F%2Fhome.example.org"
+)!
 
 private func activity(_ url: URL) -> NSUserActivity {
   let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
@@ -226,6 +326,7 @@ private final class FakeAuthenticationSession: NativeAuthenticationSession {
   private let completesDuringStart: AuthenticationSessionCoordinator.Outcome?
   private var completion: AuthenticationSessionCoordinator.Completion?
   var duringStart: (() -> Void)?
+  var duringCancel: (() -> Void)?
   private(set) var startCount = 0
   private(set) var cancelCount = 0
 
@@ -252,6 +353,7 @@ private final class FakeAuthenticationSession: NativeAuthenticationSession {
 
   func cancel() {
     cancelCount += 1
+    duringCancel?()
   }
 
   func complete(_ outcome: AuthenticationSessionCoordinator.Outcome) {

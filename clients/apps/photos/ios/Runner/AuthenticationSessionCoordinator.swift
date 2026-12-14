@@ -13,7 +13,7 @@ struct AuthenticationCallbackExpectation {
       parts.scheme?.lowercased() == "https",
       parts.host?.lowercased() == host.lowercased(),
       parts.path == path,
-      parts.port == nil,
+      parts.port == nil || parts.port == 443,
       parts.user == nil,
       parts.password == nil
     else {
@@ -57,12 +57,22 @@ final class AuthenticationSessionCoordinator {
   typealias Completion = (Outcome) -> Void
   typealias SessionFactory = (@escaping Completion) -> NativeAuthenticationSession?
 
+  private enum DeliverySource: Equatable {
+    case session
+    case userActivity
+  }
+
+  private struct DeferredOutcome {
+    let outcome: Outcome
+    let source: DeliverySource
+  }
+
   private final class Attempt {
     let expectation: AuthenticationCallbackExpectation
     let completion: Completion
     var session: NativeAuthenticationSession?
     var isStarting = false
-    var deferredOutcome: Outcome?
+    var deferredOutcome: DeferredOutcome?
 
     init(expectation: AuthenticationCallbackExpectation, completion: @escaping Completion) {
       self.expectation = expectation
@@ -88,7 +98,7 @@ final class AuthenticationSessionCoordinator {
     let attempt = Attempt(expectation: expectation, completion: completion)
     attempts[id] = attempt
     let sessionCompletion: Completion = { [weak self] outcome in
-      self?.receive(outcome, for: id)
+      self?.receive(outcome, for: id, source: .session)
     }
     attempt.isStarting = true
     guard let session = makeSession(sessionCompletion) else {
@@ -105,7 +115,11 @@ final class AuthenticationSessionCoordinator {
     }
     attempt.isStarting = false
     if let deferredOutcome = attempt.deferredOutcome {
-      finish(deferredOutcome, for: id)
+      finish(
+        deferredOutcome.outcome,
+        for: id,
+        cancelSession: deferredOutcome.source == .userActivity
+      )
     }
   }
 
@@ -123,11 +137,15 @@ final class AuthenticationSessionCoordinator {
     guard let (id, _) = attempts.first(where: { $0.value.expectation.matches(url) }) else {
       return false
     }
-    receive(.success(url), for: id)
+    receive(.success(url), for: id, source: .userActivity)
     return true
   }
 
-  private func receive(_ receivedOutcome: Outcome, for id: UUID) {
+  private func receive(
+    _ receivedOutcome: Outcome,
+    for id: UUID,
+    source: DeliverySource
+  ) {
     guard let attempt = attempts[id] else {
       return
     }
@@ -139,20 +157,27 @@ final class AuthenticationSessionCoordinator {
     }
     if attempt.isStarting {
       if attempt.deferredOutcome == nil {
-        attempt.deferredOutcome = outcome
+        attempt.deferredOutcome = DeferredOutcome(outcome: outcome, source: source)
       }
       return
     }
-    finish(outcome, for: id)
+    finish(outcome, for: id, cancelSession: source == .userActivity)
   }
 
-  private func finish(_ outcome: Outcome, for id: UUID) {
+  private func finish(
+    _ outcome: Outcome,
+    for id: UUID,
+    cancelSession: Bool = false
+  ) {
     guard let attempt = attempts.removeValue(forKey: id) else {
       return
     }
     finishedExpectations.append(attempt.expectation)
     if finishedExpectations.count > 16 {
       finishedExpectations.removeFirst()
+    }
+    if cancelSession {
+      attempt.session?.cancel()
     }
     attempt.completion(outcome)
   }
