@@ -257,6 +257,55 @@ void main() {
       );
     });
 
+    test(
+      'rollback_does_not_restore_a_prior_marker_released_by_reauthentication',
+      () async {
+        seed(account: 'alex');
+        final prior = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(prior);
+
+        final beaStore = AccountSelection(file, log: logged.add);
+        await beaStore.load();
+        var failWrites = true;
+        final alexSignIn = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (target, contents) async {
+            if (failWrites) throw const SelectionWriteException();
+            await target.writeAsString(contents);
+          },
+        );
+        await alexSignIn.load();
+        await expectLater(
+          alexSignIn.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+        await expectLater(
+          alexSignIn.select('bea'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+        expect(
+          (await AccountSelection(file, log: logged.add).load()).account,
+          'alex',
+        );
+
+        failWrites = false;
+        final beaAttempt = await beaStore.beginSignOut(
+          'bea',
+          'https://bea.example.org',
+        );
+        expect(await beaStore.rollbackSignOut(beaAttempt), isTrue);
+        final relaunched = await AccountSelection(file, log: logged.add).load();
+        expect(relaunched.signOutRecovery, isNull);
+        expect(relaunched.suppressedAccounts, isEmpty);
+        expect(relaunched.revokedAccounts, isEmpty);
+        expect(relaunched.authenticatedAccounts, {'alex'});
+      },
+    );
+
     test('only_a_sign_in_selection_releases_a_revoked_account', () async {
       final attempt = await store.beginSignOut(
         'revoked',
@@ -408,6 +457,75 @@ void main() {
         expect(signedOut.authenticatedAccounts, isEmpty);
       },
     );
+
+    test('a_sign_in_after_transient_read_failure_releases_only_the_last_read_attempt', () async {
+      final attempt = await store.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      var failReads = false;
+      final alexSignIn = AccountSelection(
+        file,
+        log: logged.add,
+        readFile: (target) async {
+          if (failReads) {
+            throw const FileSystemException('temporary read failure');
+          }
+          return target.readAsString();
+        },
+      );
+      await alexSignIn.load();
+      final beforeReadFailure = file.readAsStringSync();
+      failReads = true;
+      await expectLater(
+        alexSignIn.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionUnavailable>()),
+      );
+      expect(file.readAsStringSync(), beforeReadFailure);
+
+      failReads = false;
+      expect(await store.recordRevokedSignOut(attempt), isFalse);
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.signOutRecovery, isNull);
+      expect(relaunched.suppressedAccounts, isEmpty);
+      expect(relaunched.revokedAccounts, isEmpty);
+      expect(relaunched.authenticatedAccounts, {'alex'});
+    });
+
+    test('a_new_same_key_sign_out_supersedes_adoption_after_transient_read_failure', () async {
+      final oldAttempt = await store.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      var failReads = false;
+      final alexSignIn = AccountSelection(
+        file,
+        log: logged.add,
+        readFile: (target) async {
+          if (failReads) {
+            throw const FileSystemException('temporary read failure');
+          }
+          return target.readAsString();
+        },
+      );
+      await alexSignIn.load();
+      failReads = true;
+      await expectLater(
+        alexSignIn.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionUnavailable>()),
+      );
+
+      failReads = false;
+      final replacement = AccountSelection(file, log: logged.add);
+      final newerAttempt = await replacement.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      expect(newerAttempt.marker.attemptId, isNot(oldAttempt.marker.attemptId));
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.signOutRecovery, newerAttempt.marker);
+      expect(relaunched.authenticatedAccounts, isEmpty);
+    });
 
     test('a_failed_reauthentication_release_is_applied_by_a_late_outcome_across_stores', () async {
       seed(account: 'alex');

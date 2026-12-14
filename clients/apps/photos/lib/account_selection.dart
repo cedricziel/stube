@@ -255,6 +255,7 @@ class AccountSelection {
   Future<void> _queue = Future<void>.value();
   var _loaded = false;
   Selection _current = Selection.none;
+  Selection? _lastReadable;
 
   /// Reports whether a later change can safely preserve the stored choice.
   Future<bool> ensureReadable() => load().then((_) => _loaded);
@@ -316,11 +317,11 @@ class AccountSelection {
       text = await _readFile(file);
     } on PathNotFoundException {
       _loaded = true;
-      return _current = Selection.none;
+      return _lastReadable = _current = Selection.none;
     } on FormatException {
       _loaded = true;
       _note('selection_invalid');
-      return _current = Selection.none;
+      return _lastReadable = _current = Selection.none;
     } on Object {
       _loaded = false;
       _note('selection_unreadable');
@@ -332,13 +333,13 @@ class AccountSelection {
       decoded = jsonDecode(text);
     } on FormatException {
       _note('selection_invalid');
-      return _current = Selection.none;
+      return _lastReadable = _current = Selection.none;
     }
     if (decoded is! Map<String, dynamic>) {
       _note('selection_invalid');
-      return _current = Selection.none;
+      return _lastReadable = _current = Selection.none;
     }
-    return _current = Selection(
+    return _lastReadable = _current = Selection(
       account: _field(decoded['account'], 'selection_account_invalid', (v) {
         return v.trim().isNotEmpty;
       }),
@@ -483,6 +484,7 @@ class AccountSelection {
     if (accountKey.trim().isEmpty) {
       return Future<void>.error(ArgumentError('An account key is needed.'));
     }
+    final lastReadable = _lastReadable;
     var pendingReleaseNeeded = false;
     await _change(
       (s) {
@@ -513,6 +515,17 @@ class AccountSelection {
       onPersistenceFailure: (latest) {
         if (pendingReleaseNeeded) {
           _rememberAuthenticationRelease(accountKey, latest.signOutRecovery);
+        }
+      },
+      onReadFailure: () {
+        if (lastReadable != null &&
+            (lastReadable.suppressedAccounts.contains(accountKey) ||
+                lastReadable.revokedAccounts.contains(accountKey) ||
+                lastReadable.signOutRecovery?.accountKey == accountKey)) {
+          _rememberAuthenticationRelease(
+            accountKey,
+            lastReadable.signOutRecovery,
+          );
         }
       },
     );
@@ -644,41 +657,42 @@ class AccountSelection {
   /// The latest account, pending server and suppression set are preserved. Returns false when
   /// another selection or recovery update has superseded this attempt. If the write fails, the
   /// attempt marker remains durable and the error is surfaced to the caller.
-  Future<bool> rollbackSignOut(SignOutRecoveryAttempt attempt) =>
-      _enqueue(() async {
-        final (restored, written) = await _withFileLock(() async {
-          final current = await _read();
-          if (!_loaded) throw const SelectionUnavailable();
-          if (current.signOutRecovery != attempt.marker) {
-            return (false, null);
-          }
-          final next = _withPendingAuthenticationReleases(
-            Selection(
-              account: current.account,
-              pendingServer: current.pendingServer,
-              signOutRecovery: _restoredMarker(attempt.previous, current),
-              suppressedAccounts: current.suppressedAccounts,
-              authenticatedAccounts: current.authenticatedAccounts,
-              revokedAccounts: current.revokedAccounts,
-            ),
-            current,
-          );
-          final contents = await _persist(next);
-          _current = next;
-          _consumePendingAuthenticationReleases();
-          return (true, contents);
-        });
-        if (written != null) await afterWrite?.call(file, written);
-        return restored;
+  Future<bool> rollbackSignOut(SignOutRecoveryAttempt attempt) => _enqueue(
+    () async {
+      final (restored, written) = await _withFileLock(() async {
+        final current = await _read();
+        if (!_loaded) throw const SelectionUnavailable();
+        if (current.signOutRecovery != attempt.marker) {
+          return (false, null);
+        }
+        final effective = _withPendingAuthenticationReleases(current, current);
+        final next = Selection(
+          account: effective.account,
+          pendingServer: effective.pendingServer,
+          signOutRecovery: _restoredMarker(attempt.previous, effective),
+          suppressedAccounts: effective.suppressedAccounts,
+          authenticatedAccounts: effective.authenticatedAccounts,
+          revokedAccounts: effective.revokedAccounts,
+        );
+        final contents = await _persist(next);
+        _current = next;
+        _consumePendingAuthenticationReleases();
+        return (true, contents);
       });
+      if (written != null) await afterWrite?.call(file, written);
+      return restored;
+    },
+  );
 
   SignOutRecovery? _restoredMarker(
     SignOutRecovery? previous,
     Selection current,
   ) {
-    if (previous == null ||
-        !current.revokedAccounts.contains(previous.accountKey) ||
-        current.authenticatedAccounts.contains(previous.accountKey)) {
+    if (previous == null) return null;
+    if (current.authenticatedAccounts.contains(previous.accountKey)) {
+      return null;
+    }
+    if (!current.revokedAccounts.contains(previous.accountKey)) {
       return previous;
     }
     return SignOutRecovery(
@@ -742,12 +756,16 @@ class AccountSelection {
     Selection Function(Selection latest) transform, {
     String? invalidatesAuthenticationFor,
     void Function(Selection latest)? onPersistenceFailure,
+    void Function()? onReadFailure,
   }) {
     return _enqueue(() async {
       late String contents;
       await _withFileLock(() async {
         final latest = await _read();
-        if (!_loaded) throw const SelectionUnavailable();
+        if (!_loaded) {
+          onReadFailure?.call();
+          throw const SelectionUnavailable();
+        }
         final next = _withPendingAuthenticationReleases(
           transform(latest),
           latest,
@@ -859,6 +877,7 @@ class AccountSelection {
       };
       final encoded = jsonEncode(contents);
       await _writeFile(file, encoded);
+      _lastReadable = selection;
       return encoded;
     } on Object {
       throw const SelectionWriteException();

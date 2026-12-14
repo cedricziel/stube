@@ -234,6 +234,11 @@ When a server revoked an account but its local sign-out token could not be remov
 - **WHEN** a successful reauthentication's selection write fails while an earlier sign-out outcome is still pending, and another app root later records that outcome
 - **THEN** the outcome write carries the release forward using the same sign-out attempt identity across status changes, and a later successful explicit selection persists the release unless a newer sign-out intent superseded it
 
+#### Scenario: A reauthentication release survives a transient selection read failure
+
+- **WHEN** Photos has read a recovery chooser, a successful sign-in adopts its account, and the next selection read fails temporarily
+- **THEN** Photos refuses to write the unreadable selection and carries the release only for the last readable sign-out attempt, applying it after storage recovers unless a newer same-account intent superseded it
+
 #### Scenario: Mixed suppression entries retain valid account keys
 
 - **WHEN** Photos reads a suppression list containing valid nonblank string keys and invalid entries
@@ -256,6 +261,11 @@ After a stale-session check or an SDK blocked/live-secret no-op, Photos SHALL re
 
 - **WHEN** Alex's recovery chooser is current, Bea is opened without saving that choice, and Bea's sign-out is safely blocked or its secret remains live
 - **THEN** Photos restores Alex's chooser and, after relaunch with Bea as the sole openable account, still requires an explicit choice
+
+#### Scenario: A blocked sign-out does not restore a chooser released by reauthentication
+
+- **WHEN** Alex successfully reauthenticates while Bea's sign-out is pending and Alex's selection write fails, then Bea's sign-out is safely blocked and its rollback is saved
+- **THEN** rollback applies Alex's release before choosing the prior marker, so Alex's obsolete chooser stays cleared after relaunch
 
 #### Scenario: A stale rollback cannot replace a newer recovery
 
