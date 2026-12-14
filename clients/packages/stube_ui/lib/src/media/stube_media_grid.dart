@@ -57,6 +57,7 @@ class StubeMediaGrid extends StatefulWidget {
     this.selectionMode = false,
     this.onTap,
     this.onOpen,
+    this.canOpen,
     super.key,
   });
 
@@ -77,6 +78,9 @@ class StubeMediaGrid extends StatefulWidget {
 
   /// Reports a double tap or a tap outside selection mode.
   final ValueChanged<StubeMediaItem>? onOpen;
+
+  /// Whether this item can be opened outside selection mode; defaults to all items.
+  final bool Function(StubeMediaItem item)? canOpen;
 
   @override
   State<StubeMediaGrid> createState() => _StubeMediaGridState();
@@ -128,14 +132,16 @@ class _StubeMediaGridState extends State<StubeMediaGrid> {
                   childCount: section.items.length,
                   (context, index) {
                     final item = section.items[index];
+                    final canOpen = widget.canOpen?.call(item) ?? true;
                     return StubeMediaTile(
                       item: item,
                       selected: widget.selected.contains(item.id),
                       selectionMode: widget.selectionMode,
+                      canOpen: canOpen,
                       onTap: () {
                         if (widget.selectionMode) widget.onTap?.call(item);
                       },
-                      onOpen: widget.onOpen == null
+                      onOpen: widget.onOpen == null || !canOpen
                           ? null
                           : () => widget.onOpen!(item),
                     );
@@ -158,6 +164,7 @@ class StubeMediaTile extends StatelessWidget {
     required this.item,
     this.selected = false,
     this.selectionMode = false,
+    this.canOpen = true,
     this.onTap,
     this.onOpen,
     super.key,
@@ -171,6 +178,9 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Whether tapping selects.
   final bool selectionMode;
+
+  /// Whether this item supports opening outside selection mode.
+  final bool canOpen;
 
   /// Receives a tap in selection mode.
   final VoidCallback? onTap;
@@ -208,7 +218,7 @@ class StubeMediaTile extends StatelessWidget {
     return Semantics(
       label: label,
       selected: selected,
-      button: true,
+      button: selectionMode || canOpen,
       child: GestureDetector(
         onTap: selectionMode ? onTap : onOpen,
         child: Container(

@@ -57,12 +57,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   static const _pageSize = 50;
   final _assets = <PhotosTimelineBucketItem>[];
   final _thumbnails = <String, ImageProvider>{};
-  final _requestedThumbnails = <String>{};
+  final _requestedThumbnails = <String, int>{};
   // Kept through same-view access resets, then discarded with this view.
   final _deniedBeforePageRequest = <String, int>{};
+  final _previewDeniedAssets = <String, int>{};
+  final _deniedThumbnailThroughPageRequest = <String, int>{};
   final _awaitingThumbnailAuthorization = <String>{};
   final _deferredThumbnails =
-      <String, ({PhotosTimelineBucketItem asset, int generation})>{};
+      <
+        String,
+        ({PhotosTimelineBucketItem asset, int generation, int pageRequestId})
+      >{};
   bool _loading = true;
   bool _loadingMore = false;
   bool _waitingForDeadline = false;
@@ -75,6 +80,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   int _generation = 0;
   int _pageRequestId = 0;
   Timer? _deadlineTimer;
+  PhotosTimelineBucketItem? _previewAsset;
+  StubeProblem? _previewProblem;
+  MemoryImage? _previewImage;
+  StreamIterator<List<int>>? _previewIterator;
+  MemoryImage? _decodeFailureScheduledFor;
+  int _previewGeneration = 0;
+  bool _previewLoading = false;
+  bool _previewWaitingForDeadline = false;
+  bool _previewUnavailable = false;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
@@ -105,7 +119,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void dispose() {
     ++_generation;
+    ++_previewGeneration;
     _deadlineTimer?.cancel();
+    final iterator = _previewIterator;
+    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
+    final image = _previewImage;
+    if (image != null) unawaited(_evictImage(image));
     super.dispose();
   }
 
@@ -136,9 +155,26 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final deferred = _deferredThumbnails.values.toList();
     _deferredThumbnails.clear();
     for (final request in deferred) {
-      if (!_current(request.generation)) continue;
-      _requestedThumbnails.remove(request.asset.id);
-      unawaited(_loadThumbnail(request.asset, request.generation));
+      if (!_currentThumbnailAttempt(
+        request.asset,
+        request.generation,
+        request.pageRequestId,
+      )) {
+        if (_requestedThumbnails[request.asset.id] == request.pageRequestId) {
+          _requestedThumbnails.remove(request.asset.id);
+        }
+        continue;
+      }
+      if (_requestedThumbnails[request.asset.id] == request.pageRequestId) {
+        _requestedThumbnails.remove(request.asset.id);
+      }
+      unawaited(
+        _loadThumbnail(
+          request.asset,
+          request.generation,
+          pageRequestId: request.pageRequestId,
+        ),
+      );
     }
   }
 
@@ -174,8 +210,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           );
       if (!_current(generation)) return;
       final pageCandidates = page.items.where((item) {
+        final previewDeniedAt = _previewDeniedAssets[item.id];
+        if (previewDeniedAt != null && pageRequestId <= previewDeniedAt) {
+          return false;
+        }
         final deniedAt = _deniedBeforePageRequest[item.id];
-        return deniedAt == null || pageRequestId > deniedAt;
+        final attemptFence = _deniedThumbnailThroughPageRequest[item.id];
+        return (deniedAt == null || pageRequestId > deniedAt) &&
+            (attemptFence == null || pageRequestId > attemptFence);
       }).toList();
       final knownIds = replace
           ? <String>{}
@@ -183,8 +225,23 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final newItems = pageCandidates
           .where((item) => knownIds.add(item.id))
           .toList();
+      final selectedPreview = _previewAsset;
+      if (replace && selectedPreview != null) {
+        final replacementIndex = newItems.indexWhere(
+          (item) => item.id == selectedPreview.id,
+        );
+        if (replacementIndex < 0 ||
+            newItems[replacementIndex].thumbV != selectedPreview.thumbV) {
+          _returnToContents();
+        }
+      }
       final awaitingThumbnails = newItems
-          .where((item) => _deniedBeforePageRequest.containsKey(item.id))
+          .where(
+            (item) =>
+                _deniedBeforePageRequest.containsKey(item.id) ||
+                _previewDeniedAssets.containsKey(item.id) ||
+                _deniedThumbnailThroughPageRequest.containsKey(item.id),
+          )
           .map((item) => item.id)
           .toSet();
       final thumbnailGeneration = replace ? ++_generation : _generation;
@@ -213,7 +270,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _failedFirstPage = false;
       });
       for (final asset in newItems) {
-        unawaited(_loadThumbnail(asset, thumbnailGeneration));
+        unawaited(
+          _loadThumbnail(
+            asset,
+            thumbnailGeneration,
+            pageRequestId: pageRequestId,
+          ),
+        );
       }
     } on Object catch (error) {
       if (!_current(generation)) return;
@@ -231,6 +294,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.status == 403 ||
           problem.status == 404;
       if (accessLost) {
+        if (_previewAsset != null) _invalidatePreview(problem: problem);
         ++_generation;
         _assets.clear();
         _thumbnails.clear();
@@ -269,11 +333,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Future<void> _loadThumbnail(
     PhotosTimelineBucketItem asset,
-    int generation,
-  ) async {
-    if (!_requestedThumbnails.add(asset.id) || !_current(generation)) return;
+    int generation, {
+    required int pageRequestId,
+  }) async {
+    if (!_currentThumbnailAttempt(asset, generation, pageRequestId) ||
+        _requestedThumbnails[asset.id] == pageRequestId) {
+      return;
+    }
+    _requestedThumbnails[asset.id] = pageRequestId;
     if (_remaining != null) {
-      _deferThumbnail(asset, generation);
+      _deferThumbnail(asset, generation, pageRequestId);
       return;
     }
     try {
@@ -281,33 +350,41 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           await OwnerAlbumContentsClient(
             session: widget.session,
             httpClient: widget.httpClient,
-            isCurrent: () => _current(generation),
+            isCurrent: () =>
+                _currentThumbnailAttempt(asset, generation, pageRequestId),
             onAuthenticationFailure: widget.onAuthenticationFailure,
           ).getAssetThumbnail(
             assetId: asset.id,
             variant: 'thumb',
             version: asset.thumbV,
-            canSendRequest: () => _remaining == null,
+            canSendRequest: () =>
+                _remaining == null &&
+                _currentThumbnailAttempt(asset, generation, pageRequestId),
           );
-      if (!_current(generation)) {
+      if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) {
         await _discardStream(stream);
         return;
       }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in stream) {
-        if (!_current(generation)) return;
+        if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) {
+          return;
+        }
         bytes.add(chunk);
       }
-      if (!_current(generation)) return;
+      if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) {
+        return;
+      }
       setState(() {
         _deniedBeforePageRequest.remove(asset.id);
+        _previewDeniedAssets.remove(asset.id);
         _awaitingThumbnailAuthorization.remove(asset.id);
         _thumbnails[asset.id] = MemoryImage(bytes.takeBytes());
       });
     } on OwnerAlbumThumbnailRequestDeferred {
-      _deferThumbnail(asset, generation);
+      _deferThumbnail(asset, generation, pageRequestId);
     } on Object catch (error) {
-      if (!_current(generation)) return;
+      if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) return;
       final problem = error is StubeProblem ? error : null;
       if (problem == null) return;
       if (problem.type == 'urn:stube:problem:derivative-unavailable' &&
@@ -320,6 +397,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found') {
         if (problem.status == 401) {
+          if (_previewAsset != null) _invalidatePreview(problem: problem);
           ++_generation;
           setState(() {
             _assets.clear();
@@ -338,12 +416,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _error = problem;
           });
         } else {
+          _deniedBeforePageRequest[asset.id] = _pageRequestId;
+          _fenceThumbnailAttempts(asset.id);
+          final thumbnail = _thumbnails.remove(asset.id);
+          if (thumbnail is MemoryImage) unawaited(_evictImage(thumbnail));
+          if (_previewAsset?.id == asset.id) {
+            _invalidatePreview(problem: problem);
+          }
           setState(() {
-            _deniedBeforePageRequest[asset.id] = _pageRequestId;
             _awaitingThumbnailAuthorization.remove(asset.id);
             _assets.removeWhere((item) => item.id == asset.id);
-            _thumbnails.remove(asset.id);
-            _requestedThumbnails.remove(asset.id);
+            if (_requestedThumbnails[asset.id] == pageRequestId) {
+              _requestedThumbnails.remove(asset.id);
+            }
             _deferredThumbnails.remove(asset.id);
           });
         }
@@ -356,15 +441,278 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  void _deferThumbnail(PhotosTimelineBucketItem asset, int generation) {
-    if (!_current(generation)) return;
-    if (_remaining == null) {
-      _requestedThumbnails.remove(asset.id);
-      unawaited(_loadThumbnail(asset, generation));
+  bool _currentThumbnailAttempt(
+    PhotosTimelineBucketItem asset,
+    int generation,
+    int pageRequestId,
+  ) {
+    final previewDeniedAt = _previewDeniedAssets[asset.id];
+    final thumbnailDeniedAt = _deniedBeforePageRequest[asset.id];
+    return _current(generation) &&
+        (previewDeniedAt == null || pageRequestId > previewDeniedAt) &&
+        (thumbnailDeniedAt == null || pageRequestId > thumbnailDeniedAt) &&
+        pageRequestId > (_deniedThumbnailThroughPageRequest[asset.id] ?? -1);
+  }
+
+  void _deferThumbnail(
+    PhotosTimelineBucketItem asset,
+    int generation,
+    int pageRequestId,
+  ) {
+    if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) {
+      if (_requestedThumbnails[asset.id] == pageRequestId) {
+        _requestedThumbnails.remove(asset.id);
+      }
       return;
     }
-    _deferredThumbnails[asset.id] = (asset: asset, generation: generation);
+    if (_remaining == null) {
+      if (_requestedThumbnails[asset.id] == pageRequestId) {
+        _requestedThumbnails.remove(asset.id);
+      }
+      unawaited(
+        _loadThumbnail(asset, generation, pageRequestId: pageRequestId),
+      );
+      return;
+    }
+    _deferredThumbnails[asset.id] = (
+      asset: asset,
+      generation: generation,
+      pageRequestId: pageRequestId,
+    );
     _watchDeadline();
+  }
+
+  void _openStillPreview(String assetId) {
+    if (!mounted ||
+        !widget.isSessionActive(widget.session) ||
+        _accessLost ||
+        _previewAsset != null ||
+        _previewUnavailable ||
+        _awaitingThumbnailAuthorization.contains(assetId)) {
+      return;
+    }
+    final assetIndex = _assets.indexWhere((item) => item.id == assetId);
+    if (assetIndex < 0) return;
+    final asset = _assets[assetIndex];
+    if (asset.kind != 'photo' ||
+        _previewDeniedAssets.containsKey(asset.id) ||
+        _deniedBeforePageRequest.containsKey(asset.id)) {
+      return;
+    }
+    final generation = ++_previewGeneration;
+    setState(() {
+      _previewAsset = asset;
+      _previewProblem = null;
+      _previewUnavailable = false;
+      _previewImage = null;
+      _previewWaitingForDeadline = false;
+      _previewLoading = true;
+    });
+    unawaited(_loadStillPreview(asset, generation));
+  }
+
+  bool _currentPreview(int generation, PhotosTimelineBucketItem asset) =>
+      mounted &&
+      generation == _previewGeneration &&
+      identical(_previewAsset, asset) &&
+      !_previewDeniedAssets.containsKey(asset.id) &&
+      !_deniedBeforePageRequest.containsKey(asset.id) &&
+      widget.isSessionActive(widget.session);
+
+  Future<void> _loadStillPreview(
+    PhotosTimelineBucketItem asset,
+    int generation,
+  ) async {
+    if (_remaining != null) {
+      if (_currentPreview(generation, asset)) {
+        setState(() {
+          _previewLoading = false;
+          _previewWaitingForDeadline = true;
+        });
+        _watchDeadline();
+      }
+      return;
+    }
+    StreamIterator<List<int>>? iterator;
+    try {
+      final stream =
+          await OwnerAlbumContentsClient(
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isCurrent: () => _currentPreview(generation, asset),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+          ).getAssetThumbnail(
+            assetId: asset.id,
+            variant: 'preview',
+            version: asset.thumbV,
+            canSendRequest: () => _remaining == null,
+          );
+      if (!_currentPreview(generation, asset)) {
+        await _discardStream(stream);
+        return;
+      }
+      final bytes = BytesBuilder(copy: false);
+      iterator = StreamIterator(stream);
+      _previewIterator = iterator;
+      while (await iterator.moveNext()) {
+        if (!_currentPreview(generation, asset)) return;
+        bytes.add(iterator.current);
+      }
+      if (!_currentPreview(generation, asset)) return;
+      setState(() {
+        _previewImage = MemoryImage(bytes.takeBytes());
+        _decodeFailureScheduledFor = null;
+        _previewLoading = false;
+        _previewProblem = null;
+      });
+    } on OwnerAlbumThumbnailRequestDeferred {
+      if (!_currentPreview(generation, asset)) return;
+      setState(() {
+        _previewLoading = false;
+        _previewWaitingForDeadline = true;
+      });
+    } on Object catch (error) {
+      _showPreviewProblem(error, generation, asset);
+    } finally {
+      if (iterator != null) {
+        if (identical(_previewIterator, iterator)) _previewIterator = null;
+        await _cancelPreviewIterator(iterator);
+      }
+    }
+  }
+
+  void _showPreviewProblem(
+    Object error,
+    int generation,
+    PhotosTimelineBucketItem asset,
+  ) {
+    if (!_currentPreview(generation, asset)) return;
+    final problem = error is StubeProblem
+        ? error
+        : const StubeProblem(
+            type: 'urn:stube:problem:internal',
+            title: 'Could not load preview',
+            status: 500,
+          );
+    if (problem.retryAfter case final delay? when delay > Duration.zero) {
+      widget.onRetryAfter(widget.session, _now.add(delay));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+    }
+    final derivativeUnavailable =
+        problem.status == 404 &&
+        problem.type == 'urn:stube:problem:derivative-unavailable';
+    if (!derivativeUnavailable &&
+        (problem.status == 403 ||
+            problem.type == 'urn:stube:problem:forbidden' ||
+            problem.status == 404 ||
+            problem.type == 'urn:stube:problem:not-found')) {
+      _quarantinePreviewAsset(asset);
+      _invalidatePreview(problem: problem);
+      return;
+    }
+    final image = _previewImage;
+    if (image != null) unawaited(_evictImage(image));
+    setState(() {
+      _previewImage = null;
+      _previewLoading = false;
+      _previewWaitingForDeadline = false;
+      _previewProblem = problem;
+    });
+  }
+
+  bool _canRetryStillPreview(PhotosTimelineBucketItem asset, int generation) {
+    if (!_currentPreview(generation, asset) ||
+        _previewLoading ||
+        _previewIterator != null ||
+        _previewImage != null ||
+        _remaining != null) {
+      return false;
+    }
+    if (_previewWaitingForDeadline) return true;
+    final problemType = _previewProblem?.type;
+    return problemType != null &&
+        problemType != 'urn:stube:problem:forbidden' &&
+        problemType != 'urn:stube:problem:not-found';
+  }
+
+  void _retryStillPreview(PhotosTimelineBucketItem asset, int generation) {
+    if (!_canRetryStillPreview(asset, generation)) return;
+    final retryGeneration = ++_previewGeneration;
+    setState(() {
+      _previewProblem = null;
+      _previewWaitingForDeadline = false;
+      _previewLoading = true;
+    });
+    unawaited(_loadStillPreview(asset, retryGeneration));
+  }
+
+  void _returnToContents() {
+    ++_previewGeneration;
+    final iterator = _previewIterator;
+    _previewIterator = null;
+    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
+    final image = _previewImage;
+    if (image != null) unawaited(_evictImage(image));
+    setState(() {
+      _previewAsset = null;
+      _previewProblem = null;
+      _previewUnavailable = false;
+      _previewImage = null;
+      _previewLoading = false;
+      _previewWaitingForDeadline = false;
+    });
+  }
+
+  void _fenceThumbnailAttempts(String assetId) {
+    final current = _deniedThumbnailThroughPageRequest[assetId] ?? -1;
+    if (_pageRequestId > current) {
+      _deniedThumbnailThroughPageRequest[assetId] = _pageRequestId;
+    }
+  }
+
+  void _quarantinePreviewAsset(PhotosTimelineBucketItem asset) {
+    _fenceThumbnailAttempts(asset.id);
+    _previewDeniedAssets[asset.id] = _pageRequestId;
+    _deniedBeforePageRequest[asset.id] = _pageRequestId;
+    final thumbnail = _thumbnails.remove(asset.id);
+    if (thumbnail is MemoryImage) unawaited(_evictImage(thumbnail));
+    setState(() {
+      _assets.removeWhere((item) => item.id == asset.id);
+      _requestedThumbnails.remove(asset.id);
+      _deferredThumbnails.remove(asset.id);
+      _awaitingThumbnailAuthorization.remove(asset.id);
+    });
+  }
+
+  Future<void> _evictImage(MemoryImage image) async {
+    await image.evict();
+  }
+
+  void _invalidatePreview({required StubeProblem problem}) {
+    ++_previewGeneration;
+    final iterator = _previewIterator;
+    _previewIterator = null;
+    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
+    final image = _previewImage;
+    if (image != null) unawaited(_evictImage(image));
+    setState(() {
+      _previewAsset = null;
+      _previewProblem = problem;
+      _previewUnavailable = true;
+      _previewImage = null;
+      _previewLoading = false;
+      _previewWaitingForDeadline = false;
+    });
+  }
+
+  Future<void> _cancelPreviewIterator(
+    StreamIterator<List<int>> iterator,
+  ) async {
+    try {
+      await iterator.cancel();
+    } on Object {
+      // The selection lifetime ended; cancellation must not surface a stale error.
+    }
   }
 
   Future<void> _discardStream(Stream<List<int>> stream) async {
@@ -396,6 +744,99 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   Widget build(BuildContext context) {
+    final previewAsset = _previewAsset;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Visibility(
+          visible: previewAsset == null && !_previewUnavailable,
+          maintainState: true,
+          child: _buildContents(context),
+        ),
+        if (previewAsset != null || _previewUnavailable)
+          _buildStillPreview(context),
+      ],
+    );
+  }
+
+  Widget _buildStillPreview(BuildContext context) {
+    final asset = _previewAsset;
+    final generation = _previewGeneration;
+    final retry = asset != null && _canRetryStillPreview(asset, generation)
+        ? () => _retryStillPreview(asset, generation)
+        : null;
+    final title = _previewAsset == null
+        ? 'Preview unavailable'
+        : 'Still preview';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextButton.icon(
+              onPressed: _returnToContents,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Back to album contents', softWrap: true),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(header: true, child: Text(title)),
+            ),
+          ],
+        ),
+        if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
+        if (_previewWaitingForDeadline)
+          TextButton(onPressed: retry, child: const Text('Retry preview')),
+        if (_previewProblem case final problem?)
+          StubeProblemView(
+            problem: problem,
+            onRetry: retry,
+            now: widget.now ?? DateTime.now,
+          ),
+        if (_previewImage case final image?)
+          SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.62,
+            width: double.infinity,
+            child: Image(
+              image: image,
+              fit: BoxFit.contain,
+              semanticLabel: 'Photo preview',
+              errorBuilder: (context, error, stackTrace) {
+                if (!identical(_decodeFailureScheduledFor, image)) {
+                  _decodeFailureScheduledFor = image;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (identical(_decodeFailureScheduledFor, image)) {
+                      _decodeFailureScheduledFor = null;
+                    }
+                    if (!mounted ||
+                        !_currentPreview(generation, asset!) ||
+                        !identical(_previewImage, image)) {
+                      unawaited(_evictImage(image));
+                      return;
+                    }
+                    unawaited(_evictImage(image));
+                    setState(() {
+                      _previewImage = null;
+                      _previewLoading = false;
+                      _previewWaitingForDeadline = false;
+                      _previewProblem = const StubeProblem(
+                        type: 'urn:stube:problem:internal',
+                        title: 'Could not load preview',
+                        status: 500,
+                      );
+                    });
+                  });
+                }
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildContents(BuildContext context) {
     final error = _error;
     final visibleAssets = _assets
         .where((asset) => !_awaitingThumbnailAuthorization.contains(asset.id))
@@ -404,24 +845,27 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
               onPressed: widget.onBack,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to Albums'),
+              label: const Text('Back to Albums', softWrap: true),
             ),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Refresh album contents',
-              onPressed:
-                  _loading ||
-                      _remaining != null ||
-                      _failedCursor != null ||
-                      _failedFirstPage
-                  ? null
-                  : () => unawaited(_loadPage()),
-              icon: const Icon(Icons.refresh),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: IconButton(
+                tooltip: 'Refresh album contents',
+                onPressed:
+                    _loading ||
+                        _remaining != null ||
+                        _failedCursor != null ||
+                        _failedFirstPage
+                    ? null
+                    : () => unawaited(_loadPage()),
+                icon: const Icon(Icons.refresh),
+              ),
             ),
           ],
         ),
@@ -467,6 +911,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
+              onOpen: (item) => _openStillPreview(item.id),
+              canOpen: (item) => !item.video,
               sections: [
                 StubeMediaSection(
                   title: '',

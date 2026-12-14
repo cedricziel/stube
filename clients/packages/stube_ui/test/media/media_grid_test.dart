@@ -88,6 +88,68 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('per_item_open_eligibility_disables_video_but_not_selection', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    final selected = <String>[];
+    final sections = <StubeMediaSection>[
+      const StubeMediaSection(
+        title: '',
+        items: <StubeMediaItem>[
+          StubeMediaItem(id: 'still', caption: 'Still'),
+          StubeMediaItem(id: 'video', caption: 'Video', video: true),
+        ],
+      ),
+    ];
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: sections,
+          onOpen: (item) => opened.add(item.id),
+          canOpen: (item) => !item.video,
+        ),
+      ),
+    );
+
+    await tester.tap(tileOf('video'));
+    await tester.tap(tileOf('still'));
+    expect(opened, ['still']);
+    expect(
+      tester.getSemantics(tileOf('video')),
+      isSemantics(label: 'Video, video', isButton: false),
+    );
+
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: sections,
+          selectionMode: true,
+          onTap: (item) => selected.add(item.id),
+          onOpen: (item) => opened.add(item.id),
+          canOpen: (item) => !item.video,
+        ),
+      ),
+    );
+    await tester.tap(tileOf('video'));
+    expect(selected, ['video']);
+    expect(opened, ['still']);
+  });
+
+  testWidgets('open_eligibility_defaults_to_all_items', (tester) async {
+    final opened = <String>[];
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: months(1, 1),
+          onOpen: (item) => opened.add(item.id),
+        ),
+      ),
+    );
+    await tester.tap(tileOf('p0-0'));
+    expect(opened, ['p0-0']);
+  });
+
   testWidgets('tiles_meet_tap_target_guideline', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
     tester.view.devicePixelRatio = 1;
