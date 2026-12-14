@@ -18,3 +18,9 @@
 - [x] 2.3 Add the opt-in `testflight` and `version` inputs, gate the archive step on them, add the Photos upload step and serialize manual Photos uploads in one concurrency group that leaves archive-only runs alone; prove with `::test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch`. Document the steps in `clients/TESTING.md`.
 - [ ] 2.4 Dispatch the workflow once from main with the Photos opt-in and confirm the build reaches internal testers only (owner: coordinator).
 - [x] 2.5 Name the Photos iOS bundle and display name `Stube Photos` so App Store Connect accepts the upload (ITMS-90129); prove with `scripts/tests/test_fastlane_config.py::test_photos_ios_names_are_not_taken`.
+
+## 3. Verify the signed Photos entitlements before upload
+
+- [x] 3.1 Add `clients/fastlane/signed_entitlements.rb`, which reads the app-link domain from the Release xcconfig and lists mismatches in a signed app's application identifier, team and associated domains; prove with `scripts/tests/test_fastlane_config.py::test_signed_entitlements_helper_accepts_matching_and_rejects_mismatches` and `::test_signed_entitlements_domain_comes_from_release_xcconfig`.
+- [x] 3.2 Make `lane :testflight` inspect the signed Photos IPA after the build and before `upload_to_testflight`, stopping on any mismatch or command failure; prove with `::test_testflight_lane_verifies_photos_entitlements_before_upload`.
+- [ ] 3.3 Confirm on the next authorized Photos upload that the lane logs the verification line before upload (owner: coordinator).
