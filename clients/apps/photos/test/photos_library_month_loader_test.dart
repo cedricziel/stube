@@ -43,6 +43,43 @@ void main() {
     expect(loader.monthErrors, isEmpty);
   });
 
+  test('photos_library_replaces_smaller_month_body_and_keeps_empty', () async {
+    const orderedIds = [
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
+    ];
+    var monthReads = 0;
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async {
+        monthReads++;
+        return switch (monthReads) {
+          1 => _monthWithIds(key, orderedIds),
+          2 => _monthWithIds(key, [
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+          ]),
+          _ => PhotosTimelineBucketContents.fromJson({'items': <Object>[]}),
+        };
+      },
+    );
+    addTearDown(loader.dispose);
+
+    await loader.loadLatest();
+    expect(loader.loadedMonths['2026-07']!.map((item) => item.id), orderedIds);
+
+    await loader.loadLatest();
+    expect(loader.loadedMonths['2026-07'], hasLength(1));
+    expect(
+      loader.loadedMonths['2026-07']!.single.id,
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+    );
+
+    await loader.loadLatest();
+    expect(loader.loadedMonths, {'2026-07': isEmpty});
+    expect(loader.monthErrors, isEmpty);
+  });
+
   test('photos_library_loads_older_months_on_scroll_in_server_order', () async {
     final calls = <String>[];
     final loader = _loader(
@@ -372,6 +409,56 @@ void main() {
     expect(loader.loadedMonths.keys, ['2026-08']);
   });
 
+  test(
+    'photos_library_defers_navigation_until_replacement_index_accepts',
+    () async {
+      final replacementIndexStarted = Completer<void>();
+      final replacementIndex = Completer<PhotosTimelineBucketList>();
+      final replacementBodyStarted = Completer<void>();
+      final replacementBody = Completer<PhotosTimelineBucketContents>();
+      final monthReads = <String>[];
+      var indexReads = 0;
+      final loader = _loader(
+        readBuckets: () {
+          indexReads++;
+          if (indexReads == 1) return Future.value(_bucketList());
+          replacementIndexStarted.complete();
+          return replacementIndex.future;
+        },
+        readMonth: (key) {
+          monthReads.add(key);
+          if (key == '2026-08') {
+            replacementBodyStarted.complete();
+            return replacementBody.future;
+          }
+          return Future.value(_month(key));
+        },
+      );
+      addTearDown(loader.dispose);
+      await loader.loadLatest();
+
+      final refresh = loader.loadLatest();
+      await replacementIndexStarted.future;
+      final activation = loader.activateMonth('2026-06');
+      final older = loader.loadOlderThan('2026-07');
+      final month = loader.loadMonth('2026-06');
+      final activationError = expectLater(activation, throwsArgumentError);
+      final monthError = expectLater(month, throwsArgumentError);
+      expect(monthReads, ['2026-07']);
+
+      replacementIndex.complete(_bucketListFor(['2026-08']));
+      await replacementBodyStarted.future;
+      await older;
+      await activationError;
+      await monthError;
+      expect(loader.monthKeys, ['2026-08']);
+      expect(monthReads, ['2026-07', '2026-08']);
+
+      replacementBody.complete(_month('2026-08'));
+      await refresh;
+    },
+  );
+
   test('photos_library_evicted_attempt_does_not_dedupe_on_reentry', () async {
     final responses = <String, List<Completer<PhotosTimelineBucketContents>>>{
       for (final key in _keys) key: [Completer<PhotosTimelineBucketContents>()],
@@ -466,6 +553,63 @@ void main() {
     expect(monthLoader.inFlightMonthRequests, 0);
     monthLoader.dispose();
   });
+
+  test(
+    'photos_library_navigation_drops_context_after_listener_reset',
+    () async {
+      final activationReads = <String>[];
+      final activationLoader = _loader(
+        readBuckets: () async => _bucketList(),
+        readMonth: (key) async {
+          activationReads.add(key);
+          return _month(key);
+        },
+      );
+      await activationLoader.loadLatest();
+      var clearOnActivation = false;
+      activationLoader.addListener(() {
+        if (!clearOnActivation &&
+            activationLoader.activeMonthKey == '2026-06') {
+          clearOnActivation = true;
+          activationLoader.clear();
+        }
+      });
+      await activationLoader.activateMonth('2026-06');
+      expect(activationReads, ['2026-07']);
+      expect(activationLoader.monthKeys, isEmpty);
+      activationLoader.dispose();
+
+      final olderReads = <String>[];
+      var indexReads = 0;
+      final olderLoader = _loader(
+        readBuckets: () async {
+          indexReads++;
+          return _bucketList();
+        },
+        readMonth: (key) async {
+          olderReads.add(key);
+          return _month(key);
+        },
+      );
+      await olderLoader.loadLatest();
+      var resetOnWindowMove = false;
+      Future<void>? replacementRefresh;
+      olderLoader.addListener(() {
+        if (!resetOnWindowMove && olderLoader.activeMonthKey == '2026-06') {
+          resetOnWindowMove = true;
+          olderLoader.clear();
+          replacementRefresh = olderLoader.loadLatest();
+        }
+      });
+      await olderLoader.loadOlderThan('2026-06');
+      await replacementRefresh;
+
+      expect(indexReads, 2);
+      expect(olderReads, ['2026-07', '2026-07']);
+      expect(olderLoader.activeMonthKey, '2026-07');
+      olderLoader.dispose();
+    },
+  );
 }
 
 PhotosLibraryMonthLoader _loader({
@@ -493,17 +637,22 @@ PhotosTimelineBucketList _bucketListFor(List<String> keys) =>
       ],
     });
 
-PhotosTimelineBucketContents _month(String key) =>
+PhotosTimelineBucketContents _month(String key) => _monthWithIds(key, [
+  'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+]);
+
+PhotosTimelineBucketContents _monthWithIds(String key, List<String> ids) =>
     PhotosTimelineBucketContents.fromJson({
       'items': [
-        {
-          'archived': false,
-          'favourite': false,
-          'has_motion': false,
-          'id': 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
-          'kind': 'photo',
-          'taken_local': '$key-05T23:30:00',
-          'thumb_v': 'v1',
-        },
+        for (final id in ids)
+          {
+            'archived': false,
+            'favourite': false,
+            'has_motion': false,
+            'id': id,
+            'kind': 'photo',
+            'taken_local': '$key-05T23:30:00',
+            'thumb_v': 'v1',
+          },
       ],
     });

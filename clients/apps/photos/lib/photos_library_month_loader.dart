@@ -67,20 +67,88 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   /// Makes [key] the active month and requests its body if it is not loaded.
   Future<void> activateMonth(String key) {
-    if (!_hasCurrentContext()) return Future<void>.value();
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (generation == null ||
+        refresh == null ||
+        !_isCurrent(generation, refresh)) {
+      return Future<void>.value();
+    }
+    if (_indexRequest != null) {
+      return _activateMonthAfterIndex(key, generation, refresh);
+    }
+    return _activateMonthInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _activateMonthAfterIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) async {
+    await _waitForIndexAcceptance(generation, refresh);
+    await _activateMonthInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _activateMonthInCurrentIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) {
+    if (!_hasCapturedContext(generation, refresh) ||
+        _indexRequest != null ||
+        _indexError != null) {
+      return Future<void>.value();
+    }
     if (!_containsMonth(key)) {
       return Future<void>.error(ArgumentError.value(key, 'key'));
     }
     _activeMonthKey = key;
     _pruneRetainedData();
     _notify();
-    return _requestMonth(key, _contextGeneration!, _contextRefreshGeneration!);
+    if (!_hasCapturedContext(generation, refresh) ||
+        _indexRequest != null ||
+        _indexError != null ||
+        !_containsMonth(key)) {
+      return Future<void>.value();
+    }
+    return _requestMonth(key, generation, refresh);
   }
 
   /// Requests the next older month after [key], without changing the active
   /// month when that month is already inside the three-month retention window.
   Future<void> loadOlderThan(String key) {
-    if (!_hasCurrentContext()) return Future<void>.value();
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (generation == null ||
+        refresh == null ||
+        !_isCurrent(generation, refresh)) {
+      return Future<void>.value();
+    }
+    if (_indexRequest != null) {
+      return _loadOlderAfterIndex(key, generation, refresh);
+    }
+    return _loadOlderInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _loadOlderAfterIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) async {
+    await _waitForIndexAcceptance(generation, refresh);
+    await _loadOlderInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _loadOlderInCurrentIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) {
+    if (!_hasCapturedContext(generation, refresh) ||
+        _indexRequest != null ||
+        _indexError != null) {
+      return Future<void>.value();
+    }
     final index = _monthKeys.indexOf(key);
     if (index < 0 || index + 1 >= _monthKeys.length) {
       return Future<void>.value();
@@ -90,22 +158,55 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       _activeMonthKey = key;
       _pruneRetainedData();
       _notify();
+      if (!_hasCapturedContext(generation, refresh) ||
+          _indexRequest != null ||
+          _indexError != null ||
+          _monthKeys.indexOf(key) + 1 != _monthKeys.indexOf(olderKey)) {
+        return Future<void>.value();
+      }
     }
-    return _requestMonth(
-      olderKey,
-      _contextGeneration!,
-      _contextRefreshGeneration!,
-    );
+    return _requestMonth(olderKey, generation, refresh);
   }
 
   /// Requests [key] when it belongs to the active month and its neighbors.
   /// Repeating a pending request for the same key returns the same future.
   Future<void> loadMonth(String key) {
-    if (!_hasCurrentContext()) return Future<void>.value();
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (generation == null ||
+        refresh == null ||
+        !_isCurrent(generation, refresh)) {
+      return Future<void>.value();
+    }
+    if (_indexRequest != null) {
+      return _loadMonthAfterIndex(key, generation, refresh);
+    }
+    return _loadMonthInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _loadMonthAfterIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) async {
+    await _waitForIndexAcceptance(generation, refresh);
+    await _loadMonthInCurrentIndex(key, generation, refresh);
+  }
+
+  Future<void> _loadMonthInCurrentIndex(
+    String key,
+    int generation,
+    int refresh,
+  ) {
+    if (!_hasCapturedContext(generation, refresh) ||
+        _indexRequest != null ||
+        _indexError != null) {
+      return Future<void>.value();
+    }
     if (!_containsMonth(key)) {
       return Future<void>.error(ArgumentError.value(key, 'key'));
     }
-    return _requestMonth(key, _contextGeneration!, _contextRefreshGeneration!);
+    return _requestMonth(key, generation, refresh);
   }
 
   /// Clears all cached months and invalidates outstanding results.
@@ -196,8 +297,11 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       _monthErrors.clear();
       _loadingIndex = false;
       _pruneRetainedData();
+      _settleIndexRequest(request);
       _notify();
-      if (!_ownsCurrentIndexRequest(request)) return;
+      if (!_hasCapturedContext(request.generation, request.refreshGeneration)) {
+        return;
+      }
       final active = _activeMonthKey;
       if (active != null) {
         await _requestMonth(
@@ -211,12 +315,13 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       if (_ownsCurrentIndexRequest(request)) {
         _indexError = error;
         _loadingIndex = false;
+        _settleIndexRequest(request);
         _notify();
       }
     } finally {
       if (identical(_indexRequest, request)) {
-        _indexRequest = null;
         _loadingIndex = false;
+        _settleIndexRequest(request);
         _notify();
       }
       _completeIndexRequest(request);
@@ -328,12 +433,16 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       identical(_pendingByKey[request.key], request) &&
       _isCurrent(request.generation, request.refreshGeneration);
 
-  bool _hasCurrentContext() {
-    final generation = _contextGeneration;
-    final refresh = _contextRefreshGeneration;
-    return generation != null &&
-        refresh != null &&
-        _isCurrent(generation, refresh);
+  bool _hasCapturedContext(int generation, int refresh) =>
+      _contextGeneration == generation &&
+      _contextRefreshGeneration == refresh &&
+      _isCurrent(generation, refresh);
+
+  Future<void> _waitForIndexAcceptance(int generation, int refresh) async {
+    while (_hasCapturedContext(generation, refresh) && _indexRequest != null) {
+      final pending = _indexRequest!;
+      await pending.indexSettled.future;
+    }
   }
 
   bool _containsMonth(String? key) => key != null && _monthKeys.contains(key);
@@ -379,7 +488,13 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     final request = expected ?? _indexRequest;
     if (request == null) return;
     if (identical(_indexRequest, request)) _indexRequest = null;
+    if (!request.indexSettled.isCompleted) request.indexSettled.complete();
     if (!request.completer.isCompleted) request.completer.complete();
+  }
+
+  void _settleIndexRequest(_IndexRequest request) {
+    if (identical(_indexRequest, request)) _indexRequest = null;
+    if (!request.indexSettled.isCompleted) request.indexSettled.complete();
   }
 
   void _resetState() {
@@ -425,4 +540,5 @@ class _IndexRequest {
   final int generation;
   final int refreshGeneration;
   final completer = Completer<void>();
+  final indexSettled = Completer<void>();
 }
