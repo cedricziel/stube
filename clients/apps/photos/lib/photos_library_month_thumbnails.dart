@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -55,9 +56,12 @@ class _PhotosLibraryMonthThumbnailsState
   @override
   void didUpdateWidget(PhotosLibraryMonthThumbnails oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.loader != widget.loader) {
+    if (!identical(oldWidget.loader, widget.loader)) {
       oldWidget.loader.removeListener(_inspectFailures);
       widget.loader.addListener(_inspectFailures);
+      // What was reported belongs to the old loader's outcomes.
+      _reportedRemovals.clear();
+      _reauthenticationReported = false;
     }
     _inspectAfterFrame();
   }
@@ -72,28 +76,40 @@ class _PhotosLibraryMonthThumbnailsState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _inspectFailures();
     });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  /// Forwards failures to the screen. Runs from loader notifications and after
-  /// frames, never during build.
+  /// Forwards one failure event to the screen, from loader notifications and
+  /// after frames, never during build.
+  ///
+  /// A callback may reset the loader or swap it, so at most one event goes out
+  /// per run, chosen from the loader's live state. The rest is looked at again
+  /// after the next frame, once the parent has applied its change.
   void _inspectFailures() {
     final loader = widget.loader;
-    final removed = <PhotosTimelineBucketItem>[];
+    PhotosTimelineBucketItem? removal;
     var reauthenticate = false;
     for (final item in widget.items) {
       final key = '${item.id}|${item.thumbV}';
       final failure = loader.failureFor(item);
       if (failure is PhotosThumbnailRemoved) {
-        if (_reportedRemovals.add(key)) removed.add(item);
+        if (!_reportedRemovals.contains(key)) removal ??= item;
       } else {
         _reportedRemovals.remove(key);
         if (failure is PhotosThumbnailReauthenticate) reauthenticate = true;
       }
     }
-    final report = reauthenticate && !_reauthenticationReported;
-    _reauthenticationReported = reauthenticate;
-    removed.forEach(widget.onRemoved);
-    if (report) widget.onReauthenticate();
+    if (!reauthenticate) _reauthenticationReported = false;
+    if (reauthenticate && !_reauthenticationReported) {
+      _reauthenticationReported = true;
+      widget.onReauthenticate();
+    } else if (removal != null) {
+      _reportedRemovals.add('${removal.id}|${removal.thumbV}');
+      widget.onRemoved(removal);
+    } else {
+      return;
+    }
+    if (mounted) _inspectAfterFrame();
   }
 
   @override
