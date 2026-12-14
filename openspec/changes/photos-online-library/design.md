@@ -12,11 +12,15 @@ The screen reads:
 
 The matching MCP timeline operations remain unchanged. No second client-side authorization interpretation is introduced. Timeline items follow the Photos timeline's library grant: an asset appears when the active principal has `library` access through the source file, whether or not the asset belongs to an album. Album-only access does not add an asset to this Library.
 
-## Loading and session lifecycle
+## Loading, refresh, and retention
 
-Load the bucket list newest month first. Fetch contents only for the visible month range and adjacent months needed for scrolling, with no more than three bucket-content requests in flight. Request thumbnails only for visible tiles, keep no more than six thumbnail requests in flight, and use the current `thumb_v`. Day groups use each item's local capture date and the device locale's date formatting.
+Load the bucket list newest month first. Revalidate unconditionally when Library opens, when the app returns to the foreground while Library is active, whenever navigation returns to Library, and on an explicit pull-to-refresh. Do not send or persist conditional validators. For each refresh, increment a refresh generation scoped to the active session. Accept a response only when both its session identity and generation still match.
 
-Keep bucket items, thumbnail bytes, and decoded images in memory only. Do not write validators, response bodies, thumbnails, or timeline state to disk. When the active account or its access changes, clear the visible Library data, pending cursor/request state, and rendered images immediately. Bind each response to the session identity and request generation that started it; ignore late responses after account change, access loss, or disposal.
+Replace the in-memory bucket list on each successful `200`, including a smaller or empty list. A month-content `200` replaces the entire item set for that month, including when its body is empty; never append a refresh body to old items. Remove buckets absent from the refreshed list and remove assets absent from a refreshed month. When a bucket or asset disappears, evict its thumbnail bytes and decoded Flutter image-cache entries.
+
+Timeline bucket responses contain complete months and no cursor. Retain at most three whole month bodies at a time: the active month and at most the nearest older and newer month. Keep the bucket index separately so older month headings remain reachable. Evict the farthest month body, pending work, thumbnail bytes, and decoded images when the active month moves. Build dense month contents with a lazy grid over every authorized row; do not truncate a month or request thumbnails for off-screen items. Limit concurrent month requests to three and thumbnail requests to six. Day groups use each item's local capture date and the device locale's date formatting.
+
+Keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
 
 ## Navigation and layout
 
@@ -28,10 +32,10 @@ At 390dp width, use three square columns with 20dp content insets and 4dp gutter
 
 - A successful empty bucket list or empty month shows the empty Library state.
 - A disabled Photos module follows the existing `404 urn:stube:problem:not-found` contract and shows a disabled state.
-- `403 urn:stube:problem:forbidden` on the bucket list or bucket contents clears all Library data and shows a denied state. A thumbnail denial removes only that asset and ignores its late completions. Neither path retries an authorization failure.
-- Retryable RFC 9457 problems and transient transport failures show the existing problem state and retry the failed bucket or thumbnail. Respect `Retry-After` when supplied.
-- `404 urn:stube:problem:derivative-unavailable` leaves the authorized tile in place with a retryable missing-thumbnail state; it never falls back to a preview or original.
-- `401 urn:stube:problem:unauthenticated`, active-account replacement, and access loss clear prior account data and prevent stale responses from restoring it.
+- `403 urn:stube:problem:forbidden` on the bucket list or bucket contents clears this active session's Library and shows a denied state. A thumbnail `403 urn:stube:problem:forbidden` or `404 urn:stube:problem:not-found` removes only that asset and its rendered bytes. Neither path retries an authorization failure or missing asset.
+- `404 urn:stube:problem:derivative-unavailable` keeps the authorized asset with a retryable thumbnail state; it never falls back to a preview or original.
+- `503 urn:stube:problem:photos:library-too-large` shows a distinct limit state and is not treated as an empty library or generic transient error. `429 urn:stube:problem:rate-limited`, `503 urn:stube:problem:unavailable`, and transient transport failures show the retry state for the failed request. Respect `Retry-After` when supplied.
+- `401 urn:stube:problem:unauthenticated` clears only the active session's in-memory Library and shows the existing reauthentication state. The Library does not call sign-out, revoke credentials, or change another account. Active-account replacement and access loss also clear data and prevent stale responses from restoring it.
 
 Errors use the problem `type`, `title`, and `detail`; no error path infers access from a status alone. RFC 9457 remains the problem format. The existing screen remains online-only and requests no device photo permission.
 

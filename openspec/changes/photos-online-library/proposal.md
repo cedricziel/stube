@@ -8,7 +8,7 @@ The shipped Photos app has an owner album list and contents surface. The broader
 
 - Add a Photos Library experience in the mobile app using only the signed-in account's active session and the existing timeline bucket-list and bucket-contents APIs plus authenticated thumbnails.
 - Make Library the `StubeScaffold` default destination, place Albums beside it, and expose an accessible Account avatar at the trailing edge. Do not show inactive controls or affordances.
-- Define chronological month loading, localized day headings, bounded in-flight work, responsive grid acceptance, retry and access-loss behavior, and immediate clearing of account data and ignoring of stale responses.
+- Define chronological month loading, localized day headings, bounded whole-month and request retention, foreground/return/manual revalidation, responsive grid acceptance, typed error handling, and immediate clearing of account data and ignoring of stale responses.
 - Keep server data and thumbnails transient: no durable cache, device photo permission, backup flow, or local-library reads are added.
 - Record implementation tasks as unchecked, independently gated work, including a small stack API/auth foundation, visible Library delivery, later reuse of the still preview only after mobile-apps 38.1 ships, and documentation with synthetic captures.
 - Preserve existing mobile-apps group 19, offline/search/viewer/backup requirements, branding and typography, and the text and gate of task 38.1 without edits.

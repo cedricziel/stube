@@ -55,12 +55,22 @@ The Photos app SHALL make Library the default `StubeScaffold` destination, place
 
 ### Requirement: Library loads months and days in a bounded chronological grid
 
-The Library SHALL order months newest first and load older months as the person scrolls. It SHALL group visible assets by localized day headings within each month, order items by the existing timeline order, and allow no more than three bucket-content requests and six thumbnail requests in flight. It SHALL use the shared media grid or an additive variant of it rather than a screen-specific duplicate.
+The Library SHALL order months newest first and load older months as the person scrolls. It SHALL group visible assets by localized day headings and order items by the existing timeline order. It SHALL retain at most three complete month bodies: the active month and its nearest older and newer neighbors. It SHALL use a lazy shared media grid or additive variant and SHALL NOT truncate a month.
 
 #### Scenario: Browse newest then older months
 
 - **WHEN** the person opens Library and scrolls toward older content
-- **THEN** the newest month is shown first, older months load in chronological order as needed, no more than three bucket-content requests are in flight, and no more than six visible-thumbnail requests are in flight
+- **THEN** the newest month is shown first, older months load in chronological order as needed, no more than three bucket-content requests and six visible-thumbnail requests are in flight, and no more than three complete month bodies are retained
+
+#### Scenario: Retain a bounded month window
+
+- **WHEN** the person scrolls to another month
+- **THEN** the app retains the active month and at most its nearest older and newer month bodies, evicting farther bodies and their thumbnail and decoded-image bytes while keeping all bucket headings available
+
+#### Scenario: Reach every row in a dense month
+
+- **WHEN** a month has more authorized assets than fit in memory as rendered widgets
+- **THEN** the lazy grid makes every authorized row reachable by scrolling without truncation and requests thumbnails only for visible tiles
 
 #### Scenario: Show localized day headings
 
@@ -79,7 +89,7 @@ The Library SHALL order months newest first and load older months as the person 
 
 ### Requirement: Library reports disabled, denied, empty, loading, and retryable states
 
-The Library SHALL distinguish a disabled Photos module, denied access, an empty library, bounded loading, and retryable errors. It SHALL use the shared state components and RFC 9457 problem details. It SHALL offer retry for retryable failures, not for denied authorization.
+The Library SHALL distinguish a disabled Photos module, denied access, an empty library, a library-size limit, bounded loading, and retryable errors. It SHALL use shared state components and RFC 9457 problem details. It SHALL offer retry for retryable failures, not for denied authorization, missing assets, or a library-size limit.
 
 #### Scenario: Photos module is disabled
 
@@ -111,6 +121,49 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 - **WHEN** a thumbnail request returns `404 urn:stube:problem:derivative-unavailable`
 - **THEN** the authorized tile remains and offers retry without requesting the preview or original rendition
 
+#### Scenario: Thumbnail asset is no longer visible
+
+- **WHEN** a thumbnail request returns `404 urn:stube:problem:not-found`
+- **THEN** the app removes only that asset from its month presentation and evicts its thumbnail bytes and decoded image without retrying it
+
+#### Scenario: Library exceeds the configured size limit
+
+- **WHEN** the bucket list returns `503 urn:stube:problem:photos:library-too-large`
+- **THEN** the app shows a distinct library-size limit state, not the empty or generic retry state
+
+#### Scenario: A transient server error can be retried
+
+- **WHEN** a request returns `429 urn:stube:problem:rate-limited` or `503 urn:stube:problem:unavailable`
+- **THEN** the app shows retry for the failed request and respects `Retry-After` when supplied
+
+### Requirement: Library revalidates online with session generations
+
+The app SHALL revalidate unconditionally when Library is opened, returns to foreground, is returned to by navigation, or is explicitly pull-refreshed. Each refresh SHALL be bound to the active session and a new refresh generation. Responses SHALL be ignored unless both still match.
+
+#### Scenario: Revalidate on foreground, return, and explicit refresh
+
+- **WHEN** Library opens, the app resumes in the foreground, navigation returns to Library, or the person pulls to refresh
+- **THEN** the app requests a fresh bucket index and the visible months through the active account session
+
+#### Scenario: A late response belongs to an older refresh
+
+- **WHEN** a later refresh starts before an earlier bucket or thumbnail response completes
+- **THEN** the app ignores the earlier response unless both its session identity and refresh generation still match the active request
+
+### Requirement: Refresh replaces complete bucket bodies
+
+A successful `200` SHALL replace the full bucket index or month body, including smaller and empty bodies. The app SHALL remove vanished buckets and assets and evict their thumbnail bytes and decoded-image entries.
+
+#### Scenario: A fresh month body is smaller or empty
+
+- **WHEN** a visible month revalidation returns `200` with fewer items or no items
+- **THEN** the app replaces the old body with exactly the new items and evicts thumbnails and decoded images for removed assets
+
+#### Scenario: A fresh bucket index removes months
+
+- **WHEN** a refreshed bucket index returns `200` without a previously listed month or returns an empty list
+- **THEN** the app replaces the bucket index and removes all absent month bodies and their thumbnail and decoded-image bytes
+
 ### Requirement: Account and access loss clear Library data
 
 The Library SHALL clear prior account data as soon as the active account changes or access is lost. It SHALL ignore late request and response-body completions belonging to an earlier account, generation, revoked access, or disposed screen. It SHALL NOT render, cache, or announce stale content or errors.
@@ -128,7 +181,7 @@ The Library SHALL clear prior account data as soon as the active account changes
 #### Scenario: The active session expires
 
 - **WHEN** a Library request returns `401 urn:stube:problem:unauthenticated`
-- **THEN** the app clears prior account items and thumbnails, shows the signed-out state, and ignores late responses from the expired session
+- **THEN** the app clears only the active session's in-memory Library, shows the existing reauthentication state, and ignores its late responses without signing out, revoking credentials, or changing another account
 
 #### Scenario: A response body completes after account change
 
