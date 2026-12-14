@@ -96,9 +96,13 @@ class SignedInScreen extends StatelessWidget {
         return PhotosLibraryNavigation(
           key: ObjectKey(session),
           library: buildLibrary(session),
-          albums: SingleChildScrollView(child: ownerAlbums),
+          albums: SingleChildScrollView(
+            key: const ValueKey<String>('owner-albums-scroll'),
+            child: ownerAlbums,
+          ),
           accountName: name ?? '',
           onAccount: () => _pickAccount(context),
+          notice: notice,
         );
       }
     }
@@ -208,19 +212,19 @@ class SignedInScreen extends StatelessWidget {
     }
   }
 
-  void _pickAccount(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
+  void _pickAccount(BuildContext screenContext) => showModalBottomSheet<void>(
+    context: screenContext,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) {
-      final tokens = Theme.of(context).extension<StubeTokens>()!;
-      final topInset = MediaQuery.viewPaddingOf(context).top;
-      final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    builder: (sheetContext) {
+      final tokens = Theme.of(sheetContext).extension<StubeTokens>()!;
+      final topInset = MediaQuery.viewPaddingOf(sheetContext).top;
+      final bottomInset = MediaQuery.viewPaddingOf(sheetContext).bottom;
       return Padding(
         padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
           ),
           child: Padding(
             padding: EdgeInsets.all(tokens.space4),
@@ -243,15 +247,26 @@ class SignedInScreen extends StatelessWidget {
                           onTap: choice.onSelected == null || busy
                               ? null
                               : () {
-                                  Navigator.pop(context);
+                                  Navigator.pop(sheetContext);
                                   choice.onSelected!();
                                 },
                         ),
                     ],
                   ),
                 ),
+                if (onSignOut != null)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () {
+                            Navigator.pop(sheetContext);
+                            _confirmSignOut(screenContext);
+                          },
+                    style: touchTarget(),
+                    child: const Text('Sign out'),
+                  ),
                 TextButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () => Navigator.pop(sheetContext),
                   child: const Text('Cancel'),
                 ),
               ],

@@ -30,6 +30,15 @@ class _Sessions extends AccountSessions {
       );
 
   final List<AccountSession> sessions;
+  String? failRestoreAccount;
+
+  @override
+  Future<SignOutOutcome> signOut(AccountSession session) async {
+    sessions.removeWhere(
+      (candidate) => candidate.record.accountKey == session.record.accountKey,
+    );
+    return const AccountSignedOut(revoked: true);
+  }
 
   @override
   Future<RestoreResult> restore(List<Server> servers) async =>
@@ -39,12 +48,17 @@ class _Sessions extends AccountSessions {
   Future<RestoreResult> restoreAccount(
     String accountKey,
     List<Server> servers,
-  ) async => RestoreResult(
-    sessions: [
-      for (final session in sessions)
-        if (session.record.accountKey == accountKey) session,
-    ],
-  );
+  ) async {
+    if (accountKey == failRestoreAccount) {
+      return RestoreResult(storage: RestoreStorage.unreadable);
+    }
+    return RestoreResult(
+      sessions: [
+        for (final session in sessions)
+          if (session.record.accountKey == accountKey) session,
+      ],
+    );
+  }
 }
 
 void main() {
@@ -61,7 +75,7 @@ void main() {
   });
 
   testWidgets(
-    'signed_in_library_uses_real_albums_picker_and_session_scoped_storage',
+    'signed_in_navigation_retains_album_cursor_contents_and_scroll_offset',
     (tester) async {
       platform(TargetPlatform.android);
       _size(tester);
@@ -71,23 +85,59 @@ void main() {
       final client = MockClient((request) async {
         requests.add(request);
         if (request.url.path == '/api/photos/v1/albums') {
+          final cursor = request.url.queryParameters['cursor'];
           return http.Response(
             jsonEncode({
-              'items': [
-                for (var index = 0; index < 20; index++)
-                  {
-                    'count': 2,
-                    'description': '',
-                    'id':
-                        '00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}',
-                    'role': 'owner',
-                    'shared': false,
-                    'title': 'Home album $index',
-                    'updated_at': '2026-01-01T00:00:00Z',
-                  },
-              ],
-              'next_cursor': null,
+              'items': cursor == null
+                  ? [
+                      for (var index = 0; index < 20; index++)
+                        {
+                          'count': 2,
+                          'description': '',
+                          'id':
+                              '00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}',
+                          'role': 'owner',
+                          'shared': false,
+                          'title': 'Home album $index',
+                          'updated_at': '2026-01-01T00:00:00Z',
+                        },
+                    ]
+                  : cursor == 'albums-page-2'
+                  ? [
+                      {
+                        'count': 2,
+                        'description': '',
+                        'id': '00000000-0000-7000-8000-000000000021',
+                        'role': 'owner',
+                        'shared': false,
+                        'title': 'Home album 20',
+                        'updated_at': '2026-01-01T00:00:00Z',
+                      },
+                    ]
+                  : [
+                      {
+                        'count': 2,
+                        'description': '',
+                        'id': '00000000-0000-7000-8000-000000000022',
+                        'role': 'owner',
+                        'shared': false,
+                        'title': 'Home album 21',
+                        'updated_at': '2026-01-01T00:00:00Z',
+                      },
+                    ],
+              'next_cursor': cursor == null
+                  ? 'albums-page-2'
+                  : cursor == 'albums-page-2'
+                  ? 'albums-page-3'
+                  : null,
             }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.endsWith('/assets')) {
+          return http.Response(
+            jsonEncode({'items': <Object>[], 'next_cursor': null}),
             200,
             headers: {'content-type': 'application/json'},
           );
@@ -118,13 +168,25 @@ void main() {
       expect(requests.single.url.path, '/api/photos/v1/albums');
       expect(requests.single.url.queryParameters['filter'], 'owned');
       expect(requests.single.headers['authorization'], 'Bearer $accessToken');
-      final albumScroll = find.byType(Scrollable).first;
+      final albumScroll = find.descendant(
+        of: find.byKey(const ValueKey('owner-albums-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.tap(find.text('Load more albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('Home album 20'), findsOneWidget);
+      expect(
+        requests.where((request) => request.url.path.endsWith('/albums')),
+        hasLength(2),
+      );
       await tester.ensureVisible(lastAlbum);
       await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(albumScroll).position.pixels,
-        greaterThan(0),
-      );
+      final albumsOffset = tester
+          .state<ScrollableState>(albumScroll)
+          .position
+          .pixels;
+      expect(albumsOffset, greaterThan(0));
       final albumTile = find.ancestor(
         of: lastAlbum,
         matching: find.byType(InkWell),
@@ -134,7 +196,102 @@ void main() {
       expect(tile.onTap, isNotNull);
 
       await _selectDestination(tester, 'Library');
-      final returnedScroll = find.byType(Scrollable).first;
+      await _selectDestination(tester, 'Albums');
+      expect(find.text('Home album 20'), findsOneWidget);
+      expect(
+        tester.state<ScrollableState>(albumScroll).position.pixels,
+        albumsOffset,
+      );
+      expect(
+        requests.where((request) => request.url.path.endsWith('/albums')),
+        hasLength(2),
+      );
+
+      final firstAlbum = find.text('Home album 0');
+      await tester.ensureVisible(firstAlbum);
+      await tester.tap(firstAlbum);
+      await tester.pumpAndSettle();
+      expect(find.text('No photos in this album'), findsOneWidget);
+      expect(
+        requests.where((request) => request.url.path.endsWith('/assets')),
+        hasLength(1),
+      );
+      await _selectDestination(tester, 'Library');
+      expect(
+        find.text('No photos in this album', skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<TickerMode>(
+              find.byKey(
+                const ValueKey('photos-destination-ticker-1'),
+                skipOffstage: false,
+              ),
+            )
+            .enabled,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<ExcludeFocus>(
+              find.byKey(
+                const ValueKey('photos-destination-focus-1'),
+                skipOffstage: false,
+              ),
+            )
+            .excluding,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<ExcludeSemantics>(
+              find.byKey(
+                const ValueKey('photos-destination-semantics-1'),
+                skipOffstage: false,
+              ),
+            )
+            .excluding,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find.byKey(
+                const ValueKey('photos-destination-pointer-1'),
+                skipOffstage: false,
+              ),
+            )
+            .ignoring,
+        isTrue,
+      );
+      await _selectDestination(tester, 'Albums');
+      expect(find.text('No photos in this album'), findsOneWidget);
+      expect(
+        requests.where((request) => request.url.path.endsWith('/assets')),
+        hasLength(1),
+      );
+      await tester.tap(find.text('Back to Albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('Home album 20'), findsOneWidget);
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.tap(find.text('Load more albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('Home album 21'), findsOneWidget);
+      final albumRequests = requests
+          .where((request) => request.url.path.endsWith('/albums'))
+          .toList();
+      expect(albumRequests, hasLength(3));
+      expect(
+        albumRequests.map((request) => request.url.queryParameters['cursor']),
+        [null, 'albums-page-2', 'albums-page-3'],
+      );
+
+      await _selectDestination(tester, 'Library');
+      final returnedScroll = find.descendant(
+        of: find.byKey(const ValueKey('photos-library-scroll')),
+        matching: find.byType(Scrollable),
+      );
       expect(
         tester.state<ScrollableState>(returnedScroll).position.pixels,
         libraryOffset,
@@ -146,7 +303,15 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(
-        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+        tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const ValueKey('photos-library-scroll')),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position
+            .pixels,
         libraryOffset,
       );
 
@@ -159,14 +324,19 @@ void main() {
       );
       expect(find.text('Library for Alex'), findsNothing);
       expect(find.text('Library for Bea'), findsOneWidget);
+      expect(find.text('Home album 21'), findsNothing);
       expect(
         tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
         0,
       );
       await _selectDestination(tester, 'Albums');
+      expect(find.text('Load albums'), findsOneWidget);
       await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
-      expect(requests, hasLength(2));
+      expect(
+        requests.where((request) => request.url.host == 'second.example.org'),
+        hasLength(1),
+      );
       expect(requests.last.url.host, 'second.example.org');
       expect(requests.last.url.queryParameters['filter'], 'owned');
       semantics.dispose();
@@ -174,6 +344,72 @@ void main() {
       client.close();
     },
   );
+
+  testWidgets('signed_in_library_account_menu_can_sign_out_last_account', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final fixture = await _phone(tester);
+    final client = MockClient((_) async => http.Response('{}', 404));
+    await _start(
+      tester,
+      fixture,
+      client,
+      libraryContentBuilder: _library,
+      sessions: [fixture.alex],
+    );
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out of Photos?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settle(
+      tester,
+      done: () => find.text('Library for Alex').evaluate().isEmpty,
+    );
+
+    expect(find.byTooltip('Account'), findsNothing);
+    client.close();
+  });
+
+  testWidgets('signed_in_library_announces_failed_account_switch_once', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final semantics = tester.ensureSemantics();
+    final fixture = await _phone(tester);
+    final client = MockClient((_) async => http.Response('{}', 404));
+    await _start(
+      tester,
+      fixture,
+      client,
+      libraryContentBuilder: _library,
+      failRestoreAccount: fixture.bea.record.accountKey,
+    );
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bea on $_secondServer'));
+    await settle(
+      tester,
+      done: () => find
+          .text("Couldn't recheck this account. It wasn't switched.")
+          .evaluate()
+          .isNotEmpty,
+    );
+    final notice = find.text(
+      "Couldn't recheck this account. It wasn't switched.",
+    );
+    expect(notice, findsOneWidget);
+    expect(tester.getSemantics(notice).flagsCollection.isLiveRegion, isTrue);
+    expect(find.text('Library for Alex'), findsOneWidget);
+    expect(find.text('Library for Bea'), findsNothing);
+
+    semantics.dispose();
+    client.close();
+  });
 }
 
 Future<_AppFixture> _phone(WidgetTester tester) async {
@@ -209,14 +445,19 @@ Future<void> _start(
   _AppFixture fixture,
   http.Client client, {
   Widget Function(AccountSession session)? libraryContentBuilder,
+  List<AccountSession>? sessions,
+  String? failRestoreAccount,
 }) async {
   await tester.pumpWidget(
     StubeApp(
       httpClient: client,
       openStorage: fixture.phone.open,
       secrets: fixture.phone.secrets,
-      createSessions: (base) =>
-          _Sessions(base, fixture.phone.secrets, [fixture.alex, fixture.bea]),
+      createSessions: (base) => _Sessions(
+        base,
+        fixture.phone.secrets,
+        sessions ?? [fixture.alex, fixture.bea],
+      )..failRestoreAccount = failRestoreAccount,
       libraryContentBuilder: libraryContentBuilder,
     ),
   );
@@ -229,6 +470,7 @@ Future<void> _start(
 }
 
 Widget _library(AccountSession session) => ListView.builder(
+  key: const ValueKey<String>('photos-library-scroll'),
   itemCount: 80,
   itemBuilder: (_, index) => SizedBox(
     height: 80,
