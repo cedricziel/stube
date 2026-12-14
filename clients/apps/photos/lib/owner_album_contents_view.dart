@@ -58,11 +58,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _assets = <PhotosTimelineBucketItem>[];
   final _thumbnails = <String, ImageProvider>{};
   final _requestedThumbnails = <String>{};
+  final _deniedBeforePageRequest = <String, int>{};
+  final _awaitingThumbnailAuthorization = <String>{};
   bool _loading = true;
   bool _waitingForDeadline = false;
+  bool _hasLoadedContents = false;
   bool _accessLost = false;
   StubeProblem? _error;
   int _generation = 0;
+  int _pageRequestId = 0;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -125,6 +129,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
     if (_loading && _assets.isNotEmpty) return;
     final generation = _generation;
+    final pageRequestId = ++_pageRequestId;
     setState(() {
       _loading = true;
       _waitingForDeadline = false;
@@ -138,18 +143,23 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         onAuthenticationFailure: widget.onAuthenticationFailure,
       ).listAlbumAssets(albumId: widget.album.id, limit: _pageSize);
       if (!_current(generation)) return;
+      final visibleItems = page.items.where((item) {
+        final deniedAt = _deniedBeforePageRequest[item.id];
+        return deniedAt == null || pageRequestId > deniedAt;
+      }).toList();
       final thumbnailGeneration = ++_generation;
       setState(() {
         _assets
           ..clear()
-          ..addAll(page.items);
+          ..addAll(visibleItems);
         _thumbnails.clear();
         _requestedThumbnails.clear();
+        _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
         _loading = false;
       });
-      for (final asset in page.items) {
+      for (final asset in visibleItems) {
         unawaited(_loadThumbnail(asset, thumbnailGeneration));
       }
     } on Object catch (error) {
@@ -172,6 +182,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _assets.clear();
         _thumbnails.clear();
         _requestedThumbnails.clear();
+        _deniedBeforePageRequest.clear();
+        _awaitingThumbnailAuthorization.clear();
+        _hasLoadedContents = false;
       }
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
@@ -213,7 +226,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         bytes.add(chunk);
       }
       if (!_current(generation)) return;
-      setState(() => _thumbnails[asset.id] = MemoryImage(bytes.takeBytes()));
+      setState(() {
+        _deniedBeforePageRequest.remove(asset.id);
+        _awaitingThumbnailAuthorization.remove(asset.id);
+        _thumbnails[asset.id] = MemoryImage(bytes.takeBytes());
+      });
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem ? error : null;
@@ -229,11 +246,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _assets.clear();
             _thumbnails.clear();
             _requestedThumbnails.clear();
+            _deniedBeforePageRequest.clear();
+            _awaitingThumbnailAuthorization.clear();
+            _hasLoadedContents = false;
             _accessLost = true;
             _error = problem;
           });
         } else {
           setState(() {
+            _deniedBeforePageRequest[asset.id] = _pageRequestId;
+            _awaitingThumbnailAuthorization.add(asset.id);
             _assets.removeWhere((item) => item.id == asset.id);
             _thumbnails.remove(asset.id);
             _requestedThumbnails.remove(asset.id);
@@ -309,7 +331,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             onRetry: _accessLost ? null : _retry,
             now: widget.now ?? DateTime.now,
           ),
-        if (_assets.isEmpty && error == null && !_loading)
+        if (_hasLoadedContents && _assets.isEmpty && error == null && !_loading)
           const StubeEmptyState(
             title: 'No photos in this album',
             description: 'Photos added to this album will appear here.',
@@ -327,7 +349,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                         id: asset.id,
                         caption: asset.id,
                         thumb: _thumbnails[asset.id],
-                        thumbhash: asset.thumbhash,
+                        thumbhash:
+                            _awaitingThumbnailAuthorization.contains(asset.id)
+                            ? null
+                            : asset.thumbhash,
                         video: asset.kind == 'video',
                       ),
                   ],

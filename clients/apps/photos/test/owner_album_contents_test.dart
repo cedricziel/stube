@@ -89,7 +89,7 @@ void main() {
     'updated_at': '2026-01-01T00:00:00Z',
   };
 
-  Map<String, Object?> asset(String id) => {
+  Map<String, Object?> asset(String id, {String? thumbhash}) => {
     'archived': false,
     'favourite': false,
     'has_motion': false,
@@ -97,6 +97,7 @@ void main() {
     'kind': 'photo',
     'taken_local': '2026-01-01T00:00:00',
     'thumb_v': 'v1',
+    'thumbhash': ?thumbhash,
   };
 
   http.Response page(List<Map<String, Object?>> items, {String? cursor}) =>
@@ -241,7 +242,10 @@ void main() {
     final twoRequested = Completer<void>();
     final oneDenied = Completer<http.Response>();
     final twoDenied = Completer<http.Response>();
+    final recoveryThumbnail = Completer<http.Response>();
+    final recoveryRequested = Completer<void>();
     var contentsCalls = 0;
+    var twoThumbnailCalls = 0;
     final onePath =
         '/assets/${_assetId('one').split(':').last}/thumbnail/thumb';
     final twoPath =
@@ -261,8 +265,13 @@ void main() {
         return oneDenied.future;
       }
       if (request.url.path.endsWith(twoPath)) {
-        twoRequested.complete();
-        return twoDenied.future;
+        twoThumbnailCalls++;
+        if (twoThumbnailCalls == 1) {
+          twoRequested.complete();
+          return twoDenied.future;
+        }
+        recoveryRequested.complete();
+        return recoveryThumbnail.future;
       }
       return http.Response.bytes([1], 200);
     });
@@ -297,12 +306,39 @@ void main() {
     expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
     expect(find.text('Refreshing album contents'), findsOneWidget);
 
-    refreshing.complete(page([asset('sibling'), asset('new')]));
+    refreshing.complete(
+      page([asset('two', thumbhash: 'AQID'), asset('sibling'), asset('new')]),
+    );
     await settle(tester);
     expect(find.bySemanticsLabel(_assetId('sibling')), findsOneWidget);
     expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
     expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
     expect(find.byType(StubeLoading), findsNothing);
+
+    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.pump();
+    await settle(tester);
+    await tester.runAsync(() => recoveryRequested.future);
+    final withheld = tester
+        .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
+        .sections
+        .single
+        .items
+        .singleWhere((item) => item.id == _assetId('two'));
+    expect(withheld.thumbhash, isNull);
+    expect(withheld.thumb, isNull);
+    recoveryThumbnail.complete(http.Response.bytes([1, 2, 3], 200));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    final authorized = tester
+        .widget<StubeMediaGrid>(find.byType(StubeMediaGrid))
+        .sections
+        .single
+        .items
+        .singleWhere((item) => item.id == _assetId('two'));
+    expect(authorized.thumbhash, 'AQID');
+    expect(authorized.thumb, isNotNull);
     client.close();
   });
 
@@ -441,7 +477,7 @@ void main() {
       }
       if (request.url.path.endsWith('/assets')) {
         contentsCalls++;
-        return page([asset('one')]);
+        return page([]);
       }
       return http.Response.bytes([1], 200);
     });
@@ -460,6 +496,7 @@ void main() {
 
     expect(contentsCalls, 0);
     expect(find.text('Try again later'), findsOneWidget);
+    expect(find.text('No photos in this album'), findsNothing);
     final retry = find.widgetWithText(TextButton, 'Retry');
     expect(tester.widget<TextButton>(retry).onPressed, isNull);
 
@@ -468,7 +505,7 @@ void main() {
     expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
     await tapAndSettle(tester, find.text('Retry'));
     expect(contentsCalls, 1);
-    expect(find.bySemanticsLabel(_assetId('one')), findsOneWidget);
+    expect(find.text('No photos in this album'), findsOneWidget);
     client.close();
   });
 
