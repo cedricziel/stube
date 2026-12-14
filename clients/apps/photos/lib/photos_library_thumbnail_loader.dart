@@ -4,12 +4,17 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
 /// Opens a thumbnail byte stream; `PhotosLibraryClient.getAssetThumbnail`.
+///
+/// The loader cancels [transfer] to stop the call and holds the request's slot
+/// until `transfer.released` completes.
 typedef PhotosThumbnailFetch = Future<Stream<List<int>>> Function({
   required String assetId,
   required String thumbV,
+  required ThumbnailTransfer transfer,
 });
 
 /// Why a thumbnail has no image.
@@ -48,12 +53,14 @@ class _Job {
 
   final PhotosTimelineBucketItem item;
   final int generation;
+  final transfer = ThumbnailTransfer();
   bool cancelled = false;
   StreamSubscription<List<int>>? subscription;
   final finished = Completer<void>();
 
   void cancel() {
     cancelled = true;
+    transfer.cancel();
     final cancelling = subscription?.cancel();
     if (cancelling == null) return;
     unawaited(cancelling.catchError((Object _) {}).whenComplete(_finish));
@@ -176,6 +183,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   void _cancelAll() {
     for (final entry in _entries.values) {
       entry.job?.cancel();
+      _evictImage(entry.image);
     }
     _entries.clear();
     _queue.clear();
@@ -184,7 +192,13 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   bool _drop(String assetId) {
     final entry = _entries.remove(assetId);
     entry?.job?.cancel();
+    _evictImage(entry?.image);
     return entry != null;
+  }
+
+  /// Takes a decoded image the loader handed out out of the shared image cache.
+  void _evictImage(MemoryImage? image) {
+    if (image != null) unawaited(image.evict().catchError((Object _) => false));
   }
 
   void _enqueue(PhotosTimelineBucketItem item) {
@@ -212,6 +226,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
       final stream = await _fetch(
         assetId: job.item.id,
         thumbV: job.item.thumbV,
+        transfer: job.transfer,
       );
       if (job.cancelled) {
         await stream.listen(null).cancel();
@@ -230,6 +245,9 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     } on Object catch (e) {
       error = e;
     }
+    // The slot is the transport's, not the stream's: hold it until the SDK
+    // reports that nothing of this call remains open.
+    await job.transfer.released;
     _inFlight--;
     if (!_stale(job)) _settle(job, bytes, error);
     _pump();
@@ -240,12 +258,15 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     final entry = _entries[id];
     if (entry == null || entry.job != job) return;
     entry.job = null;
-    if (error is StateError) {
+    if (error is StateError ||
+        error is http.RequestAbortedException ||
+        error is OwnerAlbumThumbnailRequestDeferred) {
       _entries.remove(id);
       return;
     }
     if (error != null) {
       entry.failure = _classify(error);
+      if (entry.failure is PhotosThumbnailRemoved) _evictImage(entry.image);
     } else if (bytes.isEmpty) {
       entry.failure = const PhotosThumbnailRetryable(null);
     } else {
