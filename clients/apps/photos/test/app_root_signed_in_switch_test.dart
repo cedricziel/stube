@@ -2138,6 +2138,39 @@ void main() {
     expect(restored.signOutCalls, 1);
   });
 
+  testWidgets('terminal_album_auth_failure_drains_after_rejected_switch', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    await start(tester, [alex, bea]);
+    await picker(tester);
+    await tester.tap(find.text(label('Bea', _second)));
+    await revalidationStarted(tester, restored.targetStarted);
+
+    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    await screen.onAuthenticationFailure!(alex);
+    expect(restored.signOutCalls, 0);
+
+    restored.targetResult.complete(const RestoreResult(sessions: []));
+    await settle(
+      tester,
+      done: () =>
+          restored.signOutCalls == 1 &&
+          find.text('Sign in').evaluate().isNotEmpty,
+    );
+    expect(restored.signOutCalls, 1);
+    expect(
+      phone.secrets.values.keys,
+      isNot(contains(phone.secretKeyOf(alex.record.accountId))),
+    );
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(bea.record.accountKey)),
+    );
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+  });
+
   testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (
     tester,
   ) async {

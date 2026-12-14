@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -11,6 +13,8 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.httpClient,
     required this.isSessionActive,
     required this.onAuthenticationFailure,
+    required this.retryDeadline,
+    required this.onRetryAfter,
     this.now,
     super.key,
   });
@@ -26,6 +30,12 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Ends the expired account through the app's account-scoped sign-out path.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Current AppRoot-owned retry deadline for this canonical server/account.
+  final DateTime? Function(AccountSession session) retryDeadline;
+
+  /// Remembers the latest Retry-After for this canonical server/account.
+  final void Function(AccountSession session, DateTime deadline) onRetryAfter;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -44,6 +54,38 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _loading = false;
   bool _loadingMore = false;
   int _generation = 0;
+  Timer? _deadlineTimer;
+
+  DateTime get _now => widget.now?.call() ?? DateTime.now();
+  DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
+  Duration? get _remaining {
+    final deadline = _activeDeadline;
+    return deadline == null || !deadline.isAfter(_now)
+        ? null
+        : deadline.difference(_now);
+  }
+
+  void _watchDeadline() {
+    _deadlineTimer?.cancel();
+    if (_remaining == null) return;
+    _deadlineTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return timer.cancel();
+      setState(() {});
+      if (_remaining == null) timer.cancel();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+  }
+
+  @override
+  void dispose() {
+    _deadlineTimer?.cancel();
+    super.dispose();
+  }
 
   bool _current(int generation, AccountSession session) =>
       mounted &&
@@ -52,6 +94,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       widget.isSessionActive(session);
 
   Future<void> _loadFirstPage() async {
+    if (_remaining != null) return;
     final generation = ++_generation;
     setState(() {
       _started = true;
@@ -66,6 +109,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   Future<void> _loadNextPage() async {
+    if (_remaining != null) return;
     final cursor = _failedCursor ?? _nextCursor;
     if (cursor == null || _loadingMore) return;
     final generation = _generation;
@@ -82,6 +126,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     bool replace = false,
   }) async {
     final session = widget.session;
+    if (_remaining != null) return;
     try {
       final page = await OwnerAlbumListClient(
         session: session,
@@ -110,6 +155,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             );
       final accessDenied = problem.type == 'urn:stube:problem:forbidden';
       final authenticationFailed = problem.status == 401;
+      final retryAfter = problem.retryAfter;
+      if (retryAfter != null && retryAfter > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(retryAfter));
+        WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+      }
       setState(() {
         if (accessDenied || authenticationFailed) {
           _albums.clear();
@@ -129,20 +179,31 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
       tooltip: 'Refresh albums',
-      onPressed: _loadingMore || error != null ? null : _loadFirstPage,
+      onPressed: _loadingMore || error != null || _remaining != null
+          ? null
+          : _loadFirstPage,
       icon: const Icon(Icons.refresh),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
+    final remaining = _remaining;
     if (!_started) {
       return Align(
         alignment: AlignmentDirectional.centerStart,
-        child: TextButton(
-          onPressed: _loadFirstPage,
-          child: const Text('Load albums'),
-        ),
+        child: remaining == null
+            ? TextButton(
+                onPressed: _loadFirstPage,
+                child: const Text('Load albums'),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Try again later'),
+                  TextButton(onPressed: null, child: const Text('Retry')),
+                ],
+              ),
       );
     }
     if (_loading) return const StubeLoading(label: 'Loading albums');
@@ -157,7 +218,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             now: widget.now ?? DateTime.now,
           ),
           if (error.type == 'urn:stube:problem:forbidden')
-            TextButton(onPressed: _loadFirstPage, child: const Text('Retry')),
+            TextButton(
+              onPressed: remaining == null ? _loadFirstPage : null,
+              child: const Text('Retry'),
+            ),
         ],
       );
     }
@@ -183,6 +247,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             now: widget.now ?? DateTime.now,
           ),
         if (error == null &&
+            remaining == null &&
             !_loadingMore &&
             (_nextCursor != null || _failedCursor != null))
           TextButton(

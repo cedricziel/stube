@@ -85,6 +85,8 @@ void main() {
     bool Function(AccountSession session)? isSessionActive,
     Future<void> Function(AccountSession session)? onAuthenticationFailure,
     DateTime Function()? now,
+    DateTime? Function(AccountSession session)? retryDeadline,
+    void Function(AccountSession session, DateTime deadline)? onRetryAfter,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: StubeTheme.light(),
@@ -94,6 +96,8 @@ void main() {
         isSessionActive: isSessionActive ?? (_) => true,
         onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
         now: now,
+        retryDeadline: retryDeadline,
+        onRetryAfter: onRetryAfter,
       ),
     ),
   );
@@ -213,6 +217,87 @@ void main() {
     expect(find.text('Family'), findsNothing);
     expect(find.text('Sign in required'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
+    client.close();
+  });
+
+  testWidgets('retry_after_is_scoped_to_account_across_rebuilds', (
+    tester,
+  ) async {
+    final deadlines = <String, DateTime>{};
+    final alex = await session(tester, account: 'stube:identity:account:alex');
+    final bea = await session(tester, account: 'stube:identity:account:bea');
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response(
+        jsonEncode({
+          'type': 'urn:stube:problem:forbidden',
+          'title': 'Denied',
+          'status': 403,
+        }),
+        403,
+        headers: {
+          'content-type': 'application/problem+json',
+          'retry-after': '30',
+        },
+      );
+    });
+    DateTime? deadline(AccountSession value) =>
+        deadlines[value.record.accountKey];
+    void remember(AccountSession value, DateTime valueDeadline) {
+      deadlines.update(
+        value.record.accountKey,
+        (old) => old.isAfter(valueDeadline) ? old : valueDeadline,
+        ifAbsent: () => valueDeadline,
+      );
+    }
+
+    await pump(
+      tester,
+      alex,
+      client,
+      now: tester.binding.clock.now,
+      retryDeadline: deadline,
+      onRetryAfter: remember,
+    );
+    await loadAlbums(tester);
+    await settle(tester);
+    expect(requests, 1);
+    final retryButton = find.ancestor(
+      of: find.text('Retry'),
+      matching: find.byType(TextButton),
+    );
+    expect(tester.widget<TextButton>(retryButton).onPressed, isNull);
+
+    await pump(
+      tester,
+      bea,
+      client,
+      now: tester.binding.clock.now,
+      retryDeadline: deadline,
+      onRetryAfter: remember,
+    );
+    await loadAlbums(tester);
+    await settle(tester);
+    expect(requests, 2);
+
+    await pump(
+      tester,
+      alex,
+      client,
+      now: tester.binding.clock.now,
+      retryDeadline: deadline,
+      onRetryAfter: remember,
+    );
+    expect(
+      requests,
+      2,
+      reason: 'Alex remains gated after the widget is recreated',
+    );
+    await tester.pump(const Duration(seconds: 31));
+    await loadAlbums(tester);
+    await settle(tester);
+    expect(requests, 3);
     client.close();
   });
 

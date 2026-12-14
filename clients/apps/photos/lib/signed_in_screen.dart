@@ -23,6 +23,8 @@ class SignedInScreen extends StatelessWidget {
     this.isSessionActive,
     this.onAuthenticationFailure,
     this.now,
+    this.retryDeadline,
+    this.onRetryAfter,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -44,6 +46,12 @@ class SignedInScreen extends StatelessWidget {
 
   /// Clock used by album retry countdowns, with wall time as the default.
   final DateTime Function()? now;
+
+  /// Latest session-scoped owner album retry deadline.
+  final DateTime? Function(AccountSession session)? retryDeadline;
+
+  /// Records a server retry deadline for this account and server.
+  final void Function(AccountSession session, DateTime deadline)? onRetryAfter;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -122,6 +130,8 @@ class SignedInScreen extends StatelessWidget {
                         httpClient: httpClient!,
                         isSessionActive: isSessionActive!,
                         onAuthenticationFailure: onAuthenticationFailure!,
+                        retryDeadline: retryDeadline ?? (_) => null,
+                        onRetryAfter: onRetryAfter ?? (_, _) {},
                         now: now,
                       ),
                     ],
