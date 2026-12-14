@@ -24,22 +24,23 @@ const _waiting = StubeProblem(
 );
 const _tooLarge = StubeProblem(
   type: 'urn:stube:problem:photos:library-too-large',
-  title: 'This library is too large to show',
+  title: 'Library too large',
   status: 503,
-  detail: 'Open it from the web app instead.',
+  detail: 'This library has more photos than the app can show.',
 );
 
-Widget _host(
-  Widget child, {
-  Size size = const Size(390, 844),
-  double textScale = 1,
-}) => MediaQuery(
-  data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
-  child: MaterialApp(
-    theme: StubeTheme.light(),
-    home: Scaffold(body: child),
-  ),
+Widget _host(Widget child) => MaterialApp(
+  theme: StubeTheme.light(),
+  home: Scaffold(body: child),
 );
+
+void _sizeView(WidgetTester tester, Size size, double textScale) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearAllTestValues);
+}
 
 Widget _view(
   PhotosLibraryStatus status, {
@@ -71,7 +72,7 @@ void main() {
     );
 
     expect(find.text('No photos yet'), findsOneWidget);
-    expect(find.byType(ButtonStyleButton), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
   });
 
   testWidgets('photos_library_status_disabled_differs_from_empty', (
@@ -83,7 +84,7 @@ void main() {
 
     expect(find.text('Photos is turned off'), findsOneWidget);
     expect(find.text('No photos yet'), findsNothing);
-    expect(find.byType(ButtonStyleButton), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
   });
 
   testWidgets('photos_library_status_denied_never_offers_retry', (
@@ -95,7 +96,7 @@ void main() {
 
     expect(find.text('No access to this library'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
-    expect(find.byType(ButtonStyleButton), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
   });
 
   testWidgets('photos_library_status_too_large_is_not_empty_or_retryable', (
@@ -105,10 +106,10 @@ void main() {
       _host(_view(const PhotosLibraryTooLarge(_tooLarge), onRetry: () {})),
     );
 
-    expect(find.text('This library is too large to show'), findsOneWidget);
+    expect(find.text('Library too large'), findsOneWidget);
     expect(find.text('No photos yet'), findsNothing);
     expect(find.byType(StubeEmptyState), findsNothing);
-    expect(find.byType(ButtonStyleButton), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
   });
 
   testWidgets('photos_library_status_retryable_calls_retry_once', (
@@ -158,7 +159,7 @@ void main() {
     );
 
     expect(find.text('Retry in 30 s'), findsOneWidget);
-    await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+    await tester.tap(find.byType(FilledButton));
     expect(retries, 0);
 
     clock = clock.add(const Duration(seconds: 31));
@@ -197,30 +198,51 @@ void main() {
 
   for (final entry in _variants.entries) {
     for (final layout in <(String, Size, double)>[
-      ('narrow with double text', const Size(320, 568), 2),
-      ('phone', const Size(390, 844), 1),
+      ('compact', const Size(320, 640), 2),
+      ('normal', const Size(390, 844), 1),
     ]) {
       testWidgets(
         'photos_library_status_${entry.key.replaceAll(' ', '_')}_lays_out_'
-        '${layout.$1.replaceAll(' ', '_')}',
+        '${layout.$1}',
         (tester) async {
+          _sizeView(tester, layout.$2, layout.$3);
           var retries = 0;
+          Size? seenSize;
+          double? seenScale;
           await tester.pumpWidget(
             _host(
-              _view(entry.value, onRetry: () => retries++),
-              size: layout.$2,
-              textScale: layout.$3,
+              Builder(
+                builder: (context) {
+                  seenSize = MediaQuery.sizeOf(context);
+                  seenScale = MediaQuery.textScalerOf(context).scale(10) / 10;
+                  return _view(entry.value, onRetry: () => retries++);
+                },
+              ),
             ),
           );
 
+          expect(seenSize, layout.$2);
+          expect(seenScale, layout.$3);
           expect(tester.takeException(), isNull);
-          final retry = find.text('Retry');
+          if (entry.value is PhotosLibraryTooLarge) {
+            expect(find.text('Library too large'), findsOneWidget);
+            expect(find.text('No photos yet'), findsNothing);
+          }
+          final retry = find.widgetWithText(FilledButton, 'Retry');
           if (entry.value is PhotosLibraryRetryable) {
-            await tester.ensureVisible(retry);
+            final box = tester.getRect(retry);
+            final viewport = Offset.zero & layout.$2;
+            expect(
+              viewport.contains(box.topLeft) &&
+                  viewport.contains(box.bottomRight),
+              isTrue,
+              reason: 'Retry sits inside the viewport',
+            );
             await tester.tap(retry);
             expect(retries, 1);
           } else {
-            expect(retry, findsNothing);
+            expect(find.text('Retry'), findsNothing);
+            expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
           }
         },
       );
