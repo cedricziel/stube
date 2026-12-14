@@ -74,8 +74,9 @@ int _widthOf(PhotosTimelineBucketItem item) =>
 /// Waits for each tile's decoded frame and checks it is the asset's own.
 Future<void> _expectOwnFrames(
   WidgetTester tester,
-  Iterable<PhotosTimelineBucketItem> items,
-) async {
+  Iterable<PhotosTimelineBucketItem> items, {
+  int widthOffset = 0,
+}) async {
   RawImage rawOf(PhotosTimelineBucketItem item) => tester.widget<RawImage>(
     find.descendant(of: _tile(item), matching: find.byType(RawImage)),
   );
@@ -97,7 +98,11 @@ Future<void> _expectOwnFrames(
   for (final item in items) {
     final frame = rawOf(item).image;
     expect(frame, isNotNull, reason: 'tile ${_widthOf(item)} decoded');
-    expect(frame!.width, _widthOf(item), reason: 'tile shows its own frame');
+    expect(
+      frame!.width,
+      widthOffset + _widthOf(item),
+      reason: 'tile shows its own frame',
+    );
   }
 }
 
@@ -124,9 +129,15 @@ class _Store implements SecretStore {
 /// Answers every request at once: a PNG, or the problem chosen for that asset
 /// and version.
 class _Transport extends http.BaseClient {
-  _Transport(this.failures);
+  _Transport(this.failures, this.widthOffset);
 
   final Map<String, StubeProblem> failures;
+
+  /// Added to every asset's width, so another account's frames differ.
+  final int widthOffset;
+
+  /// Requests for `uuid|version` wait here until completed.
+  final holds = <String, Completer<void>>{};
   final demanded = <String>[];
   var open = 0;
   var maxOpen = 0;
@@ -148,10 +159,14 @@ class _Transport extends http.BaseClient {
       }
     }
 
-    final failure = failures['$uuid|${request.url.queryParameters['v']}'];
+    final key = '$uuid|${request.url.queryParameters['v']}';
+    await holds[key]?.future;
+    final failure = failures[key];
     if (failure == null) {
       return http.StreamedResponse(
-        body(_pngWide(int.parse(uuid.substring(uuid.length - 12)))),
+        body(
+          _pngWide(widthOffset + int.parse(uuid.substring(uuid.length - 12))),
+        ),
         200,
       );
     }
@@ -180,6 +195,7 @@ class _Source {
 
   static Future<_Source> create([
     Map<String, StubeProblem> failures = const {},
+    int widthOffset = 0,
   ]) async {
     final temp = await Directory.systemTemp.createTemp('month-thumbnails');
     addTearDown(() => temp.delete(recursive: true));
@@ -218,7 +234,7 @@ class _Source {
       ),
       server: origin,
     );
-    final transport = _Transport(failures);
+    final transport = _Transport(failures, widthOffset);
     return _Source._(
       transport,
       PhotosLibraryClient(
@@ -282,6 +298,12 @@ class _Harness {
   final removed = <PhotosTimelineBucketItem>[];
   var reauthentications = 0;
 
+  /// Callbacks in the order the screen saw them.
+  final events = <String>[];
+
+  /// Runs inside `onReauthenticate`.
+  void Function()? onReauthenticateHook;
+
   /// Runs inside `onRemoved`, as the screen's handler would.
   void Function(PhotosTimelineBucketItem item)? onRemovedHook;
   final _rebuild = ValueNotifier<int>(0);
@@ -302,9 +324,14 @@ class _Harness {
           loader: loader,
           onRemoved: (item) {
             removed.add(item);
+            events.add('removed:${_widthOf(item)}');
             onRemovedHook?.call(item);
           },
-          onReauthenticate: () => reauthentications++,
+          onReauthenticate: () {
+            reauthentications++;
+            events.add('reauth');
+            onReauthenticateHook?.call();
+          },
         ),
       ),
     ),
@@ -459,7 +486,7 @@ void main() {
     final old = [for (final i in items) h.loader.imageFor(i)! as MemoryImage];
     expect(old.every(_cached), isTrue, reason: 'the tiles decoded them');
 
-    final fakeB = (await tester.runAsync(_Source.create))!;
+    final fakeB = (await tester.runAsync(() => _Source.create(const {}, 100)))!;
     h.loader.reset(accountKey: 'b', fetch: fakeB.fetch);
     await _settle(tester, h);
 
@@ -474,7 +501,7 @@ void main() {
       expect(old.any((o) => identical(o, image)), isFalse);
       expect(identical(_thumb(tester, item), image), isTrue);
     }
-    await _expectOwnFrames(tester, items);
+    await _expectOwnFrames(tester, items, widthOffset: 100);
   });
 
   testWidgets('month_thumbnails_never_disposes_the_loader', (tester) async {
@@ -561,26 +588,28 @@ void main() {
     );
 
     for (final key in ['a', 'b']) {
-      testWidgets('month_thumbnails_reset_inside_on_removed_drops_stale_events'
-          '_${key == 'a' ? 'same' : 'other'}_account', (tester) async {
-        final failures = {
-          _key(items[0], 'v1'): _problem(_forbidden, 403),
-          _key(items[1], 'v1'): _problem(_notFound, 404),
-          _key(items[2], 'v1'): _problem(_unauthenticated, 401),
-        };
-        final fresh = await source(tester, {
-          _key(items[0], 'v1'): _problem(_forbidden, 403),
-        });
-        final h = await _mount(tester, items, failures, true, (h) {
-          h.onRemovedHook = (item) {
-            h.onRemovedHook = null;
-            h.loader.reset(accountKey: key, fetch: fresh.fetch);
+      testWidgets(
+        'month_thumbnails_reset_inside_on_removed_drops_stale_removals'
+        '_${key == 'a' ? 'same' : 'other'}_account',
+        (tester) async {
+          final failures = {
+            _key(items[0], 'v1'): _problem(_forbidden, 403),
+            _key(items[1], 'v1'): _problem(_notFound, 404),
           };
-        });
+          final fresh = await source(tester, {
+            _key(items[0], 'v1'): _problem(_forbidden, 403),
+          });
+          final h = await _mount(tester, items, failures, true, (h) {
+            h.onRemovedHook = (item) {
+              h.onRemovedHook = null;
+              h.loader.reset(accountKey: key, fetch: fresh.fetch);
+            };
+          });
 
-        expect(h.removed, [items[0], items[0]], reason: 'Y never, X again');
-        expect(h.reauthentications, 1, reason: 'none from the old generation');
-      });
+          expect(h.removed, [items[0], items[0]], reason: 'Y never, X again');
+          expect(h.reauthentications, 0);
+        },
+      );
     }
 
     testWidgets('month_thumbnails_swap_inside_on_removed_drops_stale_events', (
@@ -640,4 +669,105 @@ void main() {
     expect(asked.toSet(), visible, reason: 'exactly the visible tiles');
     expect(asked.length, visible.length, reason: 'each once');
   });
+
+  group('dispatch waits for the parent', () {
+    final items = [for (var i = 1; i <= 4; i++) _item(i)];
+
+    Future<void> release(WidgetTester tester, _Harness h, int i) async {
+      h.source.transport.holds.remove(_key(items[i], 'v1'))!.complete();
+      await _settle(tester, h);
+    }
+
+    for (final byReauthentication in [false, true]) {
+      testWidgets('month_thumbnails_successive_completions_before_swap_rebuild_'
+          'forward_nothing_stale${byReauthentication ? '_after_reauth' : ''}', (
+        tester,
+      ) async {
+        final failures = {
+          _key(items[0], 'v1'): byReauthentication
+              ? _problem(_unauthenticated, 401)
+              : _problem(_forbidden, 403),
+          _key(items[1], 'v1'): _problem(_notFound, 404),
+        };
+        final b = (await tester.runAsync(
+          () =>
+              _Source.create({_key(items[2], 'v1'): _problem(_forbidden, 403)}),
+        ))!;
+        final h = await _mount(tester, items, failures, false, (h) {
+          for (final i in [0, 1]) {
+            h.source.transport.holds[_key(items[i], 'v1')] = Completer<void>();
+          }
+          final loaderB = h.loaderFor(b);
+          void swapAndFailAgain() {
+            h.onRemovedHook = null;
+            h.onReauthenticateHook = null;
+            h.loader = loaderB;
+            h.rebuild();
+            // A completes again before the parent rebuilt with B.
+            h.source.transport.holds[_key(items[1], 'v1')]!.complete();
+          }
+
+          h.onRemovedHook = (_) => swapAndFailAgain();
+          h.onReauthenticateHook = swapAndFailAgain;
+        });
+        final stale = h.loader;
+        await release(tester, h, 0);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        await _settle(tester, h);
+
+        expect(h.loader, isNot(same(stale)));
+        expect(
+          h.events.where((e) => e == 'removed:2'),
+          isEmpty,
+          reason: "A's second failure never reaches the parent",
+        );
+        expect(h.events, [
+          byReauthentication ? 'reauth' : 'removed:1',
+          'removed:3',
+        ], reason: "then B's own failure");
+      });
+    }
+
+    testWidgets('month_thumbnails_forwards_reauthentication_before_removals', (
+      tester,
+    ) async {
+      final h = await _mount(tester, items, {
+        _key(items[0], 'v1'): _problem(_forbidden, 403),
+        _key(items[2], 'v1'): _problem(_unauthenticated, 401),
+      }, true);
+
+      expect(h.events, ['reauth', 'removed:1']);
+    });
+  });
+
+  testWidgets(
+    'month_thumbnails_withdrawn_slot_shows_the_neighbours_own_frame',
+    (tester) async {
+      final items = [for (var i = 1; i <= 4; i++) _item(i)];
+      final h = await _mount(tester, items, {
+        _key(items[1], 'v2'): _problem(_forbidden, 403),
+      });
+      await _expectOwnFrames(tester, items);
+      final slot = tester.getTopLeft(_tile(items[1]));
+      final before = tester.widget<RawImage>(
+        find.descendant(of: _tile(items[1]), matching: find.byType(RawImage)),
+      );
+      expect(before.image!.width, _widthOf(items[1]));
+
+      h.items = [items[0], _item(2, thumbV: 'v2'), items[2], items[3]];
+      h.rebuild();
+      await tester.pump();
+      await _settle(tester, h);
+
+      final inSlot = [
+        for (final item in [items[0], items[2], items[3]])
+          if (tester.getTopLeft(_tile(item)) == slot) item,
+      ];
+      expect(inSlot, [items[2]], reason: 'the next asset moved into the slot');
+      await _expectOwnFrames(tester, inSlot);
+    },
+  );
 }
