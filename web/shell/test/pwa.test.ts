@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tokens } from "@stube/tokens";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { OutputBundle, OutputOptions } from "vite";
+import type { Rolldown } from "vite";
 import { webAppManifestPlugin } from "../vite/pwa.ts";
 import type { WebAppManifest } from "../vite/pwa.ts";
 import { buildShell, type BuiltShell } from "./build.ts";
@@ -29,32 +29,16 @@ function temporaryMark(source?: Buffer): string {
   return path;
 }
 
-interface TestPluginContext {
-  emitFile(asset: {
-    readonly type: "asset";
-    readonly name?: string;
-    readonly fileName?: string;
-    readonly source: string | Uint8Array;
-  }): string;
-  getFileName(reference: string): string;
-  error(message: string): never;
-}
+type TestPluginContext = Pick<
+  Rolldown.PluginContext,
+  "emitFile" | "getFileName" | "error"
+>;
 
-type GenerateBundleHandler = (
-  this: TestPluginContext,
-  options: OutputOptions,
-  bundle: OutputBundle,
-  isWrite: boolean,
-) => void | Promise<void>;
+type GenerateBundleHandler = (this: TestPluginContext) => void | Promise<void>;
 
 async function runManifestGenerateBundle(
   markPath: string,
-  emitFile: (asset: {
-    readonly type: "asset";
-    readonly name?: string;
-    readonly fileName?: string;
-    readonly source: string | Uint8Array;
-  }) => string,
+  emitFile: Rolldown.PluginContext["emitFile"],
 ): Promise<void> {
   const plugin = webAppManifestPlugin(markPath);
   const hook = plugin.generateBundle;
@@ -66,10 +50,10 @@ async function runManifestGenerateBundle(
     emitFile,
     getFileName: () => "assets/stube-mark.svg",
     error: (message) => {
-      throw new Error(message);
+      throw new Error(typeof message === "string" ? message : message.message);
     },
   };
-  await handler.call(context, {} as OutputOptions, {} as OutputBundle, false);
+  await handler.call(context);
 }
 
 afterEach(() => {
@@ -116,7 +100,9 @@ describe("web app manifest", () => {
     const mark = readFileSync(
       new URL("../../../docs/design/stube-mark.svg", import.meta.url),
     );
-    const emitFile = vi.fn(() => "mark-reference");
+    const emitFile = vi.fn<Rolldown.PluginContext["emitFile"]>(
+      () => "mark-reference",
+    );
 
     await runManifestGenerateBundle(temporaryMark(mark), emitFile);
 
@@ -134,7 +120,9 @@ describe("web app manifest", () => {
     );
     const changedMark = Buffer.from(mark);
     changedMark[0] = changedMark.readUInt8(0) ^ 1;
-    const emitFile = vi.fn(() => "mark-reference");
+    const emitFile = vi.fn<Rolldown.PluginContext["emitFile"]>(
+      () => "mark-reference",
+    );
 
     await expect(
       runManifestGenerateBundle(temporaryMark(changedMark), emitFile),
@@ -143,7 +131,9 @@ describe("web app manifest", () => {
   });
 
   it("does_not_emit_assets_when_the_legacy_mark_is_missing", async () => {
-    const emitFile = vi.fn(() => "mark-reference");
+    const emitFile = vi.fn<Rolldown.PluginContext["emitFile"]>(
+      () => "mark-reference",
+    );
 
     await expect(
       runManifestGenerateBundle(temporaryMark(), emitFile),
