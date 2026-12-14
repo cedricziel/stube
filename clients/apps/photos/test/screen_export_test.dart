@@ -21,6 +21,7 @@ const _screens = {
   'connected-sign-in',
   'albums',
   'album-contents',
+  'album-still-preview',
   'albums-empty',
 };
 const _size = Size(393, 852);
@@ -102,6 +103,7 @@ void main() {
       });
     } else if (screen == 'albums' ||
         screen == 'album-contents' ||
+        screen == 'album-still-preview' ||
         screen == 'albums-empty') {
       activeSession = await _session(tester, locks);
     }
@@ -165,6 +167,7 @@ void main() {
         }
         break;
       case 'album-contents':
+      case 'album-still-preview':
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
             .onPressed!
@@ -200,6 +203,35 @@ void main() {
           hasLength(3),
           reason: 'synthetic thumbnails are decoded',
         );
+        if (screen == 'album-still-preview') {
+          await tester.tap(
+            find.bySemanticsLabel(
+              'stube:photos:asset:00000000-0000-7000-8000-000000000001',
+            ),
+          );
+          await settle(
+            tester,
+            done: () =>
+                find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+          );
+          final preview = find.byWidgetPredicate(
+            (widget) =>
+                widget is Image && widget.semanticLabel == 'Photo preview',
+          );
+          await settle(
+            tester,
+            done: () {
+              final images = preview
+                  .evaluate()
+                  .map((element) => element.widget)
+                  .whereType<Image>();
+              return images.isNotEmpty &&
+                  tester.binding.imageCache.containsKey(images.first.image);
+            },
+          );
+          expect(find.text('Still preview'), findsOneWidget);
+          expect(find.text('Back to album contents'), findsOneWidget);
+        }
         break;
     }
 
