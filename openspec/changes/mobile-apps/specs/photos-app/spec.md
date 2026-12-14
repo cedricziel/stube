@@ -131,6 +131,74 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
 - **THEN** the app reloads the album and shows "Changed elsewhere, try again"
 
+### Requirement: Owner album contents
+
+The signed-in Photos app SHALL load album pages and thumbnails through the account-bound `stube_core` SDK path using the active `AccountSession`. It SHALL display only server-returned assets and preserve the Photos API's existing owner-only authorization across clients and surfaces. It SHALL make no reads for guest or link sessions and SHALL NOT persist album pages, thumbnail copies, or validators.
+
+#### Scenario: Open or refresh owner contents without conditional support
+
+- **WHEN** the person opens or refreshes an owner album with the current generated contents client
+- **THEN** the app fetches the first page unconditionally without `If-None-Match`, ignores any album-detail revision ETag for contents, and follows fresh cursors for subsequent pages
+
+#### Scenario: Open contents from the active owner's list
+
+- **WHEN** a signed-in owner opens one of the albums returned by that account's owner list
+- **THEN** the app requests `GET /albums/{id}/assets` through generated `PhotosApi.listAlbumAssets`, requests each next page with the returned cursor, displays server-returned assets in order, and loads visible previews through `PhotosApi.getAssetThumbnail` using the same account-bound SDK session
+
+#### Scenario: Empty owner album contents
+
+- **WHEN** the contents endpoint returns no assets and no next cursor
+- **THEN** the app shows a standalone empty album state and a usable Back to Albums control
+
+#### Scenario: Album contents are denied or unavailable
+
+- **WHEN** the contents endpoint answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the app displays no contents or thumbnails, shows that the album is unavailable, and offers Back to Albums
+
+#### Scenario: Guest or link session cannot load owner album contents
+
+- **WHEN** the current app session is a guest or link session rather than the signed-in owner account
+- **THEN** the app makes no album-contents or thumbnail request and shows no cached album contents
+
+#### Scenario: Retry a failed contents page
+
+- **WHEN** a later cursor page fails with a retryable problem after earlier pages loaded
+- **THEN** the app retains the visible pages and failed cursor, and Retry requests that same cursor before appending the returned page
+
+#### Scenario: Return to Albums
+
+- **WHEN** the person activates Back to Albums from album contents
+- **THEN** the app returns to the owner album list without issuing another contents request
+
+#### Scenario: Owner loses album access while contents are open
+
+- **WHEN** a contents page request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the app immediately clears that album's visible contents and cursor, shows that the album is unavailable, and offers Back to Albums
+
+#### Scenario: Switch albums while contents are loading
+
+- **WHEN** the person deliberately opens another album under the same active `AccountSession` before the current page or thumbnail answers
+- **THEN** the app immediately clears the prior album's contents, cursor, and rendered thumbnails before requesting the chosen replacement, and ignores every late page or thumbnail response for the album left
+
+#### Scenario: Switch accounts while contents are loading
+
+- **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
+- **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
+
+### Requirement: Conditional owner page validators remain live and exact
+
+A future supported conditional page response MAY reuse only a live body matching the exact active session, album, query, and page. Its validator and body SHALL be discarded together on Back, disposal, album change, or account change; neither is persisted. During an active request, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.
+
+#### Scenario: Reuse a supported conditional response only with its live page
+
+- **WHEN** a future supported contents endpoint and SDK return 304 for a page whose body remains live in memory for the exact active session, album, query, and page
+- **THEN** the app reuses only that matching in-memory page
+
+#### Scenario: Fetch unconditionally when a conditional response is unusable
+
+- **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
+- **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
+
 ### Requirement: Search
 
 The app SHALL search the household's photos through the core search endpoint restricted to the `photos/asset` type and show results in the media grid.
