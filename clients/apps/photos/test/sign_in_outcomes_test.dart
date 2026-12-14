@@ -322,7 +322,10 @@ void main() {
       await followHome(tester);
       await pumpApp(tester);
       browser.answer = FakeBrowser.close;
-      await attempt(tester, 'Sign-in was cancelled.');
+      const said =
+          "Sign-in didn't complete. Try again if you still want to sign in.";
+      await attempt(tester, said);
+      expect(text(said), findsOneWidget);
       expect(
         stored()['pendingServer'],
         home,
@@ -370,18 +373,24 @@ void main() {
       await followHome(tester);
       await pumpApp(tester);
       browser.answer = FakeBrowser.close;
-      await attempt(tester, 'Sign-in was cancelled.');
+      const said =
+          "Sign-in didn't complete. Try again if you still want to sign in.";
+      await attempt(tester, said);
+      expect(text(said), findsOneWidget);
       browser.gate = Completer<void>();
 
       await tester.tap(signIn());
       await tester.pump();
 
-      expect(text('Sign-in was cancelled.'), findsNothing);
+      expect(browser.opened, hasLength(2), reason: 'the retry started');
+      expect(text(said), findsNothing);
+      expect(tester.widget<FilledButton>(signIn()).onPressed, isNull);
       browser.gate!.complete();
-      await settle(
-        tester,
-        done: () => text('Sign-in was cancelled.').evaluate().isNotEmpty,
-      );
+      await settle(tester, done: () => text(said).evaluate().isNotEmpty);
+      await elapse(tester);
+
+      expect(text(said), findsOneWidget);
+      expect(tester.widget<FilledButton>(signIn()).onPressed, isNotNull);
     });
   });
 
