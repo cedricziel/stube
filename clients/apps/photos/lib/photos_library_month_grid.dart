@@ -1,0 +1,223 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// Presents one already-loaded Library month in server order.
+///
+/// The caller owns loading, request limits, authorization, retries and image
+/// cache lifetime. This widget only groups the supplied items and lays them out.
+class PhotosLibraryMonthGrid extends StatelessWidget {
+  /// Creates the presentation for one loaded month.
+  const PhotosLibraryMonthGrid({
+    required this.bucketKey,
+    required this.items,
+    this.imageForAsset,
+    this.onThumbnailDemand,
+    super.key,
+  });
+
+  /// The server key identifying the loaded month, formatted as `YYYY-MM`.
+  final String bucketKey;
+
+  /// Items in the order supplied by the Photos timeline endpoint.
+  final List<PhotosTimelineBucketItem> items;
+
+  /// Returns an image already owned by the month loader, if one is available.
+  final ImageProvider? Function(PhotosTimelineBucketItem item)? imageForAsset;
+
+  /// Asks the month loader for a thumbnail when a tile enters the lazy grid.
+  ///
+  /// This can be called again after a tile is rebuilt or remounted; the caller
+  /// owns request deduplication and all cache state.
+  final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final localizations = MaterialLocalizations.of(context);
+    final dayGroups = _groupByLocalDay(items);
+    final monthLabel = localizations.formatMonthYear(_monthFromKey(bucketKey));
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactHeading =
+            constraints.maxHeight.isFinite && constraints.maxHeight < 420;
+        final columns = constraints.maxWidth < 360 ? 2 : 3;
+        return CustomScrollView(
+          slivers: <Widget>[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  tokens.space5,
+                  tokens.space4,
+                  tokens.space5,
+                  tokens.space2,
+                ),
+                child: Text(
+                  monthLabel,
+                  key: const ValueKey('photos-library-month-heading'),
+                  style: compactHeading
+                      ? Theme.of(context).textTheme.titleMedium
+                      : Theme.of(context).textTheme.headlineSmall,
+                  softWrap: true,
+                ),
+              ),
+            ),
+            for (final group in dayGroups) ...<Widget>[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    tokens.space5,
+                    tokens.space4,
+                    tokens.space5,
+                    tokens.space2,
+                  ),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      localizations.formatFullDate(group.day),
+                      style: Theme.of(context).textTheme.titleSmall,
+                      softWrap: true,
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    childAspectRatio: 1,
+                    mainAxisSpacing: tokens.space1,
+                    crossAxisSpacing: tokens.space1,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _PhotosLibraryTile(
+                      item: group.items[index],
+                      thumb: imageForAsset?.call(group.items[index]),
+                      onThumbnailDemand: onThumbnailDemand,
+                      dayLabel: localizations.formatFullDate(group.day),
+                    ),
+                    childCount: group.items.length,
+                  ),
+                ),
+              ),
+            ],
+            SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PhotosLibraryDayGroup {
+  _PhotosLibraryDayGroup(this.day);
+
+  final DateTime day;
+  final List<PhotosTimelineBucketItem> items = [];
+}
+
+List<_PhotosLibraryDayGroup> _groupByLocalDay(
+  List<PhotosTimelineBucketItem> items,
+) {
+  final groups = <DateTime, _PhotosLibraryDayGroup>{};
+  for (final item in items) {
+    final day = _localDay(item.takenLocal);
+    groups.putIfAbsent(day, () => _PhotosLibraryDayGroup(day)).items.add(item);
+  }
+  return groups.values.toList(growable: false);
+}
+
+DateTime _localDay(String takenLocal) {
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(takenLocal);
+  if (match == null) {
+    throw FormatException('takenLocal must start with a local calendar date');
+  }
+  final year = int.parse(match[1]!);
+  final month = int.parse(match[2]!);
+  final day = int.parse(match[3]!);
+  final localDay = DateTime(year, month, day);
+  if (localDay.year != year || localDay.month != month || localDay.day != day) {
+    throw FormatException('takenLocal contains an invalid local calendar date');
+  }
+  return localDay;
+}
+
+DateTime _monthFromKey(String key) {
+  final match = RegExp(r'^(\d{4})-(\d{2})$').firstMatch(key);
+  if (match == null) {
+    throw FormatException('timeline bucket key must be YYYY-MM');
+  }
+  final year = int.parse(match[1]!);
+  final month = int.parse(match[2]!);
+  final localMonth = DateTime(year, month);
+  if (localMonth.year != year || localMonth.month != month) {
+    throw FormatException('timeline bucket key contains an invalid month');
+  }
+  return localMonth;
+}
+
+class _PhotosLibraryTile extends StatefulWidget {
+  const _PhotosLibraryTile({
+    required this.item,
+    required this.dayLabel,
+    this.thumb,
+    this.onThumbnailDemand,
+  });
+
+  final PhotosTimelineBucketItem item;
+  final String dayLabel;
+  final ImageProvider? thumb;
+  final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+
+  @override
+  State<_PhotosLibraryTile> createState() => _PhotosLibraryTileState();
+}
+
+class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
+  @override
+  void initState() {
+    super.initState();
+    _requestMountedThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(_PhotosLibraryTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id ||
+        oldWidget.item.thumbV != widget.item.thumbV ||
+        oldWidget.onThumbnailDemand != widget.onThumbnailDemand) {
+      _requestMountedThumbnail();
+    }
+  }
+
+  void _requestMountedThumbnail() {
+    final asset = widget.item;
+    final demand = widget.onThumbnailDemand;
+    if (demand == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) demand(asset);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final caption = item.kind == 'video'
+        ? '${widget.dayLabel}, video'
+        : widget.dayLabel;
+    final mediaItem = StubeMediaItem(
+      id: item.id,
+      caption: caption,
+      thumb: widget.thumb,
+      thumbhash: item.thumbhash,
+      video: item.kind == 'video',
+    );
+    return Semantics(
+      label: caption,
+      image: item.kind == 'photo',
+      child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+    );
+  }
+}
