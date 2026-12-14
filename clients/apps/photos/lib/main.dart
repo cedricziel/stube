@@ -37,6 +37,7 @@ class StubeApp extends StatefulWidget {
     this.selectionRead,
     this.selectionAfterWrite,
     this.now,
+    this.libraryContentBuilder,
     this.themeMode = ThemeMode.system,
     super.key,
   });
@@ -77,6 +78,9 @@ class StubeApp extends StatefulWidget {
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
+
+  /// Optional signed-in Library content; production leaves it unset until loaded content exists.
+  final Widget Function(AccountSession session)? libraryContentBuilder;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -124,6 +128,7 @@ class _StubeAppState extends State<StubeApp> {
         selectionRead: widget.selectionRead,
         selectionAfterWrite: widget.selectionAfterWrite,
         now: widget.now,
+        libraryContentBuilder: widget.libraryContentBuilder,
       ),
     );
   }

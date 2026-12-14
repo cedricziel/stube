@@ -187,6 +187,7 @@ class AppRoot extends StatefulWidget {
     this.selectionRead,
     this.selectionAfterWrite,
     this.now,
+    this.libraryContentBuilder,
     super.key,
   });
 
@@ -227,6 +228,9 @@ class AppRoot extends StatefulWidget {
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
+
+  /// Optional Library slot used by an integrating signed-in Photos shell.
+  final Widget Function(AccountSession session)? libraryContentBuilder;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -1783,6 +1787,7 @@ class AppRootState extends State<AppRoot> {
           notice: notice,
           accountChoices: accountChoices,
           busy: _saving,
+          libraryContentBuilder: widget.libraryContentBuilder,
         ),
     };
   }

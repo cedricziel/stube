@@ -4,6 +4,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
+import 'photos_library_navigation.dart';
 import 'touch_target.dart';
 
 /// A saved account offered by the signed-in account picker.
@@ -28,6 +29,7 @@ class SignedInScreen extends StatelessWidget {
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
+    this.libraryContentBuilder,
     this.busy = false,
     super.key,
   });
@@ -62,6 +64,9 @@ class SignedInScreen extends StatelessWidget {
   /// Accounts available from the saved account restore.
   final List<SignedInAccountChoice> accountChoices;
 
+  /// Optional signed-in Library content. Unset until a real content loader is available.
+  final Widget Function(AccountSession session)? libraryContentBuilder;
+
   /// Whether an account action is already running.
   final bool busy;
 
@@ -71,6 +76,32 @@ class SignedInScreen extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final name = session.record.name?.trim();
     final serverName = session.server.info.name.trim();
+    final albums =
+        httpClient == null ||
+            isSessionActive == null ||
+            onAuthenticationFailure == null
+        ? null
+        : OwnerAlbumsSection(
+            key: ObjectKey(session),
+            session: session,
+            httpClient: httpClient!,
+            isSessionActive: isSessionActive!,
+            onAuthenticationFailure: onAuthenticationFailure!,
+            retryDeadline: retryDeadline ?? (_) => null,
+            onRetryAfter: onRetryAfter ?? (_, _) {},
+            now: now,
+          );
+    if (libraryContentBuilder case final buildLibrary?) {
+      if (albums case final ownerAlbums?) {
+        return PhotosLibraryNavigation(
+          key: ObjectKey(session),
+          library: buildLibrary(session),
+          albums: SingleChildScrollView(child: ownerAlbums),
+          accountName: name ?? '',
+          onAccount: () => _pickAccount(context),
+        );
+      }
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Photos')),
       body: SafeArea(
@@ -118,23 +149,10 @@ class SignedInScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (httpClient != null &&
-                    isSessionActive != null &&
-                    onAuthenticationFailure != null)
+                if (albums case final ownerAlbums?)
                   StubeSettingsGroup(
                     title: 'Albums',
-                    children: <Widget>[
-                      OwnerAlbumsSection(
-                        key: ObjectKey(session),
-                        session: session,
-                        httpClient: httpClient!,
-                        isSessionActive: isSessionActive!,
-                        onAuthenticationFailure: onAuthenticationFailure!,
-                        retryDeadline: retryDeadline ?? (_) => null,
-                        onRetryAfter: onRetryAfter ?? (_, _) {},
-                        now: now,
-                      ),
-                    ],
+                    children: <Widget>[ownerAlbums],
                   ),
                 StubeSettingsGroup(
                   title: 'Backup',
