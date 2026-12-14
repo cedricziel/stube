@@ -12,6 +12,9 @@ void main() {
   late Directory temp;
   late _Store store;
   late AccountSession session;
+  late DateTime now;
+  late http.Client tokenClient;
+  late Future<http.Response> Function(http.Request) tokenResponse;
   OwnerAlbumContentsClient client(
     http.Client transport, {
     bool Function()? isCurrent,
@@ -25,7 +28,10 @@ void main() {
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('owner-album-contents');
+    now = DateTime(2026, 1, 1);
     store = _Store();
+    tokenResponse = (_) async => http.Response('{}', 500);
+    tokenClient = MockClient((request) => tokenResponse(request));
     final server = Server(
       origin: Uri.parse('https://photos.example.test'),
       info: ServerInfo(name: 'Photos', version: '1', modules: const {}),
@@ -37,12 +43,15 @@ void main() {
       tokenEndpoint: Uri.parse('https://photos.example.test/token'),
       clientId: 'stube-app',
       lockDirectory: temp,
+      httpClient: tokenClient,
+      clock: () => now,
+      leeway: Duration.zero,
     );
     await tokens.adopt(
       TokenSet(
         accessToken: 'active-token',
         refreshToken: 'refresh-token',
-        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        expiresAt: now.add(const Duration(hours: 1)),
         scopes: const ['openid'],
       ),
       const SignedInAccount(
@@ -61,7 +70,10 @@ void main() {
     );
   });
 
-  tearDown(() => temp.delete(recursive: true));
+  tearDown(() async {
+    tokenClient.close();
+    await temp.delete(recursive: true);
+  });
 
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
@@ -277,6 +289,114 @@ void main() {
     await body.close();
   });
 
+  test('thumbnail_send_deadline_is_checked_after_token_preflight', () async {
+    final preflight = Completer<void>();
+    final releasePreflight = Completer<void>();
+    store.blockNextRead(preflight, releasePreflight);
+    tokenResponse = (_) async => http.Response(
+      jsonEncode({
+        'access_token': 'refreshed-access',
+        'refresh_token': 'rotated-refresh',
+        'expires_in': 3600,
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+    var deadlineActive = false;
+    var thumbnailSends = 0;
+    final contents = client(
+      MockClient((_) async {
+        thumbnailSends++;
+        return http.Response.bytes([1, 2, 3], 200);
+      }),
+    );
+
+    now = session.tokens.accessTokenExpiresAt!.add(const Duration(seconds: 1));
+    final pending = contents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'thumb',
+      canSendRequest: () => !deadlineActive,
+    );
+    await preflight.future;
+    deadlineActive = true;
+    releasePreflight.complete();
+    await expectLater(
+      pending,
+      throwsA(isA<OwnerAlbumThumbnailRequestDeferred>()),
+    );
+    expect(thumbnailSends, 0);
+
+    deadlineActive = false;
+    final recovered = await contents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'thumb',
+      canSendRequest: () => !deadlineActive,
+    );
+    expect(await recovered.expand((bytes) => bytes).toList(), [1, 2, 3]);
+    expect(thumbnailSends, 1);
+  });
+
+  test('thumbnail_auth_replay_is_blocked_by_retry_deadline', () async {
+    final refreshStarted = Completer<void>();
+    final refreshResponse = Completer<http.Response>();
+    tokenResponse = (_) {
+      refreshStarted.complete();
+      return refreshResponse.future;
+    };
+    var deadlineActive = false;
+    var thumbnailSends = 0;
+    var authFailures = 0;
+    final contents = client(
+      MockClient((_) async {
+        thumbnailSends++;
+        if (thumbnailSends == 1) {
+          return http.Response(
+            '{"type":"urn:stube:problem:unauthenticated",'
+            '"title":"Sign in required","status":401}',
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        return http.Response.bytes([4, 5, 6], 200);
+      }),
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+
+    final pending = contents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'thumb',
+      canSendRequest: () => !deadlineActive,
+    );
+    await refreshStarted.future;
+    deadlineActive = true;
+    refreshResponse.complete(
+      http.Response(
+        jsonEncode({
+          'access_token': 'replayed-access',
+          'refresh_token': 'replayed-refresh',
+          'expires_in': 3600,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+    await expectLater(
+      pending,
+      throwsA(isA<OwnerAlbumThumbnailRequestDeferred>()),
+    );
+    expect(thumbnailSends, 1);
+    expect(authFailures, 0);
+
+    deadlineActive = false;
+    final recovered = await contents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'thumb',
+      canSendRequest: () => !deadlineActive,
+    );
+    expect(await recovered.expand((bytes) => bytes).toList(), [4, 5, 6]);
+    expect(thumbnailSends, 2);
+  });
+
   test('denied_owner_contents_and_thumbnail_are_not_retried', () async {
     var requests = 0;
     final contents = client(
@@ -313,14 +433,33 @@ Map<String, Object?> _asset(String id) => {
 };
 
 class _Store implements SecretStore {
-  @override
-  Future<String?> read(String key) async => null;
+  final values = <String, String>{};
+  Completer<void>? _readStarted;
+  Completer<void>? _releaseRead;
+
+  void blockNextRead(Completer<void> started, Completer<void> release) {
+    _readStarted = started;
+    _releaseRead = release;
+  }
 
   @override
-  Future<void> write(String key, String value) async {}
+  Future<String?> read(String key) async {
+    final started = _readStarted;
+    final release = _releaseRead;
+    if (started != null && release != null) {
+      _readStarted = null;
+      _releaseRead = null;
+      started.complete();
+      await release.future;
+    }
+    return values[key];
+  }
 
   @override
-  Future<void> delete(String key) async {}
+  Future<void> write(String key, String value) async => values[key] = value;
+
+  @override
+  Future<void> delete(String key) async => values.remove(key);
 }
 
 class _HeldResponseClient extends http.BaseClient {

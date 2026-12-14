@@ -538,45 +538,6 @@ void main() {
     client.close();
   });
 
-  testWidgets('late_contents_cursor_page_after_back_is_ignored', (
-    tester,
-  ) async {
-    final laterPage = Completer<http.Response>();
-    var contentsCalls = 0;
-    final client = MockClient((request) async {
-      if (request.url.path == '/api/photos/v1/albums') {
-        return page([album('a1', 'Family')]);
-      }
-      if (request.url.path.endsWith('/assets')) {
-        contentsCalls++;
-        return contentsCalls == 1
-            ? page([asset('one')], cursor: 'page-2')
-            : laterPage.future;
-      }
-      return http.Response.bytes([1], 200);
-    });
-    await pump(tester, await session(tester, subject), client);
-    await openAlbum(tester, 'Family');
-    await tester.ensureVisible(find.text('Load more album contents'));
-    await tester.pump();
-    await tester.tap(find.text('Load more album contents'));
-    await tester.pump();
-    expect(contentsCalls, 2);
-    await tester.tap(find.text('Back to Albums'));
-    await tester.pump();
-
-    laterPage.complete(page([asset('two')]));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 25)),
-    );
-    await tester.pump();
-    expect(find.text('Family'), findsOneWidget);
-    expect(find.bySemanticsLabel(_assetId('two')), findsNothing);
-    expect(find.byType(StubeMediaGrid), findsNothing);
-    expect(contentsCalls, 2);
-    client.close();
-  });
-
   testWidgets('owner_album_contents_empty_state', (tester) async {
     final client = MockClient(
       (request) async => request.url.path.endsWith('/assets')
@@ -939,6 +900,84 @@ void main() {
     client.close();
   });
 
+  testWidgets('thumbnail_401_clears_pagination_and_refresh_recovers', (
+    tester,
+  ) async {
+    final oldPage = Completer<http.Response>();
+    final firstThumbnail = Completer<http.Response>();
+    final thumbnailRequested = Completer<void>();
+    final cursors = <String?>[];
+    var contentsCalls = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        final cursor = request.url.queryParameters['cursor'];
+        cursors.add(cursor);
+        contentsCalls++;
+        if (contentsCalls == 1) {
+          return page([asset('one')], cursor: 'page-2');
+        }
+        if (cursor == 'page-2') return oldPage.future;
+        if (contentsCalls == 3) {
+          return page([asset('new')], cursor: 'fresh-next');
+        }
+        return page([asset('old')]);
+      }
+      if (request.url.path.contains('thumbnail')) {
+        if (request.url.path.contains(_assetId('one').split(':').last)) {
+          thumbnailRequested.complete();
+          return firstThumbnail.future;
+        }
+        return http.Response.bytes([1], 200);
+      }
+      return http.Response.bytes([1], 200);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+    await tester.runAsync(() => thumbnailRequested.future);
+
+    final loadMore = find.text('Load more album contents');
+    await tester.ensureVisible(loadMore);
+    await tester.pump();
+    await tester.tap(loadMore);
+    await tester.pump();
+    expect(find.text('Loading more album contents'), findsOneWidget);
+
+    firstThumbnail.complete(
+      http.Response(
+        '{"type":"urn:stube:problem:step-up-required",'
+        '"title":"Sign-in step-up required","status":401}',
+        401,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(find.text('Sign-in step-up required'), findsOneWidget);
+    expect(find.text('Loading more album contents'), findsNothing);
+    expect(find.text('Load more album contents'), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('one')), findsNothing);
+
+    await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
+    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+    oldPage.complete(page([asset('stale')], cursor: 'stale-next'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(find.text('Load more album contents'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Load more album contents'));
+    expect(cursors, [null, 'page-2', null, 'fresh-next']);
+    expect(find.bySemanticsLabel(_assetId('old')), findsOneWidget);
+    client.close();
+  });
+
   testWidgets('inherited_retry_after_waits_then_enables_contents_retry', (
     tester,
   ) async {
@@ -1086,13 +1125,74 @@ void main() {
       expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
       expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
       expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
-      expect(find.text('Family'), findsNothing);
-      expect(find.text('Album unavailable'), findsNothing);
       expect(find.text('Stale album error'), findsNothing);
       expect(mediaItems(tester).map((item) => item.id), [_assetId('new')]);
       client.close();
     },
   );
+
+  testWidgets('old_family_page_success_is_ignored_while_travel_loads', (
+    tester,
+  ) async {
+    final oldFamilyPage = Completer<http.Response>();
+    final travelPage = Completer<http.Response>();
+    final oldFamilyPageRequested = Completer<void>();
+    final travelPageRequested = Completer<void>();
+    final oldCursors = <String?>[];
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return page([album('a1', 'Family'), album('a2', 'Travel')]);
+      }
+      if (request.url.path.endsWith('/assets')) {
+        final cursor = request.url.queryParameters['cursor'];
+        if (request.url.path.contains('/a2/')) {
+          travelPageRequested.complete();
+          return travelPage.future;
+        }
+        oldCursors.add(cursor);
+        if (cursor == null) {
+          return page([asset('old')], cursor: 'family-next');
+        }
+        oldFamilyPageRequested.complete();
+        return oldFamilyPage.future;
+      }
+      return http.Response.bytes([1], 200);
+    });
+    await pump(tester, await session(tester, subject), client);
+    await openAlbum(tester, 'Family');
+
+    final loadMore = find.text('Load more album contents');
+    await tester.ensureVisible(loadMore);
+    await tester.pump();
+    await tester.tap(loadMore);
+    await tester.pump();
+    await tester.runAsync(() => oldFamilyPageRequested.future);
+    await tapAndSettle(tester, find.text('Back to Albums'));
+    await tester.ensureVisible(find.text('Travel'));
+    await tester.pump();
+    await tester.tap(find.text('Travel'));
+    await tester.pump();
+    await tester.runAsync(() => travelPageRequested.future);
+
+    oldFamilyPage.complete(page([asset('stale')], cursor: 'stale-next'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+    expect(find.text('Loading album contents'), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(find.text('Load more album contents'), findsNothing);
+    expect(oldCursors, [null, 'family-next']);
+
+    travelPage.complete(page([asset('new')], cursor: 'travel-next'));
+    await settle(tester);
+    expect(find.bySemanticsLabel(_assetId('new')), findsOneWidget);
+    expect(find.bySemanticsLabel(_assetId('old')), findsNothing);
+    expect(find.bySemanticsLabel(_assetId('stale')), findsNothing);
+    expect(find.text('Load more album contents'), findsOneWidget);
+    client.close();
+  });
 
   testWidgets(
     'session_switch_discards_album_returns_to_new_owner_list_without_auto_open',

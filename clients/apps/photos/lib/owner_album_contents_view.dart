@@ -270,8 +270,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   ) async {
     if (!_requestedThumbnails.add(asset.id) || !_current(generation)) return;
     if (_remaining != null) {
-      _deferredThumbnails[asset.id] = (asset: asset, generation: generation);
-      _watchDeadline();
+      _deferThumbnail(asset, generation);
       return;
     }
     try {
@@ -285,6 +284,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             assetId: asset.id,
             variant: 'thumb',
             version: asset.thumbV,
+            canSendRequest: () => _remaining == null,
           );
       if (!_current(generation)) {
         await _discardStream(stream);
@@ -301,11 +301,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _awaitingThumbnailAuthorization.remove(asset.id);
         _thumbnails[asset.id] = MemoryImage(bytes.takeBytes());
       });
+    } on OwnerAlbumThumbnailRequestDeferred {
+      _deferThumbnail(asset, generation);
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem ? error : null;
       if (problem == null) return;
-      if (problem.type == 'urn:stube:problem:derivative-unavailable') {
+      if (problem.type == 'urn:stube:problem:derivative-unavailable' &&
+          problem.status == 404) {
         // The authorized asset exists; only this derived representation is pending.
         // Keep any prior authorization quarantine until a successful thumbnail read.
       } else if (problem.status == 401 ||
@@ -322,6 +325,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             _deferredThumbnails.clear();
             _awaitingThumbnailAuthorization.clear();
             _hasLoadedContents = false;
+            _loading = false;
+            _loadingMore = false;
+            _waitingForDeadline = false;
+            _nextCursor = null;
+            _failedCursor = null;
+            _failedFirstPage = false;
             _accessLost = true;
             _error = problem;
           });
@@ -342,6 +351,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         if (mounted) setState(() {});
       }
     }
+  }
+
+  void _deferThumbnail(PhotosTimelineBucketItem asset, int generation) {
+    if (!_current(generation)) return;
+    if (_remaining == null) {
+      _requestedThumbnails.remove(asset.id);
+      unawaited(_loadThumbnail(asset, generation));
+      return;
+    }
+    _deferredThumbnails[asset.id] = (asset: asset, generation: generation);
+    _watchDeadline();
   }
 
   Future<void> _discardStream(Stream<List<int>> stream) async {
