@@ -150,9 +150,9 @@ Requires: photos group 13 ("Albums")
 
 ## 21. stube_photos: albums and NativeModule (scope `app-photos`)
 
-Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); mobile-apps group 36 ("Photos app: owner album list")
+Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); mobile-apps group 36 ("Photos app: owner album list (scope `app-photos`)")
 
-- [ ] 21.1 Create albums from selection, rename with `ifMatch`, add/remove assets, and delete; failing tests `create_album_from_selection`, `album_create_retry_creates_one`, `readonly_album_add_shows_forbidden`, `rename_precondition_failed_reloads`.
+- [ ] 21.1 Create albums from selection, rename with `ifMatch`, add/remove assets, read and paginate album contents from `GET /albums/{id}/assets`, and delete. The contents read is gated on shipped Photos 13.2a and owner-list group 36; this preserves the existing group 21 gates above for its mutations and `PhotosNativeModule`; failing tests `create_album_from_selection`, `album_create_retry_creates_one`, `readonly_album_add_shows_forbidden`, `rename_precondition_failed_reloads`, `album_contents_loads_cursor_pages`.
 - [ ] 21.2 `PhotosNativeModule` implementing `NativeModule` (group 22) for id `photos`, handling module-relative routes `/asset/{id}` and `/album/{id}` of the module-qualified surface routes; failing tests `photos_module_routes_asset_to_viewer`, `photos_module_contract_range_matches_bridge`.
 
 ## 22. stube_module: NativeModule contract (scope `sdk`)
@@ -270,8 +270,6 @@ Each landed item names its pull request and the tests that prove it on `main`, u
 
 ## 36. Photos app: owner album list (scope `app-photos`)
 
-Requires: photos group 20 ("OpenAPI and Dart client"); mobile-apps group 35 ("Photos app: servers, accounts and sign-in")
+Group 36 is an approved capability-level sequencing exception; it intentionally has no group-level `Requires:` line because the repository checker can express only whole-group dependencies. It is ready only after the owner-only Photos 13.1d `GET /albums?filter=owned` route has shipped, the generated paginated Dart `PhotosApi.listAlbums` and `listAlbumsAll` methods are present in shipped `stube_api`, and the signed-in account context (#754) and account-switch path (#756) have shipped using the existing `AccountSessions.restore` and `restoreAccount` APIs. These are task and capability prerequisites; this does not claim that all of Photos group 20.2 or mobile-apps group 35 has shipped. Group 36 does not wait on mobile-apps groups 10–34 or group 21. It covers album metadata only. Album contents remain separate in group 21.1, gated by this owner list and shipped Photos 13.2a; group 21 retains its existing Photos and object-resolution gates.
 
-Group 36 is numbered last like group 35: its `Requires:` line sets its order, and it does not wait on mobile-apps groups 10–34 or group 21. Start only after Photos 13.1d and 20.2 have shipped, including the generated Dart owner-list endpoint, and the signed-in session path in group 35 has shipped. This task covers album metadata only. Album contents remain separate in group 21.1 and stay gated by the existing Photos group 13 dependency, which includes shipped Photos 13.2a, and this owner-list task. Group 21 retains its existing gates for mutations and `PhotosNativeModule`.
-
-- [ ] 36.1 Show only the signed-in account owner's albums from `GET /albums?filter=owned`, using the generated paginated Dart client; handle empty results, denied access, retryable failures, active access revocation, and discard in-flight pages after an account switch. Prove in `albums_list_screen_test.dart` with `loads_owner_albums_by_cursor`, `empty_owner_list_shows_empty_state`, `denied_list_shows_problem_and_retry`, `retry_loads_failed_page`, `revocation_removes_album_access`, and `account_switch_discards_stale_page`.
+- [ ] 36.1 Show only the signed-in account owner's albums from `GET /albums?filter=owned`, using the generated paginated Dart client; handle empty results, denied access, retryable failures, active access revocation, and account switches. Prove in `albums_list_screen_test.dart` with `loads_owner_albums_by_cursor`, `empty_owner_list_shows_standalone_state_without_create_affordance`, `denied_list_shows_problem_and_retry`, `retry_loads_failed_page`, `revocation_removes_album_access`, `account_switch_clears_pages_and_cursor_before_first_page`, and `late_old_page_after_switch_is_ignored`.

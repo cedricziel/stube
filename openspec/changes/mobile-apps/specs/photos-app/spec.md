@@ -89,7 +89,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: Empty owner album list
 
 - **WHEN** the owner-list endpoint returns no albums
-- **THEN** the app shows the empty Albums state and offers the existing create flow
+- **THEN** the app shows a usable standalone empty Albums state with no create affordance until album creation has shipped
 
 #### Scenario: Owner-list access denied
 
@@ -109,7 +109,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: Account switch while a page is loading
 
 - **WHEN** the signed-in account changes before an owner-list page answers
-- **THEN** the late page is ignored and cannot appear in the new account's list
+- **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
 
 #### Scenario: Create album from selection
 
