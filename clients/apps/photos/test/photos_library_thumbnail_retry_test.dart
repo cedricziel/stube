@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -377,7 +378,15 @@ void main() {
         retryAfter: const Duration(seconds: 30),
       ),
     };
+    final semantics = tester.ensureSemantics();
     final w = await _mount(tester, items, failures);
+    final node = find.bySemanticsLabel(RegExp(r'^Retry thumbnail, '));
+    SemanticsData data() => tester.getSemantics(node).getSemanticsData();
+
+    // A screen reader hears a button that is unavailable, with no tap action.
+    expect(data().flagsCollection.isButton, isTrue);
+    expect(data().flagsCollection.isEnabled, Tristate.isFalse);
+    expect(data().hasAction(SemanticsAction.tap), isFalse);
 
     expect(_retry, findsOneWidget);
     expect(tester.widget<FilledButton>(_retry).onPressed, isNull);
@@ -390,9 +399,13 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
     expect(tester.widget<FilledButton>(_retry).onPressed, isNotNull);
 
-    await tester.tap(_retry);
+    expect(data().flagsCollection.isEnabled, Tristate.isTrue);
+    expect(data().hasAction(SemanticsAction.tap), isTrue);
+
+    tester.semantics.tap(find.semantics.byLabel(RegExp(r'^Retry thumbnail, ')));
     await _settle(tester, w);
-    expect(w.transport.count(x), 2);
+    expect(w.transport.count(x), 2, reason: 'exactly one fetch');
+    semantics.dispose();
   });
 
   testWidgets('thumbnail_removed_and_reauth_have_no_retry', (tester) async {
