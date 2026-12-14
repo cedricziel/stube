@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  const localAssetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
   late Directory temp;
   late _Store store;
   late AccountSession session;
@@ -64,15 +65,18 @@ void main() {
 
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
+    const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    const globalAssetId = 'stube:photos:asset:$assetUuid';
     final contents = client(
       MockClient((request) async {
         requests.add(request);
-        if (request.url.path.endsWith('/thumbnail/small')) {
+        if (request.url.path ==
+            '/api/photos/v1/assets/$assetUuid/thumbnail/thumb') {
           return http.Response.bytes([1, 2, 3], 200);
         }
         return http.Response(
           jsonEncode({
-            'items': [_asset('asset-1')],
+            'items': [_asset(globalAssetId)],
             'next_cursor': 'next',
           }),
           200,
@@ -85,11 +89,11 @@ void main() {
     await contents.listAlbumAssets(albumId: 'album-1', cursor: page.nextCursor);
     final thumbnail = await contents.getAssetThumbnail(
       assetId: page.items.single.id,
-      variant: 'small',
+      variant: 'thumb',
       version: page.items.single.thumbV,
     );
 
-    expect(page.items.single.id, 'asset-1');
+    expect(page.items.single.id, globalAssetId);
     expect(
       await thumbnail.fold<List<int>>([], (all, bytes) => all..addAll(bytes)),
       [1, 2, 3],
@@ -104,7 +108,44 @@ void main() {
     expect(requests.first.url.path, endsWith('/albums/album-1/assets'));
     expect(requests[1].url.queryParameters['cursor'], 'next');
     expect(requests.first.headers, isNot(contains('if-none-match')));
+    expect(requests.last.method, 'GET');
+    expect(
+      requests.last.url.path,
+      '/api/photos/v1/assets/$assetUuid/thumbnail/thumb',
+    );
+    expect(requests.last.url.queryParameters, {'v': 'revision-1'});
+    expect(requests.last.headers['authorization'], 'Bearer active-token');
   });
+
+  test(
+    'thumbnail_accepts_local_uuid_but_rejects_other_global_resource_types',
+    () async {
+      final requests = <http.Request>[];
+      final contents = client(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes([1], 200);
+        }),
+      );
+      await contents.getAssetThumbnail(
+        assetId: localAssetUuid,
+        variant: 'preview',
+      );
+      await expectLater(
+        contents.getAssetThumbnail(
+          assetId: 'stube:photos:album:$localAssetUuid',
+          variant: 'thumb',
+        ),
+        throwsArgumentError,
+      );
+
+      expect(requests, hasLength(1));
+      expect(
+        requests.single.url.path,
+        '/api/photos/v1/assets/$localAssetUuid/thumbnail/preview',
+      );
+    },
+  );
 
   test(
     'owner_album_open_and_refresh_fetch_first_page_unconditionally',
@@ -197,8 +238,8 @@ void main() {
       isCurrent: () => current,
     );
     final stream = await contents.getAssetThumbnail(
-      assetId: 'asset-1',
-      variant: 'small',
+      assetId: localAssetUuid,
+      variant: 'thumb',
     );
     current = false;
 
@@ -223,8 +264,8 @@ void main() {
       onAuthenticationFailure: (_) async => authFailures++,
     );
     final pending = contents.getAssetThumbnail(
-      assetId: 'asset-1',
-      variant: 'small',
+      assetId: localAssetUuid,
+      variant: 'thumb',
     );
     await Future<void>.delayed(Duration.zero);
     current = false;
@@ -254,7 +295,7 @@ void main() {
       throwsA(isA<StubeProblem>()),
     );
     await expectLater(
-      contents.getAssetThumbnail(assetId: 'asset-1', variant: 'small'),
+      contents.getAssetThumbnail(assetId: localAssetUuid, variant: 'thumb'),
       throwsA(isA<StubeProblem>()),
     );
     expect(requests, 2);

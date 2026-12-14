@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_album_contents_view.dart';
+
 /// A session-scoped, read-only view of albums the active account owns.
 class OwnerAlbumsSection extends StatefulWidget {
   /// Creates the list for the active account and shared HTTP client.
@@ -55,6 +57,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _loading = false;
   bool _loadingMore = false;
   int _generation = 0;
+  PhotosAlbumSummary? _openAlbum;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -107,6 +110,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _loadingMore = false;
     });
     await _requestPage(generation, null, replace: true);
+  }
+
+  void _openOwnerAlbum(PhotosAlbumSummary album) {
+    setState(() => _openAlbum = album);
+  }
+
+  void _returnToAlbums() {
+    setState(() => _openAlbum = null);
   }
 
   Future<void> _loadNextPage() async {
@@ -199,6 +210,21 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   @override
   Widget build(BuildContext context) {
+    final openAlbum = _openAlbum;
+    if (openAlbum != null) {
+      return OwnerAlbumContentsView(
+        key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
+        album: openAlbum,
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isSessionActive: widget.isSessionActive,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        retryDeadline: widget.retryDeadline,
+        onRetryAfter: widget.onRetryAfter,
+        now: widget.now,
+        onBack: _returnToAlbums,
+      );
+    }
     final remaining = _remaining;
     if (!_started) {
       return Align(
@@ -254,6 +280,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
             title: Text(album.title),
             subtitle: Text('${album.count} photos'),
             leading: const Icon(Icons.photo_album_outlined),
+            onTap: () => _openOwnerAlbum(album),
           ),
         if (error != null)
           StubeProblemView(
