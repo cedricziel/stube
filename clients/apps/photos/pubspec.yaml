@@ -12,7 +12,7 @@ dependencies:
   drift: ^2.32.0
   flutter:
     sdk: flutter
-  http: ^1.6.0
+  http: ^1.7.0
   material_ui: ^1.13.0
   path_provider: ^2.1.6
   photo_manager: ^3.12.0
