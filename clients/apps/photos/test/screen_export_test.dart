@@ -27,6 +27,11 @@ const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
 const _fontPath = '/System/Library/Fonts/Supplemental/Arial.ttf';
+const _syntheticThumbnailColors = {
+  '00000000-0000-7000-8000-000000000001': 0xffb5122f,
+  '00000000-0000-7000-8000-000000000002': 0xff99c62c,
+  '00000000-0000-7000-8000-000000000003': 0xffb32bd0,
+};
 
 void main() {
   final output = Platform.environment['PHOTOS_SCREEN_EXPORT_DIR'];
@@ -41,6 +46,16 @@ void main() {
     final loader = FontLoader(_fontFamily)
       ..addFont(Future.value(ByteData.sublistView(font)));
     await loader.load();
+    final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+    if (flutterRoot == null) {
+      fail('Run this exporter through flutter so FLUTTER_ROOT is set.');
+    }
+    final icons = await File(
+      '$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+    ).readAsBytes();
+    await (FontLoader(
+      'MaterialIcons',
+    )..addFont(Future.value(ByteData.sublistView(icons)))).load();
   });
   tearDown(() async {
     await phone.dispose();
@@ -289,11 +304,8 @@ Map<String, Object?> _asset(String id) => {
 Future<Uint8List> _thumbnail(String seed) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
-  final color = seed.hashCode;
-  canvas.drawColor(
-    ui.Color(0xff000000 | (color & 0x00ffffff)),
-    ui.BlendMode.src,
-  );
+  final id = _syntheticThumbnailColors.keys.firstWhere(seed.contains);
+  canvas.drawColor(ui.Color(_syntheticThumbnailColors[id]!), ui.BlendMode.src);
   final paint = ui.Paint()..color = const ui.Color(0xfff5e6ca);
   canvas.drawCircle(const ui.Offset(22, 24), 12, paint);
   canvas.drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
