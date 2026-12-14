@@ -1,0 +1,41 @@
+# Photos getting started
+
+This guide covers Stube Photos **0.1.0, Build 3**.
+
+The images below are synthetic real-widget renders of the shipped Photos UI. They use a fake account at `https://home.example.org`, synthetic albums and generated thumbnails. They are not screenshots from a person's device or account.
+
+## Connect to your Stube server
+
+On **Find your Stube**, enter the address of the Stube server you already use, then choose **Connect**. On the connected sign-in screen, choose **Sign in** to continue through the server's browser sign-in. Return to Photos after signing in.
+
+![Find your Stube server address screen](images/photos-getting-started/find-your-stube.png)
+
+![Connected server sign-in screen](images/photos-getting-started/connected-sign-in.png)
+
+## Switch accounts or sign out
+
+When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to end this phone's Photos session. The confirmation explains that this removes the sign-in and cached media from this phone; backup history on the server stays.
+
+## Open your albums
+
+In the **Albums** section, choose **Load albums** to load albums owned by the signed-in account. After the list appears, the refresh icon reloads it. Choose an album to open its contents; use **Back to Albums** to return, or the refresh icon to reload that album's contents.
+
+![Signed-in screen with synthetic owned albums](images/photos-getting-started/albums.png)
+
+![Synthetic album contents with back and refresh controls](images/photos-getting-started/album-contents.png)
+
+If the list says **No albums yet**, the account has no albums that it owns. This describes server albums; it does not describe the photos in the phone's library.
+
+![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
+
+The **Backup** section currently shows **Photo backup — Not available yet** in this build.
+
+## Regenerate the sample renders
+
+The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
+
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, or `album-contents` for another screen:
+
+```sh
+PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
+```
