@@ -325,34 +325,75 @@ void main() {
       },
     );
 
-    testWidgets('a_locked_account_can_retry_after_other_choices_scroll', (
-      tester,
-    ) async {
-      await startWithBase(tester);
-      final locked = gone('locked');
-      writeSelection(locked.accountKey);
-      var restoreCalls = 0;
-      await pump(
-        tester,
-        RestoreResult(
-          sessions: [
-            for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
-              live(name, name: name),
-          ],
-          unavailable: [
-            UnavailableAccount(locked, UnavailableReason.accountLocked),
-          ],
-        ),
-        onRestore: () => restoreCalls++,
-      );
-      final retry = find.widgetWithText(FilledButton, 'Try again');
-      await tester.ensureVisible(retry);
-      expect(retry.hitTestable(), findsOneWidget);
-      await tester.tap(retry);
-      await settle(tester, done: () => restoreCalls == 2);
-      expect(restoreCalls, 2);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      'a_locked_account_can_retry_after_other_choices_scroll_at_compact_scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await startWithBase(tester);
+        final locked = gone('locked');
+        writeSelection(locked.accountKey);
+        var restoreCalls = 0;
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
+                live(name, name: name),
+            ],
+            unavailable: [
+              UnavailableAccount(locked, UnavailableReason.accountLocked),
+            ],
+          ),
+          onRestore: () => restoreCalls++,
+        );
+        final retry = find.widgetWithText(FilledButton, 'Try again');
+        await tester.ensureVisible(retry);
+        expect(retry.hitTestable(), findsOneWidget);
+        await tester.tap(retry);
+        await settle(tester, done: () => restoreCalls == 2);
+        expect(restoreCalls, 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'other_account_recovery_exit_stays_hit_testable_after_scroll_at_compact_scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await startWithBase(tester);
+        final dan = gone('dan', origin: home);
+        writeSelection(dan.accountKey);
+
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
+                live(name, name: name),
+            ],
+            unavailable: [
+              UnavailableAccount(dan, UnavailableReason.pendingAdopt),
+            ],
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final recoveryExit = find.text('Use a different address');
+        await tester.ensureVisible(recoveryExit);
+        expect(recoveryExit.hitTestable(), findsOneWidget);
+        await tester.tap(recoveryExit);
+        await settle(tester);
+        expect(find.text('Find your Stube'), findsOneWidget);
+      },
+    );
 
     testWidgets('a_label_says_name_then_email_then_the_server', (tester) async {
       await startWithBase(tester);
