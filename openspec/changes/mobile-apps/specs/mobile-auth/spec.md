@@ -224,6 +224,11 @@ When a server revoked an account but its local sign-out token could not be remov
 - **WHEN** an account is successfully adopted in the current run and the person later confirms another sign-out for it
 - **THEN** after the new sign-out marker is saved and the active session is rechecked, Photos invalidates the earlier adoption exception so a later revoked-secret result suppresses the account again
 
+#### Scenario: A later sign-in preserves an existing reauthentication exemption
+
+- **WHEN** a successful adoption releases an account's suppression and another successful sign-in occurs before the earlier sign-out outcome arrives
+- **THEN** the later sign-in preserves the existing exemption, while a newly persisted same-account sign-out still invalidates it
+
 #### Scenario: A failed reauthentication choice save is carried into the next selection save
 
 - **WHEN** a successful sign-in's selection write fails and the person later explicitly opens another account
@@ -234,10 +239,15 @@ When a server revoked an account but its local sign-out token could not be remov
 - **WHEN** a successful reauthentication's selection write fails while an earlier sign-out outcome is still pending, and another app root later records that outcome
 - **THEN** the outcome write carries the release forward using the same sign-out attempt identity across status changes, and a later successful explicit selection persists the release unless a newer sign-out intent superseded it
 
-#### Scenario: A displaced newer intent fences a delayed adoption release
+#### Scenario: A newer fence does not replace the restored chooser identity
 
-- **WHEN** Photos reads Alex's recovery chooser, Alex is successfully adopted, a newer Alex sign-out intent is saved and then displaced by Bea's sign-out marker, and the adoption selection read fails
-- **THEN** the selection file retains Alex's newer attempt ID, so Bea's rollback and Alex's delayed outcome preserve Alex's suppression and require an explicit choice after relaunch
+- **WHEN** Photos reads Alex's chooser A, adopts Alex, saves a newer Alex sign-out intent B, then the adoption selection read fails and B safely rolls back
+- **THEN** rollback is the first successful writer and restores chooser A with fence B; the stale release for A cannot clear it, while a later successful adoption that observed B may clear A
+
+#### Scenario: An older failed release does not replace a newer pending release
+
+- **WHEN** a successful adoption after Alex's newer fence has a failed selection write, then a different root's older-fence read fails after another account's intent displaced the displayed marker
+- **THEN** Photos retains both candidates, applies only the one matching the durable newer fence, and preserves that release until a successful write
 
 #### Scenario: A reauthentication release survives a transient selection read failure
 

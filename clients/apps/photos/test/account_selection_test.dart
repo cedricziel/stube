@@ -393,7 +393,7 @@ void main() {
     });
 
     test(
-      'late_revocation_does_not_suppress_an_account_after_fresh_authentication',
+      'two_successful_sign_ins_keep_the_exemption_for_a_late_revocation',
       () async {
         seed(account: 'bea');
         final oldStore = AccountSelection(file, log: logged.add);
@@ -404,6 +404,7 @@ void main() {
         final replacement = AccountSelection(file, log: logged.add);
         await replacement.load();
         await replacement.selectAfterSignIn('bea');
+        await replacement.selectAfterSignIn('bea');
 
         expect(await oldStore.recordRevokedSignOut(beaAttempt), isFalse);
         final current = await AccountSelection(file, log: logged.add).load();
@@ -412,6 +413,23 @@ void main() {
         expect(current.suppressedAccounts, isEmpty);
         expect(current.revokedAccounts, isEmpty);
         expect(current.authenticatedAccounts, {'bea'});
+
+        final newerAttempt = await replacement.beginSignOut(
+          'bea',
+          'https://home.example.org',
+        );
+        expect(
+          newerAttempt.marker.attemptId,
+          isNot(beaAttempt.marker.attemptId),
+        );
+        expect(await replacement.recordRevokedSignOut(newerAttempt), isTrue);
+        final signedOut = await AccountSelection(file, log: logged.add).load();
+        expect(
+          signedOut.signOutRecovery?.attemptId,
+          newerAttempt.marker.attemptId,
+        );
+        expect(signedOut.suppressedAccounts, {'bea'});
+        expect(signedOut.authenticatedAccounts, isEmpty);
       },
     );
 
@@ -543,6 +561,166 @@ void main() {
       expect(relaunched.authenticatedAccounts, isEmpty);
     });
 
+    test(
+      'a_stale_release_cannot_clear_a_restored_chooser_with_newer_fence',
+      () async {
+        seed(account: 'alex');
+        final initial = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(initial);
+
+        var failReads = false;
+        final afterWriteStarted = Completer<void>();
+        final releaseAfterWrite = Completer<void>();
+        final adoptingRoot = AccountSelection(
+          file,
+          log: logged.add,
+          afterWrite: (_, _) async {
+            afterWriteStarted.complete();
+            await releaseAfterWrite.future;
+          },
+          readFile: (target) async {
+            if (failReads) {
+              throw const FileSystemException('temporary read failure');
+            }
+            return target.readAsString();
+          },
+        );
+        await adoptingRoot.load(); // This root observed Alex's older chooser.
+        final heldWrite = adoptingRoot.followPending(_origin);
+        await afterWriteStarted.future;
+        // The successful SDK adoption happens now. AppRoot queues its selection save behind
+        // this root's post-write observer, before another root commits a newer Alex intent.
+        final adoptionSave = adoptingRoot.selectAfterSignIn('alex');
+
+        final alexRoot = AccountSelection(file, log: logged.add);
+        final newerAlex = await alexRoot.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+
+        failReads = true;
+        releaseAfterWrite.complete();
+        await heldWrite;
+        await expectLater(adoptionSave, throwsA(isA<SelectionUnavailable>()));
+        failReads = false;
+
+        // Rollback is the first successful writer after the unreadable adoption callback.
+        expect(await alexRoot.rollbackSignOut(newerAlex), isTrue);
+        expect(await alexRoot.recordRevokedSignOut(newerAlex), isTrue);
+        final relaunched = await AccountSelection(file, log: logged.add).load();
+        expect(relaunched.signOutRecovery?.accountKey, 'alex');
+        expect(relaunched.signOutRecovery?.attemptId, initial.marker.attemptId);
+        expect(relaunched.suppressedAccounts, {'alex'});
+        expect(relaunched.revokedAccounts, {'alex'});
+        expect(relaunched.authenticatedAccounts, isEmpty);
+        expect(relaunched.signOutFences['alex'], newerAlex.marker.attemptId);
+
+        final coldSignIn = AccountSelection(file, log: logged.add);
+        await coldSignIn.load();
+        expect(
+          coldSignIn.current.signOutRecovery?.attemptId,
+          initial.marker.attemptId,
+        );
+        expect(
+          coldSignIn.current.signOutFences['alex'],
+          newerAlex.marker.attemptId,
+        );
+        await coldSignIn.selectAfterSignIn('alex');
+        final afterFreshAuthentication = await AccountSelection(
+          file,
+          log: logged.add,
+        ).load();
+        expect(afterFreshAuthentication.signOutRecovery, isNull);
+        expect(afterFreshAuthentication.suppressedAccounts, isEmpty);
+        expect(afterFreshAuthentication.authenticatedAccounts, {'alex'});
+        expect(
+          afterFreshAuthentication.signOutFences['alex'],
+          newerAlex.marker.attemptId,
+        );
+      },
+    );
+
+    test(
+      'a_stale_release_candidate_does_not_replace_a_valid_newer_candidate',
+      () async {
+        seed(account: 'alex');
+        final initial = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(initial);
+
+        var failStaleReads = false;
+        final staleWriteStarted = Completer<void>();
+        final releaseStaleWrite = Completer<void>();
+        final staleRoot = AccountSelection(
+          file,
+          log: logged.add,
+          afterWrite: (_, _) async {
+            if (!staleWriteStarted.isCompleted) {
+              staleWriteStarted.complete();
+              await releaseStaleWrite.future;
+            }
+          },
+          readFile: (target) async {
+            if (failStaleReads) {
+              throw const FileSystemException('temporary read failure');
+            }
+            return target.readAsString();
+          },
+        );
+        await staleRoot.load();
+        final heldWrite = staleRoot.followPending(_origin);
+        await staleWriteStarted.future;
+        final staleAdoptionSave = staleRoot.selectAfterSignIn('alex');
+
+        final alexRoot = AccountSelection(file, log: logged.add);
+        final newerAlex = await alexRoot.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        final beaRoot = AccountSelection(file, log: logged.add);
+        final beaAttempt = await beaRoot.beginSignOut(
+          'bea',
+          'https://bea.example.org',
+        );
+        expect(await beaRoot.rollbackSignOut(beaAttempt), isTrue);
+
+        final freshBRoot = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (_, _) async => throw const SelectionWriteException(),
+        );
+        await freshBRoot.load();
+        await expectLater(
+          freshBRoot.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+
+        failStaleReads = true;
+        releaseStaleWrite.complete();
+        await heldWrite;
+        await expectLater(
+          staleAdoptionSave,
+          throwsA(isA<SelectionUnavailable>()),
+        );
+        failStaleReads = false;
+
+        final choice = AccountSelection(file, log: logged.add);
+        await choice.select('bea');
+        final relaunched = await AccountSelection(file, log: logged.add).load();
+        expect(relaunched.account, 'bea');
+        expect(relaunched.signOutRecovery, isNull);
+        expect(relaunched.suppressedAccounts, isEmpty);
+        expect(relaunched.revokedAccounts, isEmpty);
+        expect(relaunched.authenticatedAccounts, {'alex'});
+        expect(relaunched.signOutFences['alex'], newerAlex.marker.attemptId);
+      },
+    );
+
     test('a_displaced_newer_sign_out_fence_blocks_a_release_queued_after_read_failure', () async {
       seed(account: 'alex');
       final initial = await store.beginSignOut(
@@ -573,8 +751,8 @@ void main() {
       await adoptingRoot.load(); // This root observed Alex's older chooser.
       final heldWrite = adoptingRoot.followPending(_origin);
       await afterWriteStarted.future;
-      // The successful SDK adoption happens now. AppRoot queues its selection save behind
-      // this root's post-write observer, before another root commits a newer Alex intent.
+      // AppRoot queues this successful adoption's selection save behind the post-write
+      // observer, before another root commits a newer Alex intent.
       final adoptionSave = adoptingRoot.selectAfterSignIn('alex');
       final readableRoot = AccountSelection(
         file,

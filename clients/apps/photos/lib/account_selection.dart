@@ -183,12 +183,12 @@ class _PendingAuthenticationRelease {
   const _PendingAuthenticationRelease(
     this.accountKey,
     this.intentFence,
-    this.legacyRecovery,
+    this.observedRecovery,
   );
 
   final String accountKey;
   final String? intentFence;
-  final SignOutRecovery? legacyRecovery;
+  final SignOutRecovery? observedRecovery;
 }
 
 /// Whether [value] is a canonical origin: an http(s) address with a host and nothing after it,
@@ -265,7 +265,7 @@ class AccountSelection {
   final Future<void> Function(File file, String contents)? afterWrite;
   static final _fileTails = <String, Future<void>>{};
   static final _pendingAuthenticationReleases =
-      <String, Map<String, _PendingAuthenticationRelease>>{};
+      <String, Map<String, List<_PendingAuthenticationRelease>>>{};
   final _logged = <String>{};
   Future<void> _queue = Future<void>.value();
   var _loaded = false;
@@ -530,19 +530,14 @@ class AccountSelection {
     }
     final lastReadable = _lastReadable;
     final intentFence = lastReadable?.signOutFences[accountKey];
-    final legacyRecovery = lastReadable?.signOutRecovery;
-    final capturedLegacyRecovery =
-        legacyRecovery?.accountKey == accountKey &&
-            legacyRecovery?.attemptId == null
-        ? legacyRecovery
-        : null;
+    final observedRecovery = lastReadable?.signOutRecovery;
     var pendingReleaseNeeded = false;
     await _change(
       (s) {
         if (!_authenticationReleaseIsCurrent(
           accountKey,
           intentFence,
-          capturedLegacyRecovery,
+          observedRecovery,
           s,
         )) {
           pendingReleaseNeeded = false;
@@ -558,6 +553,9 @@ class AccountSelection {
         }
         final suppressed = {...s.suppressedAccounts};
         final recovery = s.signOutRecovery;
+        final consumesObservedRecovery =
+            observedRecovery != null &&
+            _sameSignOutAttempt(recovery, observedRecovery);
         if (recovery != null && needsReauthentication(recovery.status)) {
           suppressed.add(recovery.accountKey);
         }
@@ -569,12 +567,11 @@ class AccountSelection {
         final authenticated = {...s.authenticatedAccounts};
         if (pendingReleaseNeeded) {
           authenticated.add(accountKey);
-        } else {
-          authenticated.remove(accountKey);
         }
         final revoked = {...s.revokedAccounts}..remove(accountKey);
         return Selection(
           account: accountKey,
+          signOutRecovery: consumesObservedRecovery ? null : recovery,
           suppressedAccounts: suppressed,
           authenticatedAccounts: authenticated,
           revokedAccounts: revoked,
@@ -586,7 +583,7 @@ class AccountSelection {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
-            capturedLegacyRecovery,
+            observedRecovery,
           );
         }
       },
@@ -598,7 +595,7 @@ class AccountSelection {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
-            capturedLegacyRecovery,
+            observedRecovery,
           );
         }
       },
@@ -876,7 +873,7 @@ class AccountSelection {
     final authenticated = {...selection.authenticatedAccounts};
     final revoked = {...selection.revokedAccounts};
     var recovery = selection.signOutRecovery;
-    for (final entry in pending.values) {
+    for (final entry in pending.values.expand((candidates) => candidates)) {
       final key = entry.accountKey;
       if (key == invalidatesAuthenticationFor ||
           !_releaseIsCurrent(entry, latest)) {
@@ -886,10 +883,8 @@ class AccountSelection {
       authenticated.add(key);
       revoked.remove(key);
       if (recovery?.accountKey == key &&
-          (entry.intentFence != null
-              ? recovery?.attemptId == entry.intentFence
-              : entry.legacyRecovery != null &&
-                    _sameSignOutAttempt(recovery, entry.legacyRecovery))) {
+          entry.observedRecovery != null &&
+          _sameSignOutAttempt(recovery, entry.observedRecovery)) {
         recovery = null;
       }
     }
@@ -907,11 +902,21 @@ class AccountSelection {
   void _rememberAuthenticationRelease(
     String accountKey,
     String? intentFence,
-    SignOutRecovery? legacyRecovery,
+    SignOutRecovery? observedRecovery,
   ) {
     final path = file.absolute.path;
-    (_pendingAuthenticationReleases[path] ??= {})[accountKey] =
-        _PendingAuthenticationRelease(accountKey, intentFence, legacyRecovery);
+    final candidates =
+        ((_pendingAuthenticationReleases[path] ??= {})[accountKey] ??= []);
+    if (candidates.any(
+      (candidate) =>
+          candidate.intentFence == intentFence &&
+          _sameSignOutAttempt(candidate.observedRecovery, observedRecovery),
+    )) {
+      return;
+    }
+    candidates.add(
+      _PendingAuthenticationRelease(accountKey, intentFence, observedRecovery),
+    );
   }
 
   void _consumePendingAuthenticationReleases() {
@@ -925,15 +930,13 @@ class AccountSelection {
   ) {
     final currentFence = latest.signOutFences[release.accountKey];
     if (release.intentFence != null) {
-      return currentFence == release.intentFence &&
-          (latest.signOutRecovery?.accountKey != release.accountKey ||
-              latest.signOutRecovery?.attemptId == release.intentFence);
+      return currentFence == release.intentFence;
     }
     if (currentFence != null) return false;
     final recovery = latest.signOutRecovery;
     if (recovery?.accountKey == release.accountKey) {
-      return release.legacyRecovery != null &&
-          _sameSignOutAttempt(recovery, release.legacyRecovery);
+      return release.observedRecovery != null &&
+          _sameSignOutAttempt(recovery, release.observedRecovery);
     }
     return true;
   }
@@ -941,10 +944,10 @@ class AccountSelection {
   bool _authenticationReleaseIsCurrent(
     String accountKey,
     String? intentFence,
-    SignOutRecovery? legacyRecovery,
+    SignOutRecovery? observedRecovery,
     Selection latest,
   ) => _releaseIsCurrent(
-    _PendingAuthenticationRelease(accountKey, intentFence, legacyRecovery),
+    _PendingAuthenticationRelease(accountKey, intentFence, observedRecovery),
     latest,
   );
 
