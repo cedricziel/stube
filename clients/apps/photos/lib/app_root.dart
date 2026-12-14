@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'account_selection.dart';
 import 'app_storage.dart';
@@ -22,6 +23,8 @@ final _accountLabelIgnorables = RegExp(
 
 String _accountLabelValue(String? value) =>
     (value ?? '').replaceAll(_accountLabelIgnorables, '').trim();
+
+String _accountLabelKey(String value) => unorm.nfc(value);
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -893,43 +896,77 @@ class AppRootState extends State<AppRoot> {
     List<UnavailableAccount> unavailable,
   ) {
     final seen = <String>{current.record.accountKey};
-    final entries = <(AccountRecord, AccountSession?)>[
+    final records = <(AccountRecord, AccountSession?)>[
       (current.record, current),
       for (final session in sessions)
         if (seen.add(session.record.accountKey)) (session.record, session),
       for (final account in unavailable)
         if (seen.add(account.record.accountKey)) (account.record, null),
     ];
-    String label(AccountRecord record, {bool email = false}) {
-      final name = _accountLabelValue(record.name);
-      final savedEmail = _accountLabelValue(record.email);
-      final who = name.isEmpty ? 'Account' : name;
-      return '$who${email && savedEmail.isNotEmpty && savedEmail != name ? ' ($savedEmail)' : ''} on ${canonicalOrigin(record.server)}';
-    }
-
-    final bases = [for (final entry in entries) label(entry.$1)];
-    final labels = [
-      for (var i = 0; i < entries.length; i++)
-        label(
-          entries[i].$1,
-          email: bases.where((base) => base == bases[i]).length > 1,
+    final entries = [
+      for (final (record, session) in records)
+        (
+          record: record,
+          session: session,
+          name: _accountLabelValue(record.name),
+          email: _accountLabelValue(record.email),
+          origin: canonicalOrigin(record.server).toString(),
         ),
     ];
+    (String, String) baseKey(AccountRecord record, String name) => (
+      _accountLabelKey(name.isEmpty ? 'Account' : name),
+      canonicalOrigin(record.server).toString(),
+    );
+
+    final baseCounts = <(String, String), int>{};
+    final emailCounts = <(String, String), Map<String, int>>{};
+    for (final entry in entries) {
+      final name = entry.name.isEmpty ? 'Account' : entry.name;
+      final group = baseKey(entry.record, name);
+      baseCounts.update(group, (count) => count + 1, ifAbsent: () => 1);
+      final emailKey = _accountLabelKey(entry.email);
+      if (emailKey.isNotEmpty) {
+        final counts = emailCounts.putIfAbsent(group, () => <String, int>{});
+        counts.update(emailKey, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+
+    final labels = <String>[];
+    for (final entry in entries) {
+      final who = entry.name.isEmpty ? 'Account' : entry.name;
+      final group = baseKey(entry.record, who);
+      final emailKey = _accountLabelKey(entry.email);
+      final nameKey = _accountLabelKey(who);
+      final emailIsUnique = emailCounts[group]?[emailKey] == 1;
+      final showEmail =
+          baseCounts[group]! > 1 &&
+          entry.email.isNotEmpty &&
+          emailKey != nameKey &&
+          emailIsUnique;
+      labels.add(
+        '$who${showEmail ? ' (${entry.email})' : ''} on ${entry.origin}',
+      );
+    }
+    final labelKeys = [for (final label in labels) _accountLabelKey(label)];
+    final labelCounts = <String, int>{};
+    for (final key in labelKeys) {
+      labelCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+    }
+
     return [
       for (var i = 1; i < entries.length; i++)
         (
-          accountKey: entries[i].$1.accountKey,
+          accountKey: entries[i].record.accountKey,
           label: labels[i],
-          explanation: entries[i].$2 == null
+          explanation: entries[i].session == null
               ? "This account isn't available right now."
-              : labels.where((label) => label == labels[i]).length > 1
+              : labelCounts[labelKeys[i]]! > 1
               ? 'This account looks like another saved account and cannot be distinguished.'
               : null,
           onSelected:
-              entries[i].$2 == null ||
-                  labels.where((label) => label == labels[i]).length > 1
+              entries[i].session == null || labelCounts[labelKeys[i]]! > 1
               ? null
-              : () => unawaited(_switchAccount(entries[i].$2!)),
+              : () => unawaited(_switchAccount(entries[i].session!)),
         ),
     ];
   }

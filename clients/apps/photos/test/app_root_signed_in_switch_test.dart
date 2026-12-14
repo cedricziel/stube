@@ -448,6 +448,99 @@ void main() {
     );
   });
 
+  testWidgets('canonical_name_equivalents_without_email_stay_ambiguous', (
+    tester,
+  ) async {
+    final composed = account('jose-composed', name: 'Jos\u00e9');
+    final decomposed = account('jose-decomposed', name: 'Jose\u0301');
+    await start(tester, [composed, decomposed]);
+
+    final choice = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(choice.label, label('Jose\u0301'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+  });
+
+  testWidgets('a_shared_email_is_not_shown_to_disambiguate_a_pair', (
+    tester,
+  ) async {
+    final current = account(
+      'shared-current',
+      name: 'Alex',
+      email: 'shared@example.org',
+    );
+    final other = account(
+      'shared-other',
+      name: 'Alex',
+      email: 'shared@example.org',
+    );
+    await start(tester, [current, other]);
+
+    final choice = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices
+        .single;
+    expect(choice.label, label('Alex'));
+    expect(choice.onSelected, isNull);
+    expect(choice.explanation, contains('cannot be distinguished'));
+
+    await picker(tester);
+    final rendered =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
+    expect(rendered, isNot(contains('shared@example.org')));
+  });
+
+  testWidgets('only_a_unique_email_is_shown_in_a_multi_account_group', (
+    tester,
+  ) async {
+    final current = account(
+      'group-current',
+      name: 'Alex',
+      email: 'jos\u00e9@example.org',
+    );
+    final shared = account(
+      'group-shared',
+      name: 'Alex',
+      email: 'jose\u0301@example.org',
+    );
+    final unique = account(
+      'group-unique',
+      name: 'Alex',
+      email: 'alex.unique@example.org',
+    );
+    await start(tester, [current, shared, unique]);
+
+    final choices = tester
+        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .accountChoices;
+    final sharedChoice = choices.singleWhere(
+      (choice) => choice.accountKey == shared.record.accountKey,
+    );
+    final uniqueChoice = choices.singleWhere(
+      (choice) => choice.accountKey == unique.record.accountKey,
+    );
+    expect(sharedChoice.label, label('Alex'));
+    expect(sharedChoice.onSelected, isNull);
+    expect(uniqueChoice.label, label('Alex (alex.unique@example.org)'));
+    expect(uniqueChoice.onSelected, isNotNull);
+
+    await picker(tester);
+    final rendered =
+        '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
+    expect(rendered, contains('alex.unique@example.org'));
+    expect(rendered, isNot(contains('jos\u00e9@example.org')));
+    expect(rendered, isNot(contains('jose\u0301@example.org')));
+    expect(
+      find.text(
+        'This account looks like another saved account and cannot be distinguished.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('email_disambiguation_privacy_and_compact_accessibility', (
     tester,
   ) async {
@@ -501,7 +594,7 @@ void main() {
     await picker(tester);
 
     final distinct = label('Alex (alex-two@example.org)');
-    final ambiguous = label('Alex (alex-one@example.org)');
+    final ambiguous = label('Alex');
     final explanation =
         'This account looks like another saved account and cannot be distinguished.';
     final sheet = find.byType(Scrollable).last;
@@ -542,6 +635,7 @@ void main() {
     expect(tester.getSize(cancel).height, greaterThanOrEqualTo(48));
     expect(tester.getRect(cancel).bottom, lessThanOrEqualTo(612));
     expect(find.text('bea@example.org'), findsNothing);
+    expect(find.text('alex-one@example.org'), findsNothing);
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.widgetWithText(TextButton, 'Switch account')).height,
