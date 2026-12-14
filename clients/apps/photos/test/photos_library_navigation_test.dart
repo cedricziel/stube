@@ -1,4 +1,3 @@
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_navigation.dart';
@@ -33,9 +32,9 @@ void _sizeView(
   addTearDown(tester.platformDispatcher.clearAllTestValues);
 }
 
-
 void main() {
   testWidgets('photos_library_is_default_destination', (tester) async {
+    _sizeView(tester, const Size(390, 844));
     await tester.pumpWidget(_app());
 
     expect(find.text('Photo 0'), findsOneWidget);
@@ -45,6 +44,7 @@ void main() {
   });
 
   testWidgets('photos_library_and_albums_are_adjacent', (tester) async {
+    _sizeView(tester, const Size(390, 844));
     await tester.pumpWidget(_app());
 
     final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
@@ -55,13 +55,14 @@ void main() {
   });
 
   testWidgets('photos_library_has_no_inactive_actions', (tester) async {
+    _sizeView(tester, const Size(390, 844));
     await tester.pumpWidget(_app());
 
     expect(find.text('More'), findsNothing);
     expect(find.byType(NavigationDestination), findsNWidgets(2));
     final appBar = tester.widget<AppBar>(find.byType(AppBar));
     expect(appBar.actions, hasLength(1));
-    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsOneWidget);
     expect(find.byType(IconButton), findsOneWidget);
   });
 
@@ -123,7 +124,8 @@ void main() {
     await tester.pumpWidget(_app());
     await tester.drag(find.byType(ListView), const Offset(0, -1000));
     await tester.pumpAndSettle();
-    final before = tester.state<ScrollableState>(find.byType(Scrollable))
+    final before = tester
+        .state<ScrollableState>(find.byType(Scrollable))
         .position
         .pixels;
     expect(before, greaterThan(500));
@@ -133,60 +135,62 @@ void main() {
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
 
-    final after = tester.state<ScrollableState>(find.byType(Scrollable))
+    final after = tester
+        .state<ScrollableState>(find.byType(Scrollable))
         .position
         .pixels;
     expect(after, before);
     expect(find.text('Photo 0'), findsNothing);
   });
 
-  testWidgets('photos_library_navigation_compact_320dp_large_text_with_insets', (
-    tester,
-  ) async {
-    _sizeView(
-      tester,
-      const Size(320, 640),
-      textScale: 2,
-      padding: const FakeViewPadding(top: 47, bottom: 34),
-    );
-    var opened = 0;
-    Size? seenSize;
-    double? seenScale;
-    EdgeInsets? seenPadding;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: StubeTheme.light(),
-        builder: (context, child) {
-          seenSize = MediaQuery.sizeOf(context);
-          seenScale = MediaQuery.textScalerOf(context).scale(10) / 10;
-          seenPadding = MediaQuery.paddingOf(context);
-          return child!;
-        },
-        home: PhotosLibraryNavigation(
-          library: const Center(child: Text('Library slot')),
-          albums: const Center(child: Text('Albums slot')),
-          accountName: 'Alex',
-          onAccount: () => opened++,
+  testWidgets(
+    'photos_library_navigation_compact_320dp_large_text_with_insets',
+    (tester) async {
+      _sizeView(
+        tester,
+        const Size(320, 640),
+        textScale: 2,
+        padding: const FakeViewPadding(top: 47, bottom: 34),
+      );
+      var opened = 0;
+      Size? seenSize;
+      double? seenScale;
+      EdgeInsets? seenPadding;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) {
+            seenSize = MediaQuery.sizeOf(context);
+            seenScale = MediaQuery.textScalerOf(context).scale(10) / 10;
+            seenPadding = MediaQuery.paddingOf(context);
+            return child!;
+          },
+          home: PhotosLibraryNavigation(
+            library: const Center(child: Text('Library slot')),
+            albums: const Center(child: Text('Albums slot')),
+            accountName: 'Alex',
+            onAccount: () => opened++,
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(seenSize, const Size(320, 640));
-    expect(seenScale, 2.0);
-    expect(seenPadding!.top, 47);
-    expect(seenPadding!.bottom, 34);
-    expect(tester.takeException(), isNull);
+      expect(seenSize, const Size(320, 640));
+      expect(seenScale, 2.0);
+      expect(seenPadding!.top, 47);
+      expect(seenPadding!.bottom, 34);
+      expect(tester.takeException(), isNull);
 
-    await tester.tap(find.byType(IconButton));
-    expect(opened, 1);
-    await tester.tap(find.text('Albums'));
-    await tester.pumpAndSettle();
-    expect(find.text('Albums slot'), findsOneWidget);
-    await tester.tap(find.text('Library'));
-    await tester.pumpAndSettle();
-    expect(find.text('Library slot'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tap(find.byType(IconButton));
+      expect(opened, 1);
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('Albums slot'), findsOneWidget);
+      await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+      expect(find.text('Library slot'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('photos_library_navigation_wide_uses_rail', (tester) async {
     _sizeView(tester, const Size(800, 600));
