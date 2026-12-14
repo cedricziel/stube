@@ -386,9 +386,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found') {
         if (problem.status == 401) {
-          if (_previewAsset?.id == asset.id) {
-            _invalidatePreview(problem: problem);
-          }
+          if (_previewAsset != null) _invalidatePreview(problem: problem);
           ++_generation;
           setState(() {
             _assets.clear();

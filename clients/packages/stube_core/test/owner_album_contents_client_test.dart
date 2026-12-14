@@ -258,6 +258,29 @@ void main() {
     await expectLater(stream.toList(), throwsStateError);
   });
 
+  test(
+    'canceling_guarded_thumbnail_stream_cancels_source_before_first_byte',
+    () async {
+      final cancellation = Completer<void>();
+      final source = StreamController<List<int>>(
+        onCancel: () => cancellation.complete(),
+      );
+      final response = Completer<http.StreamedResponse>()
+        ..complete(http.StreamedResponse(source.stream, 200));
+      final heldContents = client(_HeldResponseClient(response));
+      final heldStream = await heldContents.getAssetThumbnail(
+        assetId: localAssetUuid,
+        variant: 'preview',
+      );
+      final subscription = heldStream.listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+      final cancel = subscription.cancel();
+      await cancellation.future.timeout(const Duration(seconds: 1));
+      await cancel.timeout(const Duration(seconds: 1));
+      await source.close();
+    },
+  );
+
   test('stale_thumbnail_response_body_is_canceled_before_rejection', () async {
     final response = Completer<http.StreamedResponse>();
     final cancellation = Completer<void>();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
@@ -132,13 +134,66 @@ class OwnerAlbumContentsClient {
     if (!isCurrent()) throw StateError('account session is no longer active');
   }
 
-  Stream<List<int>> _guardStream(Stream<List<int>> source) async* {
-    await for (final bytes in source) {
-      _checkCurrent();
-      yield bytes;
-    }
-    _checkCurrent();
-  }
+  Stream<List<int>> _guardStream(Stream<List<int>> source) =>
+      Stream<List<int>>.multi((controller) {
+        StreamSubscription<List<int>>? subscription;
+        var canceled = false;
+        var closed = false;
+        var cancelRequested = false;
+
+        Future<void> cancelSource() async {
+          cancelRequested = true;
+          await subscription?.cancel();
+        }
+
+        void failStale(Object error, StackTrace stackTrace) {
+          if (canceled || closed) return;
+          closed = true;
+          controller.addError(error, stackTrace);
+          controller.close();
+          unawaited(cancelSource());
+        }
+
+        controller.onCancel = () async {
+          canceled = true;
+          await cancelSource();
+        };
+
+        subscription = source.listen(
+          (bytes) {
+            if (canceled || closed) return;
+            try {
+              _checkCurrent();
+            } on Object catch (error, stackTrace) {
+              failStale(error, stackTrace);
+              return;
+            }
+            controller.add(bytes);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (canceled || closed) return;
+            try {
+              _checkCurrent();
+            } on Object catch (staleError, staleStackTrace) {
+              failStale(staleError, staleStackTrace);
+              return;
+            }
+            controller.addError(error, stackTrace);
+          },
+          onDone: () {
+            if (canceled || closed) return;
+            try {
+              _checkCurrent();
+            } on Object catch (error, stackTrace) {
+              failStale(error, stackTrace);
+              return;
+            }
+            closed = true;
+            controller.close();
+          },
+        );
+        if (cancelRequested) unawaited(subscription.cancel());
+      });
 
   Future<void> _cancelStream(Stream<List<int>> source) async {
     try {
