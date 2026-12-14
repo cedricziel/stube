@@ -112,6 +112,55 @@ void main() {
     });
 
     test(
+      'a_mixed_suppression_list_keeps_valid_keys_and_logs_invalid_items',
+      () async {
+        file.writeAsStringSync(
+          jsonEncode({
+            'account': 'current',
+            'pendingServer': null,
+            'suppressedAccounts': ['alex', '', 7, null, 'bea'],
+          }),
+        );
+
+        final selection = await store.load();
+        await store.load();
+
+        expect(selection.suppressedAccounts, {'alex', 'bea'});
+        expect(logged, ['selection_suppressed_invalid']);
+      },
+    );
+
+    test(
+      'a_missing_or_unknown_recovery_status_keeps_an_interrupted_chooser',
+      () async {
+        for (final status in [null, 'newFutureStatus']) {
+          file.writeAsStringSync(
+            jsonEncode({
+              'account': 'alex',
+              'pendingServer': _origin,
+              'signOutRecovery': {
+                'accountKey': 'alex',
+                'server': 'https://home.example.org',
+                ...?(status == null ? null : {'status': status}),
+              },
+            }),
+          );
+
+          final selection = await store.load();
+
+          expect(selection.signOutRecovery, isNotNull);
+          expect(selection.signOutRecovery!.accountKey, 'alex');
+          expect(selection.signOutRecovery!.server, 'https://home.example.org');
+          expect(
+            selection.signOutRecovery!.status,
+            SignOutRecoveryStatus.interrupted,
+          );
+        }
+        expect(logged, ['selection_sign_out_status_invalid']);
+      },
+    );
+
+    test(
       'an_unreadable_file_reads_as_nothing_with_a_code_and_no_path',
       () async {
         Directory('${file.path}/inner').createSync(recursive: true);
@@ -204,6 +253,43 @@ void main() {
       expect(stored()['account'], 'revoked');
       expect(stored().containsKey('suppressedAccounts'), isFalse);
     });
+
+    test(
+      'a_new_sign_out_preserves_uncertain_prior_choice_after_failed_writes',
+      () async {
+        seed(account: 'alex', pending: _origin);
+        var failWrites = false;
+        final flaky = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (target, contents) async {
+            if (failWrites) throw const SelectionWriteException();
+            await target.writeAsString(contents);
+          },
+        );
+        await flaky.beginSignOut('alex', 'https://home.example.org');
+        failWrites = true;
+        await expectLater(
+          flaky.updateSignOutStatus(SignOutRecoveryStatus.revokedSecret),
+          throwsA(isA<SelectionWriteException>()),
+        );
+        await expectLater(
+          flaky.select('bea'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+        expect((stored()['signOutRecovery'] as Map)['accountKey'], 'alex');
+        expect(stored().containsKey('suppressedAccounts'), isFalse);
+        failWrites = false;
+
+        await flaky.beginSignOut('bea', 'https://other.example.org');
+
+        expect(stored()['account'], 'alex');
+        expect(stored()['pendingServer'], _origin);
+        expect(stored()['suppressedAccounts'], ['alex']);
+        expect((stored()['signOutRecovery'] as Map)['accountKey'], 'bea');
+        expect(flaky.current.suppressedAccounts, {'alex'});
+      },
+    );
 
     test('follow_pending_sets_the_server_and_keeps_the_account', () async {
       seed(account: 'old');

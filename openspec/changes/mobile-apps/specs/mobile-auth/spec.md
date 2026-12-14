@@ -187,6 +187,20 @@ The Photos app SHALL keep the selected account, pending server, optional sign-ou
 - **WHEN** two accounts are signed in on the same server and one is selected
 - **THEN** the selection names that account's key and the other account is not opened by the shared origin
 
+### Requirement: Photos retries an unreadable selection file
+
+An I/O failure reading `selection.json` SHALL show Retry before account fallback. Mutations SHALL reread and refuse writes while the file remains unreadable. A missing file SHALL retain first-run no-selection behavior.
+
+#### Scenario: A persisted sign-out chooser is temporarily unreadable
+
+- **WHEN** Photos cannot read a saved `selection.json` containing a sign-out chooser
+- **THEN** it keeps the file unchanged, opens no account, refuses selection writes, and offers Retry
+
+#### Scenario: No selection file exists on first run
+
+- **WHEN** `selection.json` has never been created
+- **THEN** Photos follows its existing no-selection startup order
+
 ### Requirement: Suppress accounts whose revoked secret remains on disk
 
 When a server revoked an account but its local sign-out token could not be removed, Photos SHALL persist its key in `suppressedAccounts`. The key stays suppressed across account selections and relaunch. Only a successful `AccountSessions.adopt` for that same key releases it. After successful adoption, a new sign-out intent SHALL invalidate the run-local adoption exception only after the marker is durable and the active session is rechecked, before cleanup can revoke the account.
@@ -200,6 +214,25 @@ When a server revoked an account but its local sign-out token could not be remov
 
 - **WHEN** an account is successfully adopted in the current run and the person later confirms another sign-out for it
 - **THEN** after the new sign-out marker is saved and the active session is rechecked, Photos invalidates the earlier adoption exception so a later revoked-secret result suppresses the account again
+
+#### Scenario: Mixed suppression entries retain valid account keys
+
+- **WHEN** Photos reads a suppression list containing valid nonblank string keys and invalid entries
+- **THEN** it keeps the valid keys and logs the invalid list once
+
+### Requirement: Preserve a previous unresolved sign-out
+
+When a new sign-out intent replaces an unresolved sign-out marker, Photos SHALL atomically add the prior account key to `suppressedAccounts`, preserving all existing suppressions and the pending server choice.
+
+#### Scenario: A second account signs out before the first choice was saved
+
+- **WHEN** an earlier outcome and a later account selection could not be saved, then a different account begins sign-out
+- **THEN** the first account remains suppressed after relaunch while the new sign-out marker names the second account
+
+#### Scenario: An unknown recovery status keeps the chooser
+
+- **WHEN** a recovery marker has a valid account key and canonical origin but a missing or unknown status
+- **THEN** Photos treats it as interrupted, keeps the explicit chooser and preserves the marker's account and origin
 
 ### Requirement: Photos confirms active-account sign-out
 
@@ -222,7 +255,7 @@ Photos SHALL confirm sign-out and explain its local cache and backup-ledger outc
 
 ### Requirement: Photos routes after explicit sign-out
 
-A stored `signOutRecovery` marker SHALL override automatic account selection after interruption or sign-out. Photos SHALL offer an explicit choice for every openable account, even one, and offer sign-in again when there are no other sessions. Only a kept sign-in or explicit account open consumes the marker; startup without a marker keeps its existing routing.
+A stored `signOutRecovery` marker SHALL override automatic account selection after interruption or sign-out. Photos SHALL offer an explicit choice for every openable account, even one, and offer sign-in again when there are no other sessions. A kept sign-in or explicit account open consumes the marker after cleanup may have changed state. Photos may clear it after a stale-session check or an SDK blocked no-op, restoring prior selection. Startup without a marker keeps its existing routing.
 
 #### Scenario: Photos restarts with other accounts after sign-out
 
@@ -237,7 +270,17 @@ A stored `signOutRecovery` marker SHALL override automatic account selection aft
 #### Scenario: Offline revocation is unconfirmed after relaunch
 
 - **WHEN** Photos signs out offline and restarts with its sign-out marker
-- **THEN** it explains that local sign-out completed but the server did not confirm revocation
+- **THEN** only when that outcome was saved, it explains that local sign-out completed but the server did not confirm revocation
+
+#### Scenario: The offline outcome could not be saved
+
+- **WHEN** local sign-out returns an unconfirmed revocation result but writing that outcome fails
+- **THEN** the pending marker and explicit chooser remain, and Photos says sign-out may not have finished
+
+#### Scenario: The account lock could not be checked
+
+- **WHEN** sign-out is safely blocked because Photos could not read the account lock
+- **THEN** Photos keeps the session and says it could not verify sign-out state, without saying another task is using the account
 
 ### Requirement: Start shows the first page that fits
 

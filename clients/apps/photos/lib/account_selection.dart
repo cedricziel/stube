@@ -281,12 +281,21 @@ class AccountSelection {
 
   Set<String> _suppressed(Object? value) {
     if (value == null) return const {};
-    if (value is! List ||
-        value.any((item) => item is! String || item.trim().isEmpty)) {
+    if (value is! List) {
       _note('selection_suppressed_invalid');
       return const {};
     }
-    return value.cast<String>().toSet();
+    final keys = <String>{};
+    var invalid = false;
+    for (final item in value) {
+      if (item is String && item.trim().isNotEmpty) {
+        keys.add(item);
+      } else {
+        invalid = true;
+      }
+    }
+    if (invalid) _note('selection_suppressed_invalid');
+    return keys;
   }
 
   SignOutRecovery? _recovery(Object? value) {
@@ -297,17 +306,24 @@ class AccountSelection {
     }
     final key = value['accountKey'];
     final server = value['server'];
+    if (key is! String ||
+        key.trim().isEmpty ||
+        server is! String ||
+        !isCanonicalOrigin(server)) {
+      _note('selection_sign_out_invalid');
+      return null;
+    }
     final rawStatus = value['status'];
     final status = SignOutRecoveryStatus.values.where(
       (candidate) => candidate.name == rawStatus,
     );
-    if (key is! String ||
-        key.trim().isEmpty ||
-        server is! String ||
-        !isCanonicalOrigin(server) ||
-        status.isEmpty) {
-      _note('selection_sign_out_invalid');
-      return null;
+    if (status.isEmpty) {
+      _note('selection_sign_out_status_invalid');
+      return SignOutRecovery(
+        accountKey: key,
+        server: server,
+        status: SignOutRecoveryStatus.interrupted,
+      );
     }
     return SignOutRecovery(
       accountKey: key,
@@ -410,17 +426,22 @@ class AccountSelection {
         ArgumentError('A valid account and origin are needed.'),
       );
     }
-    return _change(
-      (s) => Selection(
+    return _change((s) {
+      final suppressed = {...s.suppressedAccounts};
+      final previous = s.signOutRecovery;
+      if (previous != null && needsReauthentication(previous.status)) {
+        suppressed.add(previous.accountKey);
+      }
+      return Selection(
         account: s.account,
         pendingServer: s.pendingServer,
-        suppressedAccounts: s.suppressedAccounts,
+        suppressedAccounts: suppressed,
         signOutRecovery: SignOutRecovery(
           accountKey: accountKey,
           server: server,
         ),
-      ),
-    );
+      );
+    });
   }
 
   /// Records a non-secret cleanup outcome without changing the prior choice.

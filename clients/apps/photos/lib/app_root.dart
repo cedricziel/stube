@@ -1365,30 +1365,45 @@ class AppRootState extends State<AppRoot> {
       return;
     }
 
-    _authenticatedThisRun.remove(session.record.accountKey);
+    final wasAuthenticatedThisRun = _authenticatedThisRun.remove(
+      session.record.accountKey,
+    );
     SignOutRecoveryStatus? recoveryStatus;
     String? recoveryNotice;
     try {
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
+        var markerCleared = false;
         try {
           await store.clearSignOutRecovery();
+          markerCleared = true;
         } on Object {
           // Keeping the marker is safe: a restart will require a choice.
+        }
+        if (markerCleared && wasAuthenticatedThisRun) {
+          _authenticatedThisRun.add(session.record.accountKey);
         }
         _show(
           turn,
           _signedIn(
             session,
-            notice: 'This account is busy. It is still signed in; try signing out again.',
+            notice: switch (outcome.reason) {
+              SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
+              SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
+            },
           ),
         );
       } else if (outcome case AccountSignOutPartial(:final leftover)) {
         if (leftover == SignOutLeftover.secret) {
+          var markerCleared = false;
           try {
             await store.clearSignOutRecovery();
+            markerCleared = true;
           } on Object {
             // A leftover marker is safer than an automatic account fallback.
+          }
+          if (markerCleared && wasAuthenticatedThisRun) {
+            _authenticatedThisRun.add(session.record.accountKey);
           }
           _show(
             turn,
@@ -1421,6 +1436,7 @@ class AppRootState extends State<AppRoot> {
             : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
       }
       if (recoveryStatus != null) {
+        var outcomeSaved = true;
         if (recoveryStatus == SignOutRecoveryStatus.revokedSecret) {
           _suppressedAccounts = {
             ..._suppressedAccounts,
@@ -1430,13 +1446,18 @@ class AppRootState extends State<AppRoot> {
             await store.recordRevokedSignOut(session.record.accountKey);
           } on Object {
             // The pending chooser remains and is itself a durable suppression on relaunch.
+            outcomeSaved = false;
           }
         } else {
           try {
             await store.updateSignOutStatus(recoveryStatus);
           } on Object {
             // The original durable pending marker still prevents automatic fallback.
+            outcomeSaved = false;
           }
+        }
+        if (!outcomeSaved) {
+          recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
         }
       }
     } on Object {
