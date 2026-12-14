@@ -471,10 +471,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _watchDeadline();
   }
 
-  void _openStillPreview(PhotosTimelineBucketItem asset) {
-    if (_previewAsset != null ||
+  void _openStillPreview(String assetId) {
+    if (!mounted ||
+        !widget.isSessionActive(widget.session) ||
+        _accessLost ||
+        _previewAsset != null ||
         _previewUnavailable ||
-        asset.kind != 'photo' ||
+        _awaitingThumbnailAuthorization.contains(assetId)) {
+      return;
+    }
+    final assetIndex = _assets.indexWhere((item) => item.id == assetId);
+    if (assetIndex < 0) return;
+    final asset = _assets[assetIndex];
+    if (asset.kind != 'photo' ||
         _previewDeniedAssets.containsKey(asset.id) ||
         _deniedBeforePageRequest.containsKey(asset.id)) {
       return;
@@ -858,12 +867,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
-              onOpen: (item) {
-                final asset = visibleAssets.firstWhere(
-                  (asset) => asset.id == item.id,
-                );
-                _openStillPreview(asset);
-              },
+              onOpen: (item) => _openStillPreview(item.id),
               sections: [
                 StubeMediaSection(
                   title: '',

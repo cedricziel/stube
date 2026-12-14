@@ -1001,6 +1001,63 @@ void main() {
     client.close();
   });
 
+  testWidgets(
+    'retained_grid_callback_cannot_open_after_contents_access_loss_and_back',
+    (tester) async {
+      final requests = <http.Request>[];
+      var contentsCalls = 0;
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.url.path == '/api/photos/v1/albums') {
+          return page([album('a1', 'Family')]);
+        }
+        if (request.url.path.endsWith('/assets')) {
+          contentsCalls++;
+          return contentsCalls == 1
+              ? page([asset('one')])
+              : http.Response(
+                  '{"type":"urn:stube:problem:forbidden","title":"Album unavailable","status":403}',
+                  403,
+                  headers: {'content-type': 'application/problem+json'},
+                );
+        }
+        if (request.url.path.contains('/thumbnail/')) {
+          return http.Response.bytes([1, 2, 3], 200);
+        }
+        return http.Response('{}', 200);
+      });
+      await pump(tester, await session(tester, subject), client);
+      await openAlbum(tester, 'Family');
+      final retainedGrid = tester.widget<StubeMediaGrid>(
+        find.byType(StubeMediaGrid),
+      );
+      final retainedOnOpen = retainedGrid.onOpen!;
+
+      await tapAndSettle(tester, find.byTooltip('Refresh album contents'));
+      expect(find.text('Album unavailable'), findsOneWidget);
+      expect(find.byType(StubeMediaGrid), findsNothing);
+      retainedOnOpen(StubeMediaItem(id: _assetId('one')));
+      await tester.pump();
+      expect(
+        requests.where(
+          (request) => request.url.path.endsWith('/thumbnail/preview'),
+        ),
+        isEmpty,
+      );
+      await tapAndSettle(tester, find.text('Back to Albums'));
+      retainedOnOpen(StubeMediaItem(id: _assetId('one')));
+      await tester.pump();
+
+      expect(
+        requests.where(
+          (request) => request.url.path.endsWith('/thumbnail/preview'),
+        ),
+        isEmpty,
+      );
+      client.close();
+    },
+  );
+
   testWidgets('thumbnail_401_clears_pagination_and_refresh_recovers', (
     tester,
   ) async {
