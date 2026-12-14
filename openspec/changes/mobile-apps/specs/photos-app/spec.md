@@ -199,6 +199,45 @@ A future supported conditional page response MAY reuse only a live body matching
 - **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
 - **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
 
+### Requirement: Still preview from owner album contents
+
+The app SHALL preview one still selected from current owner album contents by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.
+
+#### Scenario: Open an authenticated still preview
+
+- **WHEN** the person deliberately selects a still image in the active owner's album contents
+- **THEN** the app requests only that asset's `preview` rendition through the active account-bound SDK session, displays the returned still, and does not fetch the original or motion clip
+
+#### Scenario: Back retains loaded album contents
+
+- **WHEN** the person activates Back from a still preview
+- **THEN** the app returns to the same album contents with its loaded pages, cursor, scroll position, and authorized thumbnails retained, makes no new album-list or contents request, and clears the selected preview bytes
+
+#### Scenario: Preview access to one asset is lost
+
+- **WHEN** the selected preview request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the app immediately clears that selection and its preview bytes, displays an unavailable state with Back, and preserves unrelated loaded album contents and their cursor
+
+#### Scenario: Preview derivative is temporarily unavailable
+
+- **WHEN** the selected preview request answers 404 `urn:stube:problem:derivative-unavailable`
+- **THEN** the app keeps the selection and shows a retryable preview-unavailable state without treating the asset as denied or falling back to a thumbnail, original, or motion clip; Retry requests the same preview through the active account-bound SDK session
+
+#### Scenario: Back or a new selection makes preview results stale
+
+- **WHEN** a preview request is pending and the person returns to album contents or deliberately selects another still after returning
+- **THEN** any late success or error for the previous selection is ignored and cannot restore its bytes, replace the new selection, or change the album contents state
+
+#### Scenario: Account switch makes the selected preview stale
+
+- **WHEN** the active `AccountSession` changes while a still preview is open or its request is pending
+- **THEN** the app immediately clears the selected still and all preview bytes, returns through the new account's owner-list path, and ignores every late old-session preview success or error without affecting the new session
+
+#### Scenario: Still preview does not open the full viewer
+
+- **WHEN** the person opens a still preview from owner album contents
+- **THEN** the surface presents only that selected still with Back and offers no adjacent-asset navigation, original download, zoom viewer, video playback, sharing, info sheet, or Files link
+
 ### Requirement: Search
 
 The app SHALL search the household's photos through the core search endpoint restricted to the `photos/asset` type and show results in the media grid.
