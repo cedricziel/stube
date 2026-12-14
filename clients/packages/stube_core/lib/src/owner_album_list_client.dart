@@ -1,13 +1,8 @@
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
+import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
-
-const _sessionRefreshUnavailable = StubeProblem(
-  type: 'urn:stube:problem:session-refresh-unavailable',
-  title: 'Could not refresh the account session',
-  status: 503,
-);
 
 /// Authenticated access to the signed-in account's owner album list.
 class OwnerAlbumListClient {
@@ -47,7 +42,7 @@ class OwnerAlbumListClient {
           status: 401,
         );
       }
-      throw _sessionRefreshUnavailable;
+      throw sessionRefreshUnavailable;
     }
     if (token == null) {
       final revoked = session.tokens.serverConfirmedRevocation;
@@ -71,60 +66,12 @@ class OwnerAlbumListClient {
       StubeClient(
         baseUrl: session.server.origin,
         httpClient: httpClient,
-        auth: _AccountSessionAuthHandler(
+        auth: AccountSessionAuthHandler(
           session,
           isCurrent: isCurrent,
           onAuthenticationFailure: onAuthenticationFailure,
         ),
       ),
     ).listAlbums(filter: 'owned', cursor: cursor, limit: limit);
-  }
-}
-
-class _AccountSessionAuthHandler implements AuthHandler {
-  const _AccountSessionAuthHandler(
-    this.session, {
-    required this.isCurrent,
-    required this.onAuthenticationFailure,
-  });
-
-  final AccountSession session;
-  final bool Function() isCurrent;
-  final Future<void> Function(AccountSession session) onAuthenticationFailure;
-
-  @override
-  String? get accessToken => isCurrent() ? session.tokens.accessToken : null;
-
-  @override
-  Future<String?> refresh() async {
-    if (!isCurrent()) return null;
-    final String? token;
-    try {
-      token = await session.tokens.refresh();
-    } on Object {
-      if (!isCurrent()) return null;
-      if (session.tokens.serverConfirmedRevocation) {
-        await onAuthenticationFailure(session);
-        return null;
-      }
-      throw _sessionRefreshUnavailable;
-    }
-    if (token == null) {
-      if (!isCurrent()) return null;
-      if (session.tokens.serverConfirmedRevocation) {
-        await onAuthenticationFailure(session);
-        return null;
-      }
-      throw _sessionRefreshUnavailable;
-    }
-    return isCurrent() ? token : null;
-  }
-
-  @override
-  Future<void> startStepUp() async {}
-
-  @override
-  Future<void> signOut() async {
-    if (isCurrent()) await onAuthenticationFailure(session);
   }
 }
