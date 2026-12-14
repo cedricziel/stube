@@ -404,6 +404,58 @@ void main() {
     },
   );
 
+  test(
+    'thumbnail_account_switch_frees_slots_as_abort_ignoring_sources_cancel',
+    () async {
+      final w = await _World.create()
+        ..honourAbort = false;
+      for (var i = 0; i < 6; i++) {
+        w.loader.demand(_item(i));
+      }
+      await w.settle();
+      for (final call in w.calls) {
+        call.cancelGate = Completer<void>();
+        call.headers();
+        call.send([1]);
+      }
+      await w.settle();
+
+      w.newGeneration(accountKey: 'account-b');
+      for (var i = 10; i < 13; i++) {
+        w.loader.demand(_item(i));
+      }
+      await w.settle();
+      expect(w.calls.every((call) => call.cancelled), isTrue);
+      expect(
+        w.calls,
+        hasLength(6),
+        reason: 'every old source is still closing',
+      );
+      expect(w.loader.inFlight, 6);
+
+      w.calls[0].cancelGate!.complete();
+      w.calls[1].cancelGate!.complete();
+      await w.settle();
+      expect(w.calls, hasLength(8), reason: 'two slots freed, two new starts');
+
+      for (final call in w.calls.take(6)) {
+        if (!call.cancelGate!.isCompleted) call.cancelGate!.complete();
+      }
+      await w.settle();
+      expect(w.calls, hasLength(9));
+      expect(w.maxOpen, 6);
+      for (final call in w.calls.skip(6)) {
+        expect(call.request.url.queryParameters['v'], 'v1');
+      }
+      for (var i = 6; i < w.calls.length; i++) {
+        await w.calls[i].succeed();
+      }
+      await w.settle();
+      expect(w.loader.inFlight, 0);
+      expect(_bytesOf(w.loader.imageFor(_item(10))), [1, 2, 3]);
+    },
+  );
+
   test('thumbnail_reset_discards_stale_generation_results', () async {
     final w = await _World.create()
       ..honourAbort = false;
