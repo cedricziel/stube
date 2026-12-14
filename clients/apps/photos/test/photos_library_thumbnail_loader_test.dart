@@ -93,8 +93,7 @@ class _Harness {
   }
 }
 
-Uint8List _bytesOf(ImageProvider? image) =>
-    (image! as MemoryImage).bytes;
+Uint8List _bytesOf(ImageProvider? image) => (image! as MemoryImage).bytes;
 
 void main() {
   test('thumbnail_demand_dedups_by_account_asset_and_thumb_version', () async {
@@ -156,8 +155,6 @@ void main() {
       await h.complete(i);
     }
     expect(h.fake.calls, hasLength(10));
-    await h.complete(8);
-    await h.complete(9);
     expect(h.loader.inFlight, 0);
   });
 
@@ -220,43 +217,52 @@ void main() {
     expect(h.loader.imageFor(_item('q1')), isNull);
   });
 
-  test('thumbnail_failures_classify_removed_retryable_reauthenticate', () async {
-    final now = DateTime.utc(2026, 1, 1);
-    final cases = <(Object, Type)>[
-      (_problem('urn:stube:problem:forbidden', 403), PhotosThumbnailRemoved),
-      (_problem('urn:stube:problem:not-found', 404), PhotosThumbnailRemoved),
-      (
-        _problem('urn:stube:problem:derivative-unavailable', 404),
-        PhotosThumbnailRetryable,
-      ),
-      (_problem('urn:stube:problem:rate-limited', 429), PhotosThumbnailRetryable),
-      (_problem('urn:stube:problem:unavailable', 503), PhotosThumbnailRetryable),
-      (_problem('urn:example:weird', 500), PhotosThumbnailRetryable),
-      (Exception('socket'), PhotosThumbnailRetryable),
-      (
-        _problem('urn:stube:problem:unauthenticated', 401),
-        PhotosThumbnailReauthenticate,
-      ),
-    ];
-    for (final (error, type) in cases) {
-      final h = _Harness(now: () => now);
-      final item = _item('x');
-      h.loader.demand(item);
-      await h.fail(0, error);
-      final failure = h.loader.failureFor(item);
-      expect(failure.runtimeType, type, reason: '$error');
-      expect(failure!.problem, error is StubeProblem ? error : isNull);
-      expect(h.notifications, 1);
-      expect(h.loader.imageFor(item), isNull);
-      expect(h.loader.inFlight, 0);
-      if (failure is! PhotosThumbnailRetryable) {
-        h.loader
-          ..demand(item)
-          ..retry(item);
-        expect(h.fake.calls, hasLength(1), reason: 'never re-fetched');
+  test(
+    'thumbnail_failures_classify_removed_retryable_reauthenticate',
+    () async {
+      final now = DateTime.utc(2026, 1, 1);
+      final cases = <(Object, Type)>[
+        (_problem('urn:stube:problem:forbidden', 403), PhotosThumbnailRemoved),
+        (_problem('urn:stube:problem:not-found', 404), PhotosThumbnailRemoved),
+        (
+          _problem('urn:stube:problem:derivative-unavailable', 404),
+          PhotosThumbnailRetryable,
+        ),
+        (
+          _problem('urn:stube:problem:rate-limited', 429),
+          PhotosThumbnailRetryable,
+        ),
+        (
+          _problem('urn:stube:problem:unavailable', 503),
+          PhotosThumbnailRetryable,
+        ),
+        (_problem('urn:example:weird', 500), PhotosThumbnailRetryable),
+        (Exception('socket'), PhotosThumbnailRetryable),
+        (
+          _problem('urn:stube:problem:unauthenticated', 401),
+          PhotosThumbnailReauthenticate,
+        ),
+      ];
+      for (final (error, type) in cases) {
+        final h = _Harness(now: () => now);
+        final item = _item('x');
+        h.loader.demand(item);
+        await h.fail(0, error);
+        final failure = h.loader.failureFor(item);
+        expect(failure.runtimeType, type, reason: '$error');
+        expect(failure!.problem, error is StubeProblem ? error : isNull);
+        expect(h.notifications, 1);
+        expect(h.loader.imageFor(item), isNull);
+        expect(h.loader.inFlight, 0);
+        if (failure is! PhotosThumbnailRetryable) {
+          h.loader
+            ..demand(item)
+            ..retry(item);
+          expect(h.fake.calls, hasLength(1), reason: 'never re-fetched');
+        }
       }
-    }
-  });
+    },
+  );
 
   test('thumbnail_retry_respects_retry_after', () async {
     var now = DateTime.utc(2026, 1, 1);
