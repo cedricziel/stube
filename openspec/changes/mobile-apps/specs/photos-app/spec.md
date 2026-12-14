@@ -111,6 +111,26 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** the signed-in account changes before an owner-list page answers
 - **THEN** the app immediately clears the prior account's loaded pages and cursor while the new account's first page loads, and ignores every late prior-account response so it cannot repopulate the list or cursor
 
+#### Scenario: Create album from selection
+
+- **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
+- **THEN** the album exists with those 12 photos and appears in the album list
+
+#### Scenario: Retried creation
+
+- **WHEN** the album creation response is lost and the client retries with the same `Idempotency-Key`
+- **THEN** exactly one album "Summer" exists
+
+#### Scenario: Album shared read-only
+
+- **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the app shows the problem title and the album is unchanged
+
+#### Scenario: Album changed elsewhere
+
+- **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
+- **THEN** the app reloads the album and shows "Changed elsewhere, try again"
+
 ### Requirement: Owner album contents
 
 The signed-in Photos app SHALL load album pages and thumbnails through the account-bound `stube_core` SDK path using the active `AccountSession`. It SHALL display only server-returned assets and preserve the Photos API's existing owner-only authorization across clients and surfaces. It SHALL make no reads for guest or link sessions and SHALL NOT persist album pages, thumbnail copies, or validators.
@@ -178,26 +198,6 @@ A future supported conditional page response MAY reuse only a live body matching
 
 - **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
 - **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
-
-#### Scenario: Create album from selection
-
-- **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
-- **THEN** the album exists with those 12 photos and appears in the album list
-
-#### Scenario: Retried creation
-
-- **WHEN** the album creation response is lost and the client retries with the same `Idempotency-Key`
-- **THEN** exactly one album "Summer" exists
-
-#### Scenario: Album shared read-only
-
-- **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
-- **THEN** the app shows the problem title and the album is unchanged
-
-#### Scenario: Album changed elsewhere
-
-- **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
-- **THEN** the app reloads the album and shows "Changed elsewhere, try again"
 
 ### Requirement: Search
 
