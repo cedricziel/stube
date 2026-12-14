@@ -10,6 +10,12 @@ import 'app_root.dart';
 import 'app_storage.dart';
 import 'photos_browser_authenticator.dart';
 
+const _photosDefaultLocale = Locale('en', 'US');
+const _photosSupportedLocales = <Locale>[
+  _photosDefaultLocale,
+  Locale('fr', 'FR'),
+];
+
 /// The Stube Photos app (mobile-apps design D1): backups from the device library and the household's photos.
 void main() {
   runApp(const StubeApp());
@@ -90,6 +96,21 @@ class _StubeAppState extends State<StubeApp> {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: _photosSupportedLocales,
+      localeResolutionCallback: (locale, supportedLocales) {
+        if (locale != null) {
+          for (final supported in supportedLocales) {
+            if (supported == locale) return supported;
+          }
+          for (final supported in supportedLocales) {
+            if (supported.languageCode == locale.languageCode) {
+              return supported;
+            }
+          }
+        }
+        return _photosDefaultLocale;
+      },
       home: AppRoot(
         httpClient: _http,
         openStorage: widget.openStorage ?? AppStorage.open,
