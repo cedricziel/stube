@@ -152,8 +152,9 @@ Requires: photos group 13 ("Albums")
 
 Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); mobile-apps group 36 ("Photos app: owner album list (scope `app-photos`)")
 
-- [ ] 21.1 Create albums from selection, rename with `ifMatch`, add/remove assets, read and paginate album contents from `GET /albums/{id}/assets`, and delete. The contents read is gated on shipped Photos 13.2a and owner-list group 36; this preserves the existing group 21 gates above for its mutations and `PhotosNativeModule`; failing tests `create_album_from_selection`, `album_create_retry_creates_one`, `readonly_album_add_shows_forbidden`, `rename_precondition_failed_reloads`, `album_contents_loads_cursor_pages`.
+- [ ] 21.1 Create albums from selection, rename with `ifMatch`, add/remove assets, and delete; failing tests `create_album_from_selection`, `album_create_retry_creates_one`, `readonly_album_add_shows_forbidden`, `rename_precondition_failed_reloads`.
 - [ ] 21.2 `PhotosNativeModule` implementing `NativeModule` (group 22) for id `photos`, handling module-relative routes `/asset/{id}` and `/album/{id}` of the module-qualified surface routes; failing tests `photos_module_routes_asset_to_viewer`, `photos_module_contract_range_matches_bridge`.
+- [ ] 21.3 Read and paginate album contents from `GET /albums/{id}/assets`, gated on shipped Photos 13.2a and owner-list group 36; failing test `album_contents_loads_cursor_pages`.
 
 ## 22. stube_module: NativeModule contract (scope `sdk`)
 
