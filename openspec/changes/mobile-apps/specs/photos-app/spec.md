@@ -113,7 +113,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 ### Requirement: Owner album contents
 
-The signed-in Photos app SHALL load album pages and thumbnails through the account-bound `stube_core` SDK path using the active `AccountSession` and generated Photos API methods. It SHALL display only server-returned assets and preserve the Photos API's existing owner-only authorization across clients and surfaces. It SHALL make no reads for guest or link sessions and SHALL NOT persist album content or thumbnail copies.
+The signed-in Photos app SHALL load album pages and thumbnails through the account-bound `stube_core` SDK path using the active `AccountSession`. It SHALL display only server-returned assets and preserve the Photos API's existing owner-only authorization across clients and surfaces. It SHALL make no reads for guest or link sessions and SHALL NOT persist album pages, thumbnail copies, or validators.
+
+#### Scenario: Open or refresh owner contents without conditional support
+
+- **WHEN** the person opens or refreshes an owner album with the current generated contents client
+- **THEN** the app fetches the first page unconditionally without `If-None-Match`, ignores any album-detail revision ETag for contents, and follows fresh cursors for subsequent pages
 
 #### Scenario: Open contents from the active owner's list
 
@@ -159,6 +164,20 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 - **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
 - **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
+
+### Requirement: Conditional owner page validators remain live and exact
+
+A future supported conditional page response MAY reuse only a live body matching the exact active session, album, query, and page. Its validator and body SHALL be discarded together on Back, disposal, album change, or account change; neither is persisted. During an active request, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.
+
+#### Scenario: Reuse a supported conditional response only with its live page
+
+- **WHEN** a future supported contents endpoint and SDK return 304 for a page whose body remains live in memory for the exact active session, album, query, and page
+- **THEN** the app reuses only that matching in-memory page
+
+#### Scenario: Fetch unconditionally when a conditional response is unusable
+
+- **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
+- **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
 
 #### Scenario: Create album from selection
 

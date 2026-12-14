@@ -48,9 +48,9 @@ On 410 with problem type `urn:stube:problem:cannot-calculate-changes`, the engin
 - **WHEN** a full sync is interrupted after 4 of 10 pages
 - **THEN** the next sync continues at page 5 and no stale state is stored in between
 
-### Requirement: Bucket ETags revalidate the Photos timeline and albums
+### Requirement: Bucket ETags revalidate the Photos timeline and album list
 
-For Photos, which offers no `/changes` collections, the engine SHALL revalidate the timeline bucket list with `If-None-Match`, fetch only buckets whose `etag` changed or is new, replace that month's local items in one transaction, and delete local months the list no longer contains. Albums and album contents SHALL be revalidated with `If-None-Match` where the response carries an `ETag` and refetched otherwise.
+For Photos, which offers no `/changes` collections, the engine SHALL revalidate the timeline bucket list with `If-None-Match`, fetch only buckets whose `etag` changed or is new, replace that month's local items in one transaction, and delete local months the list no longer contains. The `GET /albums` list remains revalidated with `If-None-Match` when its own response carries an `ETag`, and refetched in full otherwise.
 
 #### Scenario: Nothing changed
 
@@ -71,6 +71,29 @@ For Photos, which offers no `/changes` collections, the engine SHALL revalidate 
 
 - **WHEN** a token without `photos:read` requests the bucket list and the server answers 403 `urn:stube:problem:forbidden`
 - **THEN** the timeline shows "No access" with the problem title and the cached items are kept
+
+### Requirement: Current owner album contents stay outside durable ETag sync
+
+The current owner-contents endpoint and generated client provide plain paginated JSON without conditional request or response support. Owner-content pages, thumbnail bytes, and validators SHALL NOT be durable `BucketEtagTarget` or media-cache entries.
+
+#### Scenario: Open or refresh current owner contents
+
+- **WHEN** a signed-in owner opens or refreshes album contents through the current generated client
+- **THEN** the client fetches page one unconditionally without `If-None-Match`, ignores any album-detail revision ETag for contents, and follows fresh response cursors
+
+### Requirement: Future conditional owner-contents reuse is exact and temporary
+
+If a supported conditional contents API is added, 304 MAY reuse only a live page matching the exact active session, album, query, and page. Validator and body SHALL be discarded together on Back, disposal, album or account changes; neither is persisted. During an active read, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.
+
+#### Scenario: Conditional response matches a live page
+
+- **WHEN** a supported contents endpoint returns 304 for the exact page still held in memory under the same active session, album, query, and cursor
+- **THEN** the client reuses only that page's live representation
+
+#### Scenario: Conditional response cannot reuse a live page
+
+- **WHEN** conditional reads are unsupported, the validator or matching page body is absent, or a 304 cannot be paired with that body while the same contents request remains active
+- **THEN** the client fetches page one unconditionally and follows its fresh cursor chain, without restoring data from the context left
 
 ### Requirement: Access loss removes local copies
 
@@ -102,7 +125,7 @@ While the app is in the foreground, `stube_core` SHALL keep one household event 
 
 ### Requirement: Saved items are shown offline
 
-When requests fail with network errors, the apps SHALL show cached metadata and cached renditions with an offline banner, SHALL disable actions that need the server, and SHALL never treat a 4xx or 5xx response as offline. The media cache SHALL stay within its configured size, keeping the thumbnails of the 2,000 most recent timeline items.
+When requests fail with network errors, the apps SHALL show cached metadata and cached renditions with an offline banner, SHALL disable actions that need the server, and SHALL never treat a 4xx or 5xx response as offline. The media cache SHALL stay within its configured size, keeping the thumbnails of the 2,000 most recent timeline items. Owner album contents pages, thumbnails, and validators are not saved for offline use.
 
 #### Scenario: Airplane mode
 
