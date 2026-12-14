@@ -72,8 +72,8 @@ class OwnerAlbumContentsClient {
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     bool Function()? isFresh,
   }) async {
+    await _prepareReadForPolicy(isFresh: isFresh);
     try {
-      await _prepareRequest(isFresh: isFresh);
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
       ).listTimelineBuckets();
@@ -90,8 +90,8 @@ class OwnerAlbumContentsClient {
     required String key,
     bool Function()? isFresh,
   }) async {
+    await _prepareReadForPolicy(isFresh: isFresh);
     try {
-      await _prepareRequest(isFresh: isFresh);
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
       ).getTimelineBucket(key: key);
@@ -118,9 +118,9 @@ class OwnerAlbumContentsClient {
     bool Function()? isFresh,
   }) async {
     final localId = _localAssetId(assetId);
+    await _prepareReadForPolicy(isFresh: isFresh);
     final Stream<List<int>> stream;
     try {
-      await _prepareRequest(isFresh: isFresh);
       final requestTransport = _guardedTransport(
         isFresh,
         canSendRequest: canSendRequest,
@@ -173,6 +173,19 @@ class OwnerAlbumContentsClient {
     }
     return onReauthenticationRequired?.call(activeSession) ??
         Future<void>.value();
+  }
+
+  Future<void> _prepareReadForPolicy({bool Function()? isFresh}) async {
+    if (endSessionOnAuthenticationFailure) {
+      await _prepareRequest(isFresh: isFresh);
+      return;
+    }
+    try {
+      await _prepareRequest(isFresh: isFresh);
+    } on Object {
+      _checkCurrent(isFresh: isFresh);
+      rethrow;
+    }
   }
 
   Future<void> _prepareRequest({bool Function()? isFresh}) async {
