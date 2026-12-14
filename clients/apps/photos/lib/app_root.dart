@@ -1337,8 +1337,9 @@ class AppRootState extends State<AppRoot> {
     final turn = ++_choice;
     final store = _services!.selection;
     _setSaving(true);
+    late final SignOutRecoveryAttempt attempt;
     try {
-      await store.beginSignOut(
+      attempt = await store.beginSignOut(
         session.record.accountKey,
         canonicalOrigin(session.record.server).toString(),
       );
@@ -1353,14 +1354,19 @@ class AppRootState extends State<AppRoot> {
       _setSaving(false);
       return;
     }
+    Future<bool> rollbackAttempt() async {
+      try {
+        return await store.rollbackSignOut(attempt);
+      } on Object {
+        // A failed rollback leaves the new durable marker in place.
+        return false;
+      }
+    }
+
     if (!_isCurrent(turn) ||
         _page is! _SignedIn ||
         !isCurrentSignOutSession(session, (_page as _SignedIn).session)) {
-      try {
-        await store.clearSignOutRecovery();
-      } on Object {
-        // A leftover marker still forces an explicit route on the next launch.
-      }
+      await rollbackAttempt();
       _setSaving(false);
       return;
     }
@@ -1373,14 +1379,8 @@ class AppRootState extends State<AppRoot> {
     try {
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
-        var markerCleared = false;
-        try {
-          await store.clearSignOutRecovery();
-          markerCleared = true;
-        } on Object {
-          // Keeping the marker is safe: a restart will require a choice.
-        }
-        if (markerCleared && wasAuthenticatedThisRun) {
+        final markerRestored = await rollbackAttempt();
+        if (markerRestored && wasAuthenticatedThisRun) {
           _authenticatedThisRun.add(session.record.accountKey);
         }
         _show(
@@ -1395,14 +1395,8 @@ class AppRootState extends State<AppRoot> {
         );
       } else if (outcome case AccountSignOutPartial(:final leftover)) {
         if (leftover == SignOutLeftover.secret) {
-          var markerCleared = false;
-          try {
-            await store.clearSignOutRecovery();
-            markerCleared = true;
-          } on Object {
-            // A leftover marker is safer than an automatic account fallback.
-          }
-          if (markerCleared && wasAuthenticatedThisRun) {
+          final markerRestored = await rollbackAttempt();
+          if (markerRestored && wasAuthenticatedThisRun) {
             _authenticatedThisRun.add(session.record.accountKey);
           }
           _show(

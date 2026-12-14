@@ -291,6 +291,97 @@ void main() {
       },
     );
 
+    test('rollback_restores_the_prior_recovery_and_preserves_later_selection_fields', () async {
+      seed(account: 'alex', pending: _origin);
+      await store.beginSignOut('alex', 'https://home.example.org');
+      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
+      await store.recordRevokedSignOut('already-suppressed');
+      final attempt = await store.beginSignOut(
+        'bea',
+        'https://other.example.org',
+      );
+      await store.followPending('https://next.example.org');
+
+      expect(await store.rollbackSignOut(attempt), isTrue);
+
+      expect(stored()['account'], 'alex');
+      expect(stored()['pendingServer'], 'https://next.example.org');
+      expect(stored()['suppressedAccounts'], ['alex', 'already-suppressed']);
+      expect(stored()['signOutRecovery'], {
+        'accountKey': 'alex',
+        'server': 'https://home.example.org',
+        'status': 'revokedSecret',
+      });
+    });
+
+    test(
+      'rollback_does_not_replace_a_newer_recovery_or_its_suppression',
+      () async {
+        seed(account: 'alex');
+        await store.beginSignOut('alex', 'https://home.example.org');
+        final attempt = await store.beginSignOut(
+          'bea',
+          'https://other.example.org',
+        );
+        await store.recordRevokedSignOut('bea');
+        final before = file.readAsStringSync();
+
+        expect(await store.rollbackSignOut(attempt), isFalse);
+
+        expect(file.readAsStringSync(), before);
+        expect(stored()['suppressedAccounts'], ['alex', 'bea']);
+        expect((stored()['signOutRecovery'] as Map)['accountKey'], 'bea');
+        expect((stored()['signOutRecovery'] as Map)['status'], 'revokedSecret');
+      },
+    );
+
+    test('rollback_rejects_an_identical_but_newer_attempt', () async {
+      seed(account: 'alex');
+      final older = await store.beginSignOut(
+        'bea',
+        'https://other.example.org',
+      );
+      final newer = await store.beginSignOut(
+        'bea',
+        'https://other.example.org',
+      );
+
+      expect(await store.rollbackSignOut(older), isFalse);
+      expect((stored()['signOutRecovery'] as Map)['accountKey'], 'bea');
+      expect((stored()['signOutRecovery'] as Map)['status'], 'pending');
+      expect(await store.rollbackSignOut(newer), isTrue);
+      expect((stored()['signOutRecovery'] as Map)['accountKey'], 'bea');
+      expect((stored()['signOutRecovery'] as Map)['status'], 'pending');
+    });
+
+    test('a_failed_sign_out_rollback_keeps_the_new_durable_marker', () async {
+      seed(account: 'alex');
+      await store.beginSignOut('alex', 'https://home.example.org');
+      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
+      var failWrites = false;
+      final flaky = AccountSelection(
+        file,
+        writeFile: (target, contents) async {
+          if (failWrites) throw const SelectionWriteException();
+          await target.writeAsString(contents);
+        },
+      );
+      await flaky.load();
+      final attempt = await flaky.beginSignOut(
+        'bea',
+        'https://other.example.org',
+      );
+      failWrites = true;
+
+      await expectLater(
+        flaky.rollbackSignOut(attempt),
+        throwsA(isA<SelectionWriteException>()),
+      );
+
+      expect((stored()['signOutRecovery'] as Map)['accountKey'], 'bea');
+      expect((stored()['signOutRecovery'] as Map)['status'], 'pending');
+    });
+
     test('follow_pending_sets_the_server_and_keeps_the_account', () async {
       seed(account: 'old');
 

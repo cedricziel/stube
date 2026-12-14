@@ -222,12 +222,31 @@ When a server revoked an account but its local sign-out token could not be remov
 
 ### Requirement: Preserve a previous unresolved sign-out
 
-When a new sign-out intent replaces an unresolved sign-out marker, Photos SHALL atomically add the prior account key to `suppressedAccounts`, preserving all existing suppressions and the pending server choice.
+When a new sign-out intent replaces an unresolved sign-out marker, Photos SHALL atomically add the prior account key to `suppressedAccounts`, preserving all existing suppressions and the pending server choice. The queued intent SHALL return a bounded attempt handle containing only the new marker and previous marker.
 
 #### Scenario: A second account signs out before the first choice was saved
 
 - **WHEN** an earlier outcome and a later account selection could not be saved, then a different account begins sign-out
 - **THEN** the first account remains suppressed after relaunch while the new sign-out marker names the second account
+
+### Requirement: Roll back a sign-out that did not reach cleanup
+
+After a stale-session check or an SDK blocked/live-secret no-op, Photos SHALL restore the previous recovery marker only if the attempt marker is still current. Rollback SHALL preserve the latest selected account, pending server and suppression keys. A newer marker SHALL remain untouched, and a failed rollback write SHALL leave the new durable attempt marker in place.
+
+#### Scenario: A blocked second sign-out restores the first chooser
+
+- **WHEN** Alex's recovery chooser is current, Bea is opened without saving that choice, and Bea's sign-out is safely blocked or its secret remains live
+- **THEN** Photos restores Alex's chooser and, after relaunch with Bea as the sole openable account, still requires an explicit choice
+
+#### Scenario: A stale rollback cannot replace a newer recovery
+
+- **WHEN** another recovery update replaces a sign-out attempt marker before the first attempt rolls back
+- **THEN** Photos leaves the newer marker and its suppression keys unchanged
+
+#### Scenario: A failed rollback keeps the attempt marker
+
+- **WHEN** restoring the prior recovery marker cannot be written
+- **THEN** Photos keeps the new durable attempt marker so startup still requires a choice
 
 #### Scenario: An unknown recovery status keeps the chooser
 
@@ -274,7 +293,7 @@ A stored `signOutRecovery` marker SHALL override automatic account selection aft
 
 #### Scenario: The offline outcome could not be saved
 
-- **WHEN** local sign-out returns an unconfirmed revocation result but writing that outcome fails
+- **WHEN** the SDK deletes the local sign-out token after revocation is unconfirmed, but writing that outcome fails
 - **THEN** the pending marker and explicit chooser remain, and Photos says sign-out may not have finished
 
 #### Scenario: The account lock could not be checked

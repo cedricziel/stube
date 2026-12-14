@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
@@ -172,6 +173,7 @@ void main() {
     Completer<void>? allowSignOut,
     Completer<void>? markerWritten,
     Completer<void>? allowMarkerWrite,
+    List<Server>? restoreServers,
     http.Client? httpClient,
     BrowserAuthenticator? browser,
   }) async {
@@ -180,7 +182,7 @@ void main() {
             tester,
             () => phone
                 .sessions(lock: const Duration(milliseconds: 60))
-                .restore([serverAt(home), serverAt(_second)]),
+                .restore(restoreServers ?? [serverAt(home), serverAt(_second)]),
           )
         : null;
     phone.accounts.createSync(recursive: true);
@@ -1411,6 +1413,187 @@ void main() {
   });
 
   testWidgets(
+    'sdk_offline_sign_out_deletes_the_token_and_keeps_a_cold_launch_chooser_when_outcome_write_fails',
+    (tester) async {
+      final [alex, bea] = await pair(tester);
+      var revocationCalls = 0;
+      final offline = MockClient((request) async {
+        if (request.url.path == '/oauth/revoke') {
+          revocationCalls++;
+          throw const SocketException('offline');
+        }
+        return http.Response('{}', 404);
+      });
+      final servers = [
+        serverAt(home, revocation: '$home/oauth/revoke'),
+        serverAt(_second),
+      ];
+      await start(
+        tester,
+        [alex, bea],
+        realRestore: true,
+        restoreServers: servers,
+        httpClient: offline,
+        failWriteCalls: {2},
+      );
+
+      await confirmSignOut(tester);
+      await settle(
+        tester,
+        done: () => find
+            .textContaining('Sign-out may not have finished')
+            .evaluate()
+            .isNotEmpty,
+      );
+
+      expect(revocationCalls, 1);
+      expect(
+        phone.secrets.values.containsKey(
+          phone.secretKeyOf(alex.record.accountId),
+        ),
+        isFalse,
+      );
+      expect(storedSignOutRecovery()['status'], 'pending');
+      expect(
+        find.textContaining('server could not confirm revocation'),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      await start(
+        tester,
+        [alex, bea],
+        preserveSelection: true,
+        realRestore: true,
+        restoreServers: servers,
+        httpClient: offline,
+      );
+
+      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(
+        find.textContaining('Sign-out may not have finished'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Open Bea'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'safe_sign_out_rollbacks_restore_the_previous_chooser_after_a_failed_open',
+    (tester) async {
+      final [alex, bea] = await pair(tester);
+      final outcomes = <(SignOutOutcome, String)>[
+        (
+          const AccountSignOutBlocked(SignOutBlock.accountLocked),
+          'This account is busy',
+        ),
+        (
+          const AccountSignOutPartial(SignOutLeftover.secret),
+          "couldn't safely remove its sign-out token",
+        ),
+      ];
+      for (final (outcome, notice) in outcomes) {
+        await tester.pumpWidget(const SizedBox());
+        selectionFile().writeAsStringSync(
+          jsonEncode({
+            'account': alex.record.accountKey,
+            'pendingServer': _second,
+            'signOutRecovery': {
+              'accountKey': alex.record.accountKey,
+              'server': home,
+              'status': SignOutRecoveryStatus.completed.name,
+            },
+          }),
+        );
+        await start(
+          tester,
+          [alex, bea],
+          preserveSelection: true,
+          failWriteCalls: {1},
+          signOutOutcome: outcome,
+        );
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await settle(
+          tester,
+          done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+        );
+        expect(
+          find.textContaining("couldn't save which account to open"),
+          findsOneWidget,
+        );
+
+        await confirmSignOut(tester);
+        await settle(
+          tester,
+          done: () => find.textContaining(notice).evaluate().isNotEmpty,
+        );
+        expect(storedSignOutRecovery()['accountKey'], alex.record.accountKey);
+        expect(storedSignOutRecovery()['status'], 'completed');
+
+        await tester.pumpWidget(const SizedBox());
+        await start(tester, [bea], preserveSelection: true);
+        expect(find.text('Signed in as Bea'), findsNothing);
+        expect(find.textContaining('Open Bea'), findsOneWidget);
+        expect(storedSignOutRecovery()['accountKey'], alex.record.accountKey);
+      }
+    },
+  );
+
+  testWidgets('abandoning_sign_out_before_cleanup_restores_the_prior_chooser', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    selectionFile().writeAsStringSync(
+      jsonEncode({
+        'account': alex.record.accountKey,
+        'pendingServer': _second,
+        'signOutRecovery': {
+          'accountKey': alex.record.accountKey,
+          'server': home,
+          'status': SignOutRecoveryStatus.completed.name,
+        },
+      }),
+    );
+    final markerWritten = Completer<void>();
+    final allowMarkerWrite = Completer<void>();
+    await start(
+      tester,
+      [alex, bea],
+      preserveSelection: true,
+      failWriteCalls: {1},
+      markerWritten: markerWritten,
+      allowMarkerWrite: allowMarkerWrite,
+    );
+    await tester.tap(find.textContaining('Open Bea'));
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    await confirmSignOut(tester);
+    await settle(
+      tester,
+      done: () =>
+          markerWritten.isCompleted &&
+          storedSignOutRecovery()['accountKey'] == bea.record.accountKey,
+    );
+    expect(storedSignOutRecovery()['accountKey'], bea.record.accountKey);
+
+    await tester.pumpWidget(const SizedBox());
+    allowMarkerWrite.complete();
+    await settle(
+      tester,
+      done: () =>
+          storedSignOutRecovery()['accountKey'] == alex.record.accountKey &&
+          restored.signOutCalls == 0,
+    );
+
+    await start(tester, [bea], preserveSelection: true);
+    expect(find.text('Signed in as Bea'), findsNothing);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+  });
+
+  testWidgets(
     'a_transient_selection_read_failure_keeps_the_persisted_sign_out_chooser',
     (tester) async {
       final [alex, bea] = await pair(tester);
@@ -1707,6 +1890,8 @@ void main() {
     );
     expect(find.text('Signed in as Alex'), findsNothing);
     expect(find.text('Sign in'), findsOneWidget);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+    expect(restored.signOutCalls, 1);
   });
 
   testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (

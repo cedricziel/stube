@@ -81,6 +81,28 @@ class SignOutRecovery {
   int get hashCode => Object.hash(accountKey, server, status);
 }
 
+/// A bounded handle for rolling back a sign-out that did not reach cleanup.
+///
+/// It carries only the attempt marker and the prior marker, never a selection snapshot. A rollback
+/// applies only while [marker] is still the current marker.
+@immutable
+class SignOutRecoveryAttempt {
+  /// Creates an attempt handle.
+  const SignOutRecoveryAttempt._({
+    required this.marker,
+    required this.previous,
+    required this._generation,
+  });
+
+  /// The marker persisted for this sign-out attempt.
+  final SignOutRecovery marker;
+
+  /// The previous recovery marker to restore after a safe no-op.
+  final SignOutRecovery? previous;
+
+  final int _generation;
+}
+
 /// Non-secret sign-out outcome kept for truthful recovery after relaunch.
 enum SignOutRecoveryStatus {
   /// Cleanup may be in flight or the app may have closed before recording its result.
@@ -203,6 +225,8 @@ class AccountSelection {
   final _logged = <String>{};
   Future<void> _queue = Future<void>.value();
   var _loaded = false;
+  var _nextSignOutGeneration = 0;
+  var _currentSignOutGeneration = 0;
   Selection _current = Selection.none;
 
   /// Reports whether a later change can safely preserve the stored choice.
@@ -420,29 +444,70 @@ class AccountSelection {
   );
 
   /// Persists the chooser before any irreversible sign-out work starts.
-  Future<void> beginSignOut(String accountKey, String server) {
+  Future<SignOutRecoveryAttempt> beginSignOut(
+    String accountKey,
+    String server,
+  ) async {
     if (accountKey.trim().isEmpty || !isCanonicalOrigin(server)) {
-      return Future<void>.error(
-        ArgumentError('A valid account and origin are needed.'),
-      );
+      throw ArgumentError('A valid account and origin are needed.');
     }
-    return _change((s) {
-      final suppressed = {...s.suppressedAccounts};
-      final previous = s.signOutRecovery;
-      if (previous != null && needsReauthentication(previous.status)) {
-        suppressed.add(previous.accountKey);
-      }
-      return Selection(
-        account: s.account,
-        pendingServer: s.pendingServer,
-        suppressedAccounts: suppressed,
-        signOutRecovery: SignOutRecovery(
-          accountKey: accountKey,
-          server: server,
-        ),
-      );
-    });
+    SignOutRecovery? previous;
+    var generation = 0;
+    final marker = SignOutRecovery(accountKey: accountKey, server: server);
+    await _change(
+      (s) {
+        final suppressed = {...s.suppressedAccounts};
+        final prior = s.signOutRecovery;
+        previous = prior;
+        if (prior != null && needsReauthentication(prior.status)) {
+          suppressed.add(prior.accountKey);
+        }
+        return Selection(
+          account: s.account,
+          pendingServer: s.pendingServer,
+          suppressedAccounts: suppressed,
+          signOutRecovery: marker,
+        );
+      },
+      afterPersist: () {
+        generation = ++_nextSignOutGeneration;
+        _currentSignOutGeneration = generation;
+      },
+    );
+    return SignOutRecoveryAttempt._(
+      marker: marker,
+      previous: previous,
+      generation: generation,
+    );
   }
+
+  /// Restores the prior recovery marker only while [attempt]'s marker is still current.
+  ///
+  /// The latest account, pending server and suppression set are preserved. Returns false when
+  /// another selection or recovery update has superseded this attempt. If the write fails, the
+  /// attempt marker remains durable and the error is surfaced to the caller.
+  Future<bool> rollbackSignOut(SignOutRecoveryAttempt attempt) =>
+      _enqueue(() async {
+        if (!_loaded) {
+          await _read();
+          if (!_loaded) throw const SelectionUnavailable();
+        }
+        final current = _current;
+        if (current.signOutRecovery != attempt.marker ||
+            _currentSignOutGeneration != attempt._generation) {
+          return false;
+        }
+        final next = Selection(
+          account: current.account,
+          pendingServer: current.pendingServer,
+          signOutRecovery: attempt.previous,
+          suppressedAccounts: current.suppressedAccounts,
+        );
+        await _persist(next);
+        _current = next;
+        _currentSignOutGeneration = 0;
+        return true;
+      });
 
   /// Records a non-secret cleanup outcome without changing the prior choice.
   Future<void> updateSignOutStatus(SignOutRecoveryStatus status) =>
@@ -462,7 +527,7 @@ class AccountSelection {
         );
       });
 
-  /// Clears the chooser after a safely blocked attempt, keeping both earlier choices.
+  /// Removes the recovery marker without changing the selected account or pending server.
   Future<void> clearSignOutRecovery() => _change(
     (s) => Selection(
       account: s.account,
@@ -473,7 +538,10 @@ class AccountSelection {
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
   /// been read yet, and writes the result.
-  Future<void> _change(Selection Function(Selection latest) transform) {
+  Future<void> _change(
+    Selection Function(Selection latest) transform, {
+    void Function()? afterPersist,
+  }) {
     return _enqueue(() async {
       if (!_loaded) {
         await _read();
@@ -482,25 +550,30 @@ class AccountSelection {
         }
       }
       final next = transform(_current);
-      try {
-        final contents = <String, Object?>{
-          'account': next.account,
-          'pendingServer': next.pendingServer,
-          if (next.signOutRecovery case final recovery?)
-            'signOutRecovery': <String, String>{
-              'accountKey': recovery.accountKey,
-              'server': recovery.server,
-              'status': recovery.status.name,
-            },
-          if (next.suppressedAccounts.isNotEmpty)
-            'suppressedAccounts': next.suppressedAccounts.toList()..sort(),
-        };
-        await _writeFile(file, jsonEncode(contents));
-      } on Object {
-        throw const SelectionWriteException();
-      }
+      await _persist(next);
       _current = next;
+      afterPersist?.call();
     });
+  }
+
+  Future<void> _persist(Selection selection) async {
+    try {
+      final contents = <String, Object?>{
+        'account': selection.account,
+        'pendingServer': selection.pendingServer,
+        if (selection.signOutRecovery case final recovery?)
+          'signOutRecovery': <String, String>{
+            'accountKey': recovery.accountKey,
+            'server': recovery.server,
+            'status': recovery.status.name,
+          },
+        if (selection.suppressedAccounts.isNotEmpty)
+          'suppressedAccounts': selection.suppressedAccounts.toList()..sort(),
+      };
+      await _writeFile(file, jsonEncode(contents));
+    } on Object {
+      throw const SelectionWriteException();
+    }
   }
 
   /// Notes that a stored selection could not be used, once.
