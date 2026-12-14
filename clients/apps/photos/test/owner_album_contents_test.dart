@@ -1540,6 +1540,87 @@ void main() {
     (t) => siblingThumbnailStepUpInvalidatesPreview(t, holdPreview: false),
   );
 
+  testWidgets(
+    'held_preview_keeps_first_tile_selection_until_back_cancels_body',
+    (t) async {
+      final previewStarted = Completer<void>();
+      final bodyCanceled = Completer<void>();
+      final body = StreamController<List<int>>(
+        onCancel: () {
+          if (!bodyCanceled.isCompleted) bodyCanceled.complete();
+        },
+      );
+      final previewRequests = <String>[];
+      final client = _StreamingClient((r) async {
+        if (r.url.path == '/api/photos/v1/albums') {
+          return _stream(page([album('a1', 'Family')]));
+        }
+        if (r.url.path.endsWith('/assets')) {
+          return _stream(page([asset('one'), asset('two')]));
+        }
+        if (r.url.path.endsWith('/thumbnail/preview')) {
+          previewRequests.add(r.url.path);
+          previewStarted.complete();
+          return http.StreamedResponse(body.stream, 200, request: r);
+        }
+        return _stream(previewImage());
+      });
+      await startPreviewTest(t, client);
+      final grid = t.widget<StubeMediaGrid>(find.byType(StubeMediaGrid));
+      grid.onOpen!(StubeMediaItem(id: _assetId('one')));
+      await t.pump();
+      await t.runAsync(() => previewStarted.future);
+
+      grid.onOpen!(StubeMediaItem(id: _assetId('two')));
+      await t.pump();
+      expect(previewRequests, hasLength(1));
+      expect(previewRequests.single, contains(_assetId('one').split(':').last));
+
+      await tapAndSettle(t, find.text('Back to album contents'));
+      await t.runAsync(
+        () => bodyCanceled.future.timeout(const Duration(seconds: 1)),
+      );
+      unawaited(body.close());
+      await settle(t);
+      expect(find.text('Still preview'), findsNothing);
+      expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets('preview_unavailable_ignores_stale_tile_callback_until_back', (
+    t,
+  ) async {
+    var previewCalls = 0;
+    final client = previewClient(
+      contents: (_) => page([asset('one'), asset('two')]),
+      preview: (_) => ++previewCalls == 1
+          ? previewProblem('urn:stube:problem:forbidden', 'Denied', 403)
+          : previewImage(),
+    );
+    await startPreviewTest(t, client);
+    final grid = t.widget<StubeMediaGrid>(find.byType(StubeMediaGrid));
+    await openPreview(t, 'one');
+    await settle(
+      t,
+      done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
+    );
+
+    grid.onOpen!(StubeMediaItem(id: _assetId('two')));
+    await t.pump();
+    expect(previewCalls, 1);
+    expect(find.text('Preview unavailable'), findsOneWidget);
+
+    await tapAndSettle(t, find.text('Back to album contents'));
+    await openPreview(t, 'two');
+    await settle(
+      t,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+    expect(previewCalls, 2);
+    client.close();
+  });
+
   testWidgets('owner_album_still_preview_uses_authenticated_preview_rendition', (
     t,
   ) async {

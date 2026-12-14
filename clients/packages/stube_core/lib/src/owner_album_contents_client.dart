@@ -83,7 +83,7 @@ class OwnerAlbumContentsClient {
     final stream = await PhotosApi(_client(transport: requestTransport))
         .getAssetThumbnail(id: localId, variant: variant, v: version);
     if (!isCurrent()) {
-      await _cancelStream(stream);
+      unawaited(_cancelStream(stream));
       throw StateError('account session is no longer active');
     }
     return _guardStream(stream);

@@ -472,7 +472,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _openStillPreview(PhotosTimelineBucketItem asset) {
-    if (asset.kind != 'photo' ||
+    if (_previewAsset != null ||
+        _previewUnavailable ||
+        asset.kind != 'photo' ||
         _previewDeniedAssets.containsKey(asset.id) ||
         _deniedBeforePageRequest.containsKey(asset.id)) {
       return;

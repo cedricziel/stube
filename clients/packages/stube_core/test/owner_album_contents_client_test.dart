@@ -258,6 +258,79 @@ void main() {
     await expectLater(stream.toList(), throwsStateError);
   });
 
+  test('stale_thumbnail_headers_do_not_wait_for_body_cleanup', () async {
+    final cancellationStarted = Completer<void>();
+    final releaseCleanup = Completer<void>();
+    final body = StreamController<List<int>>(
+      onCancel: () {
+        cancellationStarted.complete();
+        return releaseCleanup.future;
+      },
+    );
+    var current = true;
+    final contents = client(
+      _ResponseAndUpdateClient(
+        http.StreamedResponse(body.stream, 200),
+        () => current = false,
+      ),
+      isCurrent: () => current,
+    );
+
+    await expectLater(
+      contents
+          .getAssetThumbnail(assetId: localAssetUuid, variant: 'preview')
+          .timeout(const Duration(seconds: 1)),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'account session is no longer active',
+        ),
+      ),
+    );
+    await cancellationStarted.future.timeout(const Duration(seconds: 1));
+    expect(releaseCleanup.isCompleted, isFalse);
+    releaseCleanup.complete();
+    unawaited(body.close());
+  });
+
+  test('stale_thumbnail_headers_observe_throwing_body_cleanup', () async {
+    final cancellationStarted = Completer<void>();
+    final body = StreamController<List<int>>(
+      onCancel: () async {
+        cancellationStarted.complete();
+        throw StateError('cleanup failed');
+      },
+    );
+    var current = true;
+    final contents = client(
+      _ResponseAndUpdateClient(
+        http.StreamedResponse(body.stream, 200),
+        () => current = false,
+      ),
+      isCurrent: () => current,
+    );
+    final zoneErrors = <Object>[];
+
+    final guarded = runZonedGuarded<Future<void>>(() async {
+      await expectLater(
+        contents.getAssetThumbnail(assetId: localAssetUuid, variant: 'preview'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'account session is no longer active',
+          ),
+        ),
+      );
+      await cancellationStarted.future.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(zoneErrors, isEmpty);
+    }, (error, _) => zoneErrors.add(error));
+    await guarded;
+    unawaited(body.close());
+  });
+
   test(
     'canceling_guarded_thumbnail_stream_cancels_source_before_first_byte',
     () async {
@@ -684,4 +757,17 @@ class _HeldResponseClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) =>
       response.future;
+}
+
+class _ResponseAndUpdateClient extends http.BaseClient {
+  _ResponseAndUpdateClient(this.response, this.onSend);
+
+  final http.StreamedResponse response;
+  final void Function() onSend;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    onSend();
+    return response;
+  }
 }
