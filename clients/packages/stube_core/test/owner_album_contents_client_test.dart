@@ -825,6 +825,265 @@ void main() {
     );
     expect(requests, 2);
   });
+
+  group('thumbnail transfer', () {
+    const timeout = Duration(seconds: 1);
+    http.StreamedResponse unauthenticated() => http.StreamedResponse(
+      Stream.value(
+        utf8.encode(
+          '{"type":"urn:stube:problem:unauthenticated",'
+          '"title":"Sign in required","status":401}',
+        ),
+      ),
+      401,
+      headers: {'content-type': 'application/problem+json'},
+    );
+
+    Future<Object> failureOf(Future<Object?> call) async {
+      try {
+        await call;
+      } on Object catch (error) {
+        return error;
+      }
+      throw StateError('expected the call to fail');
+    }
+
+    Future<bool> settles(Future<void> future) async {
+      var done = false;
+      unawaited(future.then((_) => done = true));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      return done;
+    }
+
+    test(
+      'thumbnail_transfer_released_waits_for_body_cancel_after_stale_headers',
+      () async {
+        final hold = Completer<void>();
+        final body = StreamController<List<int>>(onCancel: () => hold.future);
+        addTearDown(body.close);
+        var current = true;
+        final transport = _Transport((_, _) async {
+          current = false;
+          return http.StreamedResponse(body.stream, 200);
+        });
+        final transfer = ThumbnailTransfer();
+
+        final error = await failureOf(
+          client(transport, isCurrent: () => current).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          ),
+        );
+
+        expect(error, isA<StateError>());
+        expect(await settles(transfer.released), isFalse);
+        hold.complete();
+        await transfer.released.timeout(timeout);
+      },
+    );
+
+    test('thumbnail_transfer_released_waits_for_source_cancel_after_downstream_cancel', () async {
+      final hold = Completer<void>();
+      final body = StreamController<List<int>>(onCancel: () => hold.future);
+      addTearDown(body.close);
+      final transfer = ThumbnailTransfer();
+      final stream =
+          await client(
+            _Transport((_, _) async => http.StreamedResponse(body.stream, 200)),
+          ).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          );
+      final subscription = stream.listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+
+      await subscription.cancel().timeout(timeout);
+      expect(await settles(transfer.released), isFalse);
+      hold.complete();
+      await transfer.released.timeout(timeout);
+    });
+
+    test(
+      'thumbnail_transfer_released_after_full_body_and_after_body_error',
+      () async {
+        for (final fail in [false, true]) {
+          final body = StreamController<List<int>>();
+          final transfer = ThumbnailTransfer();
+          final stream =
+              await client(
+                _Transport(
+                  (_, _) async => http.StreamedResponse(body.stream, 200),
+                ),
+              ).getAssetThumbnail(
+                assetId: localAssetUuid,
+                variant: 'thumb',
+                transfer: transfer,
+              );
+          final done = Completer<void>();
+          stream.listen((_) {}, onError: (Object _) {}, onDone: done.complete);
+          body.add([1]);
+          expect(await settles(transfer.released), isFalse);
+
+          if (fail) body.addError(const SocketException('reset'));
+          unawaited(body.close());
+          await transfer.released.timeout(timeout);
+          await done.future.timeout(timeout);
+        }
+      },
+    );
+
+    test(
+      'thumbnail_transfer_cancel_before_headers_aborts_and_releases',
+      () async {
+        final transport = _Transport(_honouringAbort);
+        final transfer = ThumbnailTransfer();
+        final call = failureOf(
+          client(transport).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(transport.requests.single, isA<http.Abortable>());
+
+        transfer.cancel();
+
+        expect(await call.timeout(timeout), isA<StateError>());
+        await transfer.released.timeout(timeout);
+        expect(transfer.isCancelled, isTrue);
+      },
+    );
+
+    test('thumbnail_transfer_cancel_after_headers_releases_when_the_body_ignores_abort', () async {
+      final body = StreamController<List<int>>();
+      addTearDown(body.close);
+      final transfer = ThumbnailTransfer();
+      final stream =
+          await client(
+            _Transport((_, _) async => http.StreamedResponse(body.stream, 200)),
+          ).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          );
+      final subscription = stream.listen((_) {}, onError: (Object _) {});
+
+      transfer.cancel();
+      await subscription.cancel();
+
+      await transfer.released.timeout(timeout);
+    });
+
+    test(
+      'thumbnail_transfer_cancel_while_a_401_is_in_flight_sends_no_replay',
+      () async {
+        final answer = Completer<http.StreamedResponse>();
+        var refreshes = 0;
+        tokenResponse = (_) async {
+          refreshes++;
+          return http.Response('{}', 500);
+        };
+        var failures = 0;
+        final transport = _Transport((_, _) => answer.future);
+        final transfer = ThumbnailTransfer();
+        final call = failureOf(
+          client(
+            transport,
+            onAuthenticationFailure: (_) async => failures++,
+          ).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        transfer.cancel();
+        answer.complete(unauthenticated());
+
+        expect(await call.timeout(timeout), isA<StateError>());
+        await transfer.released.timeout(timeout);
+        expect(transport.requests, hasLength(1));
+        expect(refreshes, 0, reason: 'a cancelled call never refreshes');
+        expect(failures, 0, reason: 'no reauthentication is reported');
+      },
+    );
+
+    test(
+      'thumbnail_transfer_cancel_during_token_refresh_blocks_the_replay',
+      () async {
+        final refresh = Completer<http.Response>();
+        tokenResponse = (_) => refresh.future;
+        var failures = 0;
+        final transport = _Transport((_, _) async => unauthenticated());
+        final transfer = ThumbnailTransfer();
+        final call = failureOf(
+          client(
+            transport,
+            onAuthenticationFailure: (_) async => failures++,
+          ).getAssetThumbnail(
+            assetId: localAssetUuid,
+            variant: 'thumb',
+            transfer: transfer,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(transport.requests, hasLength(1));
+
+        transfer.cancel();
+        refresh.complete(
+          http.Response(
+            jsonEncode({
+              'access_token': 'refreshed-access',
+              'refresh_token': 'rotated-refresh',
+              'expires_in': 3600,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+
+        expect(await call.timeout(timeout), isA<StateError>());
+        await transfer.released.timeout(timeout);
+        expect(transport.requests, hasLength(1), reason: 'no replay was sent');
+        expect(failures, 0);
+      },
+    );
+
+    test('thumbnail_transfer_released_for_a_call_that_never_sent', () async {
+      final transport = _Transport(
+        (_, _) async => http.StreamedResponse(const Stream.empty(), 200),
+      );
+      final transfer = ThumbnailTransfer();
+
+      final error = await failureOf(
+        client(transport, isCurrent: () => false).getAssetThumbnail(
+          assetId: localAssetUuid,
+          variant: 'thumb',
+          transfer: transfer,
+        ),
+      );
+
+      expect(error, isA<StateError>());
+      await transfer.released.timeout(timeout);
+      expect(transport.requests, isEmpty);
+    });
+
+    test('thumbnail_without_a_transfer_sends_the_plain_request', () async {
+      final transport = _Transport(
+        (_, _) async => http.StreamedResponse(Stream.value([1]), 200),
+      );
+
+      final stream = await client(transport)
+          .getAssetThumbnail(assetId: localAssetUuid, variant: 'thumb');
+      await stream.drain<void>();
+
+      expect(transport.requests.single, isNot(isA<http.Abortable>()));
+    });
+  });
 }
 
 Map<String, Object?> _asset(String id) => {
@@ -888,4 +1147,32 @@ class _ResponseAndUpdateClient extends http.BaseClient {
     onSend();
     return response;
   }
+}
+
+class _Transport extends http.BaseClient {
+  _Transport(this._handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest, int) _handler;
+  final requests = <http.BaseRequest>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests.add(request);
+    return _handler(request, requests.length);
+  }
+}
+
+/// A transport that answers only when aborted, as the real one does.
+Future<http.StreamedResponse> _honouringAbort(http.BaseRequest request, int _) {
+  final answer = Completer<http.StreamedResponse>();
+  if (request is http.Abortable) {
+    unawaited(
+      request.abortTrigger!.whenComplete(() {
+        if (!answer.isCompleted) {
+          answer.completeError(http.RequestAbortedException(request.url));
+        }
+      }),
+    );
+  }
+  return answer.future;
 }
