@@ -357,6 +357,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           child: Semantics(
             container: true,
             button: true,
+            enabled: retry.onRetry != null,
             label: 'Retry thumbnail, $caption',
             excludeSemantics: true,
             onTap: retry.onRetry,
