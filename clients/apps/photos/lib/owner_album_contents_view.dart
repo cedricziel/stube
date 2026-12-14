@@ -84,6 +84,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   StubeProblem? _previewProblem;
   MemoryImage? _previewImage;
   StreamIterator<List<int>>? _previewIterator;
+  MemoryImage? _decodeFailureScheduledFor;
   int _previewGeneration = 0;
   bool _previewLoading = false;
   bool _previewWaitingForDeadline = false;
@@ -224,6 +225,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final newItems = pageCandidates
           .where((item) => knownIds.add(item.id))
           .toList();
+      final selectedPreview = _previewAsset;
+      if (replace && selectedPreview != null) {
+        final replacementIndex = newItems.indexWhere(
+          (item) => item.id == selectedPreview.id,
+        );
+        if (replacementIndex < 0 ||
+            newItems[replacementIndex].thumbV != selectedPreview.thumbV) {
+          _returnToContents();
+        }
+      }
       final awaitingThumbnails = newItems
           .where(
             (item) =>
@@ -550,6 +561,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!_currentPreview(generation, asset)) return;
       setState(() {
         _previewImage = MemoryImage(bytes.takeBytes());
+        _decodeFailureScheduledFor = null;
         _previewLoading = false;
         _previewProblem = null;
       });
@@ -753,22 +765,23 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final retry = asset != null && _canRetryStillPreview(asset, generation)
         ? () => _retryStillPreview(asset, generation)
         : null;
+    final title = _previewAsset == null
+        ? 'Preview unavailable'
+        : 'Still preview';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
               onPressed: _returnToContents,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to album contents'),
+              label: const Text('Back to album contents', softWrap: true),
             ),
-            const Spacer(),
-            Semantics(
-              header: true,
-              child: Text(
-                _previewAsset == null ? 'Preview unavailable' : 'Still preview',
-              ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(header: true, child: Text(title)),
             ),
           ],
         ),
@@ -789,6 +802,34 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               image: image,
               fit: BoxFit.contain,
               semanticLabel: 'Photo preview',
+              errorBuilder: (context, error, stackTrace) {
+                if (!identical(_decodeFailureScheduledFor, image)) {
+                  _decodeFailureScheduledFor = image;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (identical(_decodeFailureScheduledFor, image)) {
+                      _decodeFailureScheduledFor = null;
+                    }
+                    if (!mounted ||
+                        !_currentPreview(generation, asset!) ||
+                        !identical(_previewImage, image)) {
+                      unawaited(_evictImage(image));
+                      return;
+                    }
+                    unawaited(_evictImage(image));
+                    setState(() {
+                      _previewImage = null;
+                      _previewLoading = false;
+                      _previewWaitingForDeadline = false;
+                      _previewProblem = const StubeProblem(
+                        type: 'urn:stube:problem:internal',
+                        title: 'Could not load preview',
+                        status: 500,
+                      );
+                    });
+                  });
+                }
+                return const SizedBox.shrink();
+              },
             ),
           ),
       ],
@@ -804,24 +845,27 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextButton.icon(
               onPressed: widget.onBack,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to Albums'),
+              label: const Text('Back to Albums', softWrap: true),
             ),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Refresh album contents',
-              onPressed:
-                  _loading ||
-                      _remaining != null ||
-                      _failedCursor != null ||
-                      _failedFirstPage
-                  ? null
-                  : () => unawaited(_loadPage()),
-              icon: const Icon(Icons.refresh),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: IconButton(
+                tooltip: 'Refresh album contents',
+                onPressed:
+                    _loading ||
+                        _remaining != null ||
+                        _failedCursor != null ||
+                        _failedFirstPage
+                    ? null
+                    : () => unawaited(_loadPage()),
+                icon: const Icon(Icons.refresh),
+              ),
             ),
           ],
         ),
@@ -868,6 +912,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             height: MediaQuery.sizeOf(context).height * 0.48,
             child: StubeMediaGrid(
               onOpen: (item) => _openStillPreview(item.id),
+              canOpen: (item) => !item.video,
               sections: [
                 StubeMediaSection(
                   title: '',
