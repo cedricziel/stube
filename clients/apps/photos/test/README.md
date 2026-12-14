@@ -4,7 +4,7 @@
 
 Captures are real-widget renders using only the app's fake storage, a synthetic Alex account at `https://home.example.org`, synthetic album metadata, and generated synthetic thumbnails. They are not golden baselines or screenshots of a person's account. Routine test runs skip the exporter and write no output.
 
-From `clients/`, choose a screen and an explicit destination. This command regenerates the empty owned-albums state; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, or `album-contents` to select another screen:
+From `clients/`, choose a screen and an explicit destination. This command regenerates the empty owned-albums state; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, or `album-still-preview` to select another screen:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
