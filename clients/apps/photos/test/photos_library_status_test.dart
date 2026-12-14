@@ -34,10 +34,7 @@ Widget _host(
   Size size = const Size(390, 844),
   double textScale = 1,
 }) => MediaQuery(
-  data: MediaQueryData(
-    size: size,
-    textScaler: TextScaler.linear(textScale),
-  ),
+  data: MediaQueryData(size: size, textScaler: TextScaler.linear(textScale)),
   child: MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(body: child),
@@ -120,9 +117,12 @@ void main() {
     var retries = 0;
     await tester.pumpWidget(
       _host(
-        _view(const PhotosLibraryRetryable(_unavailable), onRetry: () {
-          retries++;
-        }),
+        _view(
+          const PhotosLibraryRetryable(_unavailable),
+          onRetry: () {
+            retries++;
+          },
+        ),
       ),
     );
 
