@@ -1232,6 +1232,36 @@ class AppRootState extends State<AppRoot> {
       return body;
     }
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    Widget recoveryChoice(_Open item) {
+      final VoidCallback? onOpen = _saving || item.explanation != null
+          ? null
+          : () => _openAccount(item.session);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            button: true,
+            enabled: onOpen != null,
+            label: item.label,
+            hint: item.explanation,
+            onTap: onOpen,
+            child: ExcludeSemantics(
+              child: TextButton(
+                onPressed: onOpen,
+                style: touchTarget(),
+                child: Text(item.label, textAlign: TextAlign.center),
+              ),
+            ),
+          ),
+          if (item.explanation case final explanation?)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+              child: Text(explanation, textAlign: TextAlign.center),
+            ),
+        ],
+      );
+    }
+
     return Material(
       child: Column(
         children: <Widget>[
@@ -1258,40 +1288,7 @@ class AppRootState extends State<AppRoot> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    for (final item in open)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Semantics(
-                            button: true,
-                            enabled: item.explanation == null && !_saving,
-                            label: item.label,
-                            hint: item.explanation,
-                            child: ExcludeSemantics(
-                              child: TextButton(
-                                onPressed: _saving || item.explanation != null
-                                    ? null
-                                    : () => _openAccount(item.session),
-                                style: touchTarget(),
-                                child: Text(
-                                  item.label,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (item.explanation case final explanation?)
-                            Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: tokens.space4,
-                              ),
-                              child: Text(
-                                explanation,
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                        ],
-                      ),
+                    for (final item in open) recoveryChoice(item),
                   ],
                 ),
               ),

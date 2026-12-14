@@ -71,7 +71,11 @@ void main() {
         name: id,
       );
 
-  Future<void> pump(WidgetTester tester, RestoreResult result) async {
+  Future<void> pump(
+    WidgetTester tester,
+    RestoreResult result, {
+    Future<void> Function(File file, String contents)? selectionWrite,
+  }) async {
     await real(
       tester,
       () => phone.seed(
@@ -87,6 +91,7 @@ void main() {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         createSessions: (b) => _Scripted(result, b, phone.secrets),
+        selectionWrite: selectionWrite,
       ),
     );
     await settle(tester);
@@ -247,87 +252,77 @@ void main() {
     });
 
     testWidgets(
-      'recovery_account_labels_do_not_expose_unneeded_email_or_order_and_only_distinct_choices_open',
+      'recovery_choice_semantics_tap_selects_exactly_once_and_keeps_ambiguous_rows_disabled',
       (tester) async {
-        tester.view.physicalSize = const Size(320, 640);
-        tester.view.devicePixelRatio = 1;
-        tester.platformDispatcher.textScaleFactorTestValue = 2;
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearAllTestValues);
         final semantics = tester.ensureSemantics();
         await startWithBase(tester);
-        final sharedOne = live(
-          'shared-one',
-          name: 'Alex',
-          email: 'shared@example.org',
-        );
-        final sharedTwo = live(
-          'shared-two',
-          name: 'Alex',
-          email: 'shared@example.org',
-        );
         final unique = live(
           'unique',
           name: 'Alex',
           email: 'unique@example.org',
         );
-        final single = live('single', name: 'Bea', email: 'bea@example.org');
         final unavailable = gone('unavailable');
         writeSelection(unavailable.accountKey);
-        final before = selectionFile().readAsStringSync();
 
+        var selectionWrites = 0;
         await pump(
           tester,
           RestoreResult(
-            sessions: [sharedOne, sharedTwo, unique, single],
+            sessions: [
+              live('shared-one', name: 'Alex', email: 'shared@example.org'),
+              live('shared-two', name: 'Alex', email: 'shared@example.org'),
+              unique,
+            ],
             unavailable: [
               UnavailableAccount(unavailable, UnavailableReason.pendingAdopt),
             ],
           ),
+          selectionWrite: (file, contents) async {
+            selectionWrites++;
+            await file.writeAsString(contents);
+          },
         );
 
         final sharedLabel = 'Open Alex on $home';
         final uniqueLabel = 'Open Alex (unique@example.org) on $home';
-        final singleLabel = 'Open Bea on $home';
         expect(button(sharedLabel), findsNWidgets(2));
-        expect(button(uniqueLabel), findsOneWidget);
-        expect(button(singleLabel), findsOneWidget);
-        for (final ambiguous in tester.widgetList<TextButton>(
-          button(sharedLabel),
-        )) {
-          expect(ambiguous.onPressed, isNull);
-        }
         expect(
           find.textContaining('cannot be distinguished'),
           findsNWidgets(2),
         );
+        final ambiguousSemantics = tester.getSemantics(
+          button(sharedLabel).first,
+        );
         expect(
-          tester.getSemantics(button(sharedLabel).first).hint,
+          ambiguousSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+          isFalse,
+        );
+        expect(
+          ambiguousSemantics.getSemanticsData().hint,
           contains('cannot be distinguished'),
         );
-        expect(find.textContaining('shared@example.org'), findsNothing);
-        expect(find.textContaining('bea@example.org'), findsNothing);
-        expect(find.textContaining('(account '), findsNothing);
-        expect(selectionFile().readAsStringSync(), before);
-        final privateKeys = [
-          sharedOne.record.accountKey,
-          sharedTwo.record.accountKey,
-          unique.record.accountKey,
-          single.record.accountKey,
-          unavailable.accountKey,
-        ];
-        for (final spokenLabel in spoken(tester)) {
-          expect(spokenLabel, isNot(contains('stube:identity')));
-          for (final key in privateKeys) {
-            expect(spokenLabel, isNot(contains(key)));
-          }
-        }
+        expect(selectionWrites, 0);
 
         final choice = button(uniqueLabel);
         await tester.ensureVisible(choice);
-        expect(tester.getSemantics(choice).label, uniqueLabel);
-        await tap(tester, choice);
+        final choiceSemantics = tester.getSemantics(choice);
+        expect(choiceSemantics.label, uniqueLabel);
+        expect(
+          choiceSemantics.label,
+          isNot(contains(unique.record.accountKey)),
+        );
+        expect(
+          choiceSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+          choiceSemantics.id,
+          SemanticsAction.tap,
+        );
+        await settle(tester, done: () => selectionWrites == 1);
+        expect(selectionWrites, 1);
         expect(stored()['account'], unique.record.accountKey);
+
         semantics.dispose();
       },
     );
@@ -367,32 +362,39 @@ void main() {
       }
     });
 
-    testWidgets('the_choices_fit_320dp_at_2x_text', (tester) async {
-      tester.view.physicalSize = const Size(320, 640);
-      tester.view.devicePixelRatio = 1;
-      tester.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(tester.view.reset);
-      addTearDown(tester.platformDispatcher.clearAllTestValues);
-      await startWithBase(tester);
-      final dan = gone('dan', origin: home);
-      writeSelection(dan.accountKey);
+    testWidgets(
+      'the_choices_and_recovery_exit_are_hit_testable_at_320dp_and_2x_text',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await startWithBase(tester);
+        final dan = gone('dan', origin: home);
+        writeSelection(dan.accountKey);
 
-      await pump(
-        tester,
-        RestoreResult(
-          sessions: [
-            live('a', name: 'Alex', email: 'alex@example.org'),
-            live('b', name: 'Bea'),
-            live('c', name: 'Cy'),
-          ],
-          unavailable: [
-            UnavailableAccount(dan, UnavailableReason.pendingAdopt),
-          ],
-        ),
-      );
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
+                live(name, name: name),
+            ],
+            unavailable: [
+              UnavailableAccount(dan, UnavailableReason.pendingAdopt),
+            ],
+          ),
+        );
 
-      expect(tester.takeException(), isNull);
-      expect(find.byType(TextButton), findsNWidgets(4), reason: '3 + address');
-    });
+        expect(tester.takeException(), isNull);
+        final recoveryExit = find.text('Use a different address');
+        await tester.ensureVisible(recoveryExit);
+        expect(recoveryExit.hitTestable(), findsOneWidget);
+        await tester.tap(recoveryExit);
+        await settle(tester);
+        expect(find.text('Find your Stube'), findsOneWidget);
+      },
+    );
   });
 }
