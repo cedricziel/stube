@@ -99,25 +99,28 @@ void main() {
         }
       });
 
-      test('unknown problems are retryable, never empty, disabled or denied', () {
-        for (final type in [
-          'urn:stube:problem:internal',
-          'about:blank',
-          'urn:example:weird',
-          'urn:stube:problem:conflict',
-        ]) {
-          final result = _show(
-            _problem(type, 500, retryAfter: const Duration(seconds: 3)),
-            request,
-          );
-          expect(result.status, isA<PhotosLibraryRetryable>(), reason: type);
-          final problem = _problemOf(result.status);
-          expect(problem.type, type);
-          expect(problem.title, 'Something went wrong');
-          expect(problem.detail, 'Try again.');
-          expect(problem.retryAfter, const Duration(seconds: 3));
-        }
-      });
+      test(
+        'unknown problems are retryable, never empty, disabled or denied',
+        () {
+          for (final type in [
+            'urn:stube:problem:internal',
+            'about:blank',
+            'urn:example:weird',
+            'urn:stube:problem:conflict',
+          ]) {
+            final result = _show(
+              _problem(type, 500, retryAfter: const Duration(seconds: 3)),
+              request,
+            );
+            expect(result.status, isA<PhotosLibraryRetryable>(), reason: type);
+            final problem = _problemOf(result.status);
+            expect(problem.type, type);
+            expect(problem.title, 'Something went wrong');
+            expect(problem.detail, 'Try again.');
+            expect(problem.retryAfter, const Duration(seconds: 3));
+          }
+        },
+      );
 
       test('a replaced session or generation is ignored', () {
         expect(
@@ -185,7 +188,7 @@ void main() {
       _map(missing, PhotosLibraryRequest.month),
       isA<PhotosLibraryRefreshIndex>(),
     );
-    final index = _show(missing, PhotosLibraryRequest.index);
+    final index = _show(missing, PhotosLibraryRequest.bucketIndex);
     expect(index.status, isA<PhotosLibraryDisabled>());
     expect(index.clearsLibrary, isTrue);
   });
