@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,7 +14,7 @@ const _second = 'https://second.example.org';
 
 /// Sessions whose restore answers what the test scripts.
 class _Scripted extends AccountSessions {
-  _Scripted(this.result, Directory base, SecretStore secrets)
+  _Scripted(this.result, Directory base, SecretStore secrets, this.onRestore)
     : super(
         base: base,
         secrets: secrets,
@@ -21,9 +22,13 @@ class _Scripted extends AccountSessions {
       );
 
   final RestoreResult result;
+  final VoidCallback? onRestore;
 
   @override
-  Future<RestoreResult> restore(List<Server> servers) async => result;
+  Future<RestoreResult> restore(List<Server> servers) async {
+    onRestore?.call();
+    return result;
+  }
 }
 
 void main() {
@@ -71,7 +76,12 @@ void main() {
         name: id,
       );
 
-  Future<void> pump(WidgetTester tester, RestoreResult result) async {
+  Future<void> pump(
+    WidgetTester tester,
+    RestoreResult result, {
+    Future<void> Function(File file, String contents)? selectionWrite,
+    VoidCallback? onRestore,
+  }) async {
     await real(
       tester,
       () => phone.seed(
@@ -86,7 +96,8 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
-        createSessions: (b) => _Scripted(result, b, phone.secrets),
+        createSessions: (b) => _Scripted(result, b, phone.secrets, onRestore),
+        selectionWrite: selectionWrite,
       ),
     );
     await settle(tester);
@@ -204,7 +215,7 @@ void main() {
       expect(stored()['account'], bea.record.accountKey);
     });
 
-    testWidgets('identical_accounts_get_distinct_labels_without_any_id', (
+    testWidgets('identical_accounts_remain_ambiguous_without_any_id_or_order', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -224,14 +235,12 @@ void main() {
         ),
       );
 
-      final first = 'Open Alex (account 1) on $home';
-      final last = 'Open Alex (account 2) on $home';
-      expect(button(first), findsOneWidget);
-      expect(button(last), findsOneWidget);
-      for (final label in [first, last]) {
-        expect(tester.getSemantics(button(label)).label, label);
-        expect(tester.getSize(button(label)).height, greaterThanOrEqualTo(48));
+      final label = 'Open Alex on $home';
+      expect(button(label), findsNWidgets(2));
+      for (final choice in tester.widgetList<TextButton>(button(label))) {
+        expect(choice.onPressed, isNull);
       }
+      expect(find.textContaining('cannot be distinguished'), findsNWidgets(2));
       for (final said in [
         ...spoken(tester),
         ...find
@@ -242,12 +251,149 @@ void main() {
         expect(said, isNot(contains('stube:identity')));
         expect(said, isNot(contains(one.record.accountKey)));
         expect(said, isNot(contains(two.record.accountKey)));
+        expect(said, isNot(contains('(account ')));
       }
-
-      await tap(tester, button(last));
-      expect(stored()['account'], two.record.accountKey, reason: 'exactly it');
+      expect(stored()['account'], dan.accountKey);
       semantics.dispose();
     });
+
+    testWidgets(
+      'recovery_choice_semantics_tap_selects_exactly_once_and_keeps_ambiguous_rows_disabled',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await startWithBase(tester);
+        final unique = live(
+          'unique',
+          name: 'Alex',
+          email: 'unique@example.org',
+        );
+        final unavailable = gone('unavailable');
+        writeSelection(unavailable.accountKey);
+
+        var selectionAttempts = 0;
+        final writeCompleted = Completer<void>();
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              live('shared-one', name: 'Alex', email: 'shared@example.org'),
+              live('shared-two', name: 'Alex', email: 'shared@example.org'),
+              unique,
+            ],
+            unavailable: [
+              UnavailableAccount(unavailable, UnavailableReason.pendingAdopt),
+            ],
+          ),
+          selectionWrite: (file, contents) async {
+            selectionAttempts++;
+            await file.writeAsString(contents);
+            if (!writeCompleted.isCompleted) writeCompleted.complete();
+          },
+        );
+
+        final sharedLabel = 'Open Alex on $home';
+        final uniqueLabel = 'Open Alex (unique@example.org) on $home';
+        expect(button(sharedLabel), findsNWidgets(2));
+        expect(
+          find.textContaining('cannot be distinguished'),
+          findsNWidgets(2),
+        );
+        final ambiguous = tester
+            .getSemantics(button(sharedLabel).first)
+            .getSemanticsData();
+        expect(ambiguous.hasAction(SemanticsAction.tap), isFalse);
+        expect(ambiguous.hint, contains('cannot be distinguished'));
+
+        final choice = button(uniqueLabel);
+        await tester.ensureVisible(choice);
+        final choiceSemantics = tester.getSemantics(choice);
+        expect(choiceSemantics.label, uniqueLabel);
+        expect(
+          choiceSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+          choiceSemantics.id,
+          SemanticsAction.tap,
+        );
+        await settle(tester, done: () => writeCompleted.isCompleted);
+        expect(writeCompleted.isCompleted, isTrue, reason: 'write completed');
+        expect(selectionAttempts, 1);
+        expect(stored()['account'], unique.record.accountKey);
+
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'a_locked_account_can_retry_after_other_choices_scroll_at_compact_scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await startWithBase(tester);
+        final locked = gone('locked');
+        writeSelection(locked.accountKey);
+        var restoreCalls = 0;
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
+                live(name, name: name),
+            ],
+            unavailable: [
+              UnavailableAccount(locked, UnavailableReason.accountLocked),
+            ],
+          ),
+          onRestore: () => restoreCalls++,
+        );
+        final retry = find.widgetWithText(FilledButton, 'Try again');
+        await tester.ensureVisible(retry);
+        expect(retry.hitTestable(), findsOneWidget);
+        await tester.tap(retry);
+        await settle(tester, done: () => restoreCalls == 2);
+        expect(restoreCalls, 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'other_account_recovery_exit_stays_hit_testable_after_scroll_at_compact_scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await startWithBase(tester);
+        final dan = gone('dan', origin: home);
+        writeSelection(dan.accountKey);
+
+        await pump(
+          tester,
+          RestoreResult(
+            sessions: [
+              for (final name in ['Alex', 'Bea', 'Cy', 'Dee', 'Eli', 'Fran'])
+                live(name, name: name),
+            ],
+            unavailable: [
+              UnavailableAccount(dan, UnavailableReason.pendingAdopt),
+            ],
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final recoveryExit = find.text('Use a different address');
+        await tester.ensureVisible(recoveryExit);
+        expect(recoveryExit.hitTestable(), findsOneWidget);
+        await tester.tap(recoveryExit);
+        await settle(tester);
+        expect(find.text('Find your Stube'), findsOneWidget);
+      },
+    );
 
     testWidgets('a_label_says_name_then_email_then_the_server', (tester) async {
       await startWithBase(tester);
@@ -270,43 +416,10 @@ void main() {
         ),
       );
 
-      for (final label in [
-        'Open Alex (alex@example.org) on $home',
-        'Open Bea on $home',
-        'Open cy@example.org on $home',
-        'Open Account 1 on $home',
-        'Open Account 2 on $home',
-      ]) {
-        expect(button(label), findsOneWidget, reason: label);
-      }
-    });
-
-    testWidgets('the_choices_fit_320dp_at_2x_text', (tester) async {
-      tester.view.physicalSize = const Size(320, 640);
-      tester.view.devicePixelRatio = 1;
-      tester.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(tester.view.reset);
-      addTearDown(tester.platformDispatcher.clearAllTestValues);
-      await startWithBase(tester);
-      final dan = gone('dan', origin: home);
-      writeSelection(dan.accountKey);
-
-      await pump(
-        tester,
-        RestoreResult(
-          sessions: [
-            live('a', name: 'Alex', email: 'alex@example.org'),
-            live('b', name: 'Bea'),
-            live('c', name: 'Cy'),
-          ],
-          unavailable: [
-            UnavailableAccount(dan, UnavailableReason.pendingAdopt),
-          ],
-        ),
-      );
-
-      expect(tester.takeException(), isNull);
-      expect(find.byType(TextButton), findsNWidgets(4), reason: '3 + address');
+      expect(button('Open Alex on $home'), findsOneWidget);
+      expect(button('Open Bea on $home'), findsOneWidget);
+      expect(button('Open Account (cy@example.org) on $home'), findsOneWidget);
+      expect(button('Open Account on $home'), findsNWidgets(2));
     });
   });
 }
