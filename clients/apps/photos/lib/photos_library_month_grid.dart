@@ -133,6 +133,7 @@ class _PhotosLibraryVisibilityViewportState
     extends State<_PhotosLibraryVisibilityViewport> {
   final ScrollController _controller = ScrollController();
   final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
+  bool _visibilityRefreshScheduled = false;
 
   @override
   void dispose() {
@@ -141,18 +142,20 @@ class _PhotosLibraryVisibilityViewportState
     super.dispose();
   }
 
-  bool _onScroll(ScrollNotification _) {
-    _visibilityChanges.value++;
-    return false;
-  }
+  bool _onScroll(ScrollNotification _) => _scheduleVisibilityRefresh();
 
-  bool _onMetrics(ScrollMetricsNotification _) {
-    _visibilityChanges.value++;
-    return false;
-  }
+  bool _onMetrics(ScrollMetricsNotification _) => _scheduleVisibilityRefresh();
 
-  bool _onSizeChanged(SizeChangedLayoutNotification _) {
-    _visibilityChanges.value++;
+  bool _onSizeChanged(SizeChangedLayoutNotification _) =>
+      _scheduleVisibilityRefresh();
+
+  bool _scheduleVisibilityRefresh() {
+    if (!mounted || _visibilityRefreshScheduled) return false;
+    _visibilityRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _visibilityRefreshScheduled = false;
+      if (mounted) _visibilityChanges.value++;
+    });
     return false;
   }
 

@@ -57,7 +57,8 @@ void main() {
     (tester) async {
       tester.view.physicalSize = const Size(640, 880);
       tester.view.devicePixelRatio = 2;
-      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+      tester.view.padding = const FakeViewPadding(bottom: 48);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 48);
       addTearDown(tester.view.reset);
       final items = _assets(90);
       await tester.pumpWidget(
@@ -74,6 +75,18 @@ void main() {
       );
       await tester.tap(albumsDestination);
       await tester.pumpAndSettle();
+      final mediaQuery = MediaQuery.of(
+        tester.element(find.byType(NavigationBar)),
+      );
+      expect(mediaQuery.padding.bottom, 24);
+      expect(mediaQuery.viewPadding.bottom, 24);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.byType(SafeArea),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Albums'), findsAtLeastNWidgets(2));
       await tester.tap(
         find.descendant(
@@ -131,14 +144,19 @@ void main() {
       expect(lastTile, findsOneWidget);
       final tileSize = tester.getSize(lastTile);
       expect(tileSize.width, closeTo(tileSize.height, 0.01));
-      expect(
-        tester.getRect(lastTile).bottom,
-        lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy),
-      );
-      expect(
-        tester.getRect(lastTile).bottom,
-        lessThanOrEqualTo(tester.view.physicalSize.height / 2 - 24),
-      );
+      final viewportRect = tester.getRect(scrollable.first);
+      final navTop = tester.getTopLeft(find.byType(NavigationBar)).dy;
+      expect(viewportRect.bottom, lessThanOrEqualTo(navTop));
+      for (final index in [88, 89]) {
+        final lastRowTile = find.byWidgetPredicate(
+          (widget) =>
+              widget is StubeMediaTile && widget.item.id == _assetId(index),
+        );
+        final tileRect = tester.getRect(lastRowTile);
+        expect(tileRect.top, greaterThanOrEqualTo(viewportRect.top));
+        expect(tileRect.bottom, lessThanOrEqualTo(viewportRect.bottom));
+        expect(tileRect.bottom, lessThanOrEqualTo(navTop));
+      }
       expect(find.text('Library'), findsOneWidget);
       expect(find.text('Friday, 10 April 2026'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -175,6 +193,9 @@ void main() {
   testWidgets(
     'photos_library_grid_uses_loader_thumbnails_and_demands_only_visible_tiles',
     (tester) async {
+      tester.view.physicalSize = const Size(390, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final image = MemoryImage(
         base64Decode(
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -213,6 +234,13 @@ void main() {
         isFalse,
       );
 
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      final resizedViewportIds = _visibleTileIds(tester);
+      expect(resizedViewportIds.length, greaterThan(firstViewportIds.length));
+      expect(demanded, resizedViewportIds);
+
       final scrollable = find.descendant(
         of: find.byType(PhotosLibraryMonthGrid),
         matching: find.byType(Scrollable),
@@ -221,8 +249,8 @@ void main() {
       position.jumpTo(position.maxScrollExtent / 2);
       await tester.pumpAndSettle();
       final secondViewportIds = _visibleTileIds(tester);
-      expect(secondViewportIds.difference(firstViewportIds), isNotEmpty);
-      expect(demanded, firstViewportIds.union(secondViewportIds));
+      expect(secondViewportIds.difference(resizedViewportIds), isNotEmpty);
+      expect(demanded, resizedViewportIds.union(secondViewportIds));
       expect(
         demanded.any((id) => int.parse(id.split('-').last, radix: 16) <= 10),
         isTrue,
@@ -231,6 +259,39 @@ void main() {
         demanded.any((id) => int.parse(id.split('-').last, radix: 16) > 10),
         isTrue,
       );
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_deferred_visibility_refresh_is_safe_after_disposal',
+    (tester) async {
+      var scrollNotifications = 0;
+      await tester.pumpWidget(
+        app(
+          NotificationListener<ScrollNotification>(
+            onNotification: (_) {
+              scrollNotifications++;
+              return false;
+            },
+            child: PhotosLibraryMonthGrid(
+              bucketKey: '2026-04',
+              items: _assets(30),
+              onThumbnailDemand: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      tester.state<ScrollableState>(scrollable.first).position.jumpTo(1);
+      expect(scrollNotifications, greaterThan(0));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
     },
   );
 }
