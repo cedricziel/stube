@@ -17,3 +17,4 @@
 - [x] 2.2 Add the request check to `ios-signing.yml`, before the signing credentials, so an upload needs a manual dispatch on `main`, app `photos` and a strict version; prove with `::test_signing_workflow_testflight_request_check`.
 - [x] 2.3 Add the opt-in `testflight` and `version` inputs, gate the archive step on them, add the Photos upload step and serialize manual Photos uploads in one concurrency group that leaves archive-only runs alone; prove with `::test_signing_workflow_uploads_only_photos_on_explicit_main_dispatch`. Document the steps in `clients/TESTING.md`.
 - [ ] 2.4 Dispatch the workflow once from main with the Photos opt-in and confirm the build reaches internal testers only (owner: coordinator).
+- [x] 2.5 Name the Photos iOS bundle and display name `Stube Photos` so App Store Connect accepts the upload (ITMS-90129); prove with `scripts/tests/test_fastlane_config.py::test_photos_ios_names_are_not_taken`.

@@ -13,7 +13,7 @@ Stube has two iOS Flutter apps, but no shared Fastlane setup. Release builds dep
 - Let the maintainer start an internal-only Photos TestFlight build by hand from `main`, before the first release exists, through an opt-in input on the signed archives workflow.
 - Keep production App Store submission and external beta review out of the release lane.
 
-The app identities remain `Photos` (`dev.stube.photos`) and `General` (`dev.stube.general`). The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`; those names do not change the apps' on-device display names. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.
+The bundle IDs remain `dev.stube.photos` and `dev.stube.general`. Photos' iOS bundle name and on-device display name are `Stube Photos`, because Apple rejects `Photos` as already taken (ITMS-90129); General stays `General`. The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.
 
 No REST endpoints or MCP tools change. Apple code signing and App Store Connect are platform conventions; no RFC, W3C recommendation, or IETF standard fits this tooling change. This change adds no user-facing app behavior, so `.openspec.yaml` sets `skip_specs: true`.
 

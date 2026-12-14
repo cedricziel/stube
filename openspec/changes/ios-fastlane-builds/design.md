@@ -64,7 +64,7 @@ The alternative is automatic Xcode signing. It hides profile selection and can c
 
 ### Use only capabilities already present in the apps
 
-Register App IDs `dev.stube.photos` and `dev.stube.general` with Associated Domains enabled. Create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`; keep the on-device display names `Photos` and `General`. Use stable internal SKUs `stube-photos` and `stube-general`, with English (U.S.) as the initial locale.
+Register App IDs `dev.stube.photos` and `dev.stube.general` with Associated Domains enabled. Create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`; set Photos' iOS bundle name and on-device display name to `Stube Photos` (Apple rejects `Photos` as taken, ITMS-90129) and keep General's as `General`. Use stable internal SKUs `stube-photos` and `stube-general`, with English (U.S.) as the initial locale.
 
 Do not create an App Group for Keychain credentials. `stube_core` stores refresh tokens in the iOS Keychain with `AfterFirstUnlockThisDeviceOnly`; each app keeps its own credentials. If cross-app credential sharing becomes a requirement, add a Keychain access group and update the secure-storage configuration as a separate security change. An App Group would provide shared files or preferences, not Keychain access.
 
