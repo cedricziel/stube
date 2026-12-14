@@ -1,8 +1,10 @@
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Callable
 
 from scripts.brand_assets import ApprovalError, require_approved_brand_assets
 
@@ -22,89 +24,132 @@ class BrandAssetApprovalTest(unittest.TestCase):
                 },
             }
             record_path = root / "docs/design/brand-asset-approval.json"
-            evidence_bytes: dict[str, bytes] = {}
 
             def digest(content: bytes) -> str:
                 return hashlib.sha256(content).hexdigest()
 
-            record: dict[str, object] = {"schema_version": 1, "sources": {}}
-            source_records = record["sources"]
-            assert isinstance(source_records, dict)
-            for product, details in products.items():
-                source_path = details["source"]
-                source_bytes = details["source_bytes"]
-                source_file = root / source_path
-                source_file.parent.mkdir(parents=True, exist_ok=True)
-                source_file.write_bytes(source_bytes)
-                reviews = {}
-                for review_name in ("small_size", "monochrome"):
-                    evidence_path = f"docs/design/reviews/{product}-{review_name}.txt"
-                    content = f"Synthetic {product} {review_name} evidence".encode()
-                    evidence_file = root / evidence_path
-                    evidence_file.parent.mkdir(parents=True, exist_ok=True)
-                    evidence_file.write_bytes(content)
-                    evidence_bytes[evidence_path] = content
-                    reviews[review_name] = {
-                        "status": "approved",
-                        "reviewer": "Synthetic unit test reviewer",
-                        "reviewed_at": "2026-01-01",
-                        "evidence": {"path": evidence_path, "sha256": digest(content)},
-                    }
-                source_records[source_path] = {"sha256": digest(source_bytes), "reviews": reviews}
-
-            def write_record() -> None:
+            def write_record(record: dict[str, Any]) -> None:
                 record_path.write_text(json.dumps(record), encoding="utf-8")
 
-            def assert_rejected() -> None:
-                with self.assertRaises(ApprovalError):
+            def approved_fixture() -> tuple[dict[str, Any], dict[str, bytes]]:
+                record: dict[str, Any] = {"schema_version": 1, "sources": {}}
+                evidence_bytes: dict[str, bytes] = {}
+                for product, details in products.items():
+                    source_path = details["source"]
+                    source_bytes = details["source_bytes"]
+                    source_file = root / source_path
+                    source_file.parent.mkdir(parents=True, exist_ok=True)
+                    source_file.write_bytes(source_bytes)
+                    reviews = {}
+                    for review_name in ("small_size", "monochrome"):
+                        evidence_path = f"docs/design/reviews/{product}-{review_name}.txt"
+                        content = f"Synthetic {product} {review_name} evidence".encode()
+                        evidence_file = root / evidence_path
+                        evidence_file.parent.mkdir(parents=True, exist_ok=True)
+                        evidence_file.write_bytes(content)
+                        evidence_bytes[evidence_path] = content
+                        reviews[review_name] = {
+                            "status": "approved",
+                            "reviewer": "Synthetic unit test reviewer",
+                            "reviewed_at": "2026-01-01",
+                            "evidence": {"path": evidence_path, "sha256": digest(content)},
+                        }
+                    record["sources"][source_path] = {
+                        "sha256": digest(source_bytes),
+                        "reviews": reviews,
+                    }
+                write_record(record)
+                return record, evidence_bytes
+
+            def assert_rejected(
+                reason: str,
+                mutate: Callable[[dict[str, Any], dict[str, bytes]], None],
+            ) -> None:
+                record, evidence_bytes = approved_fixture()
+                require_approved_brand_assets(root)
+                mutate(record, evidence_bytes)
+                if record_path.exists():
+                    write_record(record)
+                with self.assertRaisesRegex(ApprovalError, re.escape(reason)):
                     require_approved_brand_assets(root)
 
-            write_record()
-            require_approved_brand_assets(root)
-
-            record_path.unlink()
-            assert_rejected()
-            write_record()
+            assert_rejected(
+                "cannot read approval record",
+                lambda _record, _evidence: record_path.unlink(),
+            )
 
             for product, details in products.items():
                 source_path = details["source"]
-                product_record = source_records[source_path]
-                reviews = product_record["reviews"]
+                source = root / source_path
 
-                source_file = root / source_path
-                source_file.unlink()
-                assert_rejected()
-                source_file.write_bytes(details["source_bytes"])
-
-                source_record = source_records.pop(source_path)
-                write_record()
-                assert_rejected()
-                source_records[source_path] = source_record
+                assert_rejected(
+                    f"required file is missing or not a regular file: {source_path}",
+                    lambda _record, _evidence: source.unlink(),
+                )
+                assert_rejected(
+                    f"{source_path}: source bytes do not match the approval record",
+                    lambda _record, _evidence: source.write_bytes(b"altered master"),
+                )
+                assert_rejected(
+                    "approval record must cover exactly both canonical brand sources",
+                    lambda record, _evidence: record["sources"].pop(source_path),
+                )
 
                 for review_name in ("small_size", "monochrome"):
-                    review_record = reviews.pop(review_name)
-                    write_record()
-                    assert_rejected()
-                    reviews[review_name] = review_record
+                    reason_prefix = f"{source_path}: {review_name}"
 
-                    review_record["status"] = "pending"
-                    write_record()
-                    assert_rejected()
-                    review_record["status"] = "approved"
+                    def remove_review(
+                        record: dict[str, Any], _evidence: dict[str, bytes]
+                    ) -> None:
+                        record["sources"][source_path]["reviews"].pop(review_name)
 
-                original_source = source_file.read_bytes()
-                source_file.write_bytes(original_source + b" altered")
-                assert_rejected()
-                source_file.write_bytes(original_source)
+                    assert_rejected(
+                        f"{source_path}: approval must cover small-size and monochrome reviews",
+                        remove_review,
+                    )
 
-            for product in products:
-                evidence_path = f"docs/design/reviews/{product}-small_size.txt"
-                evidence_file = root / evidence_path
-                evidence_file.write_bytes(b"altered evidence")
-                assert_rejected()
-                evidence_file.unlink()
-                assert_rejected()
-                evidence_file.write_bytes(evidence_bytes[evidence_path])
+                    def pend_review(
+                        record: dict[str, Any], _evidence: dict[str, bytes]
+                    ) -> None:
+                        record["sources"][source_path]["reviews"][review_name][
+                            "status"
+                        ] = "pending"
+
+                    assert_rejected(f"{reason_prefix} review is not approved", pend_review)
+
+                    def remove_evidence_record(
+                        record: dict[str, Any], _evidence: dict[str, bytes]
+                    ) -> None:
+                        record["sources"][source_path]["reviews"][review_name][
+                            "evidence"
+                        ] = None
+
+                    assert_rejected(
+                        f"{reason_prefix} approval must include evidence", remove_evidence_record
+                    )
+
+                    evidence_path = f"docs/design/reviews/{product}-{review_name}.txt"
+                    evidence_file = root / evidence_path
+
+                    def alter_evidence(
+                        _record: dict[str, Any], _evidence: dict[str, bytes]
+                    ) -> None:
+                        evidence_file.write_bytes(b"altered evidence")
+
+                    assert_rejected(
+                        f"{reason_prefix} evidence bytes do not match the approval record",
+                        alter_evidence,
+                    )
+
+                    def remove_evidence_file(
+                        _record: dict[str, Any], _evidence: dict[str, bytes]
+                    ) -> None:
+                        evidence_file.unlink()
+
+                    assert_rejected(
+                        f"review evidence is missing or outside the repository: {evidence_path}",
+                        remove_evidence_file,
+                    )
 
 
 if __name__ == "__main__":
