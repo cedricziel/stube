@@ -1,4 +1,7 @@
+require "json"
+require "open3"
 require "tmpdir"
+require_relative "signed_entitlements"
 
 default_platform(:ios)
 
@@ -10,6 +13,7 @@ FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")
 APPS = {
   photos: {
     bundle_id: "dev.stube.photos",
+    verify_entitlements: true,
     workspace: File.join(CLIENTS_DIR, "apps/photos/ios/Runner.xcworkspace"),
   },
   general: {
@@ -64,6 +68,8 @@ platform :ios do
         build_number: build_number,
       )
 
+      verify_signed_entitlements(app: name, ipa: ipa_path) if app[:verify_entitlements]
+
       upload_to_testflight(
         api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
         app_identifier: app[:bundle_id],
@@ -113,6 +119,41 @@ platform :ios do
         },
       },
     )
+  end
+
+  private_lane :verify_signed_entitlements do |options|
+    name = options.fetch(:app).to_s
+    app = APPS.fetch(name.to_sym)
+    failure = "Signed #{name} entitlements do not match the intended capabilities"
+
+    Dir.mktmpdir("stube-ipa-check") do |directory|
+      run = lambda do |*command, stdin: ""|
+        output, status = Open3.capture2(*command, stdin_data: stdin, err: File::NULL)
+        UI.user_error!("#{failure}: #{File.basename(command.first)} failed") unless status.success?
+        output
+      end
+
+      run.call("/usr/bin/unzip", "-q", options.fetch(:ipa), "-d", directory)
+      bundles = Dir.glob(File.join(directory, "Payload/*.app"))
+      UI.user_error!("#{failure}: expected exactly one app in the IPA") unless bundles.length == 1
+
+      plist = run.call("/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", bundles.first)
+      entitlements = JSON.parse(run.call("/usr/bin/plutil", "-convert", "json", "-o", "-", "-", stdin: plist))
+      xcconfig = File.read(File.join(CLIENTS_DIR, "apps/#{name}/ios/Flutter/Release.xcconfig"))
+      domain = SignedEntitlements.app_link_domain(xcconfig)
+
+      problems = SignedEntitlements.problems(
+        entitlements,
+        team_id: TEAM_ID,
+        bundle_id: app[:bundle_id],
+        domain: domain,
+      )
+      UI.user_error!("#{failure}:\n- #{problems.join("\n- ")}") unless problems.empty?
+
+      UI.success("Signed entitlements verified for #{app[:bundle_id]}: app ID, team, applinks and webcredentials for #{domain}")
+    rescue JSON::ParserError, ArgumentError, SystemCallError
+      UI.user_error!("#{failure}: the signed app could not be inspected")
+    end
   end
 
   private_lane :build_unsigned_app do |options|
