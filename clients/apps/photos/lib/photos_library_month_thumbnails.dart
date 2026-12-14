@@ -45,46 +45,52 @@ class _PhotosLibraryMonthThumbnailsState
     extends State<PhotosLibraryMonthThumbnails> {
   final _reportedRemovals = <String>{};
   var _reauthenticationReported = false;
+  var _inspectionScheduled = false;
 
   @override
   void initState() {
     super.initState();
-    widget.loader.addListener(_inspectFailures);
-    _inspectAfterFrame();
+    widget.loader.addListener(_scheduleInspection);
+    _scheduleInspection();
   }
 
   @override
   void didUpdateWidget(PhotosLibraryMonthThumbnails oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.loader, widget.loader)) {
-      oldWidget.loader.removeListener(_inspectFailures);
-      widget.loader.addListener(_inspectFailures);
+      oldWidget.loader.removeListener(_scheduleInspection);
+      widget.loader.addListener(_scheduleInspection);
       // What was reported belongs to the old loader's outcomes.
       _reportedRemovals.clear();
       _reauthenticationReported = false;
     }
-    _inspectAfterFrame();
+    _scheduleInspection();
   }
 
   @override
   void dispose() {
-    widget.loader.removeListener(_inspectFailures);
+    widget.loader.removeListener(_scheduleInspection);
     super.dispose();
   }
 
-  void _inspectAfterFrame() {
+  /// Asks for one inspection after the next frame. Loader notifications only
+  /// schedule: a callback may have asked the parent to swap the loader, and
+  /// that rebuild must land before any further event is chosen.
+  void _scheduleInspection() {
+    if (_inspectionScheduled) return;
+    _inspectionScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _inspectionScheduled = false;
       if (mounted) _inspectFailures();
     });
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  /// Forwards one failure event to the screen, from loader notifications and
-  /// after frames, never during build.
+  /// Forwards one failure event to the screen, from a post-frame callback.
   ///
-  /// A callback may reset the loader or swap it, so at most one event goes out
-  /// per run, chosen from the loader's live state. The rest is looked at again
-  /// after the next frame, once the parent has applied its change.
+  /// The loader and items are read live. At most one event goes out per run,
+  /// and the rest is looked at again after the next frame, once the parent has
+  /// applied whatever the callback asked for.
   void _inspectFailures() {
     final loader = widget.loader;
     PhotosTimelineBucketItem? removal;
@@ -109,7 +115,7 @@ class _PhotosLibraryMonthThumbnailsState
     } else {
       return;
     }
-    if (mounted) _inspectAfterFrame();
+    if (mounted) _scheduleInspection();
   }
 
   @override
