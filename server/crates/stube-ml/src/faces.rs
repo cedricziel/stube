@@ -6,8 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb};
 use ort::session::Session;
-use ort::tensor::TensorElementType;
-use ort::value::Tensor;
+use ort::value::{Tensor, TensorElementType};
 use stube_ml_proto::catalog::{CatalogEntry, FaceThresholds, ModelKey};
 use stube_ml_proto::wire::Face;
 
