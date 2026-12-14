@@ -281,7 +281,12 @@ class _Source {
 class _Harness {
   _Harness(this.items, this.source) {
     loader = loaderFor(source);
+    loaderNames[loader] = 'A';
   }
+
+  /// Names loaders so the log can say which one the parent built with.
+  final loaderNames = <PhotosLibraryThumbnailLoader, String>{};
+  var _lastBuilt = 'A';
 
   PhotosLibraryThumbnailLoader loaderFor(_Source source, {String key = 'a'}) {
     final loader = PhotosLibraryThumbnailLoader(
@@ -318,21 +323,28 @@ class _Harness {
     home: Scaffold(
       body: ListenableBuilder(
         listenable: _rebuild,
-        builder: (context, _) => PhotosLibraryMonthThumbnails(
-          bucketKey: '2026-01',
-          items: items,
-          loader: loader,
-          onRemoved: (item) {
-            removed.add(item);
-            events.add('removed:${_widthOf(item)}');
-            onRemovedHook?.call(item);
-          },
-          onReauthenticate: () {
-            reauthentications++;
-            events.add('reauth');
-            onReauthenticateHook?.call();
-          },
-        ),
+        builder: (context, _) {
+          final name = loaderNames[loader];
+          if (name != null && name != _lastBuilt) {
+            _lastBuilt = name;
+            events.add('built:$name');
+          }
+          return PhotosLibraryMonthThumbnails(
+            bucketKey: '2026-01',
+            items: items,
+            loader: loader,
+            onRemoved: (item) {
+              removed.add(item);
+              events.add('removed:${_widthOf(item)}');
+              onRemovedHook?.call(item);
+            },
+            onReauthenticate: () {
+              reauthentications++;
+              events.add('reauth');
+              onReauthenticateHook?.call();
+            },
+          );
+        },
       ),
     ),
   );
@@ -673,11 +685,6 @@ void main() {
   group('dispatch waits for the parent', () {
     final items = [for (var i = 1; i <= 4; i++) _item(i)];
 
-    Future<void> release(WidgetTester tester, _Harness h, int i) async {
-      h.source.transport.holds.remove(_key(items[i], 'v1'))!.complete();
-      await _settle(tester, h);
-    }
-
     for (final byReauthentication in [false, true]) {
       testWidgets('month_thumbnails_successive_completions_before_swap_rebuild_'
           'forward_nothing_stale${byReauthentication ? '_after_reauth' : ''}', (
@@ -693,11 +700,24 @@ void main() {
           () =>
               _Source.create({_key(items[2], 'v1'): _problem(_forbidden, 403)}),
         ))!;
+        final aNotified = Completer<void>();
         final h = await _mount(tester, items, failures, false, (h) {
           for (final i in [0, 1]) {
             h.source.transport.holds[_key(items[i], 'v1')] = Completer<void>();
           }
           final loaderB = h.loaderFor(b);
+          h.loaderNames[loaderB] = 'B';
+          final a = h.loader;
+          void onA() {
+            if (a.failureFor(items[1]) is PhotosThumbnailRemoved &&
+                !aNotified.isCompleted) {
+              h.events.add('A-notified:2');
+              aNotified.complete();
+            }
+          }
+
+          a.addListener(onA);
+          addTearDown(() => a.removeListener(onA));
           void swapAndFailAgain() {
             h.onRemovedHook = null;
             h.onReauthenticateHook = null;
@@ -710,24 +730,38 @@ void main() {
           h.onRemovedHook = (_) => swapAndFailAgain();
           h.onReauthenticateHook = swapAndFailAgain;
         });
-        final stale = h.loader;
-        await release(tester, h, 0);
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
+        final first = byReauthentication ? 'reauth' : 'removed:1';
+        h.source.transport.holds.remove(_key(items[0], 'v1'))!.complete();
+        // Pump only until the first callback ran; its swap is now pending.
+        for (var i = 0; i < 200 && h.events.isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+        expect(h.events, [first]);
+
+        // A reports item 2 while the parent's rebuild with B is still pending.
+        // Let A's request finish without drawing a frame: microtasks only.
+        for (var i = 0; i < 400 && !aNotified.isCompleted; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.idle();
+        }
+        expect(aNotified.isCompleted, isTrue, reason: 'A notified item 2');
+        expect(h.events, [first, 'A-notified:2'], reason: 'before built:B');
+        expect(h.loaderNames[h.loader], 'B');
+
         await tester.pump();
         await _settle(tester, h);
 
-        expect(h.loader, isNot(same(stale)));
-        expect(
-          h.events.where((e) => e == 'removed:2'),
-          isEmpty,
-          reason: "A's second failure never reaches the parent",
-        );
         expect(h.events, [
-          byReauthentication ? 'reauth' : 'removed:1',
+          first,
+          'A-notified:2',
+          'built:B',
           'removed:3',
-        ], reason: "then B's own failure");
+        ], reason: "A's item 2 is never forwarded; B's own failure is");
       });
     }
 
