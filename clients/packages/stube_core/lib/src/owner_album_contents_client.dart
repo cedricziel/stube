@@ -146,25 +146,21 @@ class OwnerAlbumContentsClient {
     var closed = false;
     var sourceDone = false;
     var drainScheduled = false;
-    var preserveCancellationFailure = false;
 
-    Future<void> cancelSource({required bool preserveStaleError}) {
-      preserveCancellationFailure |= preserveStaleError;
+    Future<void> cancelSource() {
       cancellation ??= Future<void>.sync(sourceSubscription.cancel);
       observedCancellation ??= cancellation!.then<void>(
         (_) {},
         onError: (_, _) {},
       );
-      return preserveCancellationFailure
-          ? observedCancellation!
-          : cancellation!;
+      return observedCancellation!;
     }
 
     void failStale(Object error, StackTrace stackTrace) {
       if (canceled || closed) return;
       events.clear();
       closed = true;
-      unawaited(cancelSource(preserveStaleError: true));
+      unawaited(cancelSource());
       output.addError(error, stackTrace);
       unawaited(output.close());
     }
@@ -238,7 +234,7 @@ class OwnerAlbumContentsClient {
       onCancel: () {
         canceled = true;
         events.clear();
-        return cancelSource(preserveStaleError: false);
+        unawaited(cancelSource());
       },
     );
     return output.stream;

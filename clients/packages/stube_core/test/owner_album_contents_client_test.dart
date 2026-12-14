@@ -358,6 +358,120 @@ void main() {
     },
   );
 
+  test('stream_iterator_cancel_does_not_wait_for_body_cleanup', () async {
+    final cancellationStarted = Completer<void>();
+    final releaseCleanup = Completer<void>();
+    final source = StreamController<List<int>>(
+      onCancel: () {
+        cancellationStarted.complete();
+        return releaseCleanup.future;
+      },
+    );
+    final response = Completer<http.StreamedResponse>()
+      ..complete(http.StreamedResponse(source.stream, 200));
+    final heldContents = client(_HeldResponseClient(response));
+    final stream = await heldContents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'preview',
+    );
+    final iterator = StreamIterator<List<int>>(stream);
+    final next = iterator.moveNext();
+    source.add([7, 8, 9]);
+    expect(await next.timeout(const Duration(seconds: 1)), isTrue);
+
+    final cancel = iterator.cancel();
+    await cancellationStarted.future.timeout(const Duration(seconds: 1));
+    await cancel.timeout(const Duration(seconds: 1));
+    expect(releaseCleanup.isCompleted, isFalse);
+    releaseCleanup.complete();
+    unawaited(source.close());
+  });
+
+  test('stream_iterator_receives_stale_error_while_cleanup_is_held', () async {
+    final cancellationStarted = Completer<void>();
+    final releaseCleanup = Completer<void>();
+    final source = StreamController<List<int>>(
+      onCancel: () {
+        cancellationStarted.complete();
+        return releaseCleanup.future;
+      },
+    );
+    final response = Completer<http.StreamedResponse>()
+      ..complete(http.StreamedResponse(source.stream, 200));
+    var current = true;
+    final heldContents = client(
+      _HeldResponseClient(response),
+      isCurrent: () => current,
+    );
+    final stream = await heldContents.getAssetThumbnail(
+      assetId: localAssetUuid,
+      variant: 'preview',
+    );
+    final iterator = StreamIterator<List<int>>(stream);
+    current = false;
+    final next = iterator.moveNext();
+    source.add([1]);
+
+    await expectLater(
+      next.timeout(const Duration(seconds: 1)),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'account session is no longer active',
+        ),
+      ),
+    );
+    await cancellationStarted.future.timeout(const Duration(seconds: 1));
+    expect(releaseCleanup.isCompleted, isFalse);
+    releaseCleanup.complete();
+    await iterator.cancel();
+    unawaited(source.close());
+  });
+
+  test(
+    'cancel_on_error_delivers_body_error_without_cleanup_zone_leak',
+    () async {
+      final cancellationStarted = Completer<void>();
+      final source = StreamController<List<int>>(
+        onCancel: () async {
+          cancellationStarted.complete();
+          throw StateError('cleanup failed');
+        },
+      );
+      final response = Completer<http.StreamedResponse>()
+        ..complete(http.StreamedResponse(source.stream, 200));
+      final heldContents = client(_HeldResponseClient(response));
+      final stream = await heldContents.getAssetThumbnail(
+        assetId: localAssetUuid,
+        variant: 'preview',
+      );
+      final bodyFailure = StateError('body failed');
+      final delivered = Completer<Object>();
+      final zoneErrors = <Object>[];
+
+      final guarded = runZonedGuarded<Future<void>>(() async {
+        stream.listen(
+          (_) {},
+          onError: (Object error, StackTrace _) => delivered.complete(error),
+          cancelOnError: true,
+        );
+        await Future<void>.delayed(Duration.zero);
+        source.addError(bodyFailure);
+
+        expect(
+          await delivered.future.timeout(const Duration(seconds: 1)),
+          same(bodyFailure),
+        );
+        await cancellationStarted.future.timeout(const Duration(seconds: 1));
+        await Future<void>.delayed(Duration.zero);
+        expect(zoneErrors, isEmpty);
+      }, (error, _) => zoneErrors.add(error));
+      await guarded;
+      unawaited(source.close());
+    },
+  );
+
   test('stale_thumbnail_response_body_is_canceled_before_rejection', () async {
     final response = Completer<http.StreamedResponse>();
     final cancellation = Completer<void>();
