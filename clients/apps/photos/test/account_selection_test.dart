@@ -225,8 +225,11 @@ void main() {
     );
 
     test('explicit_select_consumes_sign_out_recovery', () async {
-      await store.beginSignOut('current', 'https://home.example.org');
-      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
+      final attempt = await store.beginSignOut(
+        'current',
+        'https://home.example.org',
+      );
+      await store.updateSignOutStatus(attempt, SignOutRecoveryStatus.completed);
 
       await store.select('chosen');
 
@@ -255,8 +258,11 @@ void main() {
     });
 
     test('only_a_sign_in_selection_releases_a_revoked_account', () async {
-      await store.beginSignOut('revoked', 'https://home.example.org');
-      await store.recordRevokedSignOut('revoked');
+      final attempt = await store.beginSignOut(
+        'revoked',
+        'https://home.example.org',
+      );
+      expect(await store.recordRevokedSignOut(attempt), isTrue);
 
       await store.select('another');
 
@@ -265,14 +271,185 @@ void main() {
       expect(stored()['suppressedAccounts'], ['revoked']);
       expect(
         await AccountSelection(file, log: logged.add).load(),
-        const Selection(account: 'another', suppressedAccounts: {'revoked'}),
+        const Selection(
+          account: 'another',
+          suppressedAccounts: {'revoked'},
+          revokedAccounts: {'revoked'},
+        ),
       );
 
       await store.selectAfterSignIn('revoked');
 
       expect(stored()['account'], 'revoked');
       expect(stored().containsKey('suppressedAccounts'), isFalse);
+      expect(stored()['authenticatedAccounts'], ['revoked']);
+      expect(stored().containsKey('revokedAccounts'), isFalse);
+      expect(
+        await AccountSelection(file, log: logged.add).load(),
+        const Selection(account: 'revoked', authenticatedAccounts: {'revoked'}),
+      );
     });
+
+    test('late_revocation_preserves_newer_attempt_and_rollback_restores_truthful_prior_marker', () async {
+      seed(account: 'bea', pending: _origin);
+      final oldStore = AccountSelection(file, log: logged.add);
+      final beaAttempt = await oldStore.beginSignOut(
+        'bea',
+        'https://home.example.org',
+      );
+      final replacement = AccountSelection(file, log: logged.add);
+      final alexAttempt = await replacement.beginSignOut(
+        'alex',
+        'https://other.example.org',
+      );
+
+      expect(await oldStore.recordRevokedSignOut(beaAttempt), isTrue);
+      final inFlight = await AccountSelection(file, log: logged.add).load();
+      expect(inFlight.account, 'bea');
+      expect(inFlight.pendingServer, _origin);
+      expect(inFlight.signOutRecovery, alexAttempt.marker);
+      expect(inFlight.suppressedAccounts, {'bea'});
+      expect(inFlight.revokedAccounts, {'bea'});
+
+      expect(await replacement.rollbackSignOut(alexAttempt), isTrue);
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.account, 'bea');
+      expect(relaunched.pendingServer, _origin);
+      expect(relaunched.signOutRecovery!.accountKey, 'bea');
+      expect(
+        relaunched.signOutRecovery!.status,
+        SignOutRecoveryStatus.revokedSecret,
+      );
+      expect(
+        relaunched.signOutRecovery!.attemptId,
+        beaAttempt.marker.attemptId,
+      );
+      expect(relaunched.suppressedAccounts, {'bea'});
+      expect(relaunched.revokedAccounts, {'bea'});
+    });
+
+    test(
+      'late_revocation_does_not_suppress_an_account_after_fresh_authentication',
+      () async {
+        seed(account: 'bea');
+        final oldStore = AccountSelection(file, log: logged.add);
+        final beaAttempt = await oldStore.beginSignOut(
+          'bea',
+          'https://home.example.org',
+        );
+        final replacement = AccountSelection(file, log: logged.add);
+        await replacement.selectAfterSignIn('bea');
+
+        expect(await oldStore.recordRevokedSignOut(beaAttempt), isFalse);
+        final current = await AccountSelection(file, log: logged.add).load();
+        expect(current.account, 'bea');
+        expect(current.signOutRecovery, isNull);
+        expect(current.suppressedAccounts, isEmpty);
+        expect(current.revokedAccounts, isEmpty);
+        expect(current.authenticatedAccounts, {'bea'});
+      },
+    );
+
+    test('a_repeated_revocation_reports_existing_suppression', () async {
+      final attempt = await store.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      expect(await store.recordRevokedSignOut(attempt), isTrue);
+      await store.select('bea');
+
+      expect(await store.recordRevokedSignOut(attempt), isTrue);
+      final current = await AccountSelection(file, log: logged.add).load();
+      expect(current.account, 'bea');
+      expect(current.suppressedAccounts, {'alex'});
+      expect(current.signOutRecovery, isNull);
+    });
+
+    test(
+      'a_failed_authentication_write_releases_suppression_on_the_next_save',
+      () async {
+        final attempt = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(attempt);
+        var failWrites = true;
+        final recovering = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (target, contents) async {
+            if (failWrites) throw const SelectionWriteException();
+            await target.writeAsString(contents);
+          },
+        );
+        await recovering.load();
+
+        await expectLater(
+          recovering.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+        failWrites = false;
+        await recovering.select('bea');
+
+        final selected = await AccountSelection(file, log: logged.add).load();
+        expect(selected.account, 'bea');
+        expect(selected.suppressedAccounts, isEmpty);
+        expect(selected.authenticatedAccounts, {'alex'});
+        expect(selected.revokedAccounts, isEmpty);
+
+        final nextAttempt = await recovering.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        expect(stored().containsKey('authenticatedAccounts'), isFalse);
+        await recovering.recordRevokedSignOut(nextAttempt);
+        final signedOut = await AccountSelection(file, log: logged.add).load();
+        expect(signedOut.suppressedAccounts, {'alex'});
+        expect(signedOut.authenticatedAccounts, isEmpty);
+      },
+    );
+
+    test(
+      'a_newer_sign_out_marker_wins_over_a_failed_authentication_release',
+      () async {
+        final oldAttempt = await store.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        await store.recordRevokedSignOut(oldAttempt);
+        var failWrites = true;
+        final recovering = AccountSelection(
+          file,
+          log: logged.add,
+          writeFile: (target, contents) async {
+            if (failWrites) throw const SelectionWriteException();
+            await target.writeAsString(contents);
+          },
+        );
+        await recovering.load();
+        await expectLater(
+          recovering.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionWriteException>()),
+        );
+
+        failWrites = false;
+        final replacement = AccountSelection(file, log: logged.add);
+        final newerAttempt = await replacement.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
+        expect(
+          newerAttempt.marker.attemptId,
+          isNot(oldAttempt.marker.attemptId),
+        );
+        await recovering.select('bea');
+
+        final selection = await AccountSelection(file, log: logged.add).load();
+        expect(selection.account, 'bea');
+        expect(selection.suppressedAccounts, {'alex'});
+        expect(selection.authenticatedAccounts, isEmpty);
+      },
+    );
 
     test(
       'a_new_sign_out_preserves_uncertain_prior_choice_after_failed_writes',
@@ -287,10 +464,16 @@ void main() {
             await target.writeAsString(contents);
           },
         );
-        await flaky.beginSignOut('alex', 'https://home.example.org');
+        final attempt = await flaky.beginSignOut(
+          'alex',
+          'https://home.example.org',
+        );
         failWrites = true;
         await expectLater(
-          flaky.updateSignOutStatus(SignOutRecoveryStatus.revokedSecret),
+          flaky.updateSignOutStatus(
+            attempt,
+            SignOutRecoveryStatus.revokedSecret,
+          ),
           throwsA(isA<SelectionWriteException>()),
         );
         await expectLater(
@@ -313,9 +496,20 @@ void main() {
 
     test('rollback_restores_the_prior_recovery_and_preserves_later_selection_fields', () async {
       seed(account: 'alex', pending: _origin);
-      await store.beginSignOut('alex', 'https://home.example.org');
-      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
-      await store.recordRevokedSignOut('already-suppressed');
+      final alexAttempt = await store.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      await store.updateSignOutStatus(
+        alexAttempt,
+        SignOutRecoveryStatus.completed,
+      );
+      await store.recordRevokedSignOut(alexAttempt);
+      final revokedAttempt = await store.beginSignOut(
+        'already-suppressed',
+        'https://home.example.org',
+      );
+      await store.recordRevokedSignOut(revokedAttempt);
       final priorRecovery = stored()['signOutRecovery'];
       final attempt = await store.beginSignOut(
         'bea',
@@ -340,7 +534,7 @@ void main() {
           'bea',
           'https://other.example.org',
         );
-        await store.recordRevokedSignOut('bea');
+        await store.recordRevokedSignOut(attempt);
         final before = file.readAsStringSync();
 
         expect(await store.rollbackSignOut(attempt), isFalse);
@@ -373,8 +567,14 @@ void main() {
 
     test('a_failed_sign_out_rollback_keeps_the_new_durable_marker', () async {
       seed(account: 'alex');
-      await store.beginSignOut('alex', 'https://home.example.org');
-      await store.updateSignOutStatus(SignOutRecoveryStatus.completed);
+      final alexAttempt = await store.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      await store.updateSignOutStatus(
+        alexAttempt,
+        SignOutRecoveryStatus.completed,
+      );
       var failWrites = false;
       final flaky = AccountSelection(
         file,

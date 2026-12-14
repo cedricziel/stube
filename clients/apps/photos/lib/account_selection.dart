@@ -16,6 +16,8 @@ class Selection {
     this.pendingServer,
     this.signOutRecovery,
     this.suppressedAccounts = const {},
+    this.authenticatedAccounts = const {},
+    this.revokedAccounts = const {},
   });
 
   /// Nothing chosen: the app falls back to its default order.
@@ -33,7 +35,9 @@ class Selection {
       other.account == account &&
       other.pendingServer == pendingServer &&
       other.signOutRecovery == signOutRecovery &&
-      setEquals(other.suppressedAccounts, suppressedAccounts);
+      setEquals(other.suppressedAccounts, suppressedAccounts) &&
+      setEquals(other.authenticatedAccounts, authenticatedAccounts) &&
+      setEquals(other.revokedAccounts, revokedAccounts);
 
   @override
   int get hashCode => Object.hash(
@@ -41,6 +45,8 @@ class Selection {
     pendingServer,
     signOutRecovery,
     Object.hashAll(suppressedAccounts.toList()..sort()),
+    Object.hashAll(authenticatedAccounts.toList()..sort()),
+    Object.hashAll(revokedAccounts.toList()..sort()),
   );
 
   /// A confirmed sign-out's durable instruction to require an explicit next choice.
@@ -48,6 +54,12 @@ class Selection {
 
   /// Accounts whose server revoked access but whose local sign-out cleanup was incomplete.
   final Set<String> suppressedAccounts;
+
+  /// Accounts successfully authenticated since their most recent sign-out intent.
+  final Set<String> authenticatedAccounts;
+
+  /// Accounts with a confirmed server revocation, even if a newer chooser owns the marker.
+  final Set<String> revokedAccounts;
 }
 
 /// A durable, non-secret sign-out route. The origin is canonical and the key scopes it to one
@@ -226,6 +238,11 @@ class AccountSelection {
   final Future<void> Function(File file, String contents) _writeFile;
   final Future<String> Function(File file) _readFile;
 
+  // A successful sign-in can open immediately even when its first selection write fails. Keep
+  // only the non-secret release intent in memory until a later durable selection write carries
+  // it forward. The recovery marker captured at sign-in prevents it overriding a newer sign-out.
+  final _pendingAuthenticationReleases = <String, SignOutRecovery?>{};
+
   /// Test hook called after the file-scoped transaction has been released.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? afterWrite;
@@ -328,6 +345,14 @@ class AccountSelection {
       ),
       signOutRecovery: _recovery(decoded['signOutRecovery']),
       suppressedAccounts: _suppressed(decoded['suppressedAccounts']),
+      authenticatedAccounts: _accountKeys(
+        decoded['authenticatedAccounts'],
+        'selection_authenticated_invalid',
+      ),
+      revokedAccounts: _accountKeys(
+        decoded['revokedAccounts'],
+        'selection_revoked_invalid',
+      ),
     );
   }
 
@@ -347,6 +372,25 @@ class AccountSelection {
       }
     }
     if (invalid) _note('selection_suppressed_invalid');
+    return keys;
+  }
+
+  Set<String> _accountKeys(Object? value, String code) {
+    if (value == null) return const {};
+    if (value is! List) {
+      _note(code);
+      return const {};
+    }
+    final keys = <String>{};
+    var invalid = false;
+    for (final item in value) {
+      if (item is String && item.trim().isNotEmpty) {
+        keys.add(item);
+      } else {
+        invalid = true;
+      }
+    }
+    if (invalid) _note(code);
     return keys;
   }
 
@@ -420,44 +464,107 @@ class AccountSelection {
       if (recovery != null && needsReauthentication(recovery.status)) {
         suppressed.add(recovery.accountKey);
       }
-      return Selection(account: accountKey, suppressedAccounts: suppressed);
+      return Selection(
+        account: accountKey,
+        suppressedAccounts: suppressed,
+        authenticatedAccounts: s.authenticatedAccounts,
+        revokedAccounts: s.revokedAccounts,
+      );
     });
   }
 
   /// Selects the account just adopted after a genuine successful sign-in, releasing only that
   /// account's revoked-secret suppression.
-  Future<void> selectAfterSignIn(String accountKey) {
+  Future<void> selectAfterSignIn(String accountKey) async {
     if (accountKey.trim().isEmpty) {
       return Future<void>.error(ArgumentError('An account key is needed.'));
     }
-    return _change((s) {
-      final suppressed = {...s.suppressedAccounts};
-      final recovery = s.signOutRecovery;
-      if (recovery != null && needsReauthentication(recovery.status)) {
-        suppressed.add(recovery.accountKey);
+    var observed = false;
+    var pendingReleaseNeeded = false;
+    SignOutRecovery? observedRecovery;
+    try {
+      await _change((s) {
+        observed = true;
+        observedRecovery = s.signOutRecovery;
+        final suppressed = {...s.suppressedAccounts};
+        final recovery = s.signOutRecovery;
+        if (recovery != null && needsReauthentication(recovery.status)) {
+          suppressed.add(recovery.accountKey);
+        }
+        suppressed.remove(accountKey);
+        final hadPriorSignOut =
+            s.suppressedAccounts.contains(accountKey) ||
+            s.revokedAccounts.contains(accountKey) ||
+            recovery?.accountKey == accountKey;
+        pendingReleaseNeeded = hadPriorSignOut;
+        final authenticated = {...s.authenticatedAccounts};
+        if (hadPriorSignOut) {
+          authenticated.add(accountKey);
+        } else {
+          authenticated.remove(accountKey);
+        }
+        final revoked = {...s.revokedAccounts}..remove(accountKey);
+        return Selection(
+          account: accountKey,
+          suppressedAccounts: suppressed,
+          authenticatedAccounts: authenticated,
+          revokedAccounts: revoked,
+        );
+      });
+    } on Object {
+      if (observed && pendingReleaseNeeded) {
+        _pendingAuthenticationReleases[accountKey] = observedRecovery;
       }
-      suppressed.remove(accountKey);
-      return Selection(account: accountKey, suppressedAccounts: suppressed);
-    });
+      rethrow;
+    }
   }
 
-  /// Records a confirmed server revocation and its remaining local cleanup as one durable change.
-  Future<void> recordRevokedSignOut(String accountKey) => _change((s) {
-    final recovery = s.signOutRecovery;
-    return Selection(
-      account: s.account,
-      pendingServer: s.pendingServer,
-      signOutRecovery: recovery == null
-          ? null
-          : SignOutRecovery(
-              accountKey: recovery.accountKey,
-              server: recovery.server,
-              status: SignOutRecoveryStatus.revokedSecret,
-              attemptId: recovery.attemptId,
-            ),
-      suppressedAccounts: {...s.suppressedAccounts, accountKey},
-    );
-  });
+  /// Records a confirmed revocation without overwriting a newer attempt's marker.
+  ///
+  /// The suppression and confirmed revocation survive even when [attempt] no longer owns the
+  /// marker. A successful fresh authentication after that intent exempts the account.
+  Future<bool> recordRevokedSignOut(SignOutRecoveryAttempt attempt) =>
+      _enqueue(() async {
+        final key = attempt.marker.accountKey;
+        final (shouldSuppress, contents) = await _withFileLock(() async {
+          final current = await _read();
+          if (!_loaded) throw const SelectionUnavailable();
+          final freshlyAuthenticated = current.authenticatedAccounts.contains(
+            key,
+          );
+          final suppressed = {...current.suppressedAccounts};
+          final revoked = {...current.revokedAccounts};
+          if (freshlyAuthenticated) {
+            suppressed.remove(key);
+            revoked.remove(key);
+          } else {
+            suppressed.add(key);
+            revoked.add(key);
+          }
+          final ownsMarker = current.signOutRecovery == attempt.marker;
+          final next = Selection(
+            account: current.account,
+            pendingServer: current.pendingServer,
+            signOutRecovery: ownsMarker
+                ? SignOutRecovery(
+                    accountKey: attempt.marker.accountKey,
+                    server: attempt.marker.server,
+                    status: SignOutRecoveryStatus.revokedSecret,
+                    attemptId: attempt.marker.attemptId,
+                  )
+                : current.signOutRecovery,
+            suppressedAccounts: suppressed,
+            authenticatedAccounts: current.authenticatedAccounts,
+            revokedAccounts: revoked,
+          );
+          if (next == current) return (!freshlyAuthenticated, null);
+          final written = await _persist(next);
+          _current = next;
+          return (!freshlyAuthenticated, written);
+        });
+        if (contents != null) await afterWrite?.call(file, contents);
+        return shouldSuppress;
+      });
 
   /// Remembers the server [origin] the person chose to follow, leaving the selected account. A
   /// value that is not a canonical origin is refused with an [ArgumentError] and nothing is
@@ -472,6 +579,8 @@ class AccountSelection {
         pendingServer: origin,
         signOutRecovery: s.signOutRecovery,
         suppressedAccounts: s.suppressedAccounts,
+        authenticatedAccounts: s.authenticatedAccounts,
+        revokedAccounts: s.revokedAccounts,
       ),
     );
   }
@@ -482,6 +591,8 @@ class AccountSelection {
       account: s.account,
       signOutRecovery: s.signOutRecovery,
       suppressedAccounts: s.suppressedAccounts,
+      authenticatedAccounts: s.authenticatedAccounts,
+      revokedAccounts: s.revokedAccounts,
     ),
   );
 
@@ -506,13 +617,16 @@ class AccountSelection {
       if (prior != null && needsReauthentication(prior.status)) {
         suppressed.add(prior.accountKey);
       }
+      final authenticated = {...s.authenticatedAccounts}..remove(accountKey);
       return Selection(
         account: s.account,
         pendingServer: s.pendingServer,
         suppressedAccounts: suppressed,
+        authenticatedAccounts: authenticated,
+        revokedAccounts: s.revokedAccounts,
         signOutRecovery: marker,
       );
-    });
+    }, invalidatesAuthenticationFor: accountKey);
     return SignOutRecoveryAttempt._(marker: marker, previous: previous);
   }
 
@@ -532,8 +646,10 @@ class AccountSelection {
           final next = Selection(
             account: current.account,
             pendingServer: current.pendingServer,
-            signOutRecovery: attempt.previous,
+            signOutRecovery: _restoredMarker(attempt.previous, current),
             suppressedAccounts: current.suppressedAccounts,
+            authenticatedAccounts: current.authenticatedAccounts,
+            revokedAccounts: current.revokedAccounts,
           );
           final contents = await _persist(next);
           _current = next;
@@ -543,24 +659,54 @@ class AccountSelection {
         return restored;
       });
 
-  /// Records a non-secret cleanup outcome without changing the prior choice.
-  Future<void> updateSignOutStatus(SignOutRecoveryStatus status) =>
-      _change((s) {
-        final recovery = s.signOutRecovery;
-        return Selection(
-          account: s.account,
-          pendingServer: s.pendingServer,
-          suppressedAccounts: s.suppressedAccounts,
-          signOutRecovery: recovery == null
-              ? null
-              : SignOutRecovery(
-                  accountKey: recovery.accountKey,
-                  server: recovery.server,
-                  status: status,
-                  attemptId: recovery.attemptId,
-                ),
-        );
-      });
+  SignOutRecovery? _restoredMarker(
+    SignOutRecovery? previous,
+    Selection current,
+  ) {
+    if (previous == null ||
+        !current.revokedAccounts.contains(previous.accountKey) ||
+        current.authenticatedAccounts.contains(previous.accountKey)) {
+      return previous;
+    }
+    return SignOutRecovery(
+      accountKey: previous.accountKey,
+      server: previous.server,
+      status: SignOutRecoveryStatus.revokedSecret,
+      attemptId: previous.attemptId,
+    );
+  }
+
+  /// Updates the outcome only while [attempt] still owns the durable marker.
+  Future<bool> updateSignOutStatus(
+    SignOutRecoveryAttempt attempt,
+    SignOutRecoveryStatus status,
+  ) => _enqueue(() async {
+    final (updated, contents) = await _withFileLock(() async {
+      final current = await _read();
+      if (!_loaded) throw const SelectionUnavailable();
+      if (current.signOutRecovery != attempt.marker) {
+        return (false, null);
+      }
+      final next = Selection(
+        account: current.account,
+        pendingServer: current.pendingServer,
+        suppressedAccounts: current.suppressedAccounts,
+        authenticatedAccounts: current.authenticatedAccounts,
+        revokedAccounts: current.revokedAccounts,
+        signOutRecovery: SignOutRecovery(
+          accountKey: attempt.marker.accountKey,
+          server: attempt.marker.server,
+          status: status,
+          attemptId: attempt.marker.attemptId,
+        ),
+      );
+      final written = await _persist(next);
+      _current = next;
+      return (true, written);
+    });
+    if (contents != null) await afterWrite?.call(file, contents);
+    return updated;
+  });
 
   /// Removes the recovery marker without changing the selected account or pending server.
   Future<void> clearSignOutRecovery() => _change(
@@ -568,23 +714,61 @@ class AccountSelection {
       account: s.account,
       pendingServer: s.pendingServer,
       suppressedAccounts: s.suppressedAccounts,
+      authenticatedAccounts: s.authenticatedAccounts,
+      revokedAccounts: s.revokedAccounts,
     ),
   );
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
   /// been read yet, and writes the result.
-  Future<void> _change(Selection Function(Selection latest) transform) {
+  Future<void> _change(
+    Selection Function(Selection latest) transform, {
+    String? invalidatesAuthenticationFor,
+  }) {
     return _enqueue(() async {
       late String contents;
       await _withFileLock(() async {
         final latest = await _read();
         if (!_loaded) throw const SelectionUnavailable();
-        final next = transform(latest);
+        final next = _withPendingAuthenticationReleases(
+          transform(latest),
+          latest,
+          invalidatesAuthenticationFor,
+        );
         contents = await _persist(next);
         _current = next;
+        _pendingAuthenticationReleases.clear();
       });
       await afterWrite?.call(file, contents);
     });
+  }
+
+  Selection _withPendingAuthenticationReleases(
+    Selection selection,
+    Selection latest, [
+    String? invalidatesAuthenticationFor,
+  ]) {
+    if (_pendingAuthenticationReleases.isEmpty) return selection;
+    final suppressed = {...selection.suppressedAccounts};
+    final authenticated = {...selection.authenticatedAccounts};
+    final revoked = {...selection.revokedAccounts};
+    for (final entry in _pendingAuthenticationReleases.entries) {
+      if (entry.key == invalidatesAuthenticationFor ||
+          latest.signOutRecovery != entry.value) {
+        continue;
+      }
+      suppressed.remove(entry.key);
+      authenticated.add(entry.key);
+      revoked.remove(entry.key);
+    }
+    return Selection(
+      account: selection.account,
+      pendingServer: selection.pendingServer,
+      signOutRecovery: selection.signOutRecovery,
+      suppressedAccounts: suppressed,
+      authenticatedAccounts: authenticated,
+      revokedAccounts: revoked,
+    );
   }
 
   Future<String> _persist(Selection selection) async {
@@ -601,6 +785,11 @@ class AccountSelection {
           },
         if (selection.suppressedAccounts.isNotEmpty)
           'suppressedAccounts': selection.suppressedAccounts.toList()..sort(),
+        if (selection.authenticatedAccounts.isNotEmpty)
+          'authenticatedAccounts': selection.authenticatedAccounts.toList()
+            ..sort(),
+        if (selection.revokedAccounts.isNotEmpty)
+          'revokedAccounts': selection.revokedAccounts.toList()..sort(),
       };
       final encoded = jsonEncode(contents);
       await _writeFile(file, encoded);

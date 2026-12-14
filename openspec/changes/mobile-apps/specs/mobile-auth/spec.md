@@ -175,7 +175,7 @@ Signing out SHALL revoke the refresh token at the server (best effort, which als
 
 ### Requirement: One file says which account opens
 
-The Photos app SHALL keep the selected account, pending server, optional sign-out recovery marker and optional suppressed account keys in one `selection.json` beside the account records. Older `{account, pendingServer}` files remain valid. The app SHALL write the file atomically, one write at a time. Only an explicit choice changes the selected account or pending server. An account is named by its key (canonical origin and account id), never by origin alone.
+The Photos app SHALL keep the selected account and pending server in one `selection.json` beside account records and write it atomically, one write at a time. Older `{account, pendingServer}` files remain valid. Only an explicit choice changes the selected account or pending server. An account is named by its key (canonical origin and account id), never by origin alone.
 
 #### Scenario: Two writes in a row
 
@@ -201,6 +201,15 @@ An I/O failure reading `selection.json` SHALL show Retry before account fallback
 - **WHEN** `selection.json` has never been created
 - **THEN** Photos follows its existing no-selection startup order
 
+### Requirement: Photos persists non-secret sign-out routing state
+
+The selection file SHALL hold optional sign-out recovery metadata and account keys for suppression, confirmed revocation, and successful reauthentication after a sign-out intent. It SHALL NOT hold credentials or opaque server identifiers outside the account key.
+
+#### Scenario: Sign-out routing state survives restart
+
+- **WHEN** Photos records a sign-out outcome or a successful reauthentication of a previously suppressed account
+- **THEN** it atomically saves the corresponding non-secret routing state with the selected account and pending server
+
 ### Requirement: Suppress accounts whose revoked secret remains on disk
 
 When a server revoked an account but its local sign-out token could not be removed, Photos SHALL persist its key in `suppressedAccounts`. The key stays suppressed across account selections and relaunch. Only a successful `AccountSessions.adopt` for that same key releases it. After successful adoption, a new sign-out intent SHALL invalidate the run-local adoption exception only after the marker is durable and the active session is rechecked, before cleanup can revoke the account.
@@ -214,6 +223,11 @@ When a server revoked an account but its local sign-out token could not be remov
 
 - **WHEN** an account is successfully adopted in the current run and the person later confirms another sign-out for it
 - **THEN** after the new sign-out marker is saved and the active session is rechecked, Photos invalidates the earlier adoption exception so a later revoked-secret result suppresses the account again
+
+#### Scenario: A failed reauthentication choice save is carried into the next selection save
+
+- **WHEN** a successful sign-in's selection write fails and the person later explicitly opens another account
+- **THEN** the next successful selection write releases only the authenticated account's prior suppression while its captured sign-out marker is still current, and a newer sign-out marker takes precedence
 
 #### Scenario: Mixed suppression entries retain valid account keys
 
@@ -271,6 +285,15 @@ Photos SHALL confirm sign-out and explain its local cache and backup-ledger outc
 
 - **WHEN** the secret was revoked or deleted but later cleanup failed
 - **THEN** Photos leaves the signed-in screen and explains what remains
+
+### Requirement: Photos keeps the sign-out confirmation reachable
+
+The sign-out confirmation's explanation SHALL scroll on short screens and at large text sizes while Cancel and Sign out remain reachable.
+
+#### Scenario: Long sign-out explanation on a short screen
+
+- **WHEN** the person reads the sign-out confirmation on a short screen with large text
+- **THEN** they can reach the backup-history explanation and activate Cancel or Sign out
 
 ### Requirement: Photos routes after explicit sign-out
 

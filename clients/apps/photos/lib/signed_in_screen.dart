@@ -121,6 +121,7 @@ class SignedInScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Sign out of Photos?'),
         content: const Text(
           'Photos will end this phone’s session and ask the server to revoke it '

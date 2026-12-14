@@ -1438,19 +1438,20 @@ class AppRootState extends State<AppRoot> {
       if (recoveryStatus != null) {
         var outcomeSaved = true;
         if (recoveryStatus == SignOutRecoveryStatus.revokedSecret) {
-          _suppressedAccounts = {
-            ..._suppressedAccounts,
-            session.record.accountKey,
-          };
           try {
-            await store.recordRevokedSignOut(session.record.accountKey);
+            if (await store.recordRevokedSignOut(attempt)) {
+              _suppressedAccounts = {
+                ..._suppressedAccounts,
+                session.record.accountKey,
+              };
+            }
           } on Object {
             // The pending chooser remains and is itself a durable suppression on relaunch.
             outcomeSaved = false;
           }
         } else {
           try {
-            await store.updateSignOutStatus(recoveryStatus);
+            await store.updateSignOutStatus(attempt, recoveryStatus);
           } on Object {
             // The original durable pending marker still prevents automatic fallback.
             outcomeSaved = false;
@@ -1464,14 +1465,14 @@ class AppRootState extends State<AppRoot> {
       recoveryStatus = SignOutRecoveryStatus.interrupted;
       recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
       try {
-        await store.updateSignOutStatus(recoveryStatus);
+        await store.updateSignOutStatus(attempt, recoveryStatus);
       } on Object {
         // The pre-cleanup marker is still durable.
       }
     } finally {
       _setSaving(false);
     }
-    if (recoveryNotice != null && mounted) {
+    if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
     }
   }
