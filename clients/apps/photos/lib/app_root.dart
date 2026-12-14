@@ -1365,6 +1365,7 @@ class AppRootState extends State<AppRoot> {
       return;
     }
 
+    _authenticatedThisRun.remove(session.record.accountKey);
     SignOutRecoveryStatus? recoveryStatus;
     String? recoveryNotice;
     try {

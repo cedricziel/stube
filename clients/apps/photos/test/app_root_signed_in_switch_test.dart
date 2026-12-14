@@ -1444,6 +1444,98 @@ void main() {
     },
   );
 
+  testWidgets(
+    'same_run_reauthentication_does_not_exempt_a_later_revoked_sign_out',
+    (tester) async {
+      final [alex, bea] = await pair(tester);
+      final serverStorage = FileServerStorage(
+        File('${phone.root.path}/servers.json'),
+      );
+      await real(
+        tester,
+        () => serverStorage.save([
+          serverAt(home),
+          serverAt(_second),
+          serverAt(_third),
+        ]),
+      );
+      final coraResult = await real(
+        tester,
+        () => phone.sessions().adopt(
+          serverAt(_third),
+          signedIn(account: 'stube:identity:account:cora', name: 'Cora'),
+        ),
+      );
+      final cora = (coraResult as SessionAdopted).session;
+
+      selectionFile().writeAsStringSync(
+        jsonEncode({
+          'account': alex.record.accountKey,
+          'pendingServer': null,
+          'signOutRecovery': {
+            'accountKey': alex.record.accountKey,
+            'server': home,
+            'status': SignOutRecoveryStatus.revokedSecret.name,
+          },
+          'suppressedAccounts': [alex.record.accountKey],
+        }),
+      );
+      final browser = FakeBrowser();
+      final server = FakeServer(signInKey)..browser = browser;
+      await start(
+        tester,
+        [alex, bea, cora],
+        preserveSelection: true,
+        httpClient: server.client,
+        browser: browser,
+      );
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+      expect(stored().containsKey('suppressedAccounts'), isFalse);
+
+      restored.signOutOutcome = const AccountSignOutPartial(
+        SignOutLeftover.revokedSecret,
+      );
+      await confirmSignOut(tester);
+      await settle(
+        tester,
+        done: () => find
+            .textContaining('server ended this session')
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.tap(find.textContaining('Open Bea'));
+      await settle(
+        tester,
+        done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+      expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
+
+      await picker(tester);
+      expect(find.text(label('Alex')), findsNothing);
+      await tester.tap(find.text(label('Cora', _third)));
+      await finishRestore(
+        tester,
+        done: () => find.text('Signed in as Cora').evaluate().isNotEmpty,
+      );
+      expect(stored()['account'], cora.record.accountKey);
+      expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
+
+      await tester.pumpWidget(const SizedBox());
+      await start(tester, [alex, bea, cora], preserveSelection: true);
+      expect(find.text('Signed in as Cora'), findsOneWidget);
+      await picker(tester);
+      expect(find.text(label('Alex')), findsNothing);
+      expect(find.text(label('Bea', _second)), findsOneWidget);
+    },
+  );
+
   testWidgets('sign_out_busy_guard_blocks_repeats_and_account_switch', (
     tester,
   ) async {

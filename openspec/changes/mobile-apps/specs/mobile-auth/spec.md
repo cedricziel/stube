@@ -175,7 +175,7 @@ Signing out SHALL revoke the refresh token at the server (best effort, which als
 
 ### Requirement: One file says which account opens
 
-The Photos app SHALL keep the account it opens and the server the person chose to follow in one `selection.json` of `{account, pendingServer}` beside the account records. It SHALL write the file atomically and one write at a time, and only the person's explicit choice SHALL change it. An account SHALL be named by its key (canonical origin and account id), never by origin alone.
+The Photos app SHALL keep the selected account, pending server, optional sign-out recovery marker and optional suppressed account keys in one `selection.json` beside the account records. Older `{account, pendingServer}` files remain valid. The app SHALL write the file atomically, one write at a time. Only an explicit choice changes the selected account or pending server. An account is named by its key (canonical origin and account id), never by origin alone.
 
 #### Scenario: Two writes in a row
 
@@ -186,6 +186,20 @@ The Photos app SHALL keep the account it opens and the server the person chose t
 
 - **WHEN** two accounts are signed in on the same server and one is selected
 - **THEN** the selection names that account's key and the other account is not opened by the shared origin
+
+### Requirement: Suppress accounts whose revoked secret remains on disk
+
+When a server revoked an account but its local sign-out token could not be removed, Photos SHALL persist its key in `suppressedAccounts`. The key stays suppressed across account selections and relaunch. Only a successful `AccountSessions.adopt` for that same key releases it. After successful adoption, a new sign-out intent SHALL invalidate the run-local adoption exception only after the marker is durable and the active session is rechecked, before cleanup can revoke the account.
+
+#### Scenario: Revoked account stays suppressed after another account is selected
+
+- **WHEN** a server revokes an account but local token deletion fails, and the person opens another account
+- **THEN** the first account remains suppressed in the account switcher and after relaunch until a successful sign-in adopts that same account key
+
+#### Scenario: A newer sign-out follows a successful reauthentication
+
+- **WHEN** an account is successfully adopted in the current run and the person later confirms another sign-out for it
+- **THEN** after the new sign-out marker is saved and the active session is rechecked, Photos invalidates the earlier adoption exception so a later revoked-secret result suppresses the account again
 
 ### Requirement: Photos confirms active-account sign-out
 
