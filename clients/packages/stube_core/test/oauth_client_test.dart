@@ -413,6 +413,33 @@ void main() {
     expect(flow.server.tokenRequests, 0);
   });
 
+  test('callback_on_another_port_is_refused_before_token_exchange', () async {
+    final flow = _flow(key: key);
+    flow.browser.respond = (request) =>
+        flow.callbackFor(request).replace(port: 8443);
+
+    final result = await flow.client.signIn();
+
+    expect((result as SignInFailed).problem, SignInProblem.authorizationFailed);
+    expect(flow.server.tokenRequests, 0);
+  });
+
+  test('explicit_https_default_port_matches_implicit_redirect_port', () async {
+    final flow = _flow(key: key);
+    flow.browser.respond = (request) {
+      flow.server.tokenResponse = _tokens(
+        key,
+        nonce: request.queryParameters['nonce'],
+      );
+      return flow.callbackFor(request).replace(port: 443);
+    };
+
+    final result = await flow.client.signIn();
+
+    expect(result, isA<SignInSucceeded>());
+    expect(flow.server.tokenRequests, 1);
+  });
+
   test('id_token_with_wrong_nonce_is_rejected', () async {
     final flow = _flow(key: key);
     flow.browser.respond = (url) {

@@ -30,6 +30,17 @@ const oauthBaseScopes = [
 /// The scope the apps never request, whatever a caller passes.
 const _instanceAdmin = 'instance:admin';
 
+int _effectivePort(Uri uri) {
+  if (uri.hasPort) {
+    return uri.port;
+  }
+  return switch (uri.scheme) {
+    'https' => 443,
+    'http' => 80,
+    _ => -1,
+  };
+}
+
 /// One of the first-party apps, as the authorization request sees it.
 class OAuthApp {
   /// Creates an app with its own claimed callback [callbackPath] and the
@@ -342,7 +353,8 @@ class OAuthClient {
     // path; another origin got the redirect.
     if (callback.scheme != app.redirectUri.scheme ||
         callback.host != app.redirectUri.host ||
-        callback.path != app.redirectUri.path) {
+        callback.path != app.redirectUri.path ||
+        _effectivePort(callback) != _effectivePort(app.redirectUri)) {
       return const SignInFailed(
         SignInProblem.authorizationFailed,
         'Sign-in failed, try again',
