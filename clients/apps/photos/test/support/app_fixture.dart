@@ -19,6 +19,8 @@ const accessToken = 'access-SECRET-1';
 class FakeSecrets implements SecretStore {
   final values = <String, String>{};
   bool failReads = false;
+  int? failReadOnCall;
+  bool failDeletes = false;
 
   /// How many times a secret was read; a refused start must leave it at zero.
   int reads = 0;
@@ -26,7 +28,7 @@ class FakeSecrets implements SecretStore {
   @override
   Future<String?> read(String key) async {
     reads++;
-    if (failReads) {
+    if (failReads || reads == failReadOnCall) {
       throw StateError('keystore unavailable');
     }
     return values[key];
@@ -36,7 +38,10 @@ class FakeSecrets implements SecretStore {
   Future<void> write(String key, String value) async => values[key] = value;
 
   @override
-  Future<void> delete(String key) async => values.remove(key);
+  Future<void> delete(String key) async {
+    if (failDeletes) throw StateError('keystore unavailable');
+    values.remove(key);
+  }
 }
 
 /// A server that has validated sign-in configuration, as the registry stores it.

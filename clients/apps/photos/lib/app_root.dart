@@ -1445,22 +1445,10 @@ class AppRootState extends State<AppRoot> {
     try {
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
-        final markerRestored = await rollbackAttempt();
-        if (markerRestored && wasAuthenticatedThisRun) {
-          _authenticatedThisRun.add(session.record.accountKey);
-        }
-        _show(
-          turn,
-          _signedIn(
-            session,
-            notice: switch (outcome.reason) {
-              SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
-              SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
-            },
-          ),
-        );
-      } else if (outcome case AccountSignOutPartial(:final leftover)) {
-        if (leftover == SignOutLeftover.secret) {
+        if (serverConfirmedRevocation) {
+          recoveryStatus = SignOutRecoveryStatus.revokedSecret;
+          recoveryNotice = 'The server ended this session, but Photos could not verify or remove its saved sign-out token. Choose an account or sign in again.';
+        } else {
           final markerRestored = await rollbackAttempt();
           if (markerRestored && wasAuthenticatedThisRun) {
             _authenticatedThisRun.add(session.record.accountKey);
@@ -1469,9 +1457,31 @@ class AppRootState extends State<AppRoot> {
             turn,
             _signedIn(
               session,
-              notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+              notice: switch (outcome.reason) {
+                SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
+                SignOutBlock.lockUnavailable => "Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
+              },
             ),
           );
+        }
+      } else if (outcome case AccountSignOutPartial(:final leftover)) {
+        if (leftover == SignOutLeftover.secret) {
+          if (serverConfirmedRevocation) {
+            recoveryStatus = SignOutRecoveryStatus.revokedSecret;
+            recoveryNotice = 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.';
+          } else {
+            final markerRestored = await rollbackAttempt();
+            if (markerRestored && wasAuthenticatedThisRun) {
+              _authenticatedThisRun.add(session.record.accountKey);
+            }
+            _show(
+              turn,
+              _signedIn(
+                session,
+                notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+              ),
+            );
+          }
         } else {
           recoveryStatus = switch (leftover) {
             SignOutLeftover.revokedSecret =>

@@ -300,6 +300,83 @@ void main() {
   }
 
   String label(String who, [String origin = home]) => '$who on $origin';
+  Future<void> checkConfirmedRevocationCleanupFailure(
+    WidgetTester tester, {
+    required bool failFollowupRead,
+    bool blocked = false,
+  }) async {
+    final [seededAlex, bea] = await pair(tester);
+    final tokenClient = MockClient(
+      (_) async => http.Response('{"error":"invalid_grant"}', 400),
+    );
+    final tokens = TokenManager.forAccount(
+      server: seededAlex.server.origin,
+      accountId: seededAlex.record.accountId,
+      secrets: phone.secrets,
+      httpClient: tokenClient,
+      tokenEndpoint: seededAlex.server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: Directory('${phone.accounts.path}/locks'),
+    );
+    await real(
+      tester,
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: 'expired-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(
+          subject: seededAlex.record.accountId,
+          sessionId: 'session-revoked-alex',
+          household: 'stube:identity:household:home',
+        ),
+        server: seededAlex.server.origin,
+      ),
+    );
+    final alex = AccountSession(
+      record: seededAlex.record,
+      server: seededAlex.server,
+      tokens: tokens,
+    );
+    // The failed invalid_grant cleanup is followed by either an SDK read error
+    // or a second delete error in AccountSessions.signOut.
+    phone.secrets.failDeletes = true;
+    if (failFollowupRead) phone.secrets.failReadOnCall = 2;
+    final appClient = MockClient((_) async => http.Response('{}', 500));
+    await start(tester, [alex, bea], httpClient: appClient);
+    if (blocked) {
+      restored.signOutOutcome = const AccountSignOutBlocked(
+        SignOutBlock.accountLocked,
+      );
+    }
+    await tester.tap(find.text('Load albums'));
+    await tester.pump();
+    await settle(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+    );
+
+    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(storedSignOutRecovery()['status'], 'revokedSecret');
+    expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
+    expect(
+      phone.secrets.values,
+      contains(refreshTokenKey(alex.record.accountKey)),
+      reason: 'the UI must suppress the confirmed revoked secret even when local cleanup fails',
+    );
+
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [alex, bea], preserveSelection: true);
+    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(find.textContaining('server ended this session'), findsOneWidget);
+    expect(find.textContaining('Open Alex'), findsNothing);
+    expect(find.textContaining('Open Bea'), findsOneWidget);
+    tokenClient.close();
+    appClient.close();
+  }
+
   String semanticsText(WidgetTester tester) => tester
       .binding
       .renderViews
@@ -2360,6 +2437,27 @@ void main() {
     tokenClient.close();
     appClient.close();
   });
+
+  testWidgets(
+    'confirmed_invalid_grant_with_secret_delete_failure_stays_suppressed_after_relaunch',
+    (tester) =>
+        checkConfirmedRevocationCleanupFailure(tester, failFollowupRead: false),
+  );
+
+  testWidgets(
+    'confirmed_invalid_grant_with_followup_secret_read_failure_stays_suppressed_after_relaunch',
+    (tester) =>
+        checkConfirmedRevocationCleanupFailure(tester, failFollowupRead: true),
+  );
+
+  testWidgets(
+    'confirmed_invalid_grant_with_blocked_cleanup_does_not_claim_session_is_live',
+    (tester) => checkConfirmedRevocationCleanupFailure(
+      tester,
+      failFollowupRead: false,
+      blocked: true,
+    ),
+  );
 
   testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (
     tester,
