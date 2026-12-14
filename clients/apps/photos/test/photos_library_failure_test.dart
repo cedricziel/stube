@@ -182,16 +182,19 @@ void main() {
     });
   }
 
-  test('a missing month refreshes the index, a missing index is disabled', () {
-    final missing = _problem('urn:stube:problem:not-found', 404);
-    expect(
-      _map(missing, PhotosLibraryRequest.month),
-      isA<PhotosLibraryRefreshIndex>(),
-    );
-    final index = _show(missing, PhotosLibraryRequest.bucketIndex);
-    expect(index.status, isA<PhotosLibraryDisabled>());
-    expect(index.clearsLibrary, isTrue);
-  });
+  test(
+    'a not-found month revalidates the index, a not-found index is disabled',
+    () {
+      final missing = _problem('urn:stube:problem:not-found', 404);
+      expect(
+        _map(missing, PhotosLibraryRequest.month),
+        isA<PhotosLibraryRefreshIndex>(),
+      );
+      final index = _show(missing, PhotosLibraryRequest.bucketIndex);
+      expect(index.status, isA<PhotosLibraryDisabled>());
+      expect(index.clearsLibrary, isTrue);
+    },
+  );
 
   for (final request in PhotosLibraryRequest.values) {
     testWidgets('photos_library_failure_${request.name}_statuses_lay_out', (

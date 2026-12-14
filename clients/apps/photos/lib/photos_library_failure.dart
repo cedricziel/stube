@@ -2,8 +2,11 @@ import 'package:stube_core/stube_core.dart';
 
 import 'photos_library_status.dart';
 
-/// The Library request that failed; a missing month and a missing index mean
-/// different things.
+/// The Library request that failed; a not-found answer means something
+/// different for the index and for a month.
+///
+/// A month with no assets is a 200 with no items, not an error; screen
+/// integration handles that empty result, not this mapper.
 enum PhotosLibraryRequest {
   /// The bucket index.
   bucketIndex,
@@ -37,8 +40,10 @@ final class PhotosLibraryReauthenticate extends PhotosLibraryFailure {
   const PhotosLibraryReauthenticate();
 }
 
-/// A month vanished; the caller revalidates the bucket index instead of
-/// retrying the month.
+/// A month answered not-found, so Photos is not available for it to this
+/// caller; the caller revalidates the bucket index instead of retrying the
+/// month, and the index then surfaces [PhotosLibraryDisabled] if it also
+/// answers not-found.
 final class PhotosLibraryRefreshIndex extends PhotosLibraryFailure {
   /// Creates the result.
   const PhotosLibraryRefreshIndex();
