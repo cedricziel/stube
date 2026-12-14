@@ -152,13 +152,13 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 #### Scenario: Switch albums while contents are loading
 
-- **WHEN** navigation changes to another album before the current page or thumbnail answers
-- **THEN** the app immediately clears the prior album's contents and cursor before requesting the new album, and ignores every late page or thumbnail response for the album left
+- **WHEN** the person deliberately opens another album under the same active `AccountSession` before the current page or thumbnail answers
+- **THEN** the app immediately clears the prior album's contents, cursor, and rendered thumbnails before requesting the chosen replacement, and ignores every late page or thumbnail response for the album left
 
 #### Scenario: Switch accounts while contents are loading
 
-- **WHEN** the signed-in `AccountSession` changes before a contents page or thumbnail answers
-- **THEN** the app immediately clears the prior session's contents and cursor before requesting the new active owner's first page, and ignores every late prior-session page or thumbnail response
+- **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
+- **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
 
 #### Scenario: Create album from selection
 
