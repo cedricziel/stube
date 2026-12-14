@@ -162,6 +162,7 @@ An account that is a member of several households SHALL switch households by tok
 
 Signing out SHALL revoke the refresh token at the server (best effort, which also ends the linked webview session family), delete it from the keystore, clear the module webview cookie store, and cancel scheduled backup work for that account. It SHALL keep the backup ledger, and SHALL delete cached media and metadata only after the person confirms.
 
+
 #### Scenario: Sign out offline
 
 - **WHEN** the person signs out without network
@@ -174,7 +175,7 @@ Signing out SHALL revoke the refresh token at the server (best effort, which als
 
 ### Requirement: One file says which account opens
 
-The Photos app SHALL keep the account it opens and the server the person chose to follow in one `selection.json` of `{account, pendingServer}` beside the account records. It SHALL write it atomically and one write at a time, and only the person's explicit choice SHALL change it. An account SHALL be named by its key (canonical origin and account id), never by origin alone.
+The Photos app SHALL keep the selected account and pending server in one `selection.json` beside account records and write it atomically, one write at a time. Older `{account, pendingServer}` files remain valid. Only an explicit choice changes the selected account or pending server. An account is named by its key (canonical origin and account id), never by origin alone.
 
 #### Scenario: Two writes in a row
 
@@ -185,6 +186,182 @@ The Photos app SHALL keep the account it opens and the server the person chose t
 
 - **WHEN** two accounts are signed in on the same server and one is selected
 - **THEN** the selection names that account's key and the other account is not opened by the shared origin
+
+### Requirement: Photos retries an unreadable selection file
+
+An I/O failure reading `selection.json` SHALL show Retry before account fallback. Mutations SHALL reread and refuse writes while the file remains unreadable. A missing file SHALL retain first-run no-selection behavior.
+
+#### Scenario: A persisted sign-out chooser is temporarily unreadable
+
+- **WHEN** Photos cannot read a saved `selection.json` containing a sign-out chooser
+- **THEN** it keeps the file unchanged, opens no account, refuses selection writes, and offers Retry
+
+#### Scenario: No selection file exists on first run
+
+- **WHEN** `selection.json` has never been created
+- **THEN** Photos follows its existing no-selection startup order
+
+### Requirement: Photos persists non-secret sign-out routing state
+
+The selection file SHALL hold optional sign-out recovery metadata, suppression and revocation account keys, successful reauthentication state, and the latest non-secret sign-out attempt ID for each account. Per-account attempt IDs SHALL remain when another account replaces the single recovery marker, so delayed work can be fenced against newer intent. It SHALL NOT hold credentials or opaque server identifiers outside the account key.
+
+#### Scenario: Sign-out routing state survives restart
+
+- **WHEN** Photos records a sign-out outcome or a successful reauthentication of a previously suppressed account
+- **THEN** it atomically saves the corresponding non-secret routing state with the selected account and pending server
+
+### Requirement: Suppress accounts whose revoked secret remains on disk
+
+When a server revoked an account but its local sign-out token could not be removed, Photos SHALL persist its key in `suppressedAccounts`. The key stays suppressed across account selections and relaunch. Only a successful `AccountSessions.adopt` for that same key releases it. After successful adoption, a new sign-out intent SHALL invalidate the run-local adoption exception only after the marker is durable and the active session is rechecked, before cleanup can revoke the account.
+
+#### Scenario: Revoked account stays suppressed after another account is selected
+
+- **WHEN** a server revokes an account but local token deletion fails, and the person opens another account
+- **THEN** the first account remains suppressed in the account switcher and after relaunch until a successful sign-in adopts that same account key
+
+#### Scenario: A newer sign-out follows a successful reauthentication
+
+- **WHEN** an account is successfully adopted in the current run and the person later confirms another sign-out for it
+- **THEN** after the new sign-out marker is saved and the active session is rechecked, Photos invalidates the earlier adoption exception so a later revoked-secret result suppresses the account again
+
+#### Scenario: A later sign-in preserves an existing reauthentication exemption
+
+- **WHEN** a successful adoption releases an account's suppression and another successful sign-in occurs before the earlier sign-out outcome arrives
+- **THEN** the later sign-in preserves the existing exemption, while a newly persisted same-account sign-out still invalidates it
+
+#### Scenario: A failed reauthentication choice save is carried into the next selection save
+
+- **WHEN** a successful sign-in's selection write fails and the person later explicitly opens another account
+- **THEN** the next successful selection write releases only the authenticated account's prior suppression while its captured sign-out marker is still current, and a newer sign-out marker takes precedence
+
+#### Scenario: A delayed sign-out outcome carries a failed reauthentication release across app roots
+
+- **WHEN** a successful reauthentication's selection write fails while an earlier sign-out outcome is still pending, and another app root later records that outcome
+- **THEN** the outcome write carries the release forward using the same sign-out attempt identity across status changes, and a later successful explicit selection persists the release unless a newer sign-out intent superseded it
+
+#### Scenario: A newer fence does not replace the restored chooser identity
+
+- **WHEN** Photos reads Alex's chooser A, adopts Alex, saves a newer Alex sign-out intent B, then the adoption selection read fails and B safely rolls back
+- **THEN** rollback is the first successful writer and restores chooser A with fence B; the stale release for A cannot clear it, while a later successful adoption that observed B may clear A
+
+#### Scenario: An older failed release does not replace a newer pending release
+
+- **WHEN** a successful adoption after Alex's newer fence has a failed selection write, then a different root's older-fence read fails after another account's intent displaced the displayed marker
+- **THEN** Photos retains both candidates, applies only the one matching the durable newer fence, and preserves that release until a successful write
+
+#### Scenario: A reauthentication release survives a transient selection read failure
+
+- **WHEN** Photos has read a recovery chooser, a successful sign-in adopts its account, and the next selection read fails temporarily
+- **THEN** Photos refuses to write the unreadable selection and carries the release only for the last readable sign-out attempt, applying it after storage recovers unless a newer same-account intent superseded it
+
+#### Scenario: Mixed suppression entries retain valid account keys
+
+- **WHEN** Photos reads a suppression list containing valid nonblank string keys and invalid entries
+- **THEN** it keeps the valid keys and logs the invalid list once
+
+### Requirement: Preserve a previous unresolved sign-out
+
+When a new sign-out intent replaces an unresolved sign-out marker, Photos SHALL atomically add the prior account key to `suppressedAccounts`, preserving all existing suppressions and the pending server choice. The queued intent SHALL return a bounded attempt handle containing only the new marker and previous marker.
+
+#### Scenario: A second account signs out before the first choice was saved
+
+- **WHEN** an earlier outcome and a later account selection could not be saved, then a different account begins sign-out
+- **THEN** the first account remains suppressed after relaunch while the new sign-out marker names the second account
+
+### Requirement: Roll back a sign-out that did not reach cleanup
+
+After a stale-session check or an SDK blocked/live-secret no-op, Photos SHALL restore the previous recovery marker only if the attempt marker is still current. Rollback SHALL preserve the latest selected account, pending server and suppression keys. A newer marker SHALL remain untouched, and a failed rollback write SHALL leave the new durable attempt marker in place.
+
+#### Scenario: A blocked second sign-out restores the first chooser
+
+- **WHEN** Alex's recovery chooser is current, Bea is opened without saving that choice, and Bea's sign-out is safely blocked or its secret remains live
+- **THEN** Photos restores Alex's chooser and, after relaunch with Bea as the sole openable account, still requires an explicit choice
+
+#### Scenario: A blocked sign-out does not restore a chooser released by reauthentication
+
+- **WHEN** Alex successfully reauthenticates while Alex's prior recovery chooser is current, Alex's selection write fails, then Bea begins sign-out and it is safely blocked
+- **THEN** rollback applies Alex's release before choosing the prior marker, so Alex's obsolete chooser stays cleared after relaunch
+
+#### Scenario: A stale rollback cannot replace a newer recovery
+
+- **WHEN** another recovery update replaces a sign-out attempt marker before the first attempt rolls back
+- **THEN** Photos leaves the newer marker and its suppression keys unchanged
+
+#### Scenario: A failed rollback keeps the attempt marker
+
+- **WHEN** restoring the prior recovery marker cannot be written
+- **THEN** Photos keeps the new durable attempt marker so startup still requires a choice
+
+#### Scenario: An unknown recovery status keeps the chooser
+
+- **WHEN** a recovery marker has a valid account key and canonical origin but a missing or unknown status
+- **THEN** Photos treats it as interrupted, keeps the explicit chooser and preserves the marker's account and origin
+
+### Requirement: Photos confirms active-account sign-out
+
+Photos SHALL confirm sign-out and explain its local cache and backup-ledger outcome. Before `AccountSessions.signOut`, it SHALL atomically persist an optional `signOutRecovery` marker with the account key, canonical origin, non-secret status and unique attempt identity, preserving the prior choice and pending server. A failed marker write SHALL leave the session untouched. Old `{account, pendingServer}` files remain valid.
+
+#### Scenario: Photos sign-out is cancelled or cannot save its marker
+
+- **WHEN** a person cancels, or confirms while selection storage cannot save the marker
+- **THEN** no SDK sign-out runs and account data, selection and pending server stay unchanged
+
+#### Scenario: Photos sign-out is blocked
+
+- **WHEN** sign-out is blocked or its secret may still be live
+- **THEN** Photos keeps the current session and offers a truthful retry
+
+#### Scenario: Photos cleanup partly fails after the secret is ended
+
+- **WHEN** the secret was revoked or deleted but later cleanup failed
+- **THEN** Photos leaves the signed-in screen and explains what remains
+
+### Requirement: Photos keeps the sign-out confirmation reachable
+
+The sign-out confirmation's explanation SHALL scroll on short screens and at large text sizes while Cancel and Sign out remain reachable.
+
+#### Scenario: Long sign-out explanation on a short screen
+
+- **WHEN** the person reads the sign-out confirmation on a short screen with large text
+- **THEN** they can reach the backup-history explanation and activate Cancel or Sign out
+
+### Requirement: Photos routes after explicit sign-out
+
+A stored `signOutRecovery` marker SHALL prevent automatic account selection after interruption or sign-out. Photos SHALL offer explicit open choices for all openable accounts, even one, and offer sign-in when none remain. An explicit open or kept sign-in consumes the marker. A stale-session check or SDK blocked no-op restores the prior marker only while its exact attempt identity remains current. Startup without a marker keeps its existing routing.
+
+#### Scenario: Photos restarts with other accounts after sign-out
+
+- **WHEN** Photos restarts with a sign-out marker and one or more openable accounts
+- **THEN** it offers each account and sign-in again, preserves the pending server, and opens none until a choice is kept
+
+#### Scenario: Photos restarts without another account
+
+- **WHEN** Photos restarts with a sign-out marker and no openable accounts
+- **THEN** it offers sign-in again instead of falling back to an older or default account
+
+#### Scenario: Offline revocation is unconfirmed after relaunch
+
+- **WHEN** Photos signs out offline and restarts with its sign-out marker
+- **THEN** only when that outcome was saved, it explains that local sign-out completed but the server did not confirm revocation
+
+#### Scenario: The offline outcome could not be saved
+
+- **WHEN** the SDK deletes the local sign-out token after revocation is unconfirmed, but writing that outcome fails
+- **THEN** the pending marker and explicit chooser remain, and Photos says sign-out may not have finished
+
+#### Scenario: The account lock could not be checked
+
+- **WHEN** sign-out is safely blocked because Photos could not read the account lock
+- **THEN** Photos keeps the session and says it could not verify sign-out state, without saying another task is using the account
+
+### Requirement: Photos selection updates serialize by file path
+
+Selection mutations SHALL serialize by selection-file path across replacement app roots in this process and reread the durable value before comparison and write. Rollback SHALL compare the exact unique attempt identity, including a same-account replacement, and preserve the latest choice, pending server and suppression keys.
+
+#### Scenario: a replacement root saves a newer choice during a paused rollback
+
+- **WHEN** an old root pauses after writing its sign-out intent and a replacement root opens another account
+- **THEN** the replacement choice is durable before the old root resumes, and the old rollback leaves that choice and its suppression keys unchanged
 
 ### Requirement: Start shows the first page that fits
 

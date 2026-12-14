@@ -17,6 +17,7 @@ class SignedInScreen extends StatelessWidget {
   /// Creates the screen for [session].
   const SignedInScreen({
     required this.session,
+    this.onSignOut,
     this.notice,
     this.accountChoices = const [],
     this.busy = false,
@@ -25,6 +26,9 @@ class SignedInScreen extends StatelessWidget {
 
   /// The signed-in account.
   final AccountSession session;
+
+  /// Confirms and signs out this active session only.
+  final Future<void> Function(AccountSession session)? onSignOut;
 
   /// Said quietly under the greeting, for example that a choice could not be saved.
   final String? notice;
@@ -68,6 +72,13 @@ class SignedInScreen extends StatelessWidget {
                   ),
                   SizedBox(height: tokens.space2),
                 ],
+                TextButton(
+                  onPressed: busy || onSignOut == null
+                      ? null
+                      : () => _confirmSignOut(context),
+                  style: touchTarget(),
+                  child: const Text('Sign out'),
+                ),
                 StubeSettingsGroup(
                   title: 'Account details',
                   children: <Widget>[
@@ -104,6 +115,35 @@ class SignedInScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _confirmSignOut(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Sign out of Photos?'),
+        content: const Text(
+          'Photos will end this phone’s session and ask the server to revoke it '
+          'when reachable. This removes the sign-in and cached media from this '
+          'phone. Your backup history stays, so signing in again will not '
+          'upload the same photos again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await onSignOut?.call(session);
+    }
   }
 
   void _pickAccount(BuildContext context) => showModalBottomSheet<void>(
