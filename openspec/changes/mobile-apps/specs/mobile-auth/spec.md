@@ -229,6 +229,11 @@ When a server revoked an account but its local sign-out token could not be remov
 - **WHEN** a successful sign-in's selection write fails and the person later explicitly opens another account
 - **THEN** the next successful selection write releases only the authenticated account's prior suppression while its captured sign-out marker is still current, and a newer sign-out marker takes precedence
 
+#### Scenario: A delayed sign-out outcome carries a failed reauthentication release across app roots
+
+- **WHEN** a successful reauthentication's selection write fails while an earlier sign-out outcome is still pending, and another app root later records that outcome
+- **THEN** the outcome write carries the release forward using the same sign-out attempt identity across status changes, and a later successful explicit selection persists the release unless a newer sign-out intent superseded it
+
 #### Scenario: Mixed suppression entries retain valid account keys
 
 - **WHEN** Photos reads a suppression list containing valid nonblank string keys and invalid entries

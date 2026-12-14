@@ -409,6 +409,83 @@ void main() {
       },
     );
 
+    test('a_failed_reauthentication_release_is_applied_by_a_late_outcome_across_stores', () async {
+      seed(account: 'alex');
+      final oldStore = AccountSelection(file, log: logged.add);
+      final attempt = await oldStore.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      final reauthentication = AccountSelection(
+        file,
+        log: logged.add,
+        writeFile: (_, _) async => throw const SelectionWriteException(),
+      );
+      await reauthentication.load();
+      await expectLater(
+        reauthentication.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionWriteException>()),
+      );
+
+      expect(await oldStore.recordRevokedSignOut(attempt), isFalse);
+      final outcome = await AccountSelection(file, log: logged.add).load();
+      expect(outcome.account, 'alex');
+      expect(outcome.signOutRecovery, isNull);
+      expect(outcome.suppressedAccounts, isEmpty);
+      expect(outcome.revokedAccounts, isEmpty);
+      expect(outcome.authenticatedAccounts, {'alex'});
+
+      final choice = AccountSelection(file, log: logged.add);
+      await choice.select('bea');
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.account, 'bea');
+      expect(relaunched.suppressedAccounts, isEmpty);
+      expect(relaunched.authenticatedAccounts, {'alex'});
+    });
+
+    test('a_failed_late_outcome_keeps_the_reauthentication_release_for_the_next_save', () async {
+      seed(account: 'alex');
+      final oldStore = AccountSelection(file, log: logged.add);
+      final attempt = await oldStore.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      final reauthentication = AccountSelection(
+        file,
+        log: logged.add,
+        writeFile: (_, _) async => throw const SelectionWriteException(),
+      );
+      await reauthentication.load();
+      await expectLater(
+        reauthentication.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionWriteException>()),
+      );
+      var failOutcome = true;
+      final outcomeStore = AccountSelection(
+        file,
+        log: logged.add,
+        writeFile: (target, contents) async {
+          if (failOutcome) throw const SelectionWriteException();
+          await target.writeAsString(contents);
+        },
+      );
+      await outcomeStore.load();
+      await expectLater(
+        outcomeStore.recordRevokedSignOut(attempt),
+        throwsA(isA<SelectionWriteException>()),
+      );
+
+      failOutcome = false;
+      final choice = AccountSelection(file, log: logged.add);
+      await choice.select('bea');
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.account, 'bea');
+      expect(relaunched.signOutRecovery, isNull);
+      expect(relaunched.suppressedAccounts, isEmpty);
+      expect(relaunched.revokedAccounts, isEmpty);
+      expect(relaunched.authenticatedAccounts, {'alex'});
+    });
+
     test(
       'a_newer_sign_out_marker_wins_over_a_failed_authentication_release',
       () async {
@@ -450,6 +527,48 @@ void main() {
         expect(selection.authenticatedAccounts, isEmpty);
       },
     );
+
+    test('a_late_outcome_cannot_release_an_account_after_a_newer_same_key_sign_out', () async {
+      seed(account: 'alex');
+      final oldStore = AccountSelection(file, log: logged.add);
+      final oldAttempt = await oldStore.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      final reauthentication = AccountSelection(
+        file,
+        log: logged.add,
+        writeFile: (_, _) async => throw const SelectionWriteException(),
+      );
+      await reauthentication.load();
+      await expectLater(
+        reauthentication.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionWriteException>()),
+      );
+
+      final replacement = AccountSelection(file, log: logged.add);
+      final newerAttempt = await replacement.beginSignOut(
+        'alex',
+        'https://home.example.org',
+      );
+      expect(await oldStore.recordRevokedSignOut(oldAttempt), isTrue);
+
+      final afterOldOutcome = await AccountSelection(
+        file,
+        log: logged.add,
+      ).load();
+      expect(afterOldOutcome.signOutRecovery, newerAttempt.marker);
+      expect(afterOldOutcome.suppressedAccounts, {'alex'});
+      expect(afterOldOutcome.authenticatedAccounts, isEmpty);
+      expect(afterOldOutcome.revokedAccounts, {'alex'});
+
+      await replacement.select('bea');
+      final relaunched = await AccountSelection(file, log: logged.add).load();
+      expect(relaunched.account, 'bea');
+      expect(relaunched.signOutRecovery, isNull);
+      expect(relaunched.suppressedAccounts, {'alex'});
+      expect(relaunched.authenticatedAccounts, isEmpty);
+    });
 
     test(
       'a_new_sign_out_preserves_uncertain_prior_choice_after_failed_writes',
