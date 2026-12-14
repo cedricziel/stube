@@ -1621,6 +1621,123 @@ void main() {
     client.close();
   });
 
+  testWidgets('saved_preview_retry_claims_once_and_back_cancels_held_body', (
+    t,
+  ) async {
+    final retryBodyStarted = Completer<void>();
+    final bodyCanceled = Completer<void>();
+    final body = StreamController<List<int>>(
+      onCancel: () {
+        if (!bodyCanceled.isCompleted) bodyCanceled.complete();
+      },
+    );
+    final previewRequests = <String>[];
+    final client = _StreamingClient((r) async {
+      if (r.url.path == '/api/photos/v1/albums') {
+        return _stream(page([album('a1', 'Family')]));
+      }
+      if (r.url.path.endsWith('/assets')) {
+        return _stream(page([asset('one'), asset('two')]));
+      }
+      if (r.url.path.endsWith('/thumbnail/preview')) {
+        previewRequests.add(r.url.path);
+        if (previewRequests.length == 1) {
+          return _stream(
+            previewProblem(
+              'urn:stube:problem:internal',
+              'Temporary failure',
+              503,
+            ),
+          );
+        }
+        retryBodyStarted.complete();
+        return http.StreamedResponse(body.stream, 200, request: r);
+      }
+      return _stream(previewImage());
+    });
+    await startPreviewTest(t, client);
+    await openPreview(t, 'one');
+    await settle(
+      t,
+      done: () => find.text('Temporary failure').evaluate().isNotEmpty,
+    );
+    final retry = t
+        .widget<StubeProblemView>(find.byType(StubeProblemView))
+        .onRetry!;
+
+    retry();
+    await t.pump();
+    await t.runAsync(() => retryBodyStarted.future);
+    retry();
+    await t.pump();
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 40)),
+    );
+    expect(previewRequests, hasLength(2));
+    expect(previewRequests.last, contains(_assetId('one').split(':').last));
+
+    await tapAndSettle(t, find.text('Back to album contents'));
+    await t.runAsync(
+      () => bodyCanceled.future.timeout(const Duration(seconds: 1)),
+    );
+    unawaited(body.close());
+    await settle(t);
+    expect(find.text('Still preview'), findsNothing);
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    client.close();
+  });
+
+  testWidgets('saved_preview_retry_cannot_act_on_a_newer_selection', (t) async {
+    final previewRequests = <String>[];
+    final client = _StreamingClient((r) async {
+      if (r.url.path == '/api/photos/v1/albums') {
+        return _stream(page([album('a1', 'Family')]));
+      }
+      if (r.url.path.endsWith('/assets')) {
+        return _stream(page([asset('one'), asset('two')]));
+      }
+      if (r.url.path.endsWith('/thumbnail/preview')) {
+        previewRequests.add(r.url.path);
+        if (previewRequests.length == 1) {
+          return _stream(
+            previewProblem(
+              'urn:stube:problem:internal',
+              'Temporary failure',
+              503,
+            ),
+          );
+        }
+        return _stream(previewImage());
+      }
+      return _stream(previewImage());
+    });
+    await startPreviewTest(t, client);
+    await openPreview(t, 'one');
+    await settle(
+      t,
+      done: () => find.text('Temporary failure').evaluate().isNotEmpty,
+    );
+    final oldRetry = t
+        .widget<StubeProblemView>(find.byType(StubeProblemView))
+        .onRetry!;
+
+    await tapAndSettle(t, find.text('Back to album contents'));
+    await openPreview(t, 'two');
+    await settle(
+      t,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+    oldRetry();
+    await t.pump();
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 40)),
+    );
+    expect(previewRequests, hasLength(2));
+    expect(previewRequests.last, contains(_assetId('two').split(':').last));
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+    client.close();
+  });
+
   testWidgets('owner_album_still_preview_uses_authenticated_preview_rendition', (
     t,
   ) async {

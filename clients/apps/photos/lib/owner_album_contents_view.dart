@@ -599,16 +599,30 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
-  void _retryStillPreview() {
-    final asset = _previewAsset;
-    if (asset == null || _remaining != null) return;
-    final generation = ++_previewGeneration;
+  bool _canRetryStillPreview(PhotosTimelineBucketItem asset, int generation) {
+    if (!_currentPreview(generation, asset) ||
+        _previewLoading ||
+        _previewIterator != null ||
+        _previewImage != null ||
+        _remaining != null) {
+      return false;
+    }
+    if (_previewWaitingForDeadline) return true;
+    final problemType = _previewProblem?.type;
+    return problemType != null &&
+        problemType != 'urn:stube:problem:forbidden' &&
+        problemType != 'urn:stube:problem:not-found';
+  }
+
+  void _retryStillPreview(PhotosTimelineBucketItem asset, int generation) {
+    if (!_canRetryStillPreview(asset, generation)) return;
+    final retryGeneration = ++_previewGeneration;
     setState(() {
       _previewProblem = null;
       _previewWaitingForDeadline = false;
       _previewLoading = true;
     });
-    unawaited(_loadStillPreview(asset, generation));
+    unawaited(_loadStillPreview(asset, retryGeneration));
   }
 
   void _returnToContents() {
@@ -724,49 +738,53 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
-  Widget _buildStillPreview(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Row(
-        children: [
-          TextButton.icon(
-            onPressed: _returnToContents,
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Back to album contents'),
+  Widget _buildStillPreview(BuildContext context) {
+    final asset = _previewAsset;
+    final generation = _previewGeneration;
+    final retry = asset != null && _canRetryStillPreview(asset, generation)
+        ? () => _retryStillPreview(asset, generation)
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            TextButton.icon(
+              onPressed: _returnToContents,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Back to album contents'),
+            ),
+            const Spacer(),
+            Semantics(
+              header: true,
+              child: Text(
+                _previewAsset == null ? 'Preview unavailable' : 'Still preview',
+              ),
+            ),
+          ],
+        ),
+        if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
+        if (_previewWaitingForDeadline)
+          TextButton(onPressed: retry, child: const Text('Retry preview')),
+        if (_previewProblem case final problem?)
+          StubeProblemView(
+            problem: problem,
+            onRetry: retry,
+            now: widget.now ?? DateTime.now,
           ),
-          const Spacer(),
-          Semantics(
-            header: true,
-            child: Text(
-              _previewAsset == null ? 'Preview unavailable' : 'Still preview',
+        if (_previewImage case final image?)
+          SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.62,
+            width: double.infinity,
+            child: Image(
+              image: image,
+              fit: BoxFit.contain,
+              semanticLabel: 'Photo preview',
             ),
           ),
-        ],
-      ),
-      if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
-      if (_previewWaitingForDeadline)
-        TextButton(
-          onPressed: _remaining == null ? _retryStillPreview : null,
-          child: const Text('Retry preview'),
-        ),
-      if (_previewProblem case final problem?)
-        StubeProblemView(
-          problem: problem,
-          onRetry: _remaining == null ? _retryStillPreview : null,
-          now: widget.now ?? DateTime.now,
-        ),
-      if (_previewImage case final image?)
-        SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.62,
-          width: double.infinity,
-          child: Image(
-            image: image,
-            fit: BoxFit.contain,
-            semanticLabel: 'Photo preview',
-          ),
-        ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget _buildContents(BuildContext context) {
     final error = _error;
