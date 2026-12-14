@@ -860,6 +860,7 @@ void main() {
       () async {
         final hold = Completer<void>();
         final body = StreamController<List<int>>(onCancel: () => hold.future);
+        addTearDown(body.close);
         var current = true;
         final transport = _Transport((_, _) async {
           current = false;
@@ -885,6 +886,7 @@ void main() {
     test('thumbnail_transfer_released_waits_for_source_cancel_after_downstream_cancel', () async {
       final hold = Completer<void>();
       final body = StreamController<List<int>>(onCancel: () => hold.future);
+      addTearDown(body.close);
       final transfer = ThumbnailTransfer();
       final stream =
           await client(
@@ -957,6 +959,7 @@ void main() {
 
     test('thumbnail_transfer_cancel_after_headers_releases_when_the_body_ignores_abort', () async {
       final body = StreamController<List<int>>();
+      addTearDown(body.close);
       final transfer = ThumbnailTransfer();
       final stream =
           await client(
