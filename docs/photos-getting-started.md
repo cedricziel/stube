@@ -10,15 +10,17 @@ On **Find your Stube**, enter the address of the Stube server you already use, t
 
 ![Find your Stube server address screen](images/photos-getting-started/find-your-stube.png)
 
-![Connected server sign-in screen](images/photos-getting-started/connected-sign-in.png)
+On a return visit, a signed-out notice may appear above **Sign in**, as in this sample. The screen may differ on a first connection.
+
+![Return-visit sign-in screen showing a signed-out notice](images/photos-getting-started/connected-sign-in.png)
 
 ## Switch accounts or sign out
 
-When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to end this phone's Photos session. The confirmation explains that this removes the sign-in and cached media from this phone; backup history on the server stays.
+When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to end this phone's Photos session. The confirmation explains that this removes the sign-in and cached media from this phone; backup history stays.
 
 ## Open your albums
 
-In the **Albums** section, choose **Load albums** to load albums owned by the signed-in account. After the list appears, the refresh icon reloads it. Choose an album to open its contents; use **Back to Albums** to return, or the refresh icon to reload that album's contents.
+In the **Albums** section, choose **Load albums** to load albums owned by the signed-in account. After the list appears, use **Refresh albums** to reload it. If more album pages remain, **Load more albums** appears below the list. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
 
 ![Signed-in screen with synthetic owned albums](images/photos-getting-started/albums.png)
 
