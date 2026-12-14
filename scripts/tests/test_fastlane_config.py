@@ -1,5 +1,6 @@
 import json
 import os
+import plistlib
 import re
 import subprocess
 import textwrap
@@ -344,6 +345,16 @@ class FastlaneConfigTest(unittest.TestCase):
         skill = (ROOT / ".claude/skills/verify/SKILL.md").read_text()
         self.assertIn("bundle exec fastlane", skill)
         self.assertIn("--no-codesign", skill)
+
+    def test_photos_ios_names_are_not_taken(self):
+        runner = ROOT / "clients" / "apps" / "photos" / "ios" / "Runner"
+        with (runner / "Info.plist").open("rb") as plist:
+            info = plistlib.load(plist)
+        self.assertEqual(info["CFBundleDisplayName"], "Stube Photos")
+        self.assertEqual(info["CFBundleName"], "Stube Photos")
+        self.assertEqual(info["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
+        self.assertEqual(list(runner.rglob("InfoPlist.strings")), [])
+        self.assertEqual(list(runner.rglob("InfoPlist.xcstrings")), [])
 
 
 if __name__ == "__main__":
