@@ -309,7 +309,21 @@ void main() {
         expect(text('Find your Stube'), findsNothing);
 
         gate.complete();
-        await elapse(tester);
+        if (fail) {
+          await settle(
+            tester,
+            done: () =>
+                tester
+                    .widget<TextButton>(button('Use a different address'))
+                    .onPressed !=
+                null,
+          );
+        } else {
+          await settle(
+            tester,
+            done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+          );
+        }
 
         expect(text('Find your Stube'), findsNothing);
         if (fail) {
