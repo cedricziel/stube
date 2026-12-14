@@ -205,6 +205,37 @@ void main() {
     await expectLater(stream.toList(), throwsStateError);
   });
 
+  test('stale_thumbnail_response_body_is_canceled_before_rejection', () async {
+    final response = Completer<http.StreamedResponse>();
+    final cancellation = Completer<void>();
+    var current = true;
+    var authFailures = 0;
+    final body = StreamController<List<int>>(
+      onCancel: () {
+        cancellation.complete();
+      },
+    );
+    body.add([1, 2, 3]);
+    final transport = _HeldResponseClient(response);
+    final contents = client(
+      transport,
+      isCurrent: () => current,
+      onAuthenticationFailure: (_) async => authFailures++,
+    );
+    final pending = contents.getAssetThumbnail(
+      assetId: 'asset-1',
+      variant: 'small',
+    );
+    await Future<void>.delayed(Duration.zero);
+    current = false;
+    response.complete(http.StreamedResponse(body.stream, 200));
+
+    await expectLater(pending, throwsStateError);
+    await cancellation.future;
+    expect(authFailures, 0);
+    await body.close();
+  });
+
   test('denied_owner_contents_and_thumbnail_are_not_retried', () async {
     var requests = 0;
     final contents = client(
@@ -249,4 +280,14 @@ class _Store implements SecretStore {
 
   @override
   Future<void> delete(String key) async {}
+}
+
+class _HeldResponseClient extends http.BaseClient {
+  _HeldResponseClient(this.response);
+
+  final Completer<http.StreamedResponse> response;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      response.future;
 }

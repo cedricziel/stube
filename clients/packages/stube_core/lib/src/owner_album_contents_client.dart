@@ -61,7 +61,10 @@ class OwnerAlbumContentsClient {
     await _prepareRequest();
     final stream = await PhotosApi(_client())
         .getAssetThumbnail(id: assetId, variant: variant, v: version);
-    _checkCurrent();
+    if (!isCurrent()) {
+      await _cancelStream(stream);
+      throw StateError('account session is no longer active');
+    }
     return _guardStream(stream);
   }
 
@@ -117,5 +120,13 @@ class OwnerAlbumContentsClient {
       yield bytes;
     }
     _checkCurrent();
+  }
+
+  Future<void> _cancelStream(Stream<List<int>> source) async {
+    try {
+      await source.listen((_) {}).cancel();
+    } on Object {
+      // Preserve the stale-session error while still attempting body cleanup.
+    }
   }
 }
