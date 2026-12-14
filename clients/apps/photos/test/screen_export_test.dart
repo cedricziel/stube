@@ -24,6 +24,9 @@ const _screens = {
   'album-still-preview',
   'albums-empty',
 };
+const _forcePreviewUnavailable = bool.fromEnvironment(
+  'PHOTOS_PREVIEW_EXPORT_FAIL',
+);
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
@@ -88,6 +91,10 @@ void main() {
           _asset('00000000-0000-7000-8000-000000000002'),
           _asset('00000000-0000-7000-8000-000000000003'),
         ]);
+      }
+      if (_forcePreviewUnavailable &&
+          request.url.path.endsWith('/thumbnail/preview')) {
+        return http.Response('', 404);
       }
       if (request.url.path.contains('/thumbnail/')) {
         return http.Response.bytes(await _thumbnail(request.url.path), 200);
@@ -209,25 +216,11 @@ void main() {
               'stube:photos:asset:00000000-0000-7000-8000-000000000001',
             ),
           );
-          await settle(
-            tester,
-            done: () =>
-                find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
-          );
-          final preview = find.byWidgetPredicate(
-            (widget) =>
-                widget is Image && widget.semanticLabel == 'Photo preview',
-          );
-          await settle(
-            tester,
-            done: () {
-              final images = preview
-                  .evaluate()
-                  .map((element) => element.widget)
-                  .whereType<Image>();
-              return images.isNotEmpty &&
-                  tester.binding.imageCache.containsKey(images.first.image);
-            },
+          final decodedPreview = await _waitForDecodedPreviewImage(tester);
+          expect(
+            decodedPreview,
+            isNotNull,
+            reason: 'the still-preview image must decode before export',
           );
           expect(find.text('Still preview'), findsOneWidget);
           expect(find.text('Back to album contents'), findsOneWidget);
@@ -265,6 +258,27 @@ void main() {
     codec.dispose();
     image.dispose();
   }, skip: output == null);
+}
+
+Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {
+  final preview = find.byWidgetPredicate(
+    (widget) => widget is Image && widget.semanticLabel == 'Photo preview',
+  );
+  final rawImages = find.descendant(
+    of: preview,
+    matching: find.byType(RawImage),
+  );
+  for (var attempt = 0; attempt < 80; attempt++) {
+    for (final element in rawImages.evaluate()) {
+      final image = (element.widget as RawImage).image;
+      if (image != null) return image;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  return null;
 }
 
 class _NoBrowser implements BrowserAuthenticator {
