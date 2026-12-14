@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
+import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
@@ -33,6 +34,10 @@ class _Restored extends AccountSessions {
   Completer<void> targetStarted = Completer<void>();
   Completer<RestoreResult> targetResult = Completer<RestoreResult>();
   RestoreResult? targetFreshResult;
+  SignOutOutcome? signOutOutcome;
+  Completer<void>? signOutStarted;
+  Completer<void>? allowSignOut;
+  var signOutCalls = 0;
   late String targetAccountKey;
   late List<Server> targetServers;
   var restores = 0;
@@ -63,6 +68,27 @@ class _Restored extends AccountSessions {
   Future<RestoreResult> restoreTargetFresh() async =>
       targetFreshResult ??
       await super.restoreAccount(targetAccountKey, targetServers);
+
+  @override
+  Future<SignOutOutcome> signOut(AccountSession session) async {
+    signOutCalls++;
+    if (signOutStarted?.isCompleted == false) signOutStarted!.complete();
+    await allowSignOut?.future;
+    final outcome = signOutOutcome;
+    if (outcome != null) return outcome;
+    final result = await super.signOut(session);
+    if (result is AccountSignedOut) {
+      this.result = RestoreResult(
+        sessions: [
+          for (final item in this.result.sessions)
+            if (item.record.accountKey != session.record.accountKey) item,
+        ],
+        unavailable: this.result.unavailable,
+        signedOut: this.result.signedOut,
+      );
+    }
+    return result;
+  }
 }
 
 void main() {
@@ -76,6 +102,8 @@ void main() {
   File selectionFile() => File('${phone.accounts.path}/selection.json');
   Map<String, Object?> stored() =>
       jsonDecode(selectionFile().readAsStringSync()) as Map<String, Object?>;
+  Map<String, Object?> storedSignOutRecovery() =>
+      stored()['signOutRecovery'] as Map<String, Object?>;
   AccountSession account(
     String id, {
     String origin = home,
@@ -126,8 +154,15 @@ void main() {
     bool failWrite = false,
     bool realRestore = false,
     String? selectedAccount,
+    String? pendingServer,
+    bool preserveSelection = false,
     Completer<void>? gate,
     Completer<void>? freshStarted,
+    SignOutOutcome? signOutOutcome,
+    Completer<void>? signOutStarted,
+    Completer<void>? allowSignOut,
+    Completer<void>? markerWritten,
+    Completer<void>? allowMarkerWrite,
   }) async {
     final actualRestore = realRestore
         ? await real(
@@ -141,11 +176,11 @@ void main() {
     if (unreadable) {
       if (selectionFile().existsSync()) selectionFile().deleteSync();
       Directory(selectionFile().path).createSync();
-    } else {
+    } else if (!preserveSelection) {
       selectionFile().writeAsStringSync(
         jsonEncode({
           'account': selectedAccount ?? accounts.first.record.accountKey,
-          'pendingServer': null,
+          'pendingServer': pendingServer,
         }),
       );
     }
@@ -160,6 +195,11 @@ void main() {
           writes++;
           if (failWrite) throw const SelectionWriteException();
           await file.writeAsString(contents);
+          if ((jsonDecode(contents) as Map).containsKey('signOutRecovery') &&
+              markerWritten?.isCompleted == false) {
+            markerWritten!.complete();
+            await allowMarkerWrite?.future;
+          }
         },
         createSessions: (folder) {
           restored = _Restored(
@@ -170,6 +210,10 @@ void main() {
             gate: gate,
             freshStarted: freshStarted,
           );
+          restored
+            ..signOutOutcome = signOutOutcome
+            ..signOutStarted = signOutStarted
+            ..allowSignOut = allowSignOut;
           return restored;
         },
       ),
@@ -196,6 +240,14 @@ void main() {
 
   Future<void> picker(WidgetTester tester) async {
     await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> confirmSignOut(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('backup history stays'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await tester.pumpAndSettle();
   }
 
@@ -1047,5 +1099,216 @@ void main() {
     expect(spoken, contains(home));
     expect(spoken, contains('This account looks like another saved account'));
     semantics.dispose();
+  });
+
+  testWidgets('photos_sign_out_cancels_on_cancel_and_back', (tester) async {
+    final [alex, bea] = await pair(tester);
+    await start(tester, [alex, bea], pendingServer: _second);
+    final selection = selectionFile().readAsStringSync();
+    final files = phone.files();
+    final secrets = Map<String, String>.of(phone.secrets.values);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), selection);
+    expect(phone.files(), files);
+    expect(phone.secrets.values, secrets);
+  });
+
+  testWidgets('photos_sign_out_records_choice_before_cleanup_and_restores_it', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final markerWritten = Completer<void>();
+    final allowMarker = Completer<void>();
+    await start(
+      tester,
+      [alex, bea],
+      pendingServer: _second,
+      markerWritten: markerWritten,
+      allowMarkerWrite: allowMarker,
+    );
+    final durable = AccountDirectories(phone.accounts)
+        .durableFor(Uri.parse(home), subject);
+    final ledger = File('${durable.path}/ledger.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('keep');
+    final secrets = Map<String, String>.of(phone.secrets.values);
+    await confirmSignOut(tester);
+    await settle(tester, done: () => markerWritten.isCompleted);
+
+    expect(stored()['signOutRecovery'], isNotNull);
+    expect(phone.secrets.values, secrets);
+    expect(phone.accountsFile.readAsStringSync(), contains('alex'));
+    allowMarker.complete();
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Choose an account').evaluate().isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsNothing);
+    expect(
+      phone.accountsFile.readAsStringSync(),
+      isNot(contains('account:alex')),
+    );
+    expect(ledger.readAsStringSync(), 'keep');
+    expect(stored()['pendingServer'], _second);
+
+    await tester.pumpWidget(const SizedBox());
+    await start(tester, [bea], preserveSelection: true);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.textContaining('server could not confirm revocation'), findsOneWidget);
+    expect(find.textContaining('Bea'), findsOneWidget);
+    expect(stored()['signOutRecovery'], isNotNull);
+    await tester.tap(find.textContaining('Open Bea'));
+    await settle(
+      tester,
+      done: () => find.text('Signed in as Bea').evaluate().isNotEmpty,
+    );
+    await elapse(tester);
+    expect(stored()['account'], bea.record.accountKey);
+    expect(stored().containsKey('signOutRecovery'), isFalse);
+  });
+
+  testWidgets(
+    'photos_sign_out_with_no_other_accounts_offers_reauthentication',
+    (tester) async {
+      final alex = (await real(
+        tester,
+        () => phone.seed(servers: [serverAt(home)]),
+      ))!;
+      await start(tester, [alex]);
+      await confirmSignOut(tester);
+      await settle(
+        tester,
+        done: () => find.text('Sign in').evaluate().isNotEmpty,
+      );
+      expect(find.text('Signed in as Alex'), findsNothing);
+      expect(find.text('Sign in'), findsOneWidget);
+    },
+  );
+
+  testWidgets('blocked_or_live_secret_sign_out_keeps_the_session_and_retries', (
+    tester,
+  ) async {
+    final [alex, _] = await pair(tester);
+    await start(tester, [
+      alex,
+    ], signOutOutcome: const AccountSignOutBlocked(SignOutBlock.accountLocked));
+    await confirmSignOut(tester);
+    await settle(
+      tester,
+      done: () => find.textContaining('still signed in').evaluate().isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
+    expect(stored().containsKey('signOutRecovery'), isFalse);
+
+    restored.signOutOutcome = const AccountSignOutPartial(
+      SignOutLeftover.secret,
+    );
+    await confirmSignOut(tester);
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('couldn\'t safely remove').evaluate().isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
+    expect(stored().containsKey('signOutRecovery'), isFalse);
+  });
+
+  testWidgets(
+    'partial_sign_out_outcomes_leave_signed_in_route_with_explanation',
+    (tester) async {
+      final [alex, bea] = await pair(tester);
+      for (final (leftover, phrase) in [
+        (SignOutLeftover.revokedSecret, 'server ended this session'),
+        (SignOutLeftover.record, 'account record'),
+        (SignOutLeftover.cache, 'cached media'),
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await start(tester, [
+          alex,
+          bea,
+        ], signOutOutcome: AccountSignOutPartial(leftover));
+        await confirmSignOut(tester);
+        await settle(
+          tester,
+          done: () => find.textContaining(phrase).evaluate().isNotEmpty,
+        );
+        expect(find.text('Signed in as Alex'), findsNothing);
+        expect(storedSignOutRecovery()['status'], leftover.name);
+        if (leftover == SignOutLeftover.revokedSecret) {
+          expect(find.textContaining('Alex on'), findsNothing);
+        }
+      }
+    },
+  );
+
+  testWidgets('sign_out_busy_guard_blocks_repeats_and_account_switch', (
+    tester,
+  ) async {
+    final [alex, bea] = await pair(tester);
+    final started = Completer<void>();
+    final allow = Completer<void>();
+    await start(
+      tester,
+      [alex, bea],
+      signOutStarted: started,
+      allowSignOut: allow,
+    );
+    await confirmSignOut(tester);
+    await settle(tester, done: () => started.isCompleted);
+    expect(restored.signOutCalls, 1);
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Switch account'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+    expect(restored.signOutCalls, 1);
+    allow.complete();
+  });
+
+  testWidgets('sign_out_identity_guard_rejects_a_replaced_session', (
+    tester,
+  ) async {
+    final [alex, _] = await pair(tester);
+    final replacement = withRecord(alex, name: 'Updated Alex');
+    expect(isCurrentSignOutSession(alex, alex), isTrue);
+    expect(isCurrentSignOutSession(alex, replacement), isFalse);
+    expect(isCurrentSignOutSession(alex, null), isFalse);
+  });
+
+  testWidgets('sign_out_intent_write_failure_keeps_the_session', (
+    tester,
+  ) async {
+    final [alex, _] = await pair(tester);
+    await start(tester, [alex], failWrite: true);
+    await confirmSignOut(tester);
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('wasn\'t signed out').evaluate().isNotEmpty,
+    );
+    expect(find.text('Signed in as Alex'), findsOneWidget);
+    expect(phone.secrets.values, contains(phone.secretKeyOf(subject)));
+    expect(phone.accountsFile.readAsStringSync(), contains('alex'));
   });
 }

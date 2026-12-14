@@ -88,6 +88,7 @@ class _Connect extends _Page {
     this.openable = const [],
     this.back,
     this.pending,
+    this.initialAddress,
   ]);
 
   final String? notice;
@@ -100,12 +101,15 @@ class _Connect extends _Page {
   /// until another server is saved.
   final String? pending;
 
+  /// The safe canonical origin left by an explicit sign-out when it is not in the registry.
+  final String? initialAddress;
+
   @override
   final List<_Open> openable;
 
   @override
   _Page withOpenable(List<_Open> openable) =>
-      _Connect(notice, openable, back, pending);
+      _Connect(notice, openable, back, pending, initialAddress);
 }
 
 class _SignIn extends _Page {
@@ -140,6 +144,13 @@ class _SignedIn extends _Page {
   /// Said quietly under the greeting, for example that the choice could not be saved.
   final String? notice;
 }
+
+/// Whether a confirmation still refers to the exact session shown before the dialog opened.
+@visibleForTesting
+bool isCurrentSignOutSession(
+  AccountSession confirmed,
+  AccountSession? active,
+) => identical(confirmed, active);
 
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
 /// and show the screen that fits (mobile-apps group 17).
@@ -331,14 +342,22 @@ class AppRootState extends State<AppRoot> {
   /// [AppStorage.retry] ([retryGrant]). A refusal is never retried by the app on its own, and a
   /// second call while one is running does nothing. Nothing account-related exists before the
   /// folder is granted.
-  Future<void> _start({bool retryGrant = false, Server? refresh}) async {
+  Future<void> _start({
+    bool retryGrant = false,
+    Server? refresh,
+    String? signOutNotice,
+  }) async {
     if (_checking || _saving) {
       return;
     }
     _choice++;
     _checking = true;
     try {
-      await _run(retryGrant: retryGrant, refresh: refresh);
+      await _run(
+        retryGrant: retryGrant,
+        refresh: refresh,
+        signOutNotice: signOutNotice,
+      );
     } finally {
       _checking = false;
     }
@@ -354,7 +373,11 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
-  Future<void> _run({required bool retryGrant, Server? refresh}) async {
+  Future<void> _run({
+    required bool retryGrant,
+    Server? refresh,
+    String? signOutNotice,
+  }) async {
     final turn = _choice;
     setState(() => _page = const _Opening());
     final _Services services;
@@ -411,7 +434,15 @@ class AppRootState extends State<AppRoot> {
     final selection = result.storage == RestoreStorage.ok
         ? await _usableSelection(services, result)
         : Selection.none;
-    _show(turn, _route(result, services.registry, selection));
+    _show(
+      turn,
+      _route(
+        result,
+        services.registry,
+        selection,
+        signOutNotice: signOutNotice,
+      ),
+    );
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
@@ -435,7 +466,11 @@ class AppRootState extends State<AppRoot> {
       store.noteUnusable('selection_account_unknown');
       account = null;
     }
-    return Selection(account: account, pendingServer: pending);
+    return Selection(
+      account: account,
+      pendingServer: pending,
+      signOutRecovery: stored.signOutRecovery,
+    );
   }
 
   static bool _knows(RestoreResult result, String key) =>
@@ -648,10 +683,41 @@ class AppRootState extends State<AppRoot> {
   _Page _route(
     RestoreResult result,
     ServerRegistry registry,
-    Selection selection,
-  ) {
+    Selection selection, {
+    String? signOutNotice,
+  }) {
     if (result.storage != RestoreStorage.ok) {
       return _tiers(result, registry);
+    }
+    final recovery = selection.signOutRecovery;
+    if (recovery != null) {
+      final sessions = [
+        for (final session in result.sessions)
+          if (recovery.status != SignOutRecoveryStatus.revokedSecret ||
+              session.record.accountKey != recovery.accountKey)
+            session,
+      ];
+      final open = _opens(
+        sessions,
+        (who, origin, email) =>
+            'Open $who${email == null ? '' : ' ($email)'} on $origin',
+      );
+      final target = _serverNamed(recovery.server, registry);
+      final notice =
+          signOutNotice ??
+          switch (recovery.status) {
+            SignOutRecoveryStatus.completed => 'Signed out on this phone. Choose an account to open or sign in again.',
+            SignOutRecoveryStatus.revocationUnconfirmed => 'Signed out on this phone, but the server could not confirm revocation. Choose an account or sign in again.',
+            SignOutRecoveryStatus.revokedSecret => 'The server ended this session, but its saved sign-out token could not be removed. Choose an account or sign in again.',
+            SignOutRecoveryStatus.record => 'The session ended, but Photos could not finish removing its account record. Choose an account or sign in again.',
+            SignOutRecoveryStatus.cache => 'The session ended, but Photos could not finish clearing its cached media. Choose an account or sign in again.',
+            SignOutRecoveryStatus.pending ||
+            SignOutRecoveryStatus.interrupted => 'Sign-out may not have finished. Choose an account to open or sign in again.',
+            SignOutRecoveryStatus.secret => 'The account may still be signed in. Choose it to retry sign-out or choose another account.',
+          };
+      return target == null
+          ? _Connect(notice, open, null, null, recovery.server)
+          : _SignIn(target, notice, open);
     }
     final key = selection.account;
     if (key != null) {
@@ -1121,6 +1187,124 @@ class AppRootState extends State<AppRoot> {
     }
   }
 
+  /// Confirms the still-active session, persists its safe next route, then delegates all
+  /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
+  Future<void> _signOut(AccountSession session) async {
+    final page = _page;
+    if (_saving ||
+        _checking ||
+        page is! _SignedIn ||
+        !isCurrentSignOutSession(session, page.session)) {
+      return;
+    }
+    final turn = ++_choice;
+    final store = _services!.selection;
+    _setSaving(true);
+    try {
+      await store.beginSignOut(
+        session.record.accountKey,
+        canonicalOrigin(session.record.server).toString(),
+      );
+    } on Object {
+      _show(
+        turn,
+        _signedIn(
+          session,
+          notice: "Couldn't save the next account choice. This account wasn't signed out.",
+        ),
+      );
+      _setSaving(false);
+      return;
+    }
+    if (!_isCurrent(turn) ||
+        _page is! _SignedIn ||
+        !isCurrentSignOutSession(session, (_page as _SignedIn).session)) {
+      try {
+        await store.clearSignOutRecovery();
+      } on Object {
+        // A leftover marker still forces an explicit route on the next launch.
+      }
+      _setSaving(false);
+      return;
+    }
+
+    SignOutRecoveryStatus? recoveryStatus;
+    String? recoveryNotice;
+    try {
+      final outcome = await _services!.sessions.signOut(session);
+      if (outcome is AccountSignOutBlocked) {
+        try {
+          await store.clearSignOutRecovery();
+        } on Object {
+          // Keeping the marker is safe: a restart will require a choice.
+        }
+        _show(
+          turn,
+          _signedIn(
+            session,
+            notice: 'This account is busy. It is still signed in; try signing out again.',
+          ),
+        );
+      } else if (outcome case AccountSignOutPartial(:final leftover)) {
+        if (leftover == SignOutLeftover.secret) {
+          try {
+            await store.clearSignOutRecovery();
+          } on Object {
+            // A leftover marker is safer than an automatic account fallback.
+          }
+          _show(
+            turn,
+            _signedIn(
+              session,
+              notice: "This account is still signed in. Photos couldn't safely remove its sign-out token; try again.",
+            ),
+          );
+        } else {
+          recoveryStatus = switch (leftover) {
+            SignOutLeftover.revokedSecret =>
+              SignOutRecoveryStatus.revokedSecret,
+            SignOutLeftover.record => SignOutRecoveryStatus.record,
+            SignOutLeftover.cache => SignOutRecoveryStatus.cache,
+            SignOutLeftover.secret => SignOutRecoveryStatus.secret,
+          };
+          recoveryNotice = switch (leftover) {
+            SignOutLeftover.revokedSecret => 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.',
+            SignOutLeftover.record => 'The session ended, but Photos could not finish removing its account record. Choose an account or sign in again.',
+            SignOutLeftover.cache => 'The session ended, but Photos could not finish clearing its cached media. Choose an account or sign in again.',
+            SignOutLeftover.secret => '',
+          };
+        }
+      } else if (outcome case AccountSignedOut(:final revoked)) {
+        recoveryStatus = revoked
+            ? SignOutRecoveryStatus.completed
+            : SignOutRecoveryStatus.revocationUnconfirmed;
+        recoveryNotice = revoked
+            ? 'Signed out. Choose an account to open or sign in again.'
+            : 'Signed out on this phone; the server could not confirm revocation. Choose an account or sign in again.';
+      }
+      if (recoveryStatus != null) {
+        try {
+          await store.updateSignOutStatus(recoveryStatus);
+        } on Object {
+          // The original durable pending marker still prevents automatic fallback.
+        }
+      }
+    } on Object {
+      recoveryStatus = SignOutRecoveryStatus.interrupted;
+      recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
+      try {
+        await store.updateSignOutStatus(recoveryStatus);
+      } on Object {
+        // The pre-cleanup marker is still durable.
+      }
+    } finally {
+      _setSaving(false);
+    }
+    if (recoveryNotice != null && mounted) {
+      await _start(signOutNotice: recoveryNotice);
+    }
+  }
+
   /// Leaves [from] for the address screen; the system's back comes back to it.
   void _useAnotherAddress(_Page from) {
     if (_saving) {
@@ -1324,7 +1508,7 @@ class AppRootState extends State<AppRoot> {
           onAdded: pending == null ? null : (added) => _added(added, pending),
           onBack: back == null ? null : () => _backFromConnect(back),
           holdBack: _saving,
-          initialAddress: _draft,
+          initialAddress: page.initialAddress ?? _draft,
           onAddressChanged: (value) => _draft = value,
         ),
       final _SignIn page => PopScope(
@@ -1346,6 +1530,7 @@ class AppRootState extends State<AppRoot> {
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,
+          onSignOut: _signOut,
           notice: notice,
           accountChoices: accountChoices,
           busy: _saving,

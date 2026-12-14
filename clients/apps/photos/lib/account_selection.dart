@@ -11,7 +11,7 @@ import 'package:stube_core/stube_core.dart';
 @immutable
 class Selection {
   /// Creates a selection.
-  const Selection({this.account, this.pendingServer});
+  const Selection({this.account, this.pendingServer, this.signOutRecovery});
 
   /// Nothing chosen: the app falls back to its default order.
   static const none = Selection();
@@ -26,10 +26,72 @@ class Selection {
   bool operator ==(Object other) =>
       other is Selection &&
       other.account == account &&
-      other.pendingServer == pendingServer;
+      other.pendingServer == pendingServer &&
+      other.signOutRecovery == signOutRecovery;
 
   @override
-  int get hashCode => Object.hash(account, pendingServer);
+  int get hashCode => Object.hash(account, pendingServer, signOutRecovery);
+
+  /// A confirmed sign-out's durable instruction to require an explicit next choice.
+  final SignOutRecovery? signOutRecovery;
+}
+
+/// A durable, non-secret sign-out route. The origin is canonical and the key scopes it to one
+/// account; neither value is used as a credential.
+@immutable
+class SignOutRecovery {
+  /// Creates a recovery route.
+  const SignOutRecovery({
+    required this.accountKey,
+    required this.server,
+    this.status = SignOutRecoveryStatus.pending,
+  });
+
+  /// Internal account key of the session that was explicitly signed out.
+  final String accountKey;
+
+  /// Canonical origin used to offer sign-in again.
+  final String server;
+
+  /// The last safely persisted outcome.
+  final SignOutRecoveryStatus status;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SignOutRecovery &&
+      other.accountKey == accountKey &&
+      other.server == server &&
+      other.status == status;
+
+  @override
+  int get hashCode => Object.hash(accountKey, server, status);
+}
+
+/// Non-secret sign-out outcome kept for truthful recovery after relaunch.
+enum SignOutRecoveryStatus {
+  /// Cleanup may be in flight or the app may have closed before recording its result.
+  pending,
+
+  /// Local sign-out completed.
+  completed,
+
+  /// Local sign-out completed without server revocation confirmation.
+  revocationUnconfirmed,
+
+  /// An unexpected failure left cleanup progress uncertain.
+  interrupted,
+
+  /// The account may still have a live secret and can be retried.
+  secret,
+
+  /// The server revoked the secret but local deletion failed.
+  revokedSecret,
+
+  /// The secret is gone but the account record could not be removed.
+  record,
+
+  /// The secret and record are gone but cache deletion was incomplete.
+  cache,
 }
 
 /// A selection could not be saved. It carries no path and no cause, so it is safe to log.
@@ -189,6 +251,34 @@ class AccountSelection {
         'selection_pending_invalid',
         isCanonicalOrigin,
       ),
+      signOutRecovery: _recovery(decoded['signOutRecovery']),
+    );
+  }
+
+  SignOutRecovery? _recovery(Object? value) {
+    if (value == null) return null;
+    if (value is! Map<String, dynamic>) {
+      _note('selection_sign_out_invalid');
+      return null;
+    }
+    final key = value['accountKey'];
+    final server = value['server'];
+    final rawStatus = value['status'];
+    final status = SignOutRecoveryStatus.values.where(
+      (candidate) => candidate.name == rawStatus,
+    );
+    if (key is! String ||
+        key.trim().isEmpty ||
+        server is! String ||
+        !isCanonicalOrigin(server) ||
+        status.isEmpty) {
+      _note('selection_sign_out_invalid');
+      return null;
+    }
+    return SignOutRecovery(
+      accountKey: key,
+      server: server,
+      status: status.first,
     );
   }
 
@@ -219,11 +309,60 @@ class AccountSelection {
     if (!isCanonicalOrigin(origin)) {
       return Future<void>.error(ArgumentError('A canonical origin is needed.'));
     }
-    return _change((s) => Selection(account: s.account, pendingServer: origin));
+    return _change(
+      (s) => Selection(
+        account: s.account,
+        pendingServer: origin,
+        signOutRecovery: s.signOutRecovery,
+      ),
+    );
   }
 
   /// Forgets a pending server, leaving the selected account as it is.
-  Future<void> dropPending() => _change((s) => Selection(account: s.account));
+  Future<void> dropPending() => _change(
+    (s) => Selection(account: s.account, signOutRecovery: s.signOutRecovery),
+  );
+
+  /// Persists the chooser before any irreversible sign-out work starts.
+  Future<void> beginSignOut(String accountKey, String server) {
+    if (accountKey.trim().isEmpty || !isCanonicalOrigin(server)) {
+      return Future<void>.error(
+        ArgumentError('A valid account and origin are needed.'),
+      );
+    }
+    return _change(
+      (s) => Selection(
+        account: s.account,
+        pendingServer: s.pendingServer,
+        signOutRecovery: SignOutRecovery(
+          accountKey: accountKey,
+          server: server,
+        ),
+      ),
+    );
+  }
+
+  /// Records a non-secret cleanup outcome without changing the prior choice.
+  Future<void> updateSignOutStatus(SignOutRecoveryStatus status) =>
+      _change((s) {
+        final recovery = s.signOutRecovery;
+        return Selection(
+          account: s.account,
+          pendingServer: s.pendingServer,
+          signOutRecovery: recovery == null
+              ? null
+              : SignOutRecovery(
+                  accountKey: recovery.accountKey,
+                  server: recovery.server,
+                  status: status,
+                ),
+        );
+      });
+
+  /// Clears the chooser after a safely blocked attempt, keeping both earlier choices.
+  Future<void> clearSignOutRecovery() => _change(
+    (s) => Selection(account: s.account, pendingServer: s.pendingServer),
+  );
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
   /// been read yet, and writes the result.
@@ -237,13 +376,17 @@ class AccountSelection {
       }
       final next = transform(_current);
       try {
-        await _writeFile(
-          file,
-          jsonEncode(<String, String?>{
-            'account': next.account,
-            'pendingServer': next.pendingServer,
-          }),
-        );
+        final contents = <String, Object?>{
+          'account': next.account,
+          'pendingServer': next.pendingServer,
+          if (next.signOutRecovery case final recovery?)
+            'signOutRecovery': <String, String>{
+              'accountKey': recovery.accountKey,
+              'server': recovery.server,
+              'status': recovery.status.name,
+            },
+        };
+        await _writeFile(file, jsonEncode(contents));
       } on Object {
         throw const SelectionWriteException();
       }

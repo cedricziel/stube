@@ -158,7 +158,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Signed in as Alex'), findsOneWidget);
-    await tester.ensureVisible(find.text('Not available yet'));
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
     expect(find.text('Not available yet'), findsOneWidget);
 
     tester.view.resetPhysicalSize();

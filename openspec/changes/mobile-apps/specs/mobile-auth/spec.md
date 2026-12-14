@@ -162,6 +162,7 @@ An account that is a member of several households SHALL switch households by tok
 
 Signing out SHALL revoke the refresh token at the server (best effort, which also ends the linked webview session family), delete it from the keystore, clear the module webview cookie store, and cancel scheduled backup work for that account. It SHALL keep the backup ledger, and SHALL delete cached media and metadata only after the person confirms.
 
+
 #### Scenario: Sign out offline
 
 - **WHEN** the person signs out without network
@@ -174,7 +175,7 @@ Signing out SHALL revoke the refresh token at the server (best effort, which als
 
 ### Requirement: One file says which account opens
 
-The Photos app SHALL keep the account it opens and the server the person chose to follow in one `selection.json` of `{account, pendingServer}` beside the account records. It SHALL write it atomically and one write at a time, and only the person's explicit choice SHALL change it. An account SHALL be named by its key (canonical origin and account id), never by origin alone.
+The Photos app SHALL keep the account it opens and the server the person chose to follow in one `selection.json` of `{account, pendingServer}` beside the account records. It SHALL write the file atomically and one write at a time, and only the person's explicit choice SHALL change it. An account SHALL be named by its key (canonical origin and account id), never by origin alone.
 
 #### Scenario: Two writes in a row
 
@@ -185,6 +186,44 @@ The Photos app SHALL keep the account it opens and the server the person chose t
 
 - **WHEN** two accounts are signed in on the same server and one is selected
 - **THEN** the selection names that account's key and the other account is not opened by the shared origin
+
+### Requirement: Photos confirms active-account sign-out
+
+Photos SHALL confirm sign-out and explain its local cache and backup-ledger outcome. Before `AccountSessions.signOut`, it SHALL atomically persist an optional `signOutRecovery` marker containing only the account key, canonical origin and non-secret status, while preserving the previous account choice and pending server. A failed marker write SHALL leave the session untouched; old `{account, pendingServer}` files remain valid.
+
+#### Scenario: Photos sign-out is cancelled or cannot save its marker
+
+- **WHEN** a person cancels, or confirms while selection storage cannot save the marker
+- **THEN** no SDK sign-out runs and account data, selection and pending server stay unchanged
+
+#### Scenario: Photos sign-out is blocked
+
+- **WHEN** sign-out is blocked or its secret may still be live
+- **THEN** Photos keeps the current session and offers a truthful retry
+
+#### Scenario: Photos cleanup partly fails after the secret is ended
+
+- **WHEN** the secret was revoked or deleted but later cleanup failed
+- **THEN** Photos leaves the signed-in screen and explains what remains
+
+### Requirement: Photos routes after explicit sign-out
+
+A stored `signOutRecovery` marker SHALL override automatic account selection after interruption or sign-out. Photos SHALL offer an explicit choice for every openable account, even one, and offer sign-in again when there are no other sessions. Only a kept sign-in or explicit account open consumes the marker; startup without a marker keeps its existing routing.
+
+#### Scenario: Photos restarts with other accounts after sign-out
+
+- **WHEN** Photos restarts with a sign-out marker and one or more openable accounts
+- **THEN** it offers each account and sign-in again, preserves the pending server, and opens none until a choice is kept
+
+#### Scenario: Photos restarts without another account
+
+- **WHEN** Photos restarts with a sign-out marker and no openable accounts
+- **THEN** it offers sign-in again instead of falling back to an older or default account
+
+#### Scenario: Offline revocation is unconfirmed after relaunch
+
+- **WHEN** Photos signs out offline and restarts with its sign-out marker
+- **THEN** it explains that local sign-out completed but the server did not confirm revocation
 
 ### Requirement: Start shows the first page that fits
 

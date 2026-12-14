@@ -156,6 +156,34 @@ void main() {
       expect(stored(), {'account': 'key-2', 'pendingServer': null});
     });
 
+    test(
+      'sign_out_recovery_round_trips_without_changing_old_selection_files',
+      () async {
+        seed(account: 'current', pending: _origin);
+
+        await store.beginSignOut('current', 'https://home.example.org');
+
+        final recovery = store.current.signOutRecovery!;
+        expect(recovery.accountKey, 'current');
+        expect(recovery.server, 'https://home.example.org');
+        expect(recovery.status, SignOutRecoveryStatus.pending);
+        expect(stored()['account'], 'current');
+        expect(stored()['pendingServer'], _origin);
+        final reopened = await AccountSelection(file, log: logged.add).load();
+        expect(reopened, store.current);
+        expect(logged, isEmpty);
+      },
+    );
+
+    test('explicit_select_consumes_sign_out_recovery', () async {
+      await store.beginSignOut('current', 'https://home.example.org');
+
+      await store.select('chosen');
+
+      expect(store.current, const Selection(account: 'chosen'));
+      expect(stored(), {'account': 'chosen', 'pendingServer': null});
+    });
+
     test('follow_pending_sets_the_server_and_keeps_the_account', () async {
       seed(account: 'old');
 
