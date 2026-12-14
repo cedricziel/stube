@@ -12,12 +12,6 @@ import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// A 1x1 PNG, decodable by the engine.
-final _png = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
-  '60e6kgAAAABJRU5ErkJggg==',
-);
-
 PhotosTimelineBucketItem _item(int n, {String thumbV = 'v1'}) =>
     PhotosTimelineBucketItem(
       archived: false,
@@ -33,6 +27,79 @@ PhotosTimelineBucketItem _item(int n, {String thumbV = 'v1'}) =>
 
 String _key(PhotosTimelineBucketItem item, String thumbV) =>
     '${item.id.split(':').last}|$thumbV';
+
+/// A decodable grayscale PNG `width` pixels wide and one high, so a decoded
+/// frame says which asset it belongs to.
+Uint8List _pngWide(int width) {
+  final crcTable = List<int>.generate(256, (n) {
+    var c = n;
+    for (var k = 0; k < 8; k++) {
+      c = c & 1 == 1 ? 0xedb88320 ^ (c >> 1) : c >> 1;
+    }
+    return c;
+  });
+  int crc(List<int> bytes) {
+    var c = 0xffffffff;
+    for (final b in bytes) {
+      c = crcTable[(c ^ b) & 0xff] ^ (c >> 8);
+    }
+    return c ^ 0xffffffff;
+  }
+
+  List<int> chunk(String type, List<int> data) {
+    final body = [...type.codeUnits, ...data];
+    return [
+      ...(ByteData(4)..setUint32(0, data.length)).buffer.asUint8List(),
+      ...body,
+      ...(ByteData(4)..setUint32(0, crc(body))).buffer.asUint8List(),
+    ];
+  }
+
+  final header = ByteData(13)
+    ..setUint32(0, width)
+    ..setUint32(4, 1)
+    ..setUint8(8, 8)
+    ..setUint8(9, 0);
+  return Uint8List.fromList([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, //
+    ...chunk('IHDR', header.buffer.asUint8List()),
+    ...chunk('IDAT', zlib.encode([0, ...List<int>.filled(width, 128)])),
+    ...chunk('IEND', const []),
+  ]);
+}
+
+int _widthOf(PhotosTimelineBucketItem item) =>
+    int.parse(item.id.split(':').last.split('-').last);
+
+/// Waits for each tile's decoded frame and checks it is the asset's own.
+Future<void> _expectOwnFrames(
+  WidgetTester tester,
+  Iterable<PhotosTimelineBucketItem> items,
+) async {
+  RawImage rawOf(PhotosTimelineBucketItem item) => tester.widget<RawImage>(
+    find.descendant(of: _tile(item), matching: find.byType(RawImage)),
+  );
+  for (var i = 0; i < 200; i++) {
+    final ready = items.every(
+      (item) =>
+          find
+              .descendant(of: _tile(item), matching: find.byType(RawImage))
+              .evaluate()
+              .isNotEmpty &&
+          rawOf(item).image != null,
+    );
+    if (ready) break;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  for (final item in items) {
+    final frame = rawOf(item).image;
+    expect(frame, isNotNull, reason: 'tile ${_widthOf(item)} decoded');
+    expect(frame!.width, _widthOf(item), reason: 'tile shows its own frame');
+  }
+}
 
 StubeProblem _problem(String type, int status) =>
     StubeProblem(type: type, title: 't', status: status);
@@ -83,7 +150,10 @@ class _Transport extends http.BaseClient {
 
     final failure = failures['$uuid|${request.url.queryParameters['v']}'];
     if (failure == null) {
-      return http.StreamedResponse(body(Uint8List.fromList(_png)), 200);
+      return http.StreamedResponse(
+        body(_pngWide(int.parse(uuid.substring(uuid.length - 12)))),
+        200,
+      );
     }
     return http.StreamedResponse(
       body(
@@ -308,6 +378,7 @@ void main() {
       items.map((i) => i.id.split(':').last).toSet(),
     );
     expect(h.source.transport.maxOpen, lessThanOrEqualTo(6));
+    await _expectOwnFrames(tester, items);
     expect(h.removed, isEmpty);
     expect(h.reauthentications, 0);
   });
@@ -330,6 +401,7 @@ void main() {
       for (final item in [items[0], items[2], items[3]]) {
         expect(identical(_thumb(tester, item), h.loader.imageFor(item)), true);
       }
+      await _expectOwnFrames(tester, [items[0], items[2], items[3]]);
       // The neighbour that shifted into the slot shows its own image.
       expect(
         tester.getTopLeft(_tile(items[2])),
@@ -402,6 +474,7 @@ void main() {
       expect(old.any((o) => identical(o, image)), isFalse);
       expect(identical(_thumb(tester, item), image), isTrue);
     }
+    await _expectOwnFrames(tester, items);
   });
 
   testWidgets('month_thumbnails_never_disposes_the_loader', (tester) async {
@@ -530,5 +603,41 @@ void main() {
       expect(h.removed, [items[0]], reason: 'nothing from A after the swap');
       expect(h.reauthentications, 0);
     });
+  });
+
+  testWidgets('month_thumbnails_reset_redemands_exactly_the_visible_tiles', (
+    tester,
+  ) async {
+    final items = [for (var i = 1; i <= 90; i++) _item(i)];
+    final h = await _mount(tester, items);
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -1500),
+    );
+    await tester.pump();
+    await _settle(tester, h);
+
+    final scrollable = find.descendant(
+      of: find.byType(PhotosLibraryMonthThumbnails),
+      matching: find.byType(Scrollable),
+    );
+    final viewport = tester.getRect(scrollable.first);
+    final visible = {
+      for (final item in items)
+        if (_tile(item).evaluate().isNotEmpty &&
+            tester.getRect(_tile(item)).overlaps(viewport))
+          item.id.split(':').last,
+    };
+    expect(visible.length, inInclusiveRange(6, 24));
+    expect(visible.length, lessThan(items.length));
+    expect(visible.contains(items.first.id.split(':').last), isFalse);
+
+    final fakeB = (await tester.runAsync(_Source.create))!;
+    h.loader.reset(accountKey: 'b', fetch: fakeB.fetch);
+    await _settle(tester, h);
+
+    final asked = fakeB.transport.demanded;
+    expect(asked.toSet(), visible, reason: 'exactly the visible tiles');
+    expect(asked.length, visible.length, reason: 'each once');
   });
 }
