@@ -211,6 +211,15 @@ void main() {
       net = _Net(FakeServer(key)..browser = browser);
     });
 
+    Future<void> settleFrames(WidgetTester tester) async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+    }
+
+    bool shows(String who) =>
+        find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
+
     Future<AppRootState> open(
       WidgetTester tester, {
       bool bea = false,
@@ -220,13 +229,17 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final fixed = <AccountSession>[];
       await real(tester, () async {
-        await phone.seed(servers: [serverAt(home), serverAt(_second)]);
+        fixed.add(
+          (await phone.seed(servers: [serverAt(home), serverAt(_second)]))!,
+        );
         if (bea) {
-          await phone.sessions().adopt(
+          final adopted = await phone.sessions().adopt(
             serverAt(_second),
             signedIn(account: 'stube:identity:account:bea', name: 'Bea'),
           );
+          fixed.add((adopted as SessionAdopted).session);
         }
       });
       await tester.pumpWidget(
@@ -237,14 +250,14 @@ void main() {
           secrets: phone.secrets,
           lockTimeout: const Duration(milliseconds: 200),
           now: () => clock,
+          createSessions: bea
+              ? (base) => _Fixed(base, phone.secrets, fixed)
+              : null,
         ),
       );
-      await settle(tester);
+      await settle(tester, done: () => shows('Alex'));
       return tester.state<AppRootState>(find.byType(AppRoot));
     }
-
-    bool shows(String who) =>
-        find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
     testWidgets(
       'selecting_another_account_binds_it_and_discards_the_old_reply',
@@ -257,7 +270,7 @@ void main() {
         addTearDown(listening.cancel);
 
         await tester.tap(find.byTooltip('Account'));
-        await tester.pumpAndSettle();
+        await settleFrames(tester);
         await tester.tap(find.text('Bea on $_second'));
         await settle(tester, done: () => shows('Bea'));
         await elapse(tester);
@@ -295,7 +308,7 @@ void main() {
 
       browser.answer = FakeBrowser.approveOwn;
       await tester.tap(find.text('Sign in again'));
-      await tester.pumpAndSettle();
+      await settleFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(tester, done: () => browser.opened.length == 1);
       await elapse(tester);
@@ -307,14 +320,49 @@ void main() {
       expect(net.refreshes(), hasLength(2));
     });
 
+    testWidgets('a_sign_in_after_a_signed_out_launch_is_an_account_change', (
+      tester,
+    ) async {
+      await real(tester, () => phone.seed(signIn: false));
+      phone.accountsSelectionFile.writeAsStringSync(
+        jsonEncode({'account': null, 'pendingServer': home}),
+      );
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: net,
+          browser: browser,
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          lockTimeout: const Duration(milliseconds: 200),
+        ),
+      );
+      await settle(tester);
+      final state = tester.state<AppRootState>(find.byType(AppRoot));
+      expect(find.text('Sign in to $home'), findsOneWidget);
+      expect(state.discovery!.snapshot.status, DiscoveryStatus.idle);
+      expect(net.discovery, isEmpty, reason: 'nobody is signed in');
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(tester, done: () => shows('Alex'));
+      await elapse(tester);
+
+      expect(
+        state.lastDiscoveryTrigger,
+        DiscoveryTrigger.accountChange,
+        reason: 'the first restore was the launch, and it found nobody',
+      );
+      expect(state.discovery!.snapshot.status, DiscoveryStatus.succeeded);
+      expect(net.refreshes(home), hasLength(1));
+    });
+
     testWidgets('sign_out_unbinds_and_sends_nothing', (tester) async {
       final state = await open(tester);
       expect(state.discovery!.snapshot.status, DiscoveryStatus.succeeded);
 
       await tester.tap(find.byTooltip('Account'));
-      await tester.pumpAndSettle();
+      await settleFrames(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
-      await tester.pumpAndSettle();
+      await settleFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await settle(
         tester,
@@ -391,4 +439,31 @@ class _BusyOnce extends AccountSessions {
   Future<RestoreResult> restore(List<Server> servers) => restores++ == 0
       ? Future.value(RestoreResult(storage: RestoreStorage.busy))
       : super.restore(servers);
+}
+
+/// Restores the sessions it was given, so two accounts need no lock polling under the test clock.
+class _Fixed extends AccountSessions {
+  _Fixed(Directory base, SecretStore secrets, this.sessions)
+    : super(
+        base: base,
+        secrets: secrets,
+        hooks: const AccountSignOutHooks.none(),
+      );
+
+  final List<AccountSession> sessions;
+
+  @override
+  Future<RestoreResult> restore(List<Server> servers) async =>
+      RestoreResult(sessions: sessions);
+
+  @override
+  Future<RestoreResult> restoreAccount(
+    String accountKey,
+    List<Server> servers,
+  ) async => RestoreResult(
+    sessions: [
+      for (final s in sessions)
+        if (s.record.accountKey == accountKey) s,
+    ],
+  );
 }
