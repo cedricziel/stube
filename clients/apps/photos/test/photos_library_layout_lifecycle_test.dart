@@ -1,12 +1,30 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_grid.dart';
+import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/photos_library_screen.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/library_session.dart';
+
 void main() {
+  late Directory locks;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('photos-library-lifecycle');
+  });
+
+  tearDown(() => locks.delete(recursive: true));
   testWidgets('photos_library_grid_390dp_three_square_columns', (tester) async {
     final semantics = tester.ensureSemantics();
     await _pump(tester, const Size(390, 844), _assets(6));
@@ -113,7 +131,431 @@ void main() {
       expect(rect.bottom, lessThanOrEqualTo(barTop));
     }
   });
+
+  testWidgets(
+    'photos_library_revalidates_on_foreground_return_library_return_and_pull_refresh',
+    (tester) async {
+      final lib = _Library();
+      var read = 0;
+      lib.serve = (request) async => request.url.path.contains('/thumbnail/')
+          ? _png()
+          : request.url.path == _index
+          ? _months(['2026-07'])
+          : _month([++read]);
+      final session = await librarySession(tester, locks);
+      await tester.pumpWidget(_library(lib, session));
+      await _settle(tester);
+      expect(_tiles(tester), {_id(1)});
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _settle(tester);
+      expect(lib.reads(_index), 2);
+      expect(_tiles(tester), {_id(2)});
+
+      await tester.pumpWidget(_library(lib, session, refreshRequest: 1));
+      await _settle(tester);
+      expect(lib.reads(_index), 3);
+      expect(_tiles(tester), {_id(3)});
+
+      unawaited(
+        tester
+            .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+            .onRefresh(),
+      );
+      await _settle(tester);
+      expect(lib.reads(_index), 4);
+      expect(_tiles(tester), {_id(4)});
+      expect(lib.reads('$_index/2026-07'), 4);
+    },
+  );
+
+  testWidgets('photos_library_replaces_and_prunes_bucket_index', (
+    tester,
+  ) async {
+    final lib = _Library();
+    var months = ['2026-07', '2026-06'];
+    lib.serve = (request) async {
+      final path = request.url.path;
+      if (path.contains('/thumbnail/')) return _png();
+      if (path == _index) return _months(months);
+      return path.endsWith('2026-06') ? _month([6], '2026-06') : _month([7]);
+    };
+    await tester.pumpWidget(_library(lib, await librarySession(tester, locks)));
+    await _settle(tester);
+    final july = _thumb(tester, 7);
+    expect(_decoded(july), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
+    await _settle(tester);
+    final june = _thumb(tester, 6);
+    expect(_tiles(tester), contains(_id(6)));
+    expect(_decoded(june), isTrue);
+
+    months = ['2026-07'];
+    await _pull(tester);
+    expect(_tiles(tester), {_id(7)});
+    expect(_decoded(june), isFalse);
+
+    months = [];
+    await _pull(tester);
+    expect(find.text('No photos yet'), findsOneWidget);
+    expect(_tiles(tester), isEmpty);
+    expect(_decoded(july), isFalse);
+  });
+
+  testWidgets(
+    'photos_library_evicts_removed_asset_thumbnail_and_decoded_image',
+    (tester) async {
+      final lib = _Library();
+      var ids = [1, 2];
+      lib.serve = (request) async => request.url.path.contains('/thumbnail/')
+          ? _png()
+          : request.url.path == _index
+          ? _months(['2026-07'])
+          : _month(ids);
+      await tester.pumpWidget(
+        _library(lib, await librarySession(tester, locks)),
+      );
+      await _settle(tester);
+      final removed = _thumb(tester, 2);
+      expect(_tiles(tester), {_id(1), _id(2)});
+      expect([_decoded(_thumb(tester, 1)), _decoded(removed)], [true, true]);
+
+      final removedPath = '/api/photos/v1/assets/${_uuid(2)}/thumbnail/thumb';
+      expect(lib.reads(removedPath), 1);
+
+      ids = [1];
+      await _pull(tester);
+
+      expect(_tiles(tester), {_id(1)});
+      expect(_decoded(removed), isFalse);
+      expect(lib.reads(removedPath), 1);
+      expect(_decoded(_thumb(tester, 1)), isTrue);
+    },
+  );
+
+  testWidgets('photos_library_ignores_earlier_refresh_generation', (
+    tester,
+  ) async {
+    final lib = _Library();
+    final oldIndex = Completer<http.StreamedResponse>();
+    Completer<http.StreamedResponse>? heldMonth;
+    var indexReads = 0;
+    var served = 2;
+    lib.serve = (request) {
+      final path = request.url.path;
+      if (path.contains('/thumbnail/')) return Future.value(_png());
+      if (path == _index) {
+        return indexReads++ == 0
+            ? oldIndex.future
+            : Future.value(_months(['2026-07']));
+      }
+      final held = heldMonth;
+      heldMonth = null;
+      return held?.future ?? Future.value(_month([served]));
+    };
+    final session = await librarySession(tester, locks);
+    await tester.pumpWidget(_library(lib, session));
+    lib.generation = 2;
+    await tester.pumpWidget(_library(lib, session, refreshRequest: 1));
+    await _settle(tester);
+    expect(indexReads, 2);
+    expect(_tiles(tester), {_id(2)});
+
+    oldIndex.complete(_months(['2026-06']));
+    await _settle(tester);
+    expect(_tiles(tester), {_id(2)});
+    expect(lib.reads('$_index/2026-06'), 0);
+
+    final oldBody = heldMonth = Completer<http.StreamedResponse>();
+    lib.generation = 3;
+    await tester.pumpWidget(_library(lib, session, refreshRequest: 2));
+    await _settle(tester);
+    expect(heldMonth, isNull, reason: 'the stale body request is in flight');
+    served = 4;
+    lib.generation = 4;
+    await tester.pumpWidget(_library(lib, session, refreshRequest: 3));
+    await _settle(tester);
+    expect(_tiles(tester), {_id(4)});
+
+    oldBody.complete(_month([3]));
+    await _settle(tester);
+    expect(_tiles(tester), {_id(4)});
+    expect(lib.requests.where((r) => r.contains(_uuid(3))), isEmpty);
+  });
+
+  testWidgets(
+    'photos_library_late_thumbnail_body_after_access_loss_is_discarded',
+    (tester) async {
+      PaintingBinding.instance.imageCache.clear();
+      final lib = _Library();
+      final body = StreamController<List<int>>();
+      var denied = false;
+      lib.serve = (request) async {
+        final path = request.url.path;
+        if (path.contains('/thumbnail/')) {
+          return http.StreamedResponse(
+            body.stream,
+            200,
+            headers: {'content-type': 'image/png'},
+          );
+        }
+        if (denied) return _problem('forbidden', 403);
+        return path == _index ? _months(['2026-07']) : _month([1]);
+      };
+      await tester.pumpWidget(
+        _library(lib, await librarySession(tester, locks)),
+      );
+      await _settle(tester);
+      expect(_tiles(tester), {_id(1)});
+      expect(lib.reads('/api/photos/v1/assets/${_uuid(1)}/thumbnail/thumb'), 1);
+
+      denied = true;
+      await _pull(tester);
+      expect(find.text('No access to Photos'), findsOneWidget);
+      expect(_tiles(tester), isEmpty);
+
+      body.add(base64Decode(_pixel));
+      unawaited(body.close());
+      await _settle(tester);
+      expect(_tiles(tester), isEmpty);
+      expect(find.byType(Image, skipOffstage: false), findsNothing);
+      expect(PaintingBinding.instance.imageCache.currentSize, 0);
+      expect(find.text('No access to Photos'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('photos_library_access_loss_clears_visible_data', (tester) async {
+    for (final denyIndex in [false, true]) {
+      final lib = _Library();
+      var denied = false;
+      lib.serve = (request) async {
+        final path = request.url.path;
+        if (path.contains('/thumbnail/')) return _png();
+        final isIndex = path == _index;
+        if (denied && isIndex == denyIndex) return _problem('forbidden', 403);
+        return isIndex ? _months(['2026-07']) : _month([1]);
+      };
+      await tester.pumpWidget(
+        _library(lib, await librarySession(tester, locks)),
+      );
+      await _settle(tester);
+      final image = _thumb(tester, 1);
+      expect(_decoded(image), isTrue);
+
+      denied = true;
+      await _pull(tester);
+
+      expect(find.text('No access to Photos'), findsOneWidget);
+      expect(_tiles(tester), isEmpty);
+      expect(_decoded(image), isFalse);
+      expect(find.text('Retry'), findsNothing);
+      final requests = lib.requests.length;
+      await tester.pump(const Duration(minutes: 1));
+      expect(lib.requests, hasLength(requests));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('photos_library_account_change_clears_before_reload', (
+    tester,
+  ) async {
+    final lib = _Library();
+    final secondIndex = Completer<http.StreamedResponse>();
+    Completer<http.StreamedResponse>? heldMonth;
+    var second = false;
+    lib.serve = (request) {
+      final path = request.url.path;
+      if (path.contains('/thumbnail/')) return Future.value(_png());
+      if (path == _index) {
+        return second ? secondIndex.future : Future.value(_months(['2026-07']));
+      }
+      final held = heldMonth;
+      heldMonth = null;
+      return held?.future ?? Future.value(_month([second ? 5 : 1]));
+    };
+    final first = await librarySession(tester, locks);
+    final other = await librarySession(tester, locks, account: 'other');
+    await tester.pumpWidget(_library(lib, first));
+    await _settle(tester);
+    final image = _thumb(tester, 1);
+    expect(_decoded(image), isTrue);
+
+    final lateBody = heldMonth = Completer<http.StreamedResponse>();
+    await _pull(tester);
+    second = true;
+    await tester.pumpWidget(_library(lib, other));
+
+    expect(_tiles(tester), isEmpty);
+    expect(find.byType(Image, skipOffstage: false), findsNothing);
+    expect(_decoded(image), isFalse);
+    expect(find.text('Loading your library'), findsOneWidget);
+
+    lateBody.complete(_month([9]));
+    await _settle(tester);
+    expect(_tiles(tester), isEmpty);
+    expect(lib.requests.where((r) => r.contains(_uuid(9))), isEmpty);
+
+    secondIndex.complete(_months(['2026-07']));
+    await _settle(tester);
+    expect(_tiles(tester), {_id(5)});
+  });
 }
+
+String _uuid(int index) => _id(index).split(':').last;
+
+Future<void> _pull(WidgetTester tester) async {
+  unawaited(
+    tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh(),
+  );
+  await _settle(tester);
+}
+
+const _pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const _index = '/api/photos/v1/timeline/buckets';
+
+http.StreamedResponse _bytes(List<int> body, int status, String type) =>
+    http.StreamedResponse(
+      Stream.value(body),
+      status,
+      headers: {'content-type': type},
+    );
+
+http.StreamedResponse _json(Object body) =>
+    _bytes(utf8.encode(jsonEncode(body)), 200, 'application/json');
+
+http.StreamedResponse _png() => _bytes(base64Decode(_pixel), 200, 'image/png');
+
+http.StreamedResponse _problem(String name, int status) => _bytes(
+  utf8.encode(
+    jsonEncode({
+      'type': 'urn:stube:problem:$name',
+      'title': 'Synthetic $name',
+      'status': status,
+    }),
+  ),
+  status,
+  'application/problem+json',
+);
+
+Map<String, Object?> _wire(int index, String key) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': _id(index),
+  'kind': 'photo',
+  'taken_local': '$key-05T12:00:00',
+  'thumb_v': 'v1',
+};
+
+http.StreamedResponse _months(List<String> keys) => _json({
+  'buckets': [
+    for (final key in keys) {'count': 1, 'etag': key, 'key': key},
+  ],
+});
+
+http.StreamedResponse _month(List<int> ids, [String key = '2026-07']) => _json({
+  'items': [for (final id in ids) _wire(id, key)],
+});
+
+/// The synthetic Photos server and the loaders the screen builds over it.
+class _Library {
+  final requests = <String>[];
+  var generation = 1;
+  late Future<http.StreamedResponse> Function(http.BaseRequest request) serve =
+      (request) async => request.url.path.contains('/thumbnail/')
+      ? _png()
+      : request.url.path == _index
+      ? _months(['2026-07'])
+      : _month([1]);
+
+  int reads(String path) => requests.where((r) => r == path).length;
+}
+
+Widget _library(
+  _Library lib,
+  AccountSession session, {
+  int refreshRequest = 0,
+  bool Function(AccountSession)? isSessionActive,
+}) {
+  final client = MockClient.streaming((request, _) {
+    lib.requests.add(request.url.path);
+    return lib.serve(request);
+  });
+  PhotosLibraryClient connect(AccountSession active) => PhotosLibraryClient(
+    session: active,
+    httpClient: client,
+    isCurrent: () => isSessionActive?.call(active) ?? true,
+    refreshGeneration: () => lib.generation,
+  );
+  return MaterialApp(
+    theme: StubeTheme.light(),
+    home: Scaffold(
+      body: PhotosLibraryScreen(
+        session: session,
+        refreshRequest: refreshRequest,
+        isSessionActive: isSessionActive ?? (_) => true,
+        createLoader: (active) {
+          final library = connect(active);
+          return PhotosLibraryMonthLoader(
+            readBuckets: library.listTimelineBuckets,
+            readMonth: (key) => library.getTimelineBucket(key: key),
+            isSessionCurrent: () => isSessionActive?.call(active) ?? true,
+            refreshGeneration: () => lib.generation,
+          );
+        },
+        createThumbnailLoader: (active, _) {
+          final library = connect(active);
+          return PhotosLibraryThumbnailLoader(
+            accountKey: active.record.accountId,
+            fetch:
+                ({
+                  required assetId,
+                  required thumbV,
+                  required transfer,
+                  required canSendRequest,
+                }) => library.getAssetThumbnail(
+                  assetId: assetId,
+                  thumbV: thumbV,
+                  transfer: transfer,
+                  canSendRequest: canSendRequest,
+                ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 8; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Set<String> _tiles(WidgetTester tester) => {
+  for (final tile in tester.widgetList<StubeMediaTile>(
+    find.byType(StubeMediaTile, skipOffstage: false),
+  ))
+    tile.item.id,
+};
+
+ImageProvider? _thumb(WidgetTester tester, int index) => tester
+    .widgetList<StubeMediaTile>(
+      find.byType(StubeMediaTile, skipOffstage: false),
+    )
+    .firstWhere((tile) => tile.item.id == _id(index))
+    .item
+    .thumb;
+
+bool _decoded(ImageProvider? image) =>
+    image is MemoryImage &&
+    PaintingBinding.instance.imageCache.statusForKey(image).tracked;
 
 Future<void> _pump(
   WidgetTester tester,
