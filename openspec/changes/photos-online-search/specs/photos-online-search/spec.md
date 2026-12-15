@@ -355,7 +355,32 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Foreground reruns only after its own confirmed result
 
 - **WHEN** the app returns to the foreground with a retained query on the same account, server and session
-- **THEN** the rerun follows one rule: whether a foreground sends, joins, reuses or is held, and every timing rule behind it, is decided by #826's decision table (foreground column) and its tests, and none of that is copied here. The foreground rerun rule is as follows. The foreground clears first, as today. The retained query reruns once from page 1 only when the foreground's own `DiscoveryResult` is not `discarded`, is not #826's held result, and its own round ends `succeeded` with `photos/asset` for the same identity (fresh, `shared: joined` after completion, or `shared: reused`). The snapshot kind alone never decides a rerun. Any other result, held, failed, discarded or one this change cannot classify, means no rerun, and the open Search screen shows "cannot confirm" with Retry (subject to Retry-After). "#826's held result" is the explicit, observable held marker that #826 adds to `DiscoveryResult` (a named marker or a sealed variant); this change depends on it, does not infer a held result from the absence of a send or of a `shared` marker, and rechecks its exact name against #826 before group 7 merges. A later foreground does not always supersede an in-flight round: under a Retry-After hold it is held, or it joins an in-flight round, per #826's decision table (foreground column), and in that case this change reruns the query only when the joined round's own terminal result is `succeeded` under the rule above. Search is offered only from the current round's own `confirmed` (`supported`)
+- **THEN** the rerun follows one rule: whether a foreground sends, joins, reuses or is held, and every timing rule behind it, is decided by #826's decision table (foreground column) and its tests, and none of that is copied here. The foreground rerun rule is as follows. The foreground clears first, as today. The open Search screen then acts on the foreground's own `DiscoveryResult`, never on the snapshot kind alone: when the result `confirms` (#826's getter: not discarded, not held, and its round ended `succeeded` in the current generation, whether the caller's own, a joined or a reused round) and `photos/asset` is listed for the same identity, the retained query reruns once from page 1; a joined round that is still pending shows loading and sends nothing; a result that is `held` (`heldUntil` set), failed or discarded, or one this change cannot classify, shows "cannot confirm" with Retry, and a held result also shows `heldUntil`. This change uses #826's names `confirms`, `held` and `heldUntil` and rechecks them against #826's head before group 7 merges. A later foreground does not always supersede an in-flight round: under a Retry-After hold it is held, or it joins an in-flight round, per #826's decision table (foreground column), and in that case this change reruns the query only when the joined round's own terminal result `confirms` under the rule above. While the screen shows "cannot confirm", a user submit sends nothing, even where the SDK guard would allow it; the state clears only when a later result `confirms` for this identity (a Retry or a later trigger). A manual Retry on the open screen follows the same result: `held` stays "cannot confirm", sends 0 and shows `heldUntil`; a joined round waits for that round; a result that `confirms` recovers, enables submit and starts no search automatically; anything else stays "cannot confirm". No send ever comes from a held, discarded, failed or earlier-generation result. Search is offered only from the current round's own `confirmed` (`supported`)
+
+#### Scenario: Held foreground over a succeeded snapshot
+
+- **WHEN** a foreground returns to an open Search screen with a retained query, a Retry-After hold is ahead and the snapshot is `succeeded` from an earlier round
+- **THEN** the foreground's result is `held` with `heldUntil`, the screen shows "cannot confirm" with Retry and the `heldUntil` time, the query does not rerun and nothing is sent, and the Library still offers Search because the offer is derived from the unchanged snapshot
+
+#### Scenario: Submit on the cannot-confirm screen
+
+- **WHEN** a person submits while the open Search screen shows "cannot confirm", even where the SDK guard would allow a send
+- **THEN** nothing is sent and nothing is queued, and the state clears only when a later result `confirms` for this identity
+
+#### Scenario: Held manual Retry
+
+- **WHEN** a person taps Retry on "cannot confirm" and the result is `held`
+- **THEN** zero requests are sent and the screen stays "cannot confirm" and shows `heldUntil`
+
+#### Scenario: Joined manual Retry that confirms
+
+- **WHEN** a Retry joins an in-flight round and that round's result then `confirms` with `photos/asset` listed for the same identity
+- **THEN** the screen waits while the round is pending, recovers when it confirms and enables submit, and starts no search automatically
+
+#### Scenario: Stale-generation result
+
+- **WHEN** a result belongs to an earlier generation than the current snapshot
+- **THEN** nothing is sent or rerun from it and the screen reads the current snapshot
 
 #### Scenario: Discarded or superseded outcome
 
