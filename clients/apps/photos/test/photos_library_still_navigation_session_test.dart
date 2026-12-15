@@ -398,6 +398,11 @@ void main() {
           final first = await rig.session('first');
           final second = await rig.session('second');
           await rig.openAndMove(first, keyed: keyed, showB: false);
+          expect(
+            [for (final a in tester.takeAnnouncements()) a.message],
+            ['Photo 1 of 3', 'Photo 2 of 3'],
+            reason: 'opening and moving announce the position, drained here',
+          );
           await tester.pumpWidget(rig.app(second, keyed: keyed));
           void deliver(PhotosTimelineBucketItem item) =>
               late == 'body' ? rig.client.body(item) : rig.client.fail(item);
