@@ -65,7 +65,7 @@ A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SH
 
 #### Scenario: Round sizes
 
-- **WHEN** on the prefilter path a lexical (or exact-semantic) request over an unchanged index, with `limit` 20 and `ranked_render_budget` 600, meets 400 omitted candidates before 20 renderable ones; HNSW traversal is not covered
+- **WHEN** on the prefilter path a lexical (or exact-semantic) request over an unchanged index, with `limit` 20 and `ranked_render_budget` 600, meets 400 omitted candidates before 20 renderable ones and at least 600 candidates match in all; HNSW traversal is not covered
 - **THEN** its rounds examine (hand to the summary step) 21, 42, 84, 168 and 285 candidates at most, the 21st being the lookahead, and snippets are built for the 20 items shown only
 
 #### Scenario: Rounds are clamped to the budget
