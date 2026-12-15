@@ -289,31 +289,40 @@ void main() {
     (tester) async {
       PaintingBinding.instance.imageCache.clear();
       final lib = _Library();
-      final body = StreamController<List<int>>();
+      var cancelled = false;
+      final body = StreamController<List<int>>(
+        onCancel: () => cancelled = true,
+      );
       var denied = false;
+      var thumbnailReads = 0;
       lib.serve = (request) async {
         final path = request.url.path;
         if (path.contains('/thumbnail/')) {
-          return http.StreamedResponse(
-            body.stream,
-            200,
-            headers: {'content-type': 'image/png'},
-          );
+          return ++thumbnailReads == 1
+              ? http.StreamedResponse(
+                  body.stream,
+                  200,
+                  headers: {'content-type': 'image/png'},
+                )
+              : _png();
         }
         if (denied) return _problem('forbidden', 403);
         return path == _index ? _months(['2026-07']) : _month([1]);
       };
-      await tester.pumpWidget(
-        _library(lib, await librarySession(tester, locks)),
-      );
+      final session = await librarySession(tester, locks);
+      final thumbnail = '/api/photos/v1/assets/${_uuid(1)}/thumbnail/thumb';
+      await tester.pumpWidget(_library(lib, session));
       await _settle(tester);
       expect(_tiles(tester), {_id(1)});
-      expect(lib.reads('/api/photos/v1/assets/${_uuid(1)}/thumbnail/thumb'), 1);
+      expect(lib.reads(thumbnail), 1);
+      expect(body.hasListener, isTrue);
 
       denied = true;
       await _pull(tester);
       expect(find.text('No access to Photos'), findsOneWidget);
       expect(_tiles(tester), isEmpty);
+      expect(body.hasListener, isFalse);
+      expect(cancelled, isTrue);
 
       body.add(base64Decode(_pixel));
       unawaited(body.close());
@@ -323,6 +332,14 @@ void main() {
       expect(PaintingBinding.instance.imageCache.currentSize, 0);
       expect(find.text('No access to Photos'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      denied = false;
+      lib.generation = 2;
+      await tester.pumpWidget(_library(lib, session, refreshRequest: 1));
+      await _settle(tester);
+      expect(_tiles(tester), {_id(1)});
+      expect(lib.reads(thumbnail), 2);
+      expect(_decoded(_thumb(tester, 1)), isTrue);
     },
   );
 
@@ -377,7 +394,9 @@ void main() {
     };
     final first = await librarySession(tester, locks);
     final other = await librarySession(tester, locks, account: 'other');
-    await tester.pumpWidget(_library(lib, first));
+    var current = first;
+    bool isActive(AccountSession session) => identical(session, current);
+    await tester.pumpWidget(_library(lib, first, isSessionActive: isActive));
     await _settle(tester);
     final image = _thumb(tester, 1);
     expect(_decoded(image), isTrue);
@@ -385,13 +404,16 @@ void main() {
     final lateBody = heldMonth = Completer<http.StreamedResponse>();
     await _pull(tester);
     second = true;
-    await tester.pumpWidget(_library(lib, other));
+    current = other;
+    await tester.pumpWidget(_library(lib, other, isSessionActive: isActive));
 
     expect(_tiles(tester), isEmpty);
     expect(find.byType(Image, skipOffstage: false), findsNothing);
     expect(_decoded(image), isFalse);
     expect(find.text('Loading your library'), findsOneWidget);
 
+    expect(isActive(first), isFalse);
+    expect(isActive(other), isTrue);
     lateBody.complete(_month([9]));
     await _settle(tester);
     expect(_tiles(tester), isEmpty);
