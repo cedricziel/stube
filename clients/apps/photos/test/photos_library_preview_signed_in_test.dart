@@ -1520,6 +1520,11 @@ void main() {
             type: _problemTypes[dismissal.status]!,
           ),
         ], reason: 'only the typed error was delivered, never a 200 body');
+        expect(
+          client.previewBodies,
+          isEmpty,
+          reason: 'no unheld fallback 200 preview request',
+        );
       }
       expect(quarantined, dismissal.status != 401);
       expect(reauthentications, 0, reason: 'no reauthentication callback');
