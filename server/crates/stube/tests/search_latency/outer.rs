@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,21 +17,25 @@ use std::time::Duration;
 use stube_sdk::BoxFuture;
 use stube_sdk::db::sqlx;
 
-use crate::child::{BIND_PREFIX, DATABASE_URL, Run, TIMING_CHILD, configure_with};
+use crate::child::{
+    BIND_PREFIX, DATABASE_URL, Run, TIMING_CHILD, TIMING_RECORD, configure_with, write_record,
+};
 use crate::container::{Container, Docker};
 use crate::docker::{Kind, run_args};
 use crate::preflight::{DATABASE_PREFIX, ServerFacts, read_server_facts, verify_timing_run};
 use crate::record::{REQUIRED_INPUTS, TimingRecord, gate, markdown, raw_csv, result_json};
 use crate::stats::GateVerdict;
 
+/// The directory accepted records are copied into.
+const RECORD_DIR: &str = "STUBE_LATENCY_RECORD_DIR";
+
 /// The block's identity, passed through unchanged from the outer test's environment.
-const PASS_THROUGH: [&str; 6] = [
+const PASS_THROUGH: [&str; 5] = [
     "STUBE_LATENCY_BUILD",
     "STUBE_LATENCY_SCENARIO",
     "STUBE_LATENCY_SEQUENCE",
     "STUBE_LATENCY_REVISION",
     "STUBE_LATENCY_TREE",
-    "STUBE_LATENCY_RECORD_DIR",
 ];
 
 /// What a child process left behind.
@@ -85,7 +89,11 @@ pub(crate) trait Database: Send + Sync {
         admin_url: &'a str,
         name: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
-    fn facts<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ServerFacts, String>>;
+    fn facts<'a>(
+        &'a self,
+        admin_url: &'a str,
+        nonce: &'a str,
+    ) -> BoxFuture<'a, Result<ServerFacts, String>>;
 }
 
 /// The real server.
@@ -111,14 +119,19 @@ impl Database for Postgres {
         })
     }
 
-    fn facts<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ServerFacts, String>> {
-        Box::pin(read_server_facts(url))
+    fn facts<'a>(
+        &'a self,
+        admin_url: &'a str,
+        nonce: &'a str,
+    ) -> BoxFuture<'a, Result<ServerFacts, String>> {
+        Box::pin(read_server_facts(admin_url, nonce))
     }
 }
 
 /// The facts a container started with `args` will report, read off its arguments, so a
-/// block can be verified before the container exists.
-fn planned_facts(args: &[String], database: &str) -> ServerFacts {
+/// block can be verified before the container exists. The run's database is created right
+/// after start, so it is planned as listed; the live check reads the real catalog.
+fn planned_facts(args: &[String]) -> ServerFacts {
     let settings: Vec<&str> = args
         .windows(2)
         .filter(|pair| pair[0] == "-c")
@@ -130,7 +143,7 @@ fn planned_facts(args: &[String], database: &str) -> ServerFacts {
             .find_map(|setting| setting.strip_prefix(name)?.strip_prefix('='))
     };
     ServerFacts {
-        database: database.to_owned(),
+        nonce_database_listed: true,
         shared_preload_libraries: value("shared_preload_libraries")
             .unwrap_or_default()
             .to_owned(),
@@ -180,10 +193,8 @@ pub(crate) fn accept_child(outcome: &ChildOutcome, run: &Run) -> Result<TimingRe
     if !ran_one || !passed {
         return Err("the timing child did not run exactly one passing test".to_owned());
     }
-    let path = run
-        .record_dir
-        .join(format!("{}-{}.json", run.scenario.name(), run.sequence));
-    let bytes = fs::read(&path).map_err(|_| "the timing child left no record".to_owned())?;
+    let bytes =
+        fs::read(&run.record_path).map_err(|_| "the timing child left no record".to_owned())?;
     let record: TimingRecord =
         serde_json::from_slice(&bytes).map_err(|_| "the record is not readable".to_owned())?;
     let same = record.nonce == run.nonce
@@ -223,21 +234,31 @@ pub(crate) async fn run_timing_block(
         return Err("the nonce is not alphanumeric".to_owned());
     }
     let database = format!("{DATABASE_PREFIX}{}", block.nonce);
+    let record_dir =
+        PathBuf::from(outer(RECORD_DIR).ok_or_else(|| format!("{RECORD_DIR} is not set"))?);
+    // The child's record is a fresh file in a private directory the run owns; only an
+    // accepted record is copied on into the record directory.
+    let private = tempfile::tempdir().map_err(|_| "cannot create the private directory")?;
     let mut environment = child_environment(outer)?;
     environment.insert(TIMING_CHILD.to_owned(), block.nonce.to_owned());
+    environment.insert(
+        TIMING_RECORD.to_owned(),
+        private
+            .path()
+            .join("record.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
 
     // Before any container: the block as it is planned, on the server it would get.
-    let planned_url = format!("postgres://postgres:postgres@127.0.0.1:5432/{database}");
     let mut planned = environment.clone();
-    planned.insert(DATABASE_URL.to_owned(), planned_url);
-    let run = configure_with(&|name| planned.get(name).cloned(), block.debug_assertions)?
-        .ok_or("the block is not guarded")?;
+    planned.insert(
+        DATABASE_URL.to_owned(),
+        "postgres://postgres:postgres@127.0.0.1:5432/postgres".to_owned(),
+    );
+    let run = configure_with(&|name| planned.get(name).cloned(), block.debug_assertions)?;
     let args = run_args(block.kind, block.nonce, block.image);
-    verify_timing_run(
-        &run,
-        &planned_facts(&args, &database),
-        block.debug_assertions,
-    )?;
+    verify_timing_run(&run, &planned_facts(&args), block.debug_assertions)?;
 
     let container = Container::start(
         Arc::clone(&block.docker),
@@ -246,17 +267,20 @@ pub(crate) async fn run_timing_block(
         block.image,
     )?;
     container.wait_ready(block.ready_attempts, block.ready_interval)?;
+    let admin_url = container.url("postgres")?;
     block
         .database
-        .create_database(&container.url("postgres")?, &database)
+        .create_database(&admin_url, &database)
         .await?;
-    let url = container.url(&database)?;
-    let facts = block.database.facts(&url).await?;
+    let facts = block.database.facts(&admin_url, block.nonce).await?;
     verify_timing_run(&run, &facts, block.debug_assertions)?;
 
-    environment.insert(DATABASE_URL.to_owned(), url);
+    environment.insert(DATABASE_URL.to_owned(), admin_url);
     let outcome = block.runner.run(&environment)?;
-    accept_child(&outcome, &run)
+    let record = accept_child(&outcome, &run)?;
+    let name = format!("{}-{}.json", run.scenario.name(), run.sequence);
+    write_record(&record_dir.join(name), &record)?;
+    Ok(record)
 }
 
 /// Runs the block named by the process environment; `None` when no block is named, so a
@@ -448,9 +472,9 @@ mod tests {
         created: Mutex<Vec<String>>,
     }
 
-    fn clean_facts(nonce: &str) -> ServerFacts {
+    fn clean_facts() -> ServerFacts {
         ServerFacts {
-            database: format!("{DATABASE_PREFIX}{nonce}"),
+            nonce_database_listed: true,
             shared_preload_libraries: String::new(),
             session_preload_libraries: String::new(),
             auto_explain_setting: None,
@@ -469,7 +493,11 @@ mod tests {
                 Ok(())
             })
         }
-        fn facts<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ServerFacts, String>> {
+        fn facts<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<ServerFacts, String>> {
             Box::pin(async move { Ok(self.facts.clone()) })
         }
     }
@@ -527,8 +555,8 @@ mod tests {
                 }),
                 Behavior::WriteRecord => {
                     let get = |name: &str| environment.get(name).cloned();
-                    let run = configure_with(&get, false).unwrap().unwrap();
-                    write_record(&run.record_dir, &record_for(&run)).unwrap();
+                    let run = configure_with(&get, false).unwrap();
+                    write_record(&run.record_path, &record_for(&run)).unwrap();
                     Ok(ChildOutcome {
                         success: true,
                         stdout: ONE_PASSED.to_owned(),
@@ -545,11 +573,11 @@ mod tests {
     }
 
     impl Fixture {
-        fn new(nonce: &str) -> Self {
+        fn new() -> Self {
             Self {
                 docker: Arc::new(FakeDocker::default()),
                 database: FakeDatabase {
-                    facts: clean_facts(nonce),
+                    facts: clean_facts(),
                     created: Mutex::new(Vec::new()),
                 },
                 dir: tempfile::tempdir().unwrap(),
@@ -585,7 +613,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_verified_block_runs_one_child_and_removes_only_its_own_container() {
-        let fixture = Fixture::new("n1");
+        let fixture = Fixture::new();
         let runner = FakeRunner::new(Behavior::WriteRecord);
 
         let record = fixture.run("n1", Kind::Timing, &runner, &[]).await.unwrap();
@@ -598,15 +626,26 @@ mod tests {
         assert_eq!(runner.spawned(), 1);
         let seen = runner.seen.lock().unwrap();
         assert_eq!(seen[0][TIMING_CHILD], "n1");
-        assert!(seen[0][DATABASE_URL].contains("127.0.0.1:49153/stube_latency_timing_n1"));
+        assert!(seen[0][DATABASE_URL].ends_with("127.0.0.1:49153/postgres"));
+        let private = Path::new(&seen[0][TIMING_RECORD]);
+        assert!(
+            !private.starts_with(fixture.dir.path()),
+            "the child writes privately"
+        );
+        assert_eq!(
+            fixture.records_written(),
+            1,
+            "the accepted record is copied on"
+        );
+        assert!(fixture.dir.path().join("hybrid-exact-1.json").exists());
         assert_eq!(fixture.docker.removed(), [id_of("stube-latency-timing-n1")]);
     }
 
     #[tokio::test]
     async fn two_blocks_never_remove_each_others_containers() {
-        let fixture = Fixture::new("n1");
+        let fixture = Fixture::new();
         let other = FakeDatabase {
-            facts: clean_facts("n2"),
+            facts: clean_facts(),
             created: Mutex::new(Vec::new()),
         };
         let runner = FakeRunner::new(Behavior::WriteRecord);
@@ -657,7 +696,7 @@ mod tests {
             ("STUBE_LATENCY_TREE", "NOT-A-HASH"),
         ];
         for (key, value) in overrides {
-            let fixture = Fixture::new("n1");
+            let fixture = Fixture::new();
             let runner = FakeRunner::new(Behavior::WriteRecord);
 
             let error = fixture
@@ -674,7 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_proof_container_is_refused_for_timing_before_it_starts() {
-        let fixture = Fixture::new("n1");
+        let fixture = Fixture::new();
         let runner = FakeRunner::new(Behavior::WriteRecord);
 
         let error = fixture
@@ -689,7 +728,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_live_server_that_fails_the_check_never_spawns_the_child_and_is_removed() {
-        let mut fixture = Fixture::new("n1");
+        let mut fixture = Fixture::new();
         fixture.database.facts.session_preload_libraries = "auto_explain".to_owned();
         let runner = FakeRunner::new(Behavior::WriteRecord);
 
@@ -706,7 +745,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_child_is_not_accepted_and_the_container_is_removed() {
-        let fixture = Fixture::new("n1");
+        let fixture = Fixture::new();
         let runner = FakeRunner::new(Behavior::Fail);
 
         let error = fixture
@@ -738,18 +777,20 @@ mod tests {
         env.insert(TIMING_CHILD.to_owned(), "n1".to_owned());
         env.insert(
             DATABASE_URL.to_owned(),
-            "postgres://u:p@127.0.0.1:1/stube_latency_timing_n1".to_owned(),
+            "postgres://u:p@127.0.0.1:1/postgres".to_owned(),
         );
-        let run = configure_with(&|name| env.get(name).cloned(), false)
-            .unwrap()
-            .unwrap();
+        env.insert(
+            TIMING_RECORD.to_owned(),
+            dir.path().join("record.json").to_str().unwrap().to_owned(),
+        );
+        let run = configure_with(&|name| env.get(name).cloned(), false).unwrap();
         let good = ChildOutcome {
             success: true,
             stdout: ONE_PASSED.to_owned(),
         };
 
         assert!(accept_child(&good, &run).unwrap_err().contains("no record"));
-        write_record(dir.path(), &record_for(&run)).unwrap();
+        write_record(&run.record_path, &record_for(&run)).unwrap();
         assert!(accept_child(&good, &run).is_ok());
         let none = ChildOutcome {
             success: true,
@@ -773,23 +814,13 @@ mod tests {
 
     #[test]
     fn the_planned_facts_see_every_auto_explain_flag_of_a_proof_container() {
-        let proof = planned_facts(&run_args(Kind::Proof, "n1", IMAGE), "db");
-        let plain = planned_facts(&run_args(Kind::Timing, "n1", IMAGE), "db");
+        let proof = planned_facts(&run_args(Kind::Proof, "n1", IMAGE));
+        let plain = planned_facts(&run_args(Kind::Timing, "n1", IMAGE));
 
         assert_eq!(proof.session_preload_libraries, "auto_explain");
         assert!(proof.auto_explain_setting.is_some());
         assert_eq!(proof.proof_setting.as_deref(), Some("n1"));
-        assert_eq!(plain, clean_facts_for("db"));
-    }
-
-    fn clean_facts_for(database: &str) -> ServerFacts {
-        ServerFacts {
-            database: database.to_owned(),
-            shared_preload_libraries: String::new(),
-            session_preload_libraries: String::new(),
-            auto_explain_setting: None,
-            proof_setting: None,
-        }
+        assert_eq!(plain, clean_facts());
     }
 
     /// Twelve records, `micros(build)` per sample, in the gate's block order.
@@ -802,8 +833,10 @@ mod tests {
                 env.insert(TIMING_CHILD.to_owned(), nonce.clone());
                 env.insert(
                     DATABASE_URL.to_owned(),
-                    format!("postgres://u:p@127.0.0.1:1/stube_latency_timing_{nonce}"),
+                    "postgres://u:p@127.0.0.1:1/postgres".to_owned(),
                 );
+                let path = dir.join(format!("{}-{sequence}.json", scenario.name()));
+                env.insert(TIMING_RECORD.to_owned(), path.to_str().unwrap().to_owned());
                 env.insert(
                     "STUBE_LATENCY_SCENARIO".to_owned(),
                     scenario.name().to_owned(),
@@ -820,12 +853,10 @@ mod tests {
                 };
                 env.insert("STUBE_LATENCY_REVISION".to_owned(), revision.clone());
                 env.insert("STUBE_LATENCY_TREE".to_owned(), revision);
-                let run = configure_with(&|name| env.get(name).cloned(), false)
-                    .unwrap()
-                    .unwrap();
+                let run = configure_with(&|name| env.get(name).cloned(), false).unwrap();
                 let mut record = record_for(&run);
                 record.samples_us = vec![vec![micros(build); MEASURED_PER_BLOCK]; QUERIES];
-                write_record(dir, &record).unwrap();
+                write_record(&run.record_path, &record).unwrap();
             }
         }
     }
