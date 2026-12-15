@@ -60,7 +60,7 @@ The app SHALL run a round on launch, foreground, account change, confirmed serve
 #### Scenario: Every caller reaches one terminal outcome
 
 - **WHEN** each of the six triggers sends against a fake server (row 7), and a joiner, a reuser and a trigger with nothing bound arrive around it
-- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded` (a later foreground reaching row 7 after the window), `identityChanged`, `unbound` or `storedServerChanged`; a joiner gets that round's own terminal result flagged `shared`, or the same four `discarded` reasons if the round is abandoned first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller receives exactly one outcome after microtasks flush (a second completion is a guarded no-op that never throws) and none stays pending
+- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded` (a later foreground reaching row 7 after the window), `identityChanged` (a bind, also one landing on row 6), `unbound` or `storedServerChanged` (a foreground reaching row 6); a joiner gets that round's own terminal result flagged `shared`, or the same four `discarded` reasons if the round is abandoned first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller receives exactly one outcome after microtasks flush (a second completion is a guarded no-op that never throws) and none stays pending
 
 #### Scenario: Identity triggers start a clean generation
 
@@ -94,7 +94,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: A request with no reply times out
 
 - **WHEN** a current round's request gets no reply, or its headers arrive after 10 seconds and the body then stalls, and the fake clock advances past 15 seconds from the send, with a joiner waiting
-- **THEN** the sender and the joiner each receive `failed(unreachable)` once, a body chunk or reply arriving later is not applied (no state, no last-known value, no second outcome, no throw) and only Retry-After is recorded, and an abandoned round's timeout completes no one
+- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the timeout record no Retry-After (headers that arrived before it did), the stream subscription is cancelled and the request closed, and an abandoned round's timeout completes no one
 
 #### Scenario: Window boundary
 
@@ -177,7 +177,7 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: No usable stored server
 
-- **WHEN** a bind, foreground or manual retry that does not join a round finds no stored server for the key or one that does not normalize to it (row 6), even with a hold ahead or a reusable success, or a foreground more than 2 seconds after an in-flight request finds it while manual-retry callers joined that request
+- **WHEN** a bind, foreground or manual retry that does not join a round (a bind's old sender and joiners get `identityChanged`, its own result `storedServerChanged`) finds no stored server for the key or one that does not normalize to it (row 6), even with a hold ahead or a reusable success, or a foreground more than 2 seconds after an in-flight request finds it while manual-retry callers joined that request
 - **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner receive `discarded(storedServerChanged)` once microtasks flush (not `superseded`, which only a foreground reaching row 7 after the window causes), the round being abandoned in that trigger's turn, and the late reply is stale, never a confirmation or current failure, completes no one and only records Retry-After
 
 #### Scenario: Preflight and registration are synchronous
