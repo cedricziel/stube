@@ -5,6 +5,8 @@
 //! the proof embedder writes a per-call sign pattern there, which `auto_explain` logs as the
 //! leading part of the bound vector and which leaves every dot product unchanged.
 
+use std::fmt::Write as _;
+
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -31,6 +33,16 @@ pub(crate) const SEED: u64 = 0x5eed_1a7e;
 /// Adjacent ranked distances at the measured cuts must differ by more than this.
 pub(crate) const MIN_CUT_GAP: f64 = 1e-6;
 
+const _: () = assert!(
+    EXACT_TOTAL <= 50_000,
+    "the exact arm needs at most exact_scan_max"
+);
+const _: () = assert!(
+    HNSW_TOTAL > 50_000,
+    "the HNSW arm needs more than exact_scan_max"
+);
+const _: () = assert!(VISIBLE >= DEPTH && VISIBLE <= 20_000);
+
 const VISIBILITY_STRIDE: usize = 7919;
 const TERM_PROBABILITY: f64 = 0.5;
 
@@ -38,10 +50,10 @@ const TERM_PROBABILITY: f64 = 0.5;
 struct Rng(u64);
 
 impl Rng {
+    /// An independent stream per `(seed, stream)`: the stream number is hashed first, so
+    /// neighbouring streams never overlap.
     fn for_stream(seed: u64, stream: u64) -> Self {
-        let mut rng = Self(seed ^ stream.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        rng.next_u64();
-        rng
+        Self(seed ^ Self(stream).next_u64())
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -318,8 +330,10 @@ impl BlobManifest {
             sha256: hasher
                 .finalize()
                 .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+                .fold(String::new(), |mut hex, byte| {
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                }),
         }
     }
 }
@@ -336,9 +350,8 @@ mod tests {
     fn check(corpus: &Corpus) -> Result<(), String> {
         let visible = corpus.visible_docs();
         let manifest = BlobManifest::of(corpus);
-        for q in 0..QUERIES {
-            let matches = manifest.lexical_matches[q];
-            if matches < DEPTH {
+        for (q, matches) in manifest.lexical_matches.iter().enumerate() {
+            if *matches < DEPTH {
                 return Err(format!("query {q}: {matches} lexical matches"));
             }
             let plain = rank_visible(&visible, corpus.query_vector(q));
@@ -379,19 +392,10 @@ mod tests {
             (manifest.docs, manifest.embeddings, manifest.visible),
             (4_000, 4_000, VISIBLE)
         );
-        assert!(
-            manifest.embeddings <= 50_000,
-            "exact arm needs at most exact_scan_max"
-        );
 
         let hnsw = Corpus::new(HNSW_TOTAL);
         let visible = hnsw.docs().filter(|doc| doc.visible).count();
         assert_eq!(visible, VISIBLE);
-        assert!(
-            HNSW_TOTAL > 50_000,
-            "HNSW arm needs more than exact_scan_max"
-        );
-        assert!((DEPTH..=20_000).contains(&visible));
     }
 
     #[test]
@@ -437,10 +441,10 @@ mod tests {
         let verdicts: Vec<(u64, Result<(), String>)> = (0..64_u64)
             .map(|seed| (seed, check(&Corpus::with_seed(EXACT_TOTAL, seed))))
             .collect();
-        let report: String = verdicts
-            .iter()
-            .map(|(seed, result)| format!("seed {seed}: {result:?}\n"))
-            .collect();
+        let mut report = String::new();
+        for (seed, result) in &verdicts {
+            let _ = writeln!(report, "seed {seed}: {result:?}");
+        }
         std::fs::write(
             std::env::temp_dir().join("search-latency-seed-search.txt"),
             report,
