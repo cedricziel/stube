@@ -2,42 +2,61 @@
 
 ## Purpose
 
-Defines how a signed-in Stube app learns the current discovery capabilities of its active server without adding the server or signing in again. A refresh is read-only: it never changes the stored server, `public_url`, links, metadata or OIDC pin, and its result applies only to the identity that started it. It extends mobile-apps 5.1 and 5.2 and edits neither.
+Defines how a signed-in Stube app learns the current discovery capabilities of its active server without adding the server or signing in again. A refresh is a separate, read-only fetch that fails closed: it never calls `add`, `confirmSwitch` or `_accept`, never writes storage, never fetches OpenID metadata and never follows a redirect, and its result applies only to the identity and generation that started it. It extends mobile-apps 5.1 and 5.2 and edits neither.
 
 ## ADDED Requirements
 
-### Requirement: A refresh reads the active server's discovery and changes nothing stored
+### Requirement: A refresh is a separate read-only fetch
 
-The app SHALL refresh discovery for the active server only, by fetching its `/.well-known/stube` without credentials, and SHALL return the document's capability members. A refresh SHALL NOT write the stored server, `public_url`, links, OpenID metadata, OIDC pin or module list, and SHALL NOT start sign-in. It SHALL keep the registry's 15 s and 256 KiB bounds.
+The app SHALL refresh the active server's discovery with its own request to `/.well-known/stube`, without credentials, and SHALL return the document's capability members. A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, SHALL NOT write the stored server, `public_url`, links, OpenID metadata, pin or module list, and SHALL NOT start sign-in. It SHALL keep the registry's 15 s and 256 KiB bounds.
 
 #### Scenario: Capability appears after a server upgrade
 
 - **WHEN** a signed-in account's server starts listing a capability member and the app is next launched or foregrounded
 - **THEN** the snapshot reports that member as supported without sign-in, and the stored server file is byte-identical
 
-#### Scenario: A refresh sends no credentials and fetches no metadata
+#### Scenario: Fresh cache does not stop the fetch
+
+- **WHEN** the stored server's metadata is still fresh, which makes `add()` return without a request
+- **THEN** the refresh still sends its own request and writes nothing
+
+#### Scenario: No credentials, no metadata
 
 - **WHEN** any trigger runs a refresh
-- **THEN** exactly one request goes to `<origin>/.well-known/stube` with no `Authorization` header and no cookie, and no request goes to any `openid-configuration` link; the document is public and identical for every caller, so there is no authorization to deny
+- **THEN** exactly one request goes to `<origin>/.well-known/stube` with no `Authorization` header and no cookie, and none goes to any `openid-configuration` link; the document is public and identical for every caller, so there is no authorization to deny
 
-#### Scenario: Capability members are the non-reserved top-level objects
+#### Scenario: Capability members
 
 - **WHEN** the document has `name`, `version`, `public_url`, `modules`, `links`, `search` and `mcp`
 - **THEN** only `search` and `mcp` are returned as capability members
 
+### Requirement: Redirects are not followed
+
+The refresh SHALL send its request with `followRedirects` set to false and SHALL treat any 3xx response as failed. A 3xx whose `Location` resolves to another origin SHALL fail as `serverIdentityChanged`; one whose `Location` is same-origin, missing or unparsable SHALL fail as `redirected`. It SHALL NOT rely on a client reporting a final URL.
+
+#### Scenario: Request cannot follow
+
+- **WHEN** a refresh request reaches a `MockClient`
+- **THEN** it is a GET with `followRedirects == false`
+
+#### Scenario: Redirect fails closed
+
+- **WHEN** the server answers 301 with a same-origin `Location`, or a cross-origin one
+- **THEN** the round is failed (`redirected`, or `serverIdentityChanged`), nothing is written, no second request is made and the capability is not newly offered
+
 ### Requirement: Availability is supported, unsupported, unknown or failed
 
-For each capability name the app SHALL expose `supported`, `unsupported`, `unknown` or `failed`. `supported` (member present) and `unsupported` (member absent, so no feature is offered) SHALL follow only a successful refresh of the current cycle for the bound identity. Only `supported` SHALL allow a request that depends on the capability.
+For each capability name the app SHALL expose `supported`, `unsupported`, `unknown` or `failed`. `supported` (member present) and `unsupported` (member absent, so no feature is offered) SHALL follow only a successful round of the current generation for the bound identity. Only `supported` SHALL allow a request that depends on the capability.
 
 #### Scenario: Member present or absent
 
-- **WHEN** a refresh succeeds and the document has the member, or lacks it
+- **WHEN** a round succeeds and the document has the member, or lacks it
 - **THEN** the state is `supported`, or `unsupported` and no feature depending on it is offered
 
-#### Scenario: Pending cycle
+#### Scenario: Pending round
 
-- **WHEN** a cycle has started and its request is in flight
-- **THEN** the state is `unknown` (no answer yet this cycle), nothing that needs the capability is sent, and the last known value stays readable
+- **WHEN** a round is in flight
+- **THEN** the state is `unknown`, nothing that needs the capability is sent, and the last known value stays readable
 
 #### Scenario: Offered only on what was already known
 
@@ -47,89 +66,94 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 #### Scenario: Older server without the member
 
 - **WHEN** a server of the same version omits the member, or the document has no capability members at all
-- **THEN** the state is `unsupported` after a successful refresh and never `supported`
+- **THEN** the state is `unsupported` after a successful round and never `supported`
 
 ### Requirement: Six triggers share one contract
 
-The app SHALL run one sequence on each of launch, foreground, account change, confirmed server switch, session replacement or reauthentication (one trigger: both replace the session generation) and manual retry: fetch the active server, reach `succeeded` or `failed`, and confirm for the bound identity and cycle. A pending status SHALL always have a request in flight. The three identity triggers SHALL start a new cycle.
+The app SHALL run one round on each of launch, foreground, account change, confirmed server switch, session replacement or reauthentication (one trigger: both replace the session) and manual retry: fetch the active server, reach `succeeded` or `failed`, and confirm for the bound identity and generation. A pending status SHALL always have a request in flight. Launch and the three identity triggers SHALL start a new generation.
 
 #### Scenario: Each trigger reaches a terminal status
 
 - **WHEN** each of the six triggers runs against a fake server
-- **THEN** each performs one fetch and ends `succeeded` or `failed`, and none leaves the cycle pending
+- **THEN** each performs one fetch and ends `succeeded` or `failed`, and none leaves the round pending
 
-#### Scenario: Identity triggers start a clean cycle
+#### Scenario: Identity triggers start a clean generation
 
-- **WHEN** the account changes, a switch is confirmed or the session is replaced
-- **THEN** the previous confirmation is gone before the request starts, an older request never satisfies the new cycle, and the fetch inside `confirmSwitch` does not confirm the new identity's cycle
+- **WHEN** the account changes, a switch is confirmed or the session is replaced, even for an equal identity
+- **THEN** the previous state and confirmation are gone before the request starts, an older request never satisfies the new generation, and the fetch inside `confirmSwitch` does not confirm the new identity
 
-#### Scenario: Same identity bound again
+#### Scenario: Foreground confirms only from its own round
 
-- **WHEN** the app rebinds an identity equal to the current one
-- **THEN** no cycle starts and no request is sent
+- **WHEN** the app returns to the foreground after an earlier success
+- **THEN** the state becomes `unknown` with the last known value shown, and `supported` returns only when that foreground's own round succeeds
 
-### Requirement: One request in flight, coalesced and debounced
+### Requirement: One request in flight, coalesced
 
-Per active server the app SHALL have at most one applicable request in flight. A trigger of the same cycle that arrives during a request SHALL join it. Launch and foreground SHALL send nothing within 15 seconds of the last terminal result of the same cycle and SHALL return that result; identity triggers and manual retry SHALL NOT be debounced. A request superseded by a new cycle SHALL be abandoned and its reply never applied.
+Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the start of the generation's latest round SHALL join it or take its result; no older result SHALL be reused as a confirmation. Identity triggers and manual retry SHALL NOT be debounced. A request superseded by a new generation SHALL be abandoned and its reply never applied.
 
-#### Scenario: Triggers during a request
+#### Scenario: Triggers during a round
 
-- **WHEN** foreground and manual retry arrive while a request of this cycle is in flight
-- **THEN** both resolve with that request's result and one request was sent
+- **WHEN** manual retry and a foreground 1 second after the round started arrive while it is in flight
+- **THEN** both resolve with that round's result and one request was sent
 
-#### Scenario: Foreground inside the window
+#### Scenario: Foreground after the window
 
-- **WHEN** foreground arrives 5 seconds after a terminal result of this cycle
-- **THEN** no request is sent and the existing result is returned
+- **WHEN** a foreground arrives 10 seconds after a terminal result
+- **THEN** a new round sends its own request and the old result confirms nothing
 
-### Requirement: A result applies only to the identity that started it
+### Requirement: A result applies only to the identity and generation that started it
 
-A reply SHALL be applied only if the bound server, account key, session generation, cycle and request id still equal those that started it. Otherwise it SHALL be discarded: no state change, no confirmation and no last-known write, and its caller SHALL be told it was discarded. Status, confirmation and failure SHALL be readable only under their own identity, and sign-out or an unbound state SHALL discard any in-flight request.
+The coordinator SHALL issue the generation, increment it on every identity trigger and be the only code that compares it. A reply SHALL be applied only if the bound identity, generation and request id still equal those that started it. Otherwise it SHALL be discarded: no state, confirmation or last-known write, and the caller SHALL be told. Last-known values SHALL be keyed by normalized origin and account key and never read across either.
 
 #### Scenario: Reply after an account change
 
 - **WHEN** account A's request is in flight, the active account becomes B, and A's reply arrives
-- **THEN** the reply is discarded, B's cycle is pending with its own request, and A's result never confirms B
+- **THEN** it is discarded, B's round is pending with its own request, A's result never confirms B, and B cannot read A's last known value
 
 #### Scenario: Reply after session replacement or server switch
 
-- **WHEN** the session generation changes, or a switch to another origin is confirmed, while a request is in flight
-- **THEN** the old reply is discarded and the new cycle fetches again
+- **WHEN** the session is replaced or a switch to another origin is confirmed while a request is in flight
+- **THEN** the old reply is discarded, writes no last-known value, and the new generation fetches again
 
-#### Scenario: No crossing between servers
+#### Scenario: Sign-out
 
-- **WHEN** server X was last known supported and server Y is active
-- **THEN** Y's snapshot shows nothing of X's value, confirmation or retry time
+- **WHEN** an account signs out
+- **THEN** its in-flight reply is discarded, its state is `idle`, and its last known values are forgotten
 
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
-A refresh that fails SHALL keep the last known capability, origin, links, metadata and OIDC pin, SHALL end `failed` with a reason, and SHALL NOT newly enable a capability. It SHALL be retryable by manual retry. On 429 or 503 with `Retry-After` (delay-seconds or HTTP-date, capped at 10 minutes) the app SHALL send no request on any trigger until the deadline, SHALL end `failed` immediately, and SHALL expose the retry time.
+A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with a reason, and never newly enable a capability. Transport errors and other 5xx SHALL be `unreachable`, 404 and 410 SHALL be `notAStubeDocument`, and 429 or 503 SHALL be `rateLimited` with the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
 
 #### Scenario: Failure after success
 
-- **WHEN** a refresh succeeded with the member and the next one times out
+- **WHEN** a round succeeded with the member and the next one times out
 - **THEN** the state is `failed`, the last known value is still supported, nothing that needs the capability is sent, and a manual retry fetches again
 
 #### Scenario: Failure never enables
 
-- **WHEN** the last known value is unsupported or unknown and a refresh fails
+- **WHEN** the last known value is unsupported or unknown and a round fails
 - **THEN** the capability is not offered
 
-#### Scenario: Rate limited
+#### Scenario: Rate limit survives an account switch
 
-- **WHEN** a refresh gets 429 with `Retry-After: 120` and a manual retry follows after 30 seconds
-- **THEN** the second sends no request and reports `failed` with the original retry time
+- **WHEN** a round gets 429 with `Retry-After: 120`, then the account or session changes on the same origin after 30 seconds
+- **THEN** the new round sends no request and ends `failed` with the original retry time, while another origin is not affected
 
 ### Requirement: A changed server identity is a failed refresh
 
-A refresh whose response names another normalized `public_url` or `openid-configuration` link, omits one the stored document had, or arrives from another origin SHALL be failed with reason `serverIdentityChanged`. Only the existing confirmed switch, which validates the issuer, SHALL change the server.
+A refresh whose response names another `public_url` origin, omits one the stored document had, or has a changed, missing or cross-origin `openid-configuration` link SHALL stop as `serverIdentityChanged`. It SHALL show no prompt, fetch no metadata and write nothing. Origins SHALL be compared with the lowercased scheme and host and an explicit default port equal to none; the link SHALL also match in exact path, query and fragment.
 
 #### Scenario: Another `public_url` or link
 
-- **WHEN** the response names `https://other.example` as `public_url`, or a different `openid-configuration` link
-- **THEN** the refresh is failed, the stored server, links, metadata and pin are untouched, no OpenID metadata is fetched, and only the switch prompt can move the server
+- **WHEN** the response names `https://other.example` as `public_url`, or a different `openid-configuration` link, while stored metadata is fresh or stale
+- **THEN** the round is failed, the stored server, links, metadata and pin are untouched, no OpenID metadata is fetched, no prompt opens, and the capability is not newly offered
 
-#### Scenario: Equivalent spelling
+#### Scenario: Only the OIDC link changed
 
-- **WHEN** the response spells the same origin with another host case, a trailing slash or its default port
-- **THEN** it is not a change and the refresh succeeds
+- **WHEN** `public_url` matches but the `openid-configuration` link differs
+- **THEN** it is `serverIdentityChanged` and nothing is written, where `add()` would have overwritten the stored link
+
+#### Scenario: Equivalent and different spellings
+
+- **WHEN** the origin differs only by case, an explicit `:443` on `https`, or a trailing slash on `public_url`
+- **THEN** it is not a change; a different path or trailing slash on the link is a change

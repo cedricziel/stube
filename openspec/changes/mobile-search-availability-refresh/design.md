@@ -2,89 +2,110 @@
 
 The rules live once, in `specs/mobile-discovery-refresh/spec.md`; this file records the seams, the interfaces and the open decisions. Everything is client-side Dart. Line numbers are from `fce9f9c5` and are re-checked before implementation.
 
-## Seams read from the code
+## Seams read from the code (`server_registry.dart` unless noted)
 
-- `ServerRegistry` (`server_registry.dart`): `_discovery(origin)` (:305) is its only discovery fetch; it goes through `_fetchJson` (:330: 15 s timeout, 256 KiB cap, no `Retry-After` handling, every non-2xx but 404/410 is "unreachable"). `_accept` (:243) is the only writer: it fetches OpenID metadata and saves. `ServerInfo` and the generated `Discovery` model keep only `name`, `version`, `public_url`, `modules` and `links`; a stored server therefore holds no capability members.
-- The server flattens capabilities into the document's top level (`discovery.rs:57`, reserved names `name`, `version`, `public_url`, `modules`, `links`, :16), so `search` and `mcp` are top-level objects. The generated `Discovery` has `mcp` but no `search` (`models.dart:1040`); the refresh therefore reads the raw JSON object and does not wait for any generated member.
-- `AccountSession.server` is a snapshot taken at sign-in; the refresh result is separate and never written into it.
-- `OwnerAlbumContentsClient` (`owner_album_contents_client.dart:154-176`) is the existing session pattern: a captured session, an `isCurrent` predicate, and a scoped reauthentication callback. The coordinator copies the "result applies only to its own identity" rule, not the class.
-- `app_root.dart` builds the registry and `_Services` (:24, :393-402) once; only the library screen observes the app lifecycle today.
+- `add()` (:164) returns `ServerAdded(known.first)` with no request while stored metadata is fresh (:178-179), and yields `ServerSwitchRequired` only when `public_url` differs (:194-200). When `public_url` matches it calls `_accept` (:235-273), which fetches OpenID metadata and overwrites the stored server with whatever link and metadata arrive, silently. So `add()` can neither refresh a fresh server nor report an OIDC-only change: **the refresh must not use `add()`, `confirmSwitch()` or `_accept()`**.
+- `_discovery` (:305) and `_fetchJson` (:330) fetch with `_http.get` (:337), which follows redirects, so neither the redirect nor the final URL is visible. Non-2xx other than 404/410 is "unreachable" (:347-349), 404/410 is "malformed" (:344-346); `Retry-After` is read nowhere in `stube_core`.
+- `_normalized` (:409-413) lowercases scheme and host, drops path, query and userinfo, and keeps a port only if it was written, so `https://h:443` and `https://h` differ. A stored server holds only `name`, `version`, `public_url`, `modules` and `links`; the generated `Discovery` has `mcp` but no `search` (`models.dart:1040`).
+- The server flattens capabilities to the document's top level (`discovery.rs:57`; reserved `name`, `version`, `public_url`, `modules`, `links`, :16), so `search` and `mcp` are top-level objects.
+- `AccountSession.server` is a snapshot from sign-in; the refresh result is separate and never written into it. `OwnerAlbumContentsClient` (`owner_album_contents_client.dart:154-176`) is the pattern for "a result applies only to its own session".
 
 ## Interfaces (proposed, unapproved; names may change in review)
 
-**Registry fetch (group 1).** `Future<DiscoveryFetch> ServerRegistry.fetchDiscovery(Server stored)`. A sealed result: `DiscoveryFetched(capabilities)`, the top-level members that are JSON objects and not reserved, as an unmodifiable deep copy; or `DiscoveryFetchFailed(reason, retryAt)`. It reads `_servers` but never writes it, never calls `_accept` or `_storage.save`, and never requests `openid-configuration`. It sends only the existing `accept` header.
+**Registry fetch (group 1).** `Future<DiscoveryFetch> ServerRegistry.fetchDiscovery(Server stored)`, a separate path that fails closed:
 
-**Coordinator (group 2).** `DiscoveryAvailability` (new file, pure Dart, no Flutter):
+- It builds `http.Request('GET', url)..followRedirects = false`, sends it with `_http.send` and reads the body with the existing 15 s and 256 KiB bounds. It sends only `accept: application/json`.
+- It never calls `add`, `confirmSwitch`, `_accept` or `_storage.save`, never mutates `_servers`, and never requests `openid-configuration`.
+- A sealed result: `DiscoveryFetched(capabilities)` (the non-reserved top-level JSON objects, as an unmodifiable deep copy) or `DiscoveryFetchFailed(reason, retryAt)`.
+
+**Coordinator (group 2).** `DiscoveryAvailability`, pure Dart, in a new file:
 
 ```dart
 enum DiscoveryTrigger { launch, foreground, accountChange, confirmedSwitch, sessionReplacement, manualRetry }
-final class DiscoveryIdentity { Uri origin; String accountKey; int sessionGeneration; /* value equality */ }
-Future<DiscoveryResult> bind(DiscoveryIdentity? identity, {required DiscoveryTrigger trigger}); // identity change starts a cycle and its fetch
-Future<DiscoveryResult> refresh(DiscoveryTrigger trigger); // launch, foreground, manualRetry on the bound identity
+final class DiscoveryIdentity { Uri origin; String accountKey; } // value equality, origin by the comparison rule below
+Future<DiscoveryResult> bind(DiscoveryIdentity? identity, {required DiscoveryTrigger trigger}); // launch, accountChange, confirmedSwitch, sessionReplacement
+Future<DiscoveryResult> refresh(DiscoveryTrigger trigger); // foreground, manualRetry
+void forgetAccount(String accountKey); // on sign-out
 DiscoverySnapshot get snapshot; Stream<DiscoverySnapshot> get snapshots;
 ```
 
-`DiscoveryResult` is `{snapshot, discarded}`: a discarded result belongs to a superseded identity or cycle and the caller must not act on it. A `DiscoverySnapshot` has `identity`, `cycle` (a counter that moves on every identity change), `status` (`idle`, `pending`, `succeeded`, `failed`), `failure`, `retryAt`, `confirmation` (non-null only while `succeeded`; it carries the identity and cycle) and `capability(name)`.
+**Generation ownership.** The coordinator alone issues the `generation` (an opaque, increasing int), increments it on every `bind` (each is an identity trigger, even for an equal identity, such as a session replacement), and is the only code that compares it. The app never supplies or compares one: it passes an identity and a trigger and reads `snapshot.generation` and `DiscoveryResult.generation` as opaque values.
+
+`DiscoveryResult` is `{snapshot, generation, discarded}`; a discarded result belongs to a superseded generation and the caller must not act on it. A `DiscoverySnapshot` has `identity`, `generation`, `status` (`idle`, `pending`, `succeeded`, `failed`), `failure`, `retryAt`, `confirmation` (non-null only while `succeeded`; identity and generation) and `capability(name)`.
 
 `capability(name)` returns a `CapabilityAvailability` with a `kind`, a `lastKnown` kind and the member (a read-only copy) when known:
 
 | kind | When | Offer the capability? | Send a request that needs it? |
 | --- | --- | --- | --- |
-| `supported` | status `succeeded` for this cycle and the member is present | yes | yes |
+| `supported` | `succeeded` this generation and the member is present | yes | yes |
 | `unsupported` | `succeeded` and the member is absent | no | no |
-| `unknown` | `idle` or `pending`, with no failure this cycle | only if `lastKnown` is `supported` | no |
-| `failed` | the latest refresh of this cycle failed | only if `lastKnown` is `supported`; never newly | no |
+| `unknown` | `idle` or `pending`, no failure this generation | only if `lastKnown` is `supported` | no |
+| `failed` | the latest round of this generation failed | only if `lastKnown` is `supported`; never newly | no |
 
-`lastKnown` (`supported`, `unsupported` or `unknown`) is the last successful answer for this origin, in memory only. It never turns a state into `supported`; it only lets an app keep showing what it already showed. Two getters spell this out: `offered` (the Offer column) and `confirmed` (the Send column). A consumer that needs more than presence, such as #815's `source_types` containing `photos/asset`, reads the member and applies its own predicate to both columns.
+`lastKnown` (`supported`, `unsupported` or `unknown`) is the last applied success for the key **(normalized origin, account key)**, in memory only, so it is never readable under another account or origin. It only lets an app keep showing what it already showed; it never makes a state `supported`. Getters `offered` (offer column) and `confirmed` (send column) spell this out. A consumer that needs more than presence, such as #815's `source_types` containing `photos/asset`, reads the member and applies its own predicate to both.
 
-## The six triggers
+## Comparison rule (R6)
 
-Every trigger runs one contract: trigger, fetch of the active server, terminal status, identity- and cycle-bound confirmation, and nothing sent for another identity.
+One function compares origins, for `public_url`, the stored origin, the identity origin and the Retry-After and last-known keys. It lowercases scheme and host and treats an explicit default port (80 for `http`, 443 for `https`) as equal to none; `public_url` is compared by origin only, so a trailing slash is equal. This is deliberately more lenient than `_normalized` and is used **only for comparison**, never for storage or requests. The `openid-configuration` link is compared as that origin plus the **exact** path, query and fragment, so `/.well-known/openid-configuration/` differs from `/.well-known/openid-configuration`. A `public_url` with a userinfo, query or fragment, or a non-http(s) scheme, is a change.
 
-| Trigger | Entry | New cycle | Debounced | Notes |
+## The six triggers and debounce
+
+Every trigger runs one round: fetch the active server, reach `succeeded` or `failed`, confirm for the bound identity and generation, and send nothing for another identity.
+
+| Trigger | Entry | New generation | Never debounced | Notes |
 | --- | --- | --- | --- | --- |
-| `launch` | `bind` after the first restore, or `refresh` | first bind | no | no identity bound (signed out, nothing restored) means no refresh |
-| `foreground` | `refresh` | no | yes | a debounced one returns the existing terminal snapshot and sends nothing |
-| `accountChange` | `bind` with another `accountKey` | yes | no | old results and confirmation are gone before the fetch starts |
-| `confirmedSwitch` | `bind` with another `origin` | yes | no | `confirmSwitch`'s own fetch (:216) does not confirm the new identity; this cycle fetches again |
-| `sessionReplacement` | `bind` with a new `sessionGeneration` | yes | no | covers reauthentication, which also replaces the session |
-| `manualRetry` | `refresh` | no | no | joins an in-flight request; honours `Retry-After` |
+| `launch` | `bind` after the first restore | yes | yes | no identity bound (signed out) means no refresh |
+| `foreground` | `refresh` | no | no | always a fresh round: it unconfirms (`unknown`, last known shown) and `supported` returns only from its own success; coalesces as below |
+| `accountChange` | `bind`, another `accountKey` | yes | yes | old state and confirmation are gone before the fetch |
+| `confirmedSwitch` | `bind`, another `origin` | yes | yes | `confirmSwitch`'s own fetch (:216) does not confirm; this generation fetches again |
+| `sessionReplacement` | `bind`, same identity | yes | yes | covers reauthentication, which also replaces the session |
+| `manualRetry` | `refresh` | no | yes | joins an in-flight round; honours Retry-After |
 
-A `bind` equal to the current identity is a no-op that returns the current result, so a rebuild cannot start a cycle. Invariant: a status of `pending` always has a request in flight, so a cycle never waits without a fetch. If `Retry-After` forbids the request, the cycle ends `failed` at once.
+Coalescing, the only debounce: a `foreground` within 2 s of the start of the generation's latest round joins it (in flight) or takes its result (finished, at most 2 s old). That window absorbs duplicate lifecycle events; a result older than that is never reused as a confirmation. It is safe because the round still began after the first foreground of the burst and the document changes only on a server upgrade. A pending status always has a request in flight; if Retry-After forbids the request the round ends `failed` at once.
 
-## In flight, coalescing and debounce
+## In flight, Retry-After and terminal states
 
-- At most one request is outstanding per origin that can be applied. `launch`, `foreground` and `manualRetry` during a request of the same cycle join its future. A new cycle always sends its own request (its answer must postdate its own bind) and abandons the older one: that reply is dropped on arrival and cannot be applied. An abandoned request ends within the 15 s timeout.
-- Debounce: `launch` and `foreground` send nothing within 15 s of the last terminal result of the same cycle, success or failure, and return that result. Identity triggers and `manualRetry` are never debounced.
-- Retry-After: on 429 or 503 the fetch reads `Retry-After` (delay-seconds or HTTP-date), capped at 10 minutes. Until `retryAt`, every trigger, `manualRetry` included, sends nothing and ends `failed` with the same `retryAt`, so a consumer can say when to try again. A missing or unparsable header sets no deadline.
-
-## Identity binding and stale replies
-
-Each fetch captures `(identity, cycle, requestId)`. On arrival it is applied only if the bound identity, the cycle and the request id all still match; otherwise it is discarded: no state change, no event, no `lastKnown` write, and its future resolves with `discarded: true`. `bind(null)` (sign-out or no account) discards the in-flight request and resets status to `idle`. Confirmation, status, failure and cycle belong to the binding and are never readable under another identity. The refresh sends no `Authorization` header and no cookies, so a token cannot leak into it. Only the document, which is identical for every caller, is shared as `lastKnown`, keyed by origin, so no value crosses servers.
+- At most one applicable request is in flight per origin. A new generation sends its own request (its answer must postdate its bind) and abandons the older one, whose reply is dropped on arrival; an abandoned request ends within the 15 s timeout.
+- Retry-After is kept **per normalized origin, in memory**, from 429 or 503 (delay-seconds or HTTP-date, capped at 10 minutes), in a map that outlives account, session and generation changes, so a switch cannot bypass it. Until it passes, every trigger, `manualRetry` included, sends nothing and ends `failed(rateLimited, retryAt)` at once. It is recorded from any reply for that origin, including a discarded one, because it paces requests and carries no identity data. A missing or unparsable header sets no deadline.
+- Terminal states of a round: `succeeded`; `failed(reason)`; or superseded, which is never shown, since the generation is gone and its reply discarded. Nothing retries on its own inside a generation (no timer, no backoff loop). Automatic rounds are exactly the identity triggers and `foreground`; every failure, `serverIdentityChanged` included, can be retried by `manualRetry` and re-evaluated by the next automatic round.
 
 ## Failure handling
 
 | Condition | Result | Stored server, links, pin | `lastKnown` | Offered when it was not before |
 | --- | --- | --- | --- | --- |
-| transport error, timeout | `failed(unreachable)` | unchanged | kept | never |
-| non-2xx other than 429/503, non-JSON, over 256 KiB, not a Stube document | `failed(notAStubeDocument)` | unchanged | kept | never |
+| transport error, timeout, 5xx other than 503 | `failed(unreachable)` | unchanged | kept | never |
+| 404 or 410, non-JSON, over 256 KiB, not a Stube document | `failed(notAStubeDocument)` | unchanged | kept | never |
 | 429 or 503 | `failed(rateLimited, retryAt)` | unchanged | kept | never |
-| normalized `public_url` differs from the stored origin, or is missing where the stored document had one; `openid-configuration` link differs or is missing; final URL on another origin | `failed(serverIdentityChanged)` | unchanged; no metadata fetched | kept | never |
+| any 3xx, whose `Location` is same-origin, missing or unparsable | `failed(redirected)` | unchanged | kept | never |
+| 3xx whose `Location` resolves to another origin | `failed(serverIdentityChanged)` | unchanged | kept | never |
+| `public_url` of another origin or omitted where the stored one existed; `openid-configuration` link changed, missing or on another origin | `failed(serverIdentityChanged)`, stop | unchanged; nothing fetched or written | kept | never |
 | 2xx, valid, same identity | `succeeded`, `lastKnown` replaced | unchanged | replaced | only if the member is present |
 
-Discovery has no `issuer` field, so a refresh detects no issuer drift. After `serverIdentityChanged` the consumer routes the person to the existing `ServerSwitchRequired` prompt (`registry.add`, then `confirmSwitch`), which validates the issuer (5.2); the refresh never starts it and never changes the server itself. These are client-side outcomes, not server problems, so no RFC 9457 type is added; the HTTP statuses above are the only protocol facts used.
+Discovery has no `issuer` field, so a refresh detects no issuer drift. On `serverIdentityChanged` the refresh stops: it shows no prompt, fetches no metadata, writes nothing and never offers the capability newly. Any broader workflow, such as a re-confirm prompt, an OIDC metadata refresh or offering the confirmed switch, is a **separate, unapproved follow-up** that this change does not include; the only way to move the server stays the person's own add and `confirmSwitch` (5.1, 5.2). These are client-side outcomes, so no RFC 9457 type is added.
+
+## Needed in photos-online-search (not edited here)
+
+#815 keeps its text until its own PR; to use this change it needs, in its own PR:
+
+1. Design B5 (`design.md:72`), its table row and the group 6 gate (`tasks.md` :53 `TODO-REQUIRES` and :55) cite `mobile-search-availability-refresh` and become `Requires: mobile-search-availability-refresh groups 1–3`.
+2. Group 6 adopts the names `DiscoveryAvailability`, `DiscoveryIdentity(origin, accountKey)`, the `DiscoveryTrigger` values, `DiscoveryResult.discarded` and `generation`, and `CapabilityAvailability.offered` and `confirmed`; its `refresh_status_is_observable_and_confirmation_is_bound_to_identity_and_cycle` maps to the group 2 confirmation tests.
+3. Its spec's "each identity change" means `accountChange`, `confirmedSwitch` and `sessionReplacement`, and the six triggers are authoritative. "Session replacement or reauthentication" stays one trigger.
+4. It drops "the existing `ServerSwitchRequired` prompt is the only way on" (design row at :95 and the spec scenario "Refresh that would change the server or OpenID link", `spec.md:330`): a refresh only fails, never prompts, mutates or switches.
+5. A foreground return never reuses an old result: Search is `supported` only from that foreground's own round, with at most 2 s of coalescing.
+6. "Stored value" means the in-memory last known value per (origin, account); it is lost on restart.
 
 ## Portability, rollback, SDK
 
-Nothing is written to disk or exported; there is no schema, event or CloudEvent, so no migration. The change is additive Dart API in `stube_core` and `ServerRegistry.fetchDiscovery`; no Rust SDK, module contract or web contract moves, and no WIT mapping applies. Rollback removes the coordinator and its wiring; stored servers are untouched.
+Nothing is written to disk or exported; no schema, event or migration. The change is additive Dart API in `stube_core` plus `ServerRegistry.fetchDiscovery`; no Rust SDK, module contract or web contract moves, and no WIT mapping applies. Rollback removes the coordinator and its wiring; stored servers are untouched.
 
 ## Open decisions (proposed, not approved)
 
-1. **Home of the API**: a separate `DiscoveryAvailability` over a read-only `ServerRegistry.fetchDiscovery` (proposed), against putting state on `ServerRegistry`, which assumes one add or switch at a time (`_accept` doc comment).
-2. **Raw JSON**: read top-level members directly (proposed, works for any capability), against waiting for a generated `Discovery.search` from #815 task 1.3.
-3. **Last known in memory only** (proposed). It is lost on restart, so a launch that cannot reach the server shows `unknown`, never `supported`. Persisting it needs a new file and a stored-server compatibility rule; it would also make #815's "stored value" literal.
-4. **Debounce 15 s and Retry-After cap 10 min** are placeholders. A debounced foreground can reuse a result up to 15 s old.
-5. **A response that omits `public_url` where the stored document had one** counts as failed (proposed, conservative). Servers that never had one stay accepted.
-6. **Abandoned requests** may briefly run beside the new cycle's request; "one in flight" counts only the applicable one.
+1. **Home of the API**: a separate `DiscoveryAvailability` over a read-only fetch (proposed), against state on `ServerRegistry`, which assumes one add or switch at a time (`_accept` doc comment).
+2. **Raw JSON**: read top-level members directly (proposed), against waiting for a generated `Discovery.search` from #815 task 1.3.
+3. **Last known in memory only**, keyed by (origin, account). A cold launch that cannot reach the server shows `unknown`. Persisting it needs a new file and a compatibility rule.
+4. **2 s coalescing window and 10 min Retry-After cap** are placeholders.
+5. **A response that omits `public_url`** where the stored document had one is `serverIdentityChanged` (conservative).
+6. **Default-port leniency** in the comparison rule (explicit `:443` equals none) against `_normalized`'s stricter behavior.
+7. **Abandoned requests** may briefly overlap the new generation's request; "one in flight" counts the applicable one.
 
-Risks: `package:http` clients only *may* return a `BaseResponseWithUrl` (http 1.7.0, `base_response.dart:92`); where one does not, the redirect check degrades to the `public_url` check. The raw capability copy is bounded by the 256 KiB cap.
+Risks: `followRedirects = false` is honoured by `IOClient` (mobile); a client that ignores it would still follow, so the test asserts the flag on the request a `MockClient` receives and the 3xx handling on a mock response, not the platform. The raw capability copy is bounded by the 256 KiB cap.
