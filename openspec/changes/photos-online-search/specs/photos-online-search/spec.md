@@ -355,7 +355,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Foreground joins or supersedes a round
 
 - **WHEN** a foreground arrives no more than 2 seconds after the latest round started, or later than that while a slow round is still in flight
-- **THEN** the first joins the round if it is in flight or, if it has already finished, takes that round's result with no new request, and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
+- **THEN** the first joins the round if it is in flight or, if it has already finished, takes that round's result with no new request, unless it finished `failed(rateLimited)`, which is never reused (only its Retry-After deadline governs: before it nothing is sent, at or after it a fresh request goes out even within 2 s), and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
 
 #### Scenario: Discarded or superseded outcome
 
