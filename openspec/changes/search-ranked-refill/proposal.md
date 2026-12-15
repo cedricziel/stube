@@ -10,10 +10,10 @@ This change **proposes** that fix. It writes no code. Implementation is a later,
 
 ## What Changes
 
-- Ranked pages walk the ranked sequence past authorized candidates whose summary step returns nothing (an `ObjectResolver` today, or a search-only summary source such as the one `photos-online-search` proposes), in doubling rounds, until the page is full and one extra item proves more exist, the sequence ends, or a new `[search] ranked_render_budget` (default 600, range 200–1800) of unshown candidates has been examined. Denied candidates never spend it.
-- The first 200 positions keep today's order where retrieval is exact. Post-filter fusion is untouched (every survivor still scores); prefilter fusion appends deeper candidates after the scored ones. The approximate HNSW path gets one sequence per index state and no first-200 guarantee.
-- The "at most 200 items" ranked cap becomes an explicit cap on items shown across pages. Examination may go deeper than 200 candidates.
-- The sealed ranked cursor keeps its format (hashes of shown items). Refill adds no dependence on denied objects; today's raw `scan_window` crowding in the post-filter path stays as it is.
+- Ranked pages walk the ranked sequence past authorized candidates whose summary step returns nothing (an `ObjectResolver` today, or a search-only summary source such as the one `photos-online-search` proposes), in doubling rounds, until the page is full and any lookahead has rendered, the sequence ends, or a new `[search] ranked_render_budget` (default 600, range 200–1800) of unshown candidates has been examined. Denied candidates never spend it.
+- Where retrieval is exact (lexical, and the exact semantic scan up to distance ties at the cut) the first 200 positions keep today's order. Post-filter fusion is untouched (every survivor still scores); prefilter fusion appends deeper candidates after the scored ones. The approximate HNSW path gets one sequence per index state and no first-200 guarantee.
+- The "at most 200 items" ranked cap becomes an explicit cap on items shown across pages; a page holds `min(limit, 200 − shown)` items.
+- The sealed ranked cursor keeps its format (hashes of shown items). On the prefilter path nothing depends on denied objects. **On the post-filter path the raw `scan_window` is taken before authorization, so reaching rank 201 there depends on how many denied rows rank ahead. That extension of an existing dependence is an unapproved privacy decision (P1 in `design.md`); the post-filter cut stays at 200 until it is decided.**
 - Facets keep today's inputs, `limit` stays at most 100, snippets are built only for page items, and no totals are added.
 
 ## Capabilities
@@ -24,16 +24,16 @@ This change **proposes** that fix. It writes no code. Implementation is a later,
 
 ### Modified Capabilities
 
-- `search`: the ranked-result requirements of `search-and-activity`. The delta spec is ADDED-only (five requirements: refill, order, work bound, the 200-shown cap, no added disclosure), because the target spec is not archived yet and a MODIFIED delta could not archive. It is written against `openspec/changes/search-and-activity/specs/search/spec.md`; this change does not edit that change.
+- `search`: the ranked-result requirements of `search-and-activity`. The delta spec is ADDED-only (requirements: refill, rounds, work bound, order, the 200-shown cap, no exposure, and the gated post-filter reach), because the target spec is not archived yet and a MODIFIED delta could not archive. It is written against `openspec/changes/search-and-activity/specs/search/spec.md`; this change does not edit that change.
 
 ## Impact
 
 - **Owner: core.** This is a fix to existing core behavior in `stube-search` (`kind = "core"`), not a new core capability. The cross-cutting concern it serves is every module whose `ObjectResolver` can omit indexed objects: Files and Music today (`server/crates/stube-files/src/resolvers.rs`, `server/crates/stube-music/src/resolve.rs`), Photos next, through a search-only summary source rather than a resolver (`photos-online-search`).
-- **REST and MCP:** none added or changed. `GET /api/v1/search` and `core_search` both call `search::execute` (`stube/src/search.rs:334`, `core_module.rs:127`), which runs `SearchService::query` and re-resolves the hits. Parity is proved by a test-only case with an omitting resolver (tasks 3.2), not by a new surface. **No OpenAPI change**, so no client regeneration.
+- **REST and MCP:** none added or changed. `GET /api/v1/search` and `core_search` both call `search::execute` (`stube/src/search.rs:334`, `core_module.rs:127`), which runs `SearchService::query` and re-resolves the hits. Parity is proved by a test-only case with an omitting resolver that follows each surface's own cursors (tasks 4.2), not by a new surface. **No OpenAPI change**, so no client regeneration.
 - **Standards:** none apply to ranked refill. Cursors stay sealed and RFC 9457 problems are unchanged.
-- **Smallest implementation boundary:** `server/crates/stube-search/src/{index,rank,config}.rs`, with tests in those files, plus one test-only parity case in `server/crates/stube/tests/parity.rs`. No product-code change outside `stube-search`, no module, SDK, Files, Photos or `stube-testkit` edit, no migration, no gateway change.
-- **Decisions needing approval:** the new `ranked_render_budget` key and default; the amended resolver-cost bound (`design.md` Maxima); the per-path fusion rule (D4); the HNSW trade-off (D5 and Risks); the `photos-online-search` sequencing and pin flip (D9).
-- **Relation to #815:** that proposal describes its R1 fix as `index.rs` only within the existing check budget. This change supersedes that description for the ranked path (D9). It edits nothing there and authorizes no implementation.
+- **Smallest implementation boundary:** `server/crates/stube-search/src/{index,rank,config}.rs`, with tests in those files, plus one test-only parity case in `server/crates/stube/tests/parity.rs` and its fixture in `parity/mod.rs`. No product-code change outside `stube-search`, no module, SDK, Files, Photos or `stube-testkit` edit, no migration, no gateway change.
+- **Decisions needing approval (all unapproved):** P1, the post-filter privacy extension, with options (a) accept, (b) prefilter-only (gives up the outcome for post-filter households) and (c); P2, retrieval cost and a proposed future latency check; the key `ranked_render_budget` and default; the amended resolver-cost bound; the per-path fusion rule; the HNSW trade-off. Precondition: the instance-wide HNSW index and settings stay unchanged. See `design.md`.
+- **Relation to #815:** that proposal describes its R1 fix as `index.rs` only within the existing check budget; that is narrower than verified (D9). This change edits nothing there, assigns no rewrite of its artifacts and authorizes no implementation: the real Photos provider proof and the positive form of its pin are #815's owner's, after refill has landed. Refill groups 1–2 are self-contained with fakes and should land before #815's group 5.
 
 ## Non-goals
 

@@ -2,17 +2,12 @@
 
 ### Requirement: Ranked pages refill past candidates without a summary
 
-A ranked query (`lexical`, `semantic` or `hybrid`) SHALL fill a page from the candidates the caller may view, in rank order, skipping each candidate whose summary step returns no summary and continuing with the next. The summary step is the object resolver or a module's search-only summary source. A candidate the caller may not view SHALL be excluded before the summary step.
+A ranked query (`lexical`, `semantic` or `hybrid`) SHALL fill a page from the candidates the caller may view, in rank order, skipping each candidate whose summary step returns no summary and continuing with the next. The summary step is the object resolver or a module's search-only summary source. A candidate the caller may not view SHALL be excluded before the summary step, and omissions SHALL be judged per caller.
 
 #### Scenario: Eligible result behind 200 omitted candidates
 
-- **WHEN** exactly 201 documents match the query, Alice may view all of them, the resolver omits the best-ranked 200, and no other document matches
+- **WHEN** Alice's visible set fits `prefilter_limit`, exactly 201 documents match the query and she may view all of them, the resolver omits the best-ranked 200, and no other document matches
 - **THEN** the response is 200 with exactly the 201st item and `next_cursor` `null`, and the page never exceeds `limit`
-
-#### Scenario: Same result in the post-filter path
-
-- **WHEN** Carol can view more than `prefilter_limit` objects, exactly 201 documents match and she may view them, the resolver omits the best-ranked 200, and no other document matches
-- **THEN** the response contains exactly the 201st item, with the authorization checks the post-filter path spends today
 
 #### Scenario: Partial page after omissions
 
@@ -34,53 +29,48 @@ A ranked query (`lexical`, `semantic` or `hybrid`) SHALL fill a page from the ca
 - **WHEN** exactly 230 documents match, Alice may view them, the resolver omits the best-ranked 150, `limit` is 20, and the index does not change between requests
 - **THEN** the first page has 20 items and a `next_cursor`, and every page reached by a `next_cursor` holds at least one item
 
-#### Scenario: Search-only summary source omits a candidate
-
-- **WHEN** a module's search-only summary source omits an authorized candidate, for example an asset the caller hid
-- **THEN** the page continues with the next candidate, the omission spends `ranked_render_budget`, and another account's results are unaffected
-
 #### Scenario: Hybrid mode
 
-- **WHEN** the best fused candidates of a hybrid query are omitted by their resolvers
-- **THEN** the page is filled from later fused candidates
+- **WHEN** exactly 205 documents match a hybrid query lexically and all lie within `max_distance`, Alice may view them, and the same 200 documents rank first in both lists and are omitted
+- **THEN** the response contains the other 5 documents in fused order
+
+#### Scenario: Omissions are per caller
+
+- **WHEN** a summary step omits the best-ranked 150 matches for Alice and none for Bob, who may view the same documents
+- **THEN** Bob's pages and budget are the same as when Alice does not search, and Alice's omissions do not change his reach
+
+#### Scenario: Another summary source omits a candidate
+
+- **WHEN** a search-only summary source, in place of a resolver, omits an authorized candidate
+- **THEN** the page continues with the next candidate and the omission spends `ranked_render_budget`
 
 #### Scenario: Nothing omitted
 
 - **WHEN** no candidate on the pages a client reads is omitted
-- **THEN** items, order and `next_cursor` equal those before this requirement, and each page's first summary round receives at most `limit` plus one IDs in total
+- **THEN** items and order equal those before this requirement, `next_cursor` is present exactly when it was, and each page's first summary round receives at most `limit` plus one IDs in total
 
-#### Scenario: REST and MCP return the same page
+#### Scenario: REST and MCP return equivalent pages
 
-- **WHEN** Alice sends the same ranked search over `GET /api/v1/search` and the `core_search` tool while the resolver omits the best-ranked 150 matches, and REST re-resolves the returned hits
-- **THEN** both return the same items and the same `next_cursor`
+- **WHEN** Alice sends the same ranked search over `GET /api/v1/search` and the `core_search` tool while the resolver omits the best-ranked 150 matches, and each follows its own `next_cursor`
+- **THEN** `next_cursor` is present on the same pages on both surfaces and every page has the same item IDs in the same order; wire cursors are never compared, because each seal uses a fresh nonce
 
-### Requirement: Ranked order keeps its first 200 positions
+### Requirement: Ranked pages examine candidates in rounds
 
-Where retrieval is exact, the first 200 positions of a ranked sequence SHALL be in the order ranked results had before this change. Post-filter fusion SHALL score every authorized survivor. Prefilter fusion SHALL score ranks 1 to 200 of each list only and follow them with candidates ranked deeper. The approximate semantic (HNSW) path SHALL yield one sequence per index state and no first-200 guarantee.
+A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SHALL examine no candidate when `need` is 0. Rounds SHALL start at `need` candidates, plus one lookahead candidate only when another page is allowed (`shown + need < 200`), and each later round SHALL double. Examination SHALL stop when the page is full and any lookahead has rendered, when the sequence ends, or when the budget is spent.
 
-#### Scenario: Post-filter scores every survivor
+#### Scenario: The cap leaves no lookahead
 
-- **WHEN** Carol's survivor X is rank 201 in both lists and Y is rank 100 in one list, or Z is semantic rank 5 and lexical rank 300 while W is lexical rank 1 only
-- **THEN** X comes before Y and Z before W, as before this requirement
+- **WHEN** 190 items have been shown and `limit` is 20
+- **THEN** the page holds at most 10 items, its first round examines exactly 10 candidates with no lookahead, `next_cursor` is `null`, and at most 200 items have been shown
 
-#### Scenario: Prefilter scores ranks 1 to 200 only
+#### Scenario: Round sizes
 
-- **WHEN** Alice's candidate P is lexical rank 5 and semantic rank 250, and Q is lexical rank 1 only
-- **THEN** Q comes before P, as before this requirement
-
-#### Scenario: Deeper candidates follow
-
-- **WHEN** exactly 201 documents match a lexical query Alice may view and the resolver omits none
-- **THEN** the 201st is reachable after the first 200
-
-#### Scenario: Approximate vector search
-
-- **WHEN** a household's vectors exceed `exact_scan_max` and a hybrid query pages through omissions
-- **THEN** pages follow one sequence without repeats or skips, and its first 200 positions may differ from before this requirement
+- **WHEN** a request with `limit` 20 and `ranked_render_budget` 600 meets 400 omitted candidates before 20 renderable ones
+- **THEN** its rounds examine 21, 42, 84, 168 and 285 candidates at most, and snippets are built for the 20 renderable items only
 
 ### Requirement: Ranked refill work is bounded
 
-A request SHALL examine at most `[search] ranked_render_budget` unshown candidates (default 600, range 200 to 1800), in rounds that start at `limit` plus one and double, and SHALL stop when the page holds `limit` items and one more renders, the sequence ends, or the budget is spent. An omitted candidate SHALL spend the budget; a candidate the caller may not view SHALL NOT. When the budget is spent first, `next_cursor` SHALL be `null`. Snippets SHALL cover only page items.
+A request SHALL examine at most `[search] ranked_render_budget` unshown candidates (default 600, range 200 to 1800). An omitted candidate SHALL spend the budget; a candidate the caller may not view SHALL NOT. When the budget is spent before the page and its wanted lookahead are complete, `next_cursor` SHALL be `null`. Snippets SHALL cover only page items.
 
 #### Scenario: Budget spent
 
@@ -94,18 +84,27 @@ A request SHALL examine at most `[search] ranked_render_budget` unshown candidat
 
 #### Scenario: Denied candidates do not spend the budget
 
-- **WHEN** `ranked_render_budget` is 200, 300 matches Bob may not view outrank his 5 renderable matches, and no other document matches
-- **THEN** his 5 matches are returned and no denied ID reaches a summary step, in the prefilter and the post-filter path
+- **WHEN** `ranked_render_budget` is 200, 300 matches Bob may not view outrank his 5 renderable matches, his visible set fits `prefilter_limit`, and no other document matches
+- **THEN** his 5 matches are returned and no denied ID reaches a summary step
 
-#### Scenario: Short and default scan windows
+### Requirement: Ranked order keeps its first 200 positions
 
-- **WHEN** Carol is on the post-filter path and exactly 100 denied matches outrank her only eligible match
-- **THEN** the match is missing with `scan_window` 100, as before this requirement, and returned with `scan_window` 500
+Where retrieval is exact (lexical lists, and the exact semantic scan up to distance ties at the cut), the first 200 positions of a ranked sequence SHALL be in the order ranked results had before this change. Post-filter fusion SHALL score every authorized survivor. Prefilter fusion SHALL score ranks 1 to 200 of each list only and follow them with candidates ranked deeper. The approximate semantic (HNSW) path SHALL yield one sequence per index state and no first-200 guarantee.
 
-#### Scenario: Snippets follow rendering
+#### Scenario: Post-filter scores every survivor
 
-- **WHEN** 400 omitted candidates precede 20 renderable ones and `limit` is 20
-- **THEN** snippets are built for those 20 items only
+- **WHEN** Carol's survivor X is rank 201 in both lists and Y is rank 100 in one list, or Z is semantic rank 5 and lexical rank 300 while W is lexical rank 1 only
+- **THEN** X comes before Y and Z before W, as before this requirement
+
+#### Scenario: Prefilter scores ranks 1 to 200 only
+
+- **WHEN** Alice's candidate P is lexical rank 5 and semantic rank 250, and Q is lexical rank 1 only
+- **THEN** Q comes before P, as before this requirement
+
+#### Scenario: Approximate vector search
+
+- **WHEN** a household's vectors exceed `exact_scan_max` and a hybrid query pages through omissions
+- **THEN** pages follow one sequence without repeats or skips, and its first 200 positions may differ from before this requirement
 
 ### Requirement: Ranked results show at most 200 items
 
@@ -116,13 +115,13 @@ A ranked query SHALL show at most 200 items across all pages, and a page SHALL h
 - **WHEN** a ranked query has 300 renderable matches and a client follows `next_cursor` with `limit=100`
 - **THEN** the pages hold 100 and 100 items, and the second page has `next_cursor` `null`
 
-### Requirement: Refill adds no disclosure about omitted or denied objects
+### Requirement: Refill exposes no omitted or denied objects
 
-Refill SHALL add no dependence of items, page length, `next_cursor`, `facets`, `facets_exact` or counts on objects the caller may not view, and SHALL expose no omitted or denied ID, count or position. A ranked cursor SHALL keep its format and hold only hashes of items shown. Where retrieval is exact, facets SHALL be computed over the same candidates as before; no total SHALL be returned.
+Ranked refill SHALL expose no omitted or denied ID, count or position. A ranked cursor SHALL keep its format and hold only hashes of items shown. On the prefilter path the items, page length, `next_cursor`, `facets`, `facets_exact` and counts SHALL NOT depend on objects the caller may not view. Facets SHALL use the same candidates as before, and no total SHALL be returned.
 
-#### Scenario: Denied matches do not change the page
+#### Scenario: Denied matches do not change a prefilter page
 
-- **WHEN** Bob searches a term with exactly 5 matches he may view and 300 further matches he may not, fewer than `scan_window` in total
+- **WHEN** Bob's visible set fits `prefilter_limit` and he searches a term with exactly 5 matches he may view and 300 further matches he may not
 - **THEN** the response, its `next_cursor` and the IDs his summary step receives equal those when the 300 documents do not exist
 
 #### Scenario: Cursor holds only shown items
@@ -130,7 +129,36 @@ Refill SHALL add no dependence of items, page length, `next_cursor`, `facets`, `
 - **WHEN** a client receives `next_cursor` after a page that skipped omitted candidates
 - **THEN** the cursor's payload lists only items shown on earlier pages, and presenting it as another user or with another query is 400 `urn:stube:problem:search:invalid-cursor`
 
-#### Scenario: Facets unchanged by deeper retrieval
+#### Scenario: Hybrid facets stay within the first 200 per list
 
-- **WHEN** a hybrid or semantic-only prefilter query on the exact semantic scan asks for `facets=year` and exactly 300 documents match, and the 250th has a year no earlier document has
-- **THEN** that year is not counted, and `facets` and `facets_exact` equal those before this requirement
+- **WHEN** a hybrid or semantic-only prefilter query on the exact semantic scan asks for `facets=year`, exactly 300 documents match and lie within `max_distance`, and the 250th in every list has a year no earlier document has
+- **THEN** that year is not counted, except for distance ties at the cut, and `facets_exact` is `false`
+
+#### Scenario: Lexical facets stay exact
+
+- **WHEN** a lexical prefilter query asks for `facets=year` over the same 300 documents
+- **THEN** the unique year is counted and `facets_exact` is `true`, as before this requirement
+
+### Requirement: Post-filter ranked refill is limited by the raw scan window
+
+If accepted, post-filter ranked pages SHALL extend their sequence past 200 survivors, limited to the authorized survivors of the top `scan_window` raw rows per list, which are taken before authorization. A candidate beyond that raw window SHALL be unreachable, so its reach depends on how many denied rows rank before it, as the existing post-filter window limit already allows.
+
+#### Scenario: Eligible result behind 200 omitted candidates
+
+- **WHEN** Carol is on the post-filter path, exactly 201 documents match and she may view them, the resolver omits the best-ranked 200, and no other document matches
+- **THEN** the response contains exactly the 201st item
+
+#### Scenario: Denied rows before the scan-window edge
+
+- **WHEN** `scan_window` is 500, 200 authorized candidates her resolver omits are followed by one eligible match E, `k` denied matches rank before them, and no other document matches
+- **THEN** E is returned for `k` 299 and missing for `k` 300
+
+#### Scenario: Short scan window
+
+- **WHEN** `scan_window` is 100 and exactly 100 denied matches outrank Carol's only eligible match
+- **THEN** the match is missing, as before this requirement, and returned with `scan_window` 500
+
+#### Scenario: Denied candidates do not spend the budget
+
+- **WHEN** `ranked_render_budget` is 200 and 300 denied matches outrank Carol's 5 renderable matches, within `scan_window` 500
+- **THEN** her 5 matches are returned and no denied ID reaches a summary step
