@@ -243,7 +243,7 @@ class AppRoot extends StatefulWidget {
 }
 
 /// The state of [AppRoot]; public only so tests can read what it keeps.
-class AppRootState extends State<AppRoot> {
+class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   AppStorage? _storage;
   _Services? _services;
   List<AccountSession> _restoredSessions = const [];
@@ -310,16 +310,51 @@ class AppRootState extends State<AppRoot> {
   @visibleForTesting
   DiscoveryAvailability? get discovery => _services?.discovery;
 
+  /// The identity the coordinator was last bound to, null while it is unbound.
+  DiscoveryIdentity? _discoveryBound;
+  var _discoveryLaunched = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
+    // applied and nothing is left to send.
+    _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _flow.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_services?.discovery.refresh(DiscoveryTrigger.foreground));
+    }
+  }
+
+  /// Binds the coordinator to the account that was just opened; the coordinator starts its own
+  /// round and abandons any earlier one.
+  void _bindDiscovery(AccountSession session) {
+    final services = _services;
+    if (services == null) return;
+    final identity = DiscoveryIdentity(
+      origin: session.server.origin,
+      accountKey: session.record.accountKey,
+    );
+    final trigger = !_discoveryLaunched
+        ? DiscoveryTrigger.launch
+        : identity == _discoveryBound
+        ? DiscoveryTrigger.sessionReplacement
+        : DiscoveryTrigger.accountChange;
+    _discoveryLaunched = true;
+    _discoveryBound = identity;
+    unawaited(services.discovery.bind(identity, trigger: trigger));
   }
 
   /// Holds or releases every competing action. Through the state when the page is open, so what
@@ -535,15 +570,14 @@ class AppRootState extends State<AppRoot> {
     _signedOutAccounts = usable.storage == RestoreStorage.ok
         ? usable.signedOut
         : const [];
-    _show(
-      turn,
-      _route(
-        usable,
-        services.registry,
-        selection,
-        signOutNotice: signOutNotice,
-      ),
+    final page = _route(
+      usable,
+      services.registry,
+      selection,
+      signOutNotice: signOutNotice,
     );
+    _show(turn, page);
+    if (page is _SignedIn && _isCurrent(turn)) _bindDiscovery(page.session);
   }
 
   /// The stored selection, without what cannot be used in this run. A pending server that the
