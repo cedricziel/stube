@@ -17,7 +17,7 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal is large (about 540 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
+This proposal is large (about 550 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
@@ -25,7 +25,7 @@ photos-online-library 3.1 stays as written; this change builds on it. mobile-app
 
 ## Pending user decision
 
-After a 403 or 404 on the current asset, groups 1 to 5 close the viewer, as 3.1 does. Group 6, marked "pending user decision, do not implement until approved", would instead keep it open on an unavailable state with Back and the available Previous and Next. No other group requires it. If it is rejected, delete group 6 and its two pending requirements.
+After a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset, groups 1 to 5 close the viewer, as 3.1 does. Group 6, marked "pending user decision, do not implement until approved", would instead keep it open on an unavailable state with Back and the available Previous and Next. No other group requires it. If it is rejected, delete group 6 and its two pending requirements.
 
 ## Compatibility with photos-online-library 3.1
 

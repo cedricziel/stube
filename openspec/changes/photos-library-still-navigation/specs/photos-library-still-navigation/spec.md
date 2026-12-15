@@ -26,7 +26,7 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 
 #### Scenario: A to B denial quarantines only B
 
-- **WHEN** the person moves from asset A to asset B and B's preview answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **WHEN** the person moves from asset A to asset B and B's preview answers typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** only B is quarantined, A is untouched, and the viewer closes as in 3.1
 
 #### Scenario: Late errors after navigation are inert
@@ -50,17 +50,17 @@ A typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` o
 
 #### Scenario: The current asset is denied
 
-- **WHEN** the current preview answers 403 or 404 `not-found`
+- **WHEN** the current preview answers a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** its bytes and decoded entry are cleared, the asset has no tile, semantics, thumbnail request or reopen action, and the viewer closes
 
 #### Scenario: A neighbor loses access before it opens
 
-- **WHEN** the person activates Next and the sibling's preview answers 403 or 404 `not-found`
+- **WHEN** the person activates Next and the sibling's preview answers a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** that sibling is quarantined and the viewer closes
 
 #### Scenario: External quarantine of the current item
 
-- **WHEN** a grid thumbnail 403 or 404 quarantines the current item while the viewer covers the grid
+- **WHEN** a grid thumbnail typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` quarantines the current item while the viewer covers the grid
 - **THEN** on that frame its bytes, decoded entry, paint and semantics are cleared, pending callbacks are invalidated, and the viewer closes
 
 #### Scenario: Untyped 403 or 404 is retryable
@@ -109,7 +109,7 @@ The viewer SHALL move between the available still photos of the opened asset's m
 
 ### Requirement: Navigation is announced and never depends on a gesture
 
-Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the position label or status; a swipe SHALL NOT move focus.
+Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the position label or status; a swipe SHALL NOT move focus except by that rule.
 
 #### Scenario: Announce the position
 
@@ -125,6 +125,11 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 
 - **WHEN** the person uses Tab, Shift+Tab, Enter and Space
 - **THEN** focus order is Back, the image, Previous, Next, Reset when shown, Enter or Space on a focused control activates it, and the position label, programmatically focusable, is not a tab stop
+
+#### Scenario: A swipe leaves focus where it is
+
+- **WHEN** a swipe moves the viewer, and then a swipe reaches an end so that a focused Next or Previous vanishes
+- **THEN** focus stays where it was, except that the vanishing focused control hands focus to the surviving opposite control or the position label
 
 #### Scenario: Swipe only at 1x
 
@@ -248,16 +253,16 @@ A change of the session generation (the active `AccountSession`), the refresh ge
 
 ### Requirement: Back without navigation restores the exact offset and source tile
 
-When the person opens a still, optionally zooms it, and returns with Back without using Previous or Next while the opened asset is authorized, the Library SHALL keep the exact original scroll offset, which 3.1 already does, and SHALL return focus to the same source tile, which is new. It SHALL retain month data and make no bucket request and no reload of retained thumbnails. The Back target table in design.md decides ties.
+When the person opens a still, optionally zooms it, and returns with Back without a successful Previous, Next or swipe move while the opened asset is authorized, the Library SHALL keep the exact original scroll offset, which 3.1 already does, and SHALL return focus to the same source tile, which is new. It SHALL retain month data and make no bucket request and no reload of retained thumbnails. The Back target table in design.md decides ties.
 
 #### Scenario: Open, zoom and go Back
 
-- **WHEN** the person opens a still, zooms it, and activates Back without using Previous or Next
+- **WHEN** the person opens a still, zooms it, and activates Back without a successful Previous, Next or swipe move
 - **THEN** the Library shows the exact original scroll offset, focus is on the same source tile, and no bucket request or reload of retained thumbnails occurs
 
 ### Requirement: Back after navigation reveals the last-viewed tile
 
-When the person returns with Back after moving, the currently shown item decides, per the Back target table in design.md. If it is authorized, including while loading, rate-limit held or derivative-unavailable, its tile is the target. Visible means inside the viewport excluding app bars and system insets. The Library SHALL keep the offset if the tile is visible, otherwise scroll to the nearest edge within 1dp, then focus the tile.
+When the person returns with Back after a successful Previous, Next or swipe move, the currently shown item decides, per the Back target table in design.md. If it is authorized, including while loading, rate-limit held or derivative-unavailable, its tile is the target. Visible means inside the viewport excluding app bars and system insets. The Library SHALL keep the offset if the tile is visible, otherwise scroll to the nearest edge within 1dp, then focus the tile.
 
 #### Scenario: Back to a visible tile
 
@@ -273,6 +278,11 @@ When the person returns with Back after moving, the currently shown item decides
 
 - **WHEN** variable-height day headings between the viewport and the tile are not yet built
 - **THEN** the reveal re-runs after layout for at most two passes, and when the target or month is invalidated first or the tile is still not visible, focus goes to the safe target below
+
+#### Scenario: A swipe-only move
+
+- **WHEN** the person swipes from A to B and activates Back
+- **THEN** this is case 2 and Back targets B's tile
 
 #### Scenario: A sibling is denied after moving
 
@@ -293,6 +303,11 @@ When the viewer closes without Back, by a session, account, access, refresh-gene
 - **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, accepted-token change without a refresh-generation change, quarantine of the current item or a 401
 - **THEN** keyboard and assistive focus land once on the retained month heading, or on the status or heading region when the heading is gone, or on the reauthentication status for a 401, one neutral announcement is made, and no stale tile is ever focused afterwards, even if a refresh still contains it
 
+#### Scenario: A covering route pops after dismissal
+
+- **WHEN** the viewer was dismissed while another route covered it and that route is later popped
+- **THEN** focus goes once to the current safe target, only if the Library is valid and the top route, and never to the stale source tile
+
 #### Scenario: The safe target is made visible
 
 - **WHEN** the safe target is not visible after dismissal
@@ -300,7 +315,7 @@ When the viewer closes without Back, by a session, account, access, refresh-gene
 
 ### Requirement: Pending user decision, do not implement until approved: an unavailable current asset keeps the viewer open
 
-If approved, a 403 or 404 on the current asset SHALL instead keep the viewer open on an unavailable state with Back and each of Previous and Next that has an available still, announcing "This photo is unavailable" without any position or count. No other requirement depends on this one. An external quarantine of the current item SHALL show the same explicit state after clearing bytes, decoded entry, paint and semantics on that frame.
+If approved, a typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset SHALL instead keep the viewer open on an unavailable state with Back and each of Previous and Next that has an available still, announcing "This photo is unavailable" without any position or count. An external quarantine of the current item SHALL show the same state after clearing its bytes, decoded entry, paint and semantics on that frame.
 
 #### Scenario: Stay open after denial
 
@@ -328,9 +343,9 @@ If the stay-open state is approved, Back while an unavailable item is shown SHAL
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 
-This layer SHALL close on 404 `urn:stube:problem:not-found`. The full viewer of mobile-apps task 20.1 moves on to the next item in its test `deleted_while_open_moves_to_next`. When 20.1 ships it supersedes this layer's behavior and its 2x cap, and it SHALL reconcile this specification in that change rather than diverge silently.
+This layer SHALL close on a typed 404 `urn:stube:problem:not-found`. The full viewer of mobile-apps task 20.1 moves on to the next item in its test `deleted_while_open_moves_to_next`. When 20.1 ships it supersedes this layer's behavior and its 2x cap, and it SHALL reconcile this specification in that change rather than diverge silently.
 
 #### Scenario: Different not-found handling is intentional
 
-- **WHEN** the current asset answers 404 `urn:stube:problem:not-found` in this viewer
+- **WHEN** the current asset answers a typed 404 `urn:stube:problem:not-found` in this viewer
 - **THEN** the viewer closes and does not move on, which differs from the full viewer by design until 20.1 reconciles it
