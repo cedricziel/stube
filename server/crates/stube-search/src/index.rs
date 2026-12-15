@@ -3616,6 +3616,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ranked_page_two_past_the_421st_result_keeps_its_own_snippets() {
+        // 400 omitted notes, then 21 renderable: page one is the first 20 and the 21st is
+        // the lookahead that proves page two exists.
+        let missing = refill_ids(1..=400).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 421, serde_json::json!({})).await;
+        let mut query = refill_query(20, None);
+        let mut pages = Vec::new();
+        let mut snippet_inputs = Vec::new();
+        loop {
+            fixture.authz.listing(refill_listing(421)());
+            let recorder = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let page = crate::query::SNIPPET_INPUT
+                .scope(recorder.clone(), fixture.search(query.clone()))
+                .await;
+            snippet_inputs.push(recorder.lock().unwrap().clone());
+            pages.push(
+                page.items
+                    .iter()
+                    .map(|hit| hit.id.uuid())
+                    .collect::<Vec<_>>(),
+            );
+            let Some(cursor) = page.next_cursor else {
+                break;
+            };
+            assert!(pages.len() < 5, "the cursors never end");
+            query.cursor = Some(cursor);
+        }
+
+        // The 421st appears once, on page two, and nothing is skipped or repeated.
+        assert_eq!(pages, [refill_ids(401..=420), refill_ids(421..=421)]);
+        // Each page builds snippets for its own items only: page one never for the
+        // lookahead, page two never for an item of page one.
+        assert_eq!(snippet_inputs, pages);
+    }
+
+    #[tokio::test]
     async fn ranked_snippets_are_built_only_for_page_items() {
         let missing = refill_ids(1..=400).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
