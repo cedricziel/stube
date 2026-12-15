@@ -1483,6 +1483,17 @@ void main() {
       final viewer = tester.element(find.byType(PhotosLibraryStillPreview));
       final coverFocus = FocusNode();
       addTearDown(coverFocus.dispose);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      final cover = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'covering-route'),
+        builder: (_) => Scaffold(
+          body: Focus(
+            focusNode: coverFocus,
+            autofocus: true,
+            child: const Text('Cover remains visible'),
+          ),
+        ),
+      );
       // An own answer is held, so its viewer never builds an image; a grid row
       // loads one and is checked from the moment the grid denies it.
       var imagesAllowed = dismissal.grid;
@@ -1499,12 +1510,26 @@ void main() {
             reason: 'no viewer image is built before unmount',
           );
         }
-        if (dismissal.covered && !viewerRoute.isCurrent) {
-          expect(coverFocus.hasPrimaryFocus, isTrue);
+      }
+
+      // The cover's autofocus control keeps focus from its push until it pops,
+      // whatever the viewer is doing.
+      void expectCoverFocus() {
+        if (dismissal.covered && cover.isActive && cover.isCurrent) {
+          expect(
+            coverFocus.hasPrimaryFocus,
+            isTrue,
+            reason: 'the cover keeps primary focus until it pops',
+          );
         }
       }
 
-      expectNoViewerImage();
+      void expectFrame() {
+        expectNoViewerImage();
+        expectCoverFocus();
+      }
+
+      expectFrame();
       if (dismissal.moved) {
         expect(
           driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
@@ -1517,23 +1542,12 @@ void main() {
           hasLength(2),
           reason: 'B was requested',
         );
-        expectNoViewerImage();
+        expectFrame();
       }
       final provider = dismissal.grid
           ? await _visibleDecodedPreview(tester)
           : null;
 
-      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-      final cover = MaterialPageRoute<void>(
-        settings: const RouteSettings(name: 'covering-route'),
-        builder: (_) => Scaffold(
-          body: Focus(
-            focusNode: coverFocus,
-            autofocus: true,
-            child: const Text('Cover remains visible'),
-          ),
-        ),
-      );
       if (provider != null) {
         expect(
           PaintingBinding.instance.imageCache.containsKey(provider),
@@ -1548,7 +1562,7 @@ void main() {
         expect(coverFocus.hasPrimaryFocus, isTrue);
         expect(viewerRoute.isActive, isTrue);
         expect(viewerRoute.isCurrent, isFalse, reason: 'the viewer is covered');
-        expectNoViewerImage();
+        expectFrame();
       }
       var quarantined = false;
       void probeQuarantine() {
@@ -1562,10 +1576,10 @@ void main() {
       addTearDown(() => months!.removeListener(probeQuarantine));
       for (var frame = 0; frame < 3; frame++) {
         await tester.pump(const Duration(milliseconds: 50));
-        expectNoViewerImage();
+        expectFrame();
       }
 
-      expectNoViewerImage();
+      expectFrame();
       if (dismissal.grid) {
         imagesAllowed = false;
         await _denyOnGrid(
@@ -1594,18 +1608,21 @@ void main() {
         );
         if (dismissal.grid) {
           await tester.pump();
-          expectNoViewerImage();
+          expectFrame();
         }
       }
       expect(dismissed(), isTrue, reason: 'the viewer route was dismissed');
-      expectNoViewerImage();
+      expectFrame();
       await tester.pump();
       if (!dismissal.covered) {
         // A pop animates out; allowSnapshotting is off, so every frame is checked.
-        expectNoViewerImage();
+        expectFrame();
         await tester.pump(const Duration(milliseconds: 500));
       }
       expect(viewer.mounted, isFalse, reason: 'the viewer element unmounted');
+      expectCoverFocus();
+      await tester.pump();
+      expectCoverFocus();
       expect(viewerRoute.isActive, isFalse);
       if (provider != null) {
         for (var i = 0; i < 40; i++) {
@@ -1656,7 +1673,7 @@ void main() {
         );
         expect(cover.isCurrent, isTrue);
         expect(find.text('Cover remains visible'), findsOneWidget);
-        expect(coverFocus.hasPrimaryFocus, isTrue);
+        expectCoverFocus();
         navigator.pop();
         await tester.pumpAndSettle();
       } else {
