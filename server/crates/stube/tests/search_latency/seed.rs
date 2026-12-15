@@ -144,8 +144,8 @@ const _: () = assert!(DIM + 1 == 65, "ROUNDING_STEPS follows DIM");
 const GAMMA: f64 = ROUNDING_STEPS * UNIT_ROUNDOFF / (1.0 - ROUNDING_STEPS * UNIT_ROUNDOFF);
 pub(crate) const DISTANCE_ERROR: f64 = 2.0 * GAMMA / (1.0 - GAMMA) + 1e-15;
 /// Two distances order the same in pgvector as in exact arithmetic when they differ by more
-/// than `2 * DISTANCE_ERROR`. The marked query scales every gap by at most `1 / 0.9992`
-/// (`1 / sqrt(1 + 16 * MARKER_EPS^2)`), covered by the factor 1.001.
+/// than `2 * DISTANCE_ERROR`. The marked query shrinks every gap to about 0.9992 of its
+/// unmarked value (`1 / sqrt(1 + 16 * MARKER_EPS^2)`); the factor 1.001 covers that.
 pub(crate) const ORDER_GUARD: f64 = 2.0 * DISTANCE_ERROR * 1.001;
 
 /// Resampling attempts per visible document before the corpus is judged too dense.
