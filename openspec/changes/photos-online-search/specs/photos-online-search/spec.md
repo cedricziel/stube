@@ -20,11 +20,6 @@ Photos SHALL declare the `search` capability and contribute one `SearchSource` f
 - **WHEN** a member of another household searches a word that appears only in this household's photo description
 - **THEN** no result is returned for it and its document is never paged for that household
 
-#### Scenario: Pending and failed assets are not indexed
-
-- **WHEN** an asset is `pending` or `failed`, trashed, or a Live Photo clip a still withholds
-- **THEN** no document is submitted or paged for it
-
 ### Requirement: Documents hold only shipped, readable metadata
 
 A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name, camera make, model and lens, English month and year words and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
@@ -84,8 +79,8 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 
 #### Scenario: Denied variant, no other surface is enabled
 
-- **WHEN** a client calls `POST /api/v1/objects/resolve`, `POST /api/v1/shares` or `POST /api/v1/share-links` for such an object, or lists shares, links or activity
-- **THEN** resolve lists the id as not found, creation answers `404` with `urn:stube:problem:not-found`, and listings and activity are unchanged
+- **WHEN** a client calls `POST /api/v1/objects/resolve` or `core_resolve`, `POST /api/v1/shares` or `POST /api/v1/share-links` for such an object, or lists shares, links or activity
+- **THEN** both resolve paths list the id as not found, creation answers `404` with `urn:stube:problem:not-found`, and listings and activity are unchanged
 
 ### Requirement: Photos summaries omit what a caller must not see
 
@@ -139,6 +134,16 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 - **WHEN** a photo is moved to the trash
 - **THEN** its document is removed and a search no longer returns it
 
+#### Scenario: Bulk trash and restore
+
+- **WHEN** a folder or file holding many photos is trashed and later restored
+- **THEN** every affected photo leaves search at once and returns after its batch syncs, in batches of at most 500, with trashed photos hidden at query time before the batch runs
+
+#### Scenario: Existing library
+
+- **WHEN** photos were ingested before this change and no operator reindex has run
+- **THEN** the release prerequisite is a completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, and this change runs none against a live household
+
 #### Scenario: A deleted photo is dropped
 
 - **WHEN** a photo's file is deleted
@@ -179,17 +184,17 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: No matches
 
-- **WHEN** the first page has no items and the Library bucket-list probe returns `200`
-- **THEN** the no-matches state is shown, with no retry for denial
+- **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
+- **THEN** the no-matches state is shown; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
-- **WHEN** the first page has no items and the probe returns `404` with `urn:stube:problem:not-found`
+- **WHEN** the first page has no items and the household modules list has no enabled `photos` item
 - **THEN** the disabled state is shown and no thumbnail request is made
 
 #### Scenario: Denied
 
-- **WHEN** a search or the probe returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`
+- **WHEN** a search returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`, or the probe returns `403`
 - **THEN** the results are cleared, the denied problem is shown and no retry repeats the forbidden request
 
 #### Scenario: Session expired
@@ -199,8 +204,8 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: Transient failure
 
-- **WHEN** a request returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
-- **THEN** a retry for that request is offered, `Retry-After` is honored, and already shown results remain
+- **WHEN** a search or the probe returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
+- **THEN** a retry is offered, `Retry-After` is honored, already shown results remain, and an unconfirmed empty page is never shown as no matches
 
 #### Scenario: Invalid cursor
 
@@ -209,7 +214,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 ### Requirement: Stale and revoked results are cleared
 
-The search screen SHALL clear its results and decoded images and ignore late responses and response bodies as soon as the query changes, the active account changes, access is lost, the session ends, the app returns to the foreground or the person refreshes. A response SHALL be accepted only while its session and generation still match. Results, thumbnails, preview bytes and the query SHALL be kept in memory only.
+The search screen SHALL clear its results and decoded images and ignore late responses and response bodies as soon as the query changes, the active account changes, access is lost, or the session ends, and SHALL revalidate by re-running the retained query from the first page when the app returns to the foreground. A response SHALL be accepted only while its session and generation still match. Results, thumbnails, preview bytes and the query SHALL be kept in memory only.
 
 #### Scenario: New query
 
@@ -236,14 +241,19 @@ The search screen SHALL clear its results and decoded images and ignore late res
 - **WHEN** the person searches, leaves the screen or closes the app
 - **THEN** no query, result, thumbnail, preview or validator is written to durable storage
 
-### Requirement: A result opens in the existing still preview and Back returns to the results
+### Requirement: A still result opens in a single-result preview and Back returns to the results
 
-Opening a result SHALL use the existing account-bound still preview for exactly one still, with no original, video, sharing or adjacent navigation. Back SHALL return to the results with the query, loaded pages, cursor and scroll position retained without refetching and SHALL evict preview bytes and decoded images. A denial of the preview or thumbnail SHALL remove only that asset from the retained results.
+An `image/*` result SHALL open one still in a new single-result preview that reads `preview` through the active account without a `thumb_v`, builds no timeline item, month or count, and offers only Back. Back SHALL return to the results with query, pages, cursor and scroll retained, focus on the opened tile and preview memory evicted. A denial SHALL remove only that asset from the retained results.
+
+#### Scenario: Unsupported tile
+
+- **WHEN** a result's MIME is `video/*`, absent or not `image/*`
+- **THEN** its tile shows the thumbnail with an accessible name stating it is not available here and cannot be activated, so no preview request is made
 
 #### Scenario: Open and return
 
-- **WHEN** a person opens a result and presses Back
-- **THEN** the same query, pages and scroll position are shown without new search or thumbnail requests, and preview bytes are gone
+- **WHEN** a person opens a still result and presses Back
+- **THEN** the same query, pages and scroll position are shown with focus on that tile, without new search or thumbnail requests, and preview bytes are gone
 
 #### Scenario: Denied variant, asset hidden or trashed after the search
 
@@ -262,7 +272,7 @@ Opening a result SHALL use the existing account-bound still preview for exactly 
 
 ### Requirement: Search adds no other surface or inactive control
 
-The search screen SHALL be reached from one active, accessibly named Search action in the Photos Library and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
+The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
 
 #### Scenario: Open and leave search
 
