@@ -105,8 +105,8 @@ void main() {
       withRig((rig) {
         final sender = rig.bind(hostX);
         rig.advance(_sec);
-        final retry = rig.refresh(_T.manualRetry);
         rig.removed.add(hostX);
+        final retry = rig.refresh(_T.manualRetry);
         final early = rig.refresh(_T.foreground);
         expect(
           rig.availability.snapshot.status,
@@ -125,6 +125,37 @@ void main() {
         rig.answerOk(0, hostX);
         rig.flush();
         expect(sender.count, 1);
+      });
+    });
+
+    test('a_manual_retry_older_than_two_seconds_still_joins_a_pending_round_after_the_stored_server_was_removed', () {
+      withRig((rig) {
+        final sender = rig.bind(hostX);
+        rig.advance(const Duration(seconds: 3));
+        rig.removed.add(hostX);
+        final lookups = rig.lookups.length;
+        final requests = rig.requests;
+        final retry = rig.refresh(_T.manualRetry);
+        rig.flush();
+        expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+        expect(rig.requests, requests, reason: 'a join sends nothing');
+        expect(
+          rig.lookups,
+          hasLength(lookups),
+          reason: 'row 2 is before row 6',
+        );
+        expect([sender.count, retry.count], [0, 0]);
+        final late = rig.refresh(_T.foreground);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        expect(rig.requests, requests);
+        rig.flush();
+        for (final o in [sender, retry, late]) {
+          expect(o.count, 1);
+          expect(o.result!.discardReason, DiscoveryDiscard.storedServerChanged);
+        }
+        rig.answerOk(0, hostX);
+        rig.flush();
+        expect([sender.count, retry.count, late.count], [1, 1, 1]);
       });
     });
 
