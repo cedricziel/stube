@@ -330,6 +330,11 @@ Responses SHALL use `{ "items": [...], "next_cursor": ... }`; `limit` defaults t
 - **WHEN** Bob searches a term that matches only Alice's private documents
 - **THEN** the response has no items and `next_cursor` is `null`
 
+#### Scenario: Hidden tail of a browse leaves no trace in cursors
+
+- **WHEN** Bob browses without `query`, his page is full, and only documents hidden, stale, withheld or denied for him follow it until the scan ends
+- **THEN** `next_cursor` is `null`, the same as when no older document exists; when a document he may see follows, `next_cursor` is a string
+
 ### Requirement: Search is exposed at GET /api/v1/search
 
 `GET /api/v1/search` SHALL accept `query`, `type`, `facet.<key>`, `facets`, `mode`, `space`, `updated_after`, `updated_before`, `limit` and `cursor`, and return visible items in rank order. It requires an authenticated principal with a household.
