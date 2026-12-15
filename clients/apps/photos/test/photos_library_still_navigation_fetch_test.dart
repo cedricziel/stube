@@ -98,6 +98,7 @@ class _Host {
   final current = ValueNotifier<PhotosTimelineBucketItem?>(null);
   final ownership = ValueNotifier<int>(0);
   final retryAfters = <DateTime>[];
+  final holds = <DateTime>[];
 
   Future<void> open(PhotosTimelineBucketItem first) async {
     await _tester.pumpWidget(
@@ -125,6 +126,7 @@ class _Host {
           onReauthenticationRequired: () {},
           retryDeadline: () => null,
           onRetryAfter: retryAfters.add,
+          onViewerHold: holds.add,
         ),
       ),
     );
@@ -211,7 +213,7 @@ void main() {
     host.client.lateRateLimits();
     await tester.pump();
     await tester.pump();
-    expect(host.retryAfters, isEmpty, reason: 'a superseded 429 is inert');
+    expect([...host.retryAfters, ...host.holds], isEmpty, reason: 'inert 429');
     expect(tester.takeAnnouncements(), isEmpty);
     expect(find.byType(StubeLoading), findsOneWidget, reason: 'C still loads');
     expect(host.client.inFlight, 1);
@@ -470,12 +472,7 @@ void main() {
     wire.answer(b, 200);
     await settle(tester, done: () => find.byType(Image).evaluate().isNotEmpty);
     await tester.pump(const Duration(seconds: 5));
-    expect(
-      [
-        for (final x in [a, b, c]) wire.count(x),
-      ],
-      [0, 1, 0],
-    );
+    expect(wire.requestedIds, [b.id], reason: 'no neighbour is read ahead');
 
     // Each move reads exactly the asset it lands on, and no other.
     for (final (direction, landed) in [
@@ -496,12 +493,7 @@ void main() {
       );
       expect(wire.requestedIds.length, before + 1, reason: 'no read-ahead');
     }
-    expect(
-      [
-        for (final x in [a, b, c]) wire.count(x),
-      ],
-      [1, 2, 1],
-    );
+    expect(wire.requestedIds, [b.id, c.id, b.id, a.id]);
   });
 
   Future<void> tick(WidgetTester tester, Duration by) async {
