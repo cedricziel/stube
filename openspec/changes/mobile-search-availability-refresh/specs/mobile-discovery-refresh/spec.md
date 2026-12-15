@@ -138,7 +138,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 ### Requirement: A result applies only to the identity and generation that started it
 
-The coordinator alone SHALL issue and compare the generation, incrementing it on every identity trigger. A reply SHALL be applied only if identity, generation and request id still match after the headers, after the body read and before apply; otherwise it is dropped with no state, confirmation or last-known write. Only the current round's reply SHALL read the stored server or unbind. Last-known values are keyed by normalized origin and account key.
+The coordinator alone SHALL issue and compare the generation, incrementing it on every identity trigger. A reply SHALL be applied only if identity, generation and request id still match after the headers, after a current round's body read and before apply; otherwise it is dropped with no state, confirmation or last-known write. Only the current round's reply SHALL read the stored server or unbind. Last-known values are keyed by normalized origin and account key.
 
 #### Scenario: Reply after an account change or session replacement
 
@@ -152,8 +152,8 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: A reply that resolves after another identity is bound
 
-- **WHEN** X's round is in flight with its headers arrived and a streamed body held, or X was removed from the registry, Y is bound with its own round, and X's reply then completes
-- **THEN** the generation check drops it before any registry lookup: `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
+- **WHEN** X's round is in flight, before its headers or with its body streaming, X is removed or replaced and Y is bound with its own round
+- **THEN** with the body streaming it is cancelled and the request aborted in the bind's turn, and no further chunk is consumed or parsed; before the headers a later reply records only its Retry-After and its body is never read; either way `storedNow` is never called, nothing unbinds, X's Retry-After is recorded under X's key, and Y's round completes normally
 
 #### Scenario: The coordinator re-checks after the fetch resolves
 
