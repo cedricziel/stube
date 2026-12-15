@@ -2710,6 +2710,10 @@ mod tests {
     struct RefillLog {
         ids: std::sync::Mutex<Vec<Uuid>>,
         calls: std::sync::Mutex<Vec<(&'static str, usize)>>,
+        /// The account whose resolver calls omit `missing`; every caller's when `None`.
+        omit_for: std::sync::Mutex<Option<stube_sdk::AccountId>>,
+        /// The account and size of each resolver call.
+        callers: std::sync::Mutex<Vec<(Option<stube_sdk::AccountId>, usize)>>,
     }
 
     impl RefillLog {
@@ -2756,7 +2760,7 @@ mod tests {
         fn resolve<'a>(
             &'a self,
             _ctx: &'a ModuleCtx,
-            _scope: &'a TxScope,
+            scope: &'a TxScope,
             ids: &'a [GlobalId],
         ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
             self.seen
@@ -2764,9 +2768,20 @@ mod tests {
                 .unwrap()
                 .extend(ids.iter().map(GlobalId::uuid));
             self.seen.calls.lock().unwrap().push((self.kind, ids.len()));
+            let caller = match scope.actor() {
+                stube_sdk::Actor::Principal(principal) => principal.account_id(),
+                _ => None,
+            };
+            self.seen.callers.lock().unwrap().push((caller, ids.len()));
+            let omitting = self
+                .seen
+                .omit_for
+                .lock()
+                .unwrap()
+                .is_none_or(|account| Some(account) == caller);
             let summaries = ids
                 .iter()
-                .filter(|id| !self.missing.contains(&id.uuid()))
+                .filter(|id| !(omitting && self.missing.contains(&id.uuid())))
                 .map(|id| {
                     ObjectSummary::new(
                         id.clone(),
@@ -3507,6 +3522,97 @@ mod tests {
             refill_calls(&seen),
             [("notes/memo", 11), ("notes/note", 10)]
         );
+    }
+
+    // Omission, callers and hybrid lists (task 2.6).
+
+    #[tokio::test]
+    async fn ranked_refill_treats_a_resolver_omission_as_omitted_and_spends_the_budget() {
+        // `NoteResolver` omits the best 210 of 250 notes: the refill reaches the other 40.
+        let missing = refill_ids(1..=210).into_iter().collect();
+        let fixture = Fixture::with_contributions(contributions(missing)).await;
+        refill_seed(&fixture, 250, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(250), refill_query(20, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [20, 20]);
+        assert_eq!(refill_items(&pages), refill_ids(211..=250));
+
+        // It omits the best 650 of 700: the default budget of 600 is spent on omitted
+        // candidates, so the page is empty and no cursor follows.
+        let missing = refill_ids(1..=650).into_iter().collect();
+        let fixture = Fixture::with_contributions(contributions(missing)).await;
+        refill_seed(&fixture, 700, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(700), refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_omissions_are_per_caller() {
+        let (fixture, seen) =
+            refill_fixture(refill_ids(1..=150).into_iter().collect(), false, |_| {}).await;
+        refill_seed(&fixture, 230, serde_json::json!({})).await;
+        let caller = |uuid: &str| {
+            let account = stube_sdk::AccountId::from_uuid(Uuid::parse_str(uuid).unwrap()).unwrap();
+            let principal = Principal::mint(
+                PrincipalKind::User,
+                Jti::new("search-query-test"),
+                ["core:read", "notes:read"].into_iter().collect::<Scopes>(),
+            )
+            .with_household_id(fixture.household)
+            .with_account_id(account);
+            (account, principal)
+        };
+        let (alice, alice_principal) = caller("00000000-0000-7000-8000-00000000a11c");
+        let (bob, bob_principal) = caller("00000000-0000-7000-8000-0000000000b0");
+        *seen.omit_for.lock().unwrap() = Some(alice);
+        let search = |principal: Principal| {
+            let fixture = &fixture;
+            let seen = &seen;
+            async move {
+                seen.callers.lock().unwrap().clear();
+                fixture.authz.listing(refill_listing(230)());
+                let page = fixture
+                    .service
+                    .query(&principal, refill_query(20, None))
+                    .await
+                    .unwrap();
+                let items: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+                let examined: usize = seen.callers.lock().unwrap().iter().map(|(_, n)| n).sum();
+                (items, examined)
+            }
+        };
+
+        let (items, examined) = search(bob_principal.clone()).await;
+        assert_eq!(items, refill_ids(1..=20));
+        assert_eq!(examined, 21);
+
+        let (items, examined) = search(alice_principal).await;
+        assert_eq!(items, refill_ids(151..=170));
+        assert!(examined > 150 && examined <= 600, "{examined}");
+
+        // Bob's cost does not depend on whether Alice searched before.
+        let (items, examined) = search(bob_principal).await;
+        assert_eq!(items, refill_ids(1..=20));
+        assert_eq!(examined, 21);
+        assert_ne!(alice, bob);
+    }
+
+    #[tokio::test]
+    async fn ranked_hybrid_refills_past_omitted_candidates_in_both_lists() {
+        // 205 notes, all within `max_distance`: the same 200 lead the lexical and the
+        // semantic list and are omitted, so the other 5 are the only renderable ones.
+        let missing = refill_ids(1..=200).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, true, |_| {}).await;
+        refill_seed(&fixture, 205, serde_json::json!({})).await;
+        refill_embed(&fixture, 205, false).await;
+
+        let query = refill_query(20, Some(SearchMode::Hybrid));
+        let pages = refill_pages(&fixture, refill_listing(205), query).await;
+
+        assert_eq!(pages, [(refill_ids(201..=205), None)]);
     }
 
     #[tokio::test]
