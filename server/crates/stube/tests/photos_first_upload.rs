@@ -1,4 +1,11 @@
-//! A household's first uploads over `WebDAV` reach Photos without a re-upload.
+//! A household's first `WebDAV` uploads are eventually extracted and queued for derivation
+//! without a second PUT, through the live `file.created` delivery.
+//!
+//! The PUTs wait until every Photos snapshot backfill lane has finished on the empty
+//! household, so the `photos.files` snapshot cannot carry the files and a lost live event
+//! would leave them without an asset. The claim is eventual extraction plus a derive
+//! enqueue: not zero retries, finished thumbnails, `ready` assets or a visible Library (the
+//! media tools are inert stubs, so derivation never runs).
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
 #[path = "common/inprocess.rs"]
@@ -10,13 +17,13 @@ mod net;
 mod photos_tools;
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use serde_json::Value;
 use stube::config::Sources;
 use stube::server;
 use stube_db::testing::TestDb;
@@ -31,22 +38,23 @@ use tempfile::TempDir;
 use inprocess::{serve, wait_ready};
 use net::closed_port;
 
+const SNAPSHOT_LANE: &str = "photos.files";
+const LIVE_LANE: &str = "photos.files.live";
 const DEADLINE: Duration = Duration::from_secs(60);
-const MONTHS: [&str; 4] = ["July", "August", "September", "October"];
+/// Flat files in the home folder, named after the original household that lost one, with
+/// the EXIF capture month each carries. No share grants exist when they are uploaded.
+const FILES: [(&str, usize); 4] = [
+    ("shared-july", 7),
+    ("shared-june", 6),
+    ("private-may", 5),
+    ("albumonly-april", 4),
+];
 
 fn iterations() -> usize {
     std::env::var("STUBE_FIRST_UPLOAD_ITERATIONS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(1)
-}
-
-/// How long the instance idles between setup and the first upload.
-fn idle() -> Duration {
-    std::env::var("STUBE_FIRST_UPLOAD_IDLE_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map_or(Duration::ZERO, Duration::from_millis)
 }
 
 /// A JPEG whose EXIF capture date is in `month` (7 for July) of 2024.
@@ -174,141 +182,222 @@ async fn household_of(test_db: &TestDb, account: AccountId) -> HouseholdId {
     id
 }
 
-/// Assets that exist with their extraction job finished and a derive job queued for
-/// them, by file name.
-async fn settled(admin: &mut PgConnection, household: HouseholdId) -> Vec<String> {
-    sqlx::query_scalar(
-        "SELECT n.name FROM m_files.nodes n \
-         JOIN m_photos.assets a ON a.household_id = n.household_id AND a.file_id = n.id \
-         WHERE n.household_id = $1 AND n.kind = 'file' \
-           AND EXISTS (SELECT 1 FROM core.jobs j WHERE j.household_id = a.household_id \
-                         AND j.kind = 'photos.extract' AND j.state = 'succeeded' \
-                         AND j.payload->>'asset' = a.id::text \
-                         AND (j.payload->>'content_version')::bigint = a.content_version) \
-           AND EXISTS (SELECT 1 FROM core.jobs d WHERE d.household_id = a.household_id \
-                         AND d.kind = 'photos.derive' AND d.payload->>'asset' = a.id::text) \
-         ORDER BY n.name",
-    )
-    .bind(household)
-    .fetch_all(admin)
-    .await
-    .unwrap()
+/// One JSON object per uploaded file: its `file.created` events, asset row and Photos jobs
+/// with their attempts and errors. Both the assertions and the failure dump read it.
+const FILES_SQL: &str = "SELECT coalesce(jsonb_agg(jsonb_build_object( \
+    'name', n.name, \
+    'events', (SELECT coalesce(jsonb_agg(jsonb_build_object('position', e.position, \
+        'household_position', e.household_position, \
+        'content_version', (e.envelope->'data'->>'content_version')::bigint, \
+        'subject_version', e.envelope->>'subjectversion') ORDER BY e.seq), '[]') \
+      FROM core.events e WHERE e.household_id = n.household_id \
+        AND e.type = 'dev.stube.files.file.created' AND e.subject LIKE '%' || n.id::text), \
+    'asset', (SELECT jsonb_build_object('id', a.id, 'state', a.state, \
+        'error_code', a.error_code, 'content_version', a.content_version) \
+      FROM m_photos.assets a WHERE a.household_id = n.household_id AND a.file_id = n.id), \
+    'jobs', (SELECT coalesce(jsonb_agg(jsonb_build_object('kind', j.kind, 'state', j.state, \
+        'attempt', j.attempt, 'error_code', j.error_code, 'dedup_key', j.dedup_key, \
+        'content_version', (j.payload->>'content_version')::bigint, 'run_at', j.run_at) \
+        ORDER BY j.created_at), '[]') \
+      FROM core.jobs j JOIN m_photos.assets a ON a.id::text = j.payload->>'asset' \
+      WHERE j.household_id = n.household_id AND a.file_id = n.id \
+        AND j.kind IN ('photos.extract', 'photos.derive'))) ORDER BY n.name), '[]') \
+  FROM m_files.nodes n WHERE n.household_id = $1 AND n.kind = 'file'";
+
+/// The household's Photos lanes. `position` and `target` are instance-wide
+/// `core.events.position` values, not `household_position`: stube-jobs `route_batch` seeds
+/// a lane at `position - 1` of its first matching event, and `backfill::start` snapshots at
+/// the household's `max(position)`.
+const LANES_SQL: &str = "SELECT coalesce(jsonb_agg(jsonb_build_object( \
+    'subscriber', subscriber, 'position', position, 'target', target, 'attempt', attempt, \
+    'error_code', error_code, 'backfill_state', backfill_state) ORDER BY subscriber), '[]') \
+  FROM core.event_lanes WHERE household_id = $1 AND subscriber LIKE 'photos%'";
+
+/// The files and lanes as of now.
+async fn observe(admin: &mut PgConnection, household: HouseholdId) -> (Value, Value) {
+    let mut read = async |sql| {
+        sqlx::query_scalar::<_, Value>(sql)
+            .bind(household)
+            .fetch_one(&mut *admin)
+            .await
+            .unwrap()
+    };
+    (read(FILES_SQL).await, read(LANES_SQL).await)
 }
 
-/// Everything needed to tell a lost event from a delayed job, per uploaded file.
-async fn diagnostics(admin: &mut PgConnection, household: HouseholdId) -> String {
-    let mut out = String::new();
-    let files: Vec<(uuid::Uuid, String, i64)> = sqlx::query_as(
-        "SELECT id, name, content_version FROM m_files.nodes \
-         WHERE household_id = $1 AND kind = 'file' ORDER BY name",
-    )
-    .bind(household)
-    .fetch_all(&mut *admin)
-    .await
-    .unwrap();
-    for (file, name, content_version) in files {
-        writeln!(out, "file {name} {file} content_version={content_version}").unwrap();
-        let asset: Option<(uuid::Uuid, String, Option<String>, i64)> = sqlx::query_as(
-            "SELECT id, state, error_code, content_version FROM m_photos.assets \
-             WHERE household_id = $1 AND file_id = $2",
-        )
-        .bind(household)
-        .bind(file)
-        .fetch_optional(&mut *admin)
-        .await
-        .unwrap();
-        writeln!(out, "  asset: {asset:?}").unwrap();
-        let events: Vec<(String, Option<i64>)> = sqlx::query_as(
-            "SELECT type, household_position FROM core.events \
-             WHERE household_id = $1 AND subject LIKE '%' || $2 || '%' ORDER BY seq",
-        )
-        .bind(household)
-        .bind(file.to_string())
-        .fetch_all(&mut *admin)
-        .await
-        .unwrap();
-        writeln!(out, "  events: {events:?}").unwrap();
-        if let Some((asset, ..)) = asset {
-            let jobs: Vec<(String, String, i32, Option<String>, String)> = sqlx::query_as(
-                "SELECT kind, state::text, attempt, error_code, run_at::text FROM core.jobs \
-                 WHERE household_id = $1 AND payload->>'asset' = $2 ORDER BY created_at",
-            )
-            .bind(household)
-            .bind(asset.to_string())
-            .fetch_all(&mut *admin)
-            .await
-            .unwrap();
-            writeln!(
-                out,
-                "  jobs (kind, state, attempt, error, run_at): {jobs:?}"
-            )
-            .unwrap();
+/// Polls until `done` holds for the observation or `limit` passes; returns the last one.
+async fn poll(
+    admin: &mut PgConnection,
+    household: HouseholdId,
+    limit: Duration,
+    done: impl Fn(&Value, &Value) -> bool,
+) -> (Value, Value) {
+    let started = Instant::now();
+    loop {
+        let (files, lanes) = observe(admin, household).await;
+        if done(&files, &lanes) || started.elapsed() >= limit {
+            return (files, lanes);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The snapshot lane exists and no Photos lane is still backfilling.
+fn backfill_finished(lanes: &Value) -> bool {
+    let lanes = lanes.as_array().unwrap();
+    lanes.iter().any(|lane| lane["subscriber"] == SNAPSHOT_LANE)
+        && lanes.iter().all(|lane| lane["backfill_state"] == "none")
+}
+
+/// What is still wrong; empty once every file was extracted and queued for derivation at the
+/// content version its `file.created` event announced, and the live lane passed those events.
+fn problems(files: &Value, lanes: &Value) -> Vec<String> {
+    let files = files.as_array().unwrap();
+    let mut problems = Vec::new();
+    if files.len() != FILES.len() {
+        problems.push(format!(
+            "{} files exist, expected {}",
+            files.len(),
+            FILES.len()
+        ));
+    }
+    let mut last_event = 0;
+    for file in files {
+        let name = &file["name"];
+        let [event] = file["events"].as_array().unwrap().as_slice() else {
+            problems.push(format!("{name}: expected one file.created event"));
+            continue;
+        };
+        let (Some(position), false) = (
+            event["position"].as_i64(),
+            event["household_position"].is_null(),
+        ) else {
+            problems.push(format!("{name}: file.created is not sequenced"));
+            continue;
+        };
+        last_event = last_event.max(position);
+        let asset = &file["asset"];
+        let Some(version) = asset["content_version"].as_i64() else {
+            problems.push(format!("{name}: no asset row"));
+            continue;
+        };
+        if event["content_version"] != asset["content_version"] {
+            problems.push(format!("{name}: event and asset content_version differ"));
+        }
+        let key = format!("extract:{}:{version}", asset["id"].as_str().unwrap());
+        let has = |kind: &str, state: Option<&str>, dedup: Option<&str>| {
+            file["jobs"].as_array().unwrap().iter().any(|job| {
+                job["kind"] == kind
+                    && job["content_version"].as_i64() == Some(version)
+                    && state.is_none_or(|state| job["state"] == state)
+                    && dedup.is_none_or(|dedup| job["dedup_key"] == dedup)
+            })
+        };
+        if !has("photos.extract", Some("succeeded"), Some(&key)) {
+            problems.push(format!("{name}: no succeeded {key} job"));
+        }
+        if !has("photos.derive", None, None) {
+            problems.push(format!(
+                "{name}: no derive job at content_version {version}"
+            ));
         }
     }
-    let lanes: Vec<(String, i64, i64, i32, Option<String>)> = sqlx::query_as(
-        "SELECT subscriber, position, target, attempt, error_code FROM core.event_lanes \
-         WHERE household_id = $1 AND subscriber LIKE 'photos%' ORDER BY subscriber",
+    let live = lanes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lane| lane["subscriber"] == LIVE_LANE);
+    match live {
+        None => problems.push(format!("no {LIVE_LANE} lane")),
+        Some(lane) => {
+            if lane["position"].as_i64() < Some(last_event) || lane["position"] != lane["target"] {
+                problems.push(format!(
+                    "{LIVE_LANE} has not passed event position {last_event}"
+                ));
+            }
+            if !lane["error_code"].is_null() || lane["attempt"] != 0 {
+                problems.push(format!("{LIVE_LANE} has an error or a pending attempt"));
+            }
+        }
+    }
+    problems
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "the per-round table is read with --nocapture"
+)]
+async fn round(index: usize) {
+    let test_db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (running, cold) = cold_start(&test_db, &dir).await;
+    let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+
+    let (_, before) = poll(
+        &mut admin,
+        cold.household,
+        Duration::from_secs(30),
+        |_, lanes| backfill_finished(lanes),
     )
-    .bind(household)
-    .fetch_all(&mut *admin)
+    .await;
+    assert!(
+        backfill_finished(&before),
+        "the backfill never finished: {before:#}"
+    );
+
+    let (addr, basic) = (cold.addr.clone(), cold.basic.clone());
+    let statuses = tokio::task::spawn_blocking(move || {
+        FILES.map(|(name, month)| {
+            put(
+                &addr,
+                &format!("/dav/files/home/{name}.jpg"),
+                &basic,
+                &photo(month),
+            )
+        })
+    })
     .await
     .unwrap();
-    writeln!(
-        out,
-        "photos lanes (subscriber, position, target, attempt, error): {lanes:?}"
-    )
-    .unwrap();
-    out
+    assert_eq!(statuses, [201; 4], "the first PUTs create the files");
+
+    let started = Instant::now();
+    let (files, lanes) = poll(&mut admin, cold.household, DEADLINE, |files, lanes| {
+        problems(files, lanes).is_empty()
+    })
+    .await;
+    let remaining = problems(&files, &lanes);
+    assert!(
+        remaining.is_empty(),
+        "a first upload was not extracted and queued for derivation within {:?} of its single \
+         PUT, with the snapshot backfill finished before it.\nproblems: {remaining:#?}\n\
+         lanes before the PUTs: {before:#}\nlanes now: {lanes:#}\nfiles: {files:#}",
+        started.elapsed()
+    );
+    let positions: Vec<_> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["events"][0]["position"].clone())
+        .collect();
+    let live = lanes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lane| lane["subscriber"] == LIVE_LANE)
+        .unwrap();
+    eprintln!(
+        "round {index}: settled in {:?}; file.created positions {positions:?}; live lane {}/{}",
+        started.elapsed(),
+        live["position"],
+        live["target"]
+    );
+    admin.close().await.unwrap();
+    running.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn first_uploads_on_a_cold_instance_all_become_assets_without_reupload() {
-    for round in 0..iterations() {
-        let test_db = TestDb::new().await.unwrap();
-        let dir = TempDir::new().unwrap();
-        let (running, cold) = cold_start(&test_db, &dir).await;
-        tokio::time::sleep(idle()).await;
-        let addr = cold.addr.clone();
-        let basic = cold.basic.clone();
-
-        let statuses = tokio::task::spawn_blocking(move || {
-            MONTHS
-                .iter()
-                .enumerate()
-                .map(|(index, month)| {
-                    put(
-                        &addr,
-                        &format!("/dav/files/home/{month}.jpg"),
-                        &basic,
-                        &photo(7 + index),
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-        .unwrap();
-        assert_eq!(statuses, [201; 4], "round {round}: first PUTs create files");
-
-        let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
-        let started = Instant::now();
-        let mut names = Vec::new();
-        while started.elapsed() < DEADLINE {
-            names = settled(&mut admin, cold.household).await;
-            if names.len() == MONTHS.len() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let mut expected: Vec<String> = MONTHS.iter().map(|m| format!("{m}.jpg")).collect();
-        expected.sort();
-        assert_eq!(
-            names,
-            expected,
-            "round {round}: after {:?} without re-upload\n{}",
-            started.elapsed(),
-            diagnostics(&mut admin, cold.household).await
-        );
-        admin.close().await.unwrap();
-        running.shutdown().await.unwrap();
+async fn first_uploads_after_the_backfill_are_extracted_via_live_delivery_without_reupload() {
+    for index in 0..iterations() {
+        round(index).await;
     }
 }
