@@ -985,12 +985,14 @@ void main() {
           (true, true),
         ]) {
           final label = '$cause moved=$moved covered=$covered';
+          final semantics = tester.ensureSemantics();
           final rig = _Rig(tester);
           final session = await rig.session('cause');
           await rig.mount(session);
           final old = await rig.open(_a, moved: moved);
           final item = rig.current;
           if (covered) await rig.cover('c1');
+          rig.said();
           switch (cause) {
             case 'session' || 'account':
               final next = await rig.session(
@@ -1017,11 +1019,24 @@ void main() {
           await tester.pumpAndSettle();
           if (covered) {
             rig.expectNoTarget(label);
+            expect(rig.said(), isEmpty, reason: '$label: silent while covered');
             await rig.uncover('c1');
           }
           final status = cause == 'access' || cause == 'unauthenticated';
           rig.expectSafeTarget(status ? _region : _heading, label);
           expect(old.canRequestFocus, isFalse, reason: label);
+          final unauthenticated = cause == 'unauthenticated';
+          expect(
+            rig.said(),
+            unauthenticated ? isEmpty : ['Preview closed'],
+            reason: '$label: exactly one neutral announcement, none after 401',
+          );
+          if (unauthenticated) {
+            expectLiveNotice(tester, 'Sign in again to view your library.');
+          }
+          await tester.pump(const Duration(seconds: 2));
+          expect(rig.said(), isEmpty, reason: '$label: nothing repeats');
+          semantics.dispose();
           await tester.pumpWidget(const SizedBox());
         }
       },
@@ -1066,6 +1081,7 @@ void main() {
         final first = await rig.session('invalid');
         await rig.mount(first, keyed: keyed);
         await rig.open(_a);
+        rig.said();
         if (keyed) {
           // The old Library is disposed; the new one is not the dismissed one.
           await tester.pumpWidget(
@@ -1081,6 +1097,7 @@ void main() {
         await tester.pumpWidget(rig.app(first, keyed: keyed));
         await tester.pump(const Duration(seconds: 2));
         rig.expectNoTarget('keyed=$keyed: now or later');
+        expect(rig.said(), isEmpty, reason: 'keyed=$keyed: silent throughout');
         await tester.pumpWidget(const SizedBox());
       }
     },
