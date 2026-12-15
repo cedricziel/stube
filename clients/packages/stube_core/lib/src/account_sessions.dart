@@ -391,11 +391,13 @@ class AccountSessions {
   /// a re-sign-in in the same browser session shares). A failed revocation
   /// changes nothing locally. When [isCurrent] is supplied, adoption checks
   /// that the owning attempt remains current before writes and rolls back if
-  /// it ends before the account commit completes.
+  /// it ends before the account commit completes. [onCommitAccepted] is
+  /// notified at the irrevocable commit boundary, before journal cleanup.
   Future<AdoptResult> adopt(
     Server server,
     SignInSucceeded result, {
     bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async {
     bool current() => isCurrent?.call() ?? true;
 
@@ -415,9 +417,10 @@ class AccountSessions {
     var earlierMarker = false;
     var began = false;
     var markerLeft = false;
+    var tokenCommitAccepted = false;
     AccountRecord? previous;
-    final TokenManager tokens;
-    final String? priorToken;
+    late final TokenManager tokens;
+    String? priorToken;
     try {
       tokens = _manager(
         origin,
@@ -476,23 +479,40 @@ class AccountSessions {
           },
         ),
         isCurrent: current,
+        onCommitAccepted: () async {
+          tokenCommitAccepted = true;
+          await onCommitAccepted?.call();
+        },
       );
     } on AdoptRefused catch (refused) {
-      return AdoptFailed(switch (refused.problem) {
-        AdoptProblem.noRefreshToken => AdoptFailure.noRefreshToken,
-        AdoptProblem.invalidAccount => AdoptFailure.invalidAccount,
-        AdoptProblem.accountLocked => AdoptFailure.accountLocked,
-        AdoptProblem.lockUnavailable ||
-        AdoptProblem.secretStoreUnavailable => AdoptFailure.storageUnavailable,
-        AdoptProblem.abandoned => AdoptFailure.abandoned,
-        _ => AdoptFailure.inconsistent,
-      });
+      if (tokenCommitAccepted) {
+        // TokenManager calls the acceptance hook only after the account record
+        // and secret are committed. A later cleanup or lock-release error
+        // cannot undo that state or leave the caller without its live session.
+        markerLeft = true;
+      } else {
+        return AdoptFailed(switch (refused.problem) {
+          AdoptProblem.noRefreshToken => AdoptFailure.noRefreshToken,
+          AdoptProblem.invalidAccount => AdoptFailure.invalidAccount,
+          AdoptProblem.accountLocked => AdoptFailure.accountLocked,
+          AdoptProblem.lockUnavailable || AdoptProblem.secretStoreUnavailable =>
+            AdoptFailure.storageUnavailable,
+          AdoptProblem.abandoned => AdoptFailure.abandoned,
+          _ => AdoptFailure.inconsistent,
+        });
+      }
     } on Object {
-      // Before the journal exists nothing was written: not a half-saved
-      // sign-in, just storage that cannot be used.
-      return AdoptFailed(
-        began ? AdoptFailure.accountNotSaved : AdoptFailure.storageUnavailable,
-      );
+      if (tokenCommitAccepted) {
+        markerLeft = true;
+      } else {
+        // Before the journal exists nothing was written: not a half-saved
+        // sign-in, just storage that cannot be used.
+        return AdoptFailed(
+          began
+              ? AdoptFailure.accountNotSaved
+              : AdoptFailure.storageUnavailable,
+        );
+      }
     }
     final session = AccountSession(
       record: record,

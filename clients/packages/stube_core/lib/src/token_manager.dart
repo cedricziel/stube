@@ -197,7 +197,9 @@ class TokenManager {
   /// `lockTimeout`, or the keystore cannot be read; [AdoptProblem.rollbackFailed]
   /// when the rollback itself failed, which leaves the state as it is. When
   /// [isCurrent] is supplied, it is checked through commit; an abandoned
-  /// attempt restores the prior token and account state.
+  /// attempt restores the prior token and account state. [onCommitAccepted]
+  /// runs after that final current check and durable account commit, before
+  /// journal cleanup and lock release. Once called, adoption is irrevocable.
   Future<String?> adoptWith(
     TokenSet tokens,
     SignedInAccount account, {
@@ -205,6 +207,7 @@ class TokenManager {
     required AdoptSteps steps,
     Duration? lockTimeout,
     bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async {
     bool current() => isCurrent?.call() ?? true;
 
@@ -290,12 +293,22 @@ class TokenManager {
         await _end(steps, committed: false);
         rethrow;
       }
-      await _end(steps, committed: true);
+      // From this point the account record and refresh token are committed.
+      // Tell the owning flow before journal cleanup or lock release can await,
+      // so dismissal cannot leave durable credentials without an active app
+      // session.
+      try {
+        await onCommitAccepted?.call();
+      } on Object {
+        // The durable commit cannot be rolled back after acceptance. The
+        // caller's notification is best-effort; adoption must still complete.
+      }
       _accessToken = tokens.accessToken;
       _serverConfirmedRevocation = false;
       _expiresAt = tokens.expiresAt;
       _household =
           account.household ?? unverifiedClaim(tokens.accessToken, 'hh');
+      await _end(steps, committed: true);
       return prior;
     } finally {
       await lock.release();
