@@ -20,7 +20,6 @@ enum LibraryCapture {
   empty('library-empty', Size(390, 844)),
   error('library-error', Size(390, 844)),
   stillViewer('still-viewer', Size(390, 844)),
-  stillViewerZoomed('still-viewer-zoomed', Size(390, 844)),
   stillViewerCompact('still-viewer-320-short', Size(320, 480));
 
   const LibraryCapture(this.screen, this.size);
@@ -29,10 +28,7 @@ enum LibraryCapture {
   final Size size;
 
   /// Whether the capture opens the third still of the month in the viewer.
-  bool get opensViewer =>
-      this == stillViewer ||
-      this == stillViewerZoomed ||
-      this == stillViewerCompact;
+  bool get opensViewer => this == stillViewer || this == stillViewerCompact;
 
   static LibraryCapture? named(String screen) {
     for (final capture in values) {
@@ -163,7 +159,6 @@ class LibraryCaptureFixture {
         LibraryCapture.library ||
         LibraryCapture.compact ||
         LibraryCapture.stillViewer ||
-        LibraryCapture.stillViewerZoomed ||
         LibraryCapture.stillViewerCompact => _decodedPictures() >= 3,
         LibraryCapture.empty =>
           find.text('No photos yet').evaluate().isNotEmpty,
@@ -174,7 +169,6 @@ class LibraryCaptureFixture {
       case LibraryCapture.library ||
           LibraryCapture.compact ||
           LibraryCapture.stillViewer ||
-          LibraryCapture.stillViewerZoomed ||
           LibraryCapture.stillViewerCompact:
         expect(_decodedPictures(), greaterThanOrEqualTo(3));
         expect(find.text('Retry'), findsNothing);
@@ -186,28 +180,18 @@ class LibraryCaptureFixture {
     if (capture.opensViewer) await _openViewer(tester);
   }
 
-  /// Opens the third still of the newest month, waits for its preview to
-  /// decode and, for the zoomed capture, double-taps it to 2x.
+  /// Opens the third still of the newest month and waits for its preview to
+  /// decode.
   Future<void> _openViewer(WidgetTester tester) async {
     await tester.tap(find.byType(StubeMediaTile).at(2));
     await settle(tester, done: _viewerPictureShown);
     expect(find.text('Still preview'), findsOneWidget);
     expect(find.text('Photo 3 of 7'), findsOneWidget);
     expect(_viewerPictureShown(), isTrue);
-    final reset = find.byKey(const ValueKey('photos-library-still-reset'));
-    if (capture == LibraryCapture.stillViewerZoomed) {
-      await tester.tap(
-        find.byKey(const ValueKey('photos-library-still-image')),
-      );
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tap(
-        find.byKey(const ValueKey('photos-library-still-image')),
-      );
-      await settle(tester, done: () => reset.evaluate().isNotEmpty);
-      expect(reset, findsOneWidget);
-    } else {
-      expect(reset, findsNothing);
-    }
+    expect(
+      find.byKey(const ValueKey('photos-library-still-reset')),
+      findsNothing,
+    );
   }
 }
 

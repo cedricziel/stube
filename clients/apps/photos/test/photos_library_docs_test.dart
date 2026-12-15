@@ -6,17 +6,12 @@ const _screens = [
   'library',
   'library-320-short',
   'still-viewer',
-  'still-viewer-zoomed',
   'still-viewer-320-short',
   'library-empty',
   'library-error',
 ];
 
-const _arial = [
-  'still-viewer',
-  'still-viewer-zoomed',
-  'still-viewer-320-short',
-];
+const _arial = ['still-viewer', 'still-viewer-320-short'];
 final _dejavu = _screens.where((screen) => !_arial.contains(screen)).toSet();
 
 void main() {

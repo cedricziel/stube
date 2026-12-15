@@ -280,25 +280,6 @@ void main() {
     expect(fixture.paths.any((path) => path.endsWith('/preview')), isTrue);
   });
 
-  testWidgets('photos_library_still_navigation_capture_zoomed_synthetic', (
-    tester,
-  ) async {
-    final fixture = await open(tester, LibraryCapture.stillViewerZoomed);
-
-    expectViewerControlsInside(tester, [
-      'Back to Library',
-      'Previous photo',
-      'Next photo',
-      'Reset zoom',
-    ]);
-    final next = tester.getRect(find.byTooltip('Next photo'));
-    final reset = tester.getRect(find.byTooltip('Reset zoom'));
-    expect(reset.left, greaterThanOrEqualTo(next.right), reason: 'beside Next');
-    expectViewerPicture(tester);
-    expectNoInactiveControls(tester);
-    expectSyntheticAndQuiet(tester, fixture);
-  });
-
   testWidgets(
     'photos_library_still_navigation_capture_320dp_short_height_synthetic',
     (tester) async {

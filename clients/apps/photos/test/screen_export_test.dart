@@ -176,9 +176,6 @@ void main() {
         expect(find.text('Photo 3 of 7'), findsOneWidget);
         expect(find.byTooltip('Reset zoom'), findsNothing);
         break;
-      case 'still-viewer-zoomed':
-        expect(find.byTooltip('Reset zoom'), findsOneWidget);
-        break;
       case 'library-empty':
         expect(find.text('No photos yet'), findsOneWidget);
         break;

@@ -37,8 +37,6 @@ Tap a photo to open a still preview. Videos do not open. The viewer loads screen
 - Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Double-tap again to go back to 1x.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
-![The still preview zoomed to 2x, with the Reset zoom button beside Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-zoomed.png)
-
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
 
 ![The still preview on a 320 dp wide, short screen with Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
@@ -97,10 +95,10 @@ for screen in library library-320-short library-empty library-error; do
 done
 ```
 
-The three still preview images (`still-viewer.png`, `still-viewer-zoomed.png` and `still-viewer-320-short.png`) were rendered on a Mac with the system Arial, because `PHOTOS_SCREEN_EXPORT_FONT` was not set:
+The two still preview images (`still-viewer.png` and `still-viewer-320-short.png`) were rendered on a Mac with the system Arial, because `PHOTOS_SCREEN_EXPORT_FONT` was not set:
 
 ```sh
-for screen in still-viewer still-viewer-zoomed still-viewer-320-short; do
+for screen in still-viewer still-viewer-320-short; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
@@ -108,4 +106,4 @@ done
 
 Each loop writes one PNG per screen into `/tmp/photos-library-captures`. Leave out `PHOTOS_SCREEN_EXPORT_FONT` on a Mac to use the system Arial, or point it at any TrueType file on another system. Text widths differ slightly between DejaVu Sans and Arial, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp, at 320 dp short and zoomed, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
