@@ -2648,6 +2648,426 @@ mod tests {
         assert_eq!(page.next_cursor, None);
     }
 
+    // search-ranked-refill group 1: baselines for the ranked path. Notes are
+    // `object(1)`, `object(2)`, ...; with identical text the lexical rank of
+    // `object(n)` is `n`, because `updated_at` falls as `n` rises.
+
+    type RefillSeen = Arc<std::sync::Mutex<Vec<Uuid>>>;
+
+    /// One page of a walk: the item ids and the next cursor.
+    type RefillPage = (Vec<Uuid>, Option<String>);
+
+    /// The 200 items of a hybrid post-filter query over `refill_seed(300)` and
+    /// `refill_embed(300, true)`: reciprocal rank fusion over the lexical ranks `n` and the
+    /// semantic ranks `7n mod 300 + 1`, every survivor scored. Derived by evaluating
+    /// `rank::fuse`'s `f32` arithmetic and tie-breaks outside Rust.
+    #[rustfmt::skip]
+    const POST_FILTER_HYBRID_GOLDEN: [u128; 200] = [
+        1, 2, 3, 4, 43, 5, 6, 44, 7, 8, 86, 45, 9, 10, 46, 11, 87, 129, 12, 47, //
+        13, 14, 88, 172, 48, 15, 130, 300, 16, 49, 215, 89, 17, 173, 18, 50, 258, 131, 19, 90, //
+        51, 20, 216, 21, 132, 174, 52, 22, 91, 259, 23, 53, 24, 217, 92, 133, 25, 54, 175, 26, //
+        55, 27, 260, 93, 134, 28, 56, 218, 29, 176, 94, 30, 57, 31, 135, 261, 58, 95, 32, 219, //
+        177, 33, 59, 34, 136, 96, 60, 35, 262, 36, 61, 178, 97, 220, 37, 137, 62, 38, 98, 39, //
+        63, 179, 40, 138, 263, 64, 221, 99, 41, 65, 42, 139, 100, 180, 66, 264, 222, 67, 101, 140, //
+        68, 181, 102, 69, 141, 223, 265, 70, 103, 182, 71, 142, 104, 72, 224, 266, 73, 105, 183, 143, //
+        74, 106, 75, 225, 144, 184, 76, 267, 107, 77, 108, 145, 78, 185, 226, 109, 79, 268, 146, 80, //
+        110, 186, 227, 81, 147, 111, 82, 269, 187, 83, 112, 148, 228, 84, 113, 85, 149, 188, 270, 114, //
+        229, 150, 115, 189, 271, 116, 151, 230, 190, 117, 152, 118, 272, 231, 191, 153, 119, 120, 154, 192,
+    ];
+
+    /// A resolver for `notes/note` that omits `missing` and records every id it is asked for.
+    struct RefillResolver {
+        missing: Arc<BTreeSet<Uuid>>,
+        seen: RefillSeen,
+    }
+
+    impl ObjectResolver for RefillResolver {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn resolve<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(ids.iter().map(GlobalId::uuid));
+            let summaries = ids
+                .iter()
+                .filter(|id| !self.missing.contains(&id.uuid()))
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        format!("Note {}", id.uuid()),
+                        "note",
+                        at(),
+                        format!("/notes/{}", id.uuid()),
+                    )
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    /// An embedder for `clip-vit-b32` that always asks for the vector `[1, 0, 0, 0]`.
+    struct RefillEmbedder;
+
+    impl QueryEmbedder for RefillEmbedder {
+        fn space(&self) -> EmbeddingSpace {
+            EmbeddingSpace::new("clip-vit-b32", 4, 0.3)
+        }
+
+        fn embed_query<'a>(
+            &'a self,
+            _text: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<f32>, SearchError>> {
+            Box::pin(async { Ok(vec![1.0, 0.0, 0.0, 0.0]) })
+        }
+    }
+
+    /// The `Notes` module with a recording resolver and, optionally, a query embedder.
+    struct RefillNotes {
+        missing: Arc<BTreeSet<Uuid>>,
+        seen: RefillSeen,
+        embedder: bool,
+    }
+
+    impl Module for RefillNotes {
+        fn manifest(&self) -> Manifest {
+            Notes::new(BTreeSet::new()).manifest()
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                SearchSource::new("notes/note", Arc::new(NoDocuments)).space(EmbeddingSpace::new(
+                    "clip-vit-b32",
+                    4,
+                    0.3,
+                )),
+            );
+            c.add(
+                AuthzTypeDef::new("note")
+                    .permission("view", Vec::<&str>::new())
+                    .visibility("view"),
+            );
+            c.add::<Box<dyn ObjectResolver>>(Box::new(RefillResolver {
+                missing: self.missing.clone(),
+                seen: self.seen.clone(),
+            }));
+            if self.embedder {
+                c.add::<Box<dyn QueryEmbedder>>(Box::new(RefillEmbedder));
+            }
+            Ok(())
+        }
+    }
+
+    /// A cursor service that seals without a nonce, so tests can compare payloads, and
+    /// binds principal, operation and query fingerprint the way the real one does.
+    struct RefillCursors;
+
+    impl Cursors for RefillCursors {
+        fn seal(
+            &self,
+            principal: &Principal,
+            op: &str,
+            query_fp: [u8; 32],
+            keyset: &serde_json::Value,
+        ) -> Result<String, Problem> {
+            Ok(serde_json::json!({
+                "principal": principal,
+                "op": op,
+                "fp": query_fp.to_vec(),
+                "keyset": keyset,
+            })
+            .to_string())
+        }
+
+        fn open(
+            &self,
+            principal: &Principal,
+            op: &str,
+            query_fp: [u8; 32],
+            cursor: &str,
+        ) -> Result<serde_json::Value, Problem> {
+            let sealed: serde_json::Value =
+                serde_json::from_str(cursor).map_err(|_| crate::cursor::invalid_cursor())?;
+            let bound = sealed["principal"] == serde_json::json!(principal)
+                && sealed["op"] == op
+                && sealed["fp"] == serde_json::json!(query_fp.to_vec());
+            if bound {
+                Ok(sealed["keyset"].clone())
+            } else {
+                Err(crate::cursor::invalid_cursor())
+            }
+        }
+    }
+
+    /// The contributions of `RefillNotes`.
+    fn refill_contributions(
+        missing: BTreeSet<Uuid>,
+        seen: &RefillSeen,
+        embedder: bool,
+    ) -> AllContributions {
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(RefillNotes {
+                missing: Arc::new(missing),
+                seen: seen.clone(),
+                embedder,
+            }))
+            .unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        validators
+            .register::<Box<dyn QueryEmbedder>>(Box::new(crate::spaces::QueryEmbedderValidator))
+            .unwrap();
+        contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions
+    }
+
+    /// A migrated household whose service seals cursors through `RefillCursors` and uses
+    /// the default configuration, with no response floor, after `tune` changed it.
+    async fn refill_fixture(
+        missing: BTreeSet<Uuid>,
+        embedder: bool,
+        tune: impl FnOnce(&mut SearchConfig),
+    ) -> (Fixture, RefillSeen) {
+        let seen = RefillSeen::default();
+        let contributions = refill_contributions(missing, &seen, embedder);
+        let authz = Arc::new(crate::testing::Grants::default());
+        let test_db = TestDb::with_max_connections(5).await.unwrap();
+        migrate(
+            test_db.db(),
+            &[
+                stube_db::core_migrations(),
+                stube_jobs::migrations(),
+                crate::migrations(),
+            ],
+        )
+        .await
+        .unwrap();
+        let household = Households::new(test_db.db().clone())
+            .create("home")
+            .await
+            .unwrap()
+            .id;
+        let contributions = Arc::new(contributions);
+        let mut registry = KindRegistry::from_contributions(&contributions, |_| true);
+        registry.register(
+            CORE_ID,
+            JobKind::new(SEARCH_INDEX_JOB, Arc::new(Noop)).lease(Duration::from_secs(30)),
+        );
+        let mut config = SearchConfig {
+            post_filter_floor_ms: 0,
+            ..SearchConfig::default()
+        };
+        tune(&mut config);
+        let service = Arc::new(
+            SearchService::new(
+                test_db.db().clone(),
+                Arc::new(registry),
+                &contributions,
+                &SharedMetrics::default(),
+                &config,
+                authz.clone(),
+                Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
+            )
+            .with_query_services(contributions, Arc::new(RefillCursors)),
+        );
+        let principal = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("search-query-test"),
+            ["core:read", "notes:read"].into_iter().collect::<Scopes>(),
+        )
+        .with_household_id(household);
+        register_query_context(&service);
+        let fixture = Fixture {
+            test_db,
+            service,
+            household,
+            authz,
+            principal,
+        };
+        (fixture, seen)
+    }
+
+    /// Indexes `count` notes titled `alpha` with `facets`.
+    async fn refill_seed(fixture: &Fixture, count: i32, facets: serde_json::Value) {
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_documents \
+             (household_id, object_id, kind, revision, title, body, lang, facets, \
+              created_at, updated_at, generation, tsv) \
+             SELECT $1, ('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
+                    'notes/note', 1, 'alpha', 'body', 'simple', $3, \
+                    to_timestamp(1700000000 + $2 - n), to_timestamp(1700000000 + $2 - n), 1, \
+                    to_tsvector('simple', 'alpha body') \
+             FROM generate_series(1, $2) AS n",
+        )
+        .bind(fixture.household)
+        .bind(count)
+        .bind(facets)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Embeds the first `count` notes in `clip-vit-b32` at the angle `0.12 degrees * rank`
+    /// from the query vector, so distances differ and the semantic rank is `rank`: `n`
+    /// itself, or `7n mod count + 1` when `permuted` (a permutation for 300 notes).
+    async fn refill_embed(fixture: &Fixture, count: i32, permuted: bool) {
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_embeddings (household_id, object_id, space, embedding) \
+             SELECT $1, ('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
+                    'clip-vit-b32', format('[%s,%s,0,0]', cos(a), sin(a))::vector \
+             FROM (SELECT n, radians(0.12::float8 * (CASE WHEN $3 THEN (n * 7) % $2 + 1 ELSE n END)) AS a \
+                   FROM generate_series(1, $2) AS n) angles",
+        )
+        .bind(fixture.household)
+        .bind(count)
+        .bind(permuted)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn refill_ids(range: std::ops::RangeInclusive<u128>) -> Vec<Uuid> {
+        range.map(object).collect()
+    }
+
+    fn refill_ids_of(values: &[u128]) -> Vec<Uuid> {
+        values.iter().copied().map(object).collect()
+    }
+
+    fn refill_grant(fixture: &Fixture, range: std::ops::RangeInclusive<u128>, allowed: bool) {
+        for id in refill_ids(range) {
+            fixture.authz.grant(id, allowed);
+        }
+    }
+
+    fn refill_query(limit: u32, mode: Option<SearchMode>) -> SearchQuery {
+        let mut query = SearchQuery::new("alpha");
+        query.limit = Some(limit);
+        query.mode = mode;
+        query
+    }
+
+    /// Follows `query` through its cursors, queueing `listing` before every request.
+    async fn refill_pages(
+        fixture: &Fixture,
+        listing: impl Fn() -> ListedObjects,
+        mut query: SearchQuery,
+    ) -> Vec<RefillPage> {
+        let mut pages = Vec::new();
+        loop {
+            fixture.authz.listing(listing());
+            let page = fixture.search(query.clone()).await;
+            let ids = page.items.iter().map(|hit| hit.id.uuid()).collect();
+            pages.push((ids, page.next_cursor.clone()));
+            let Some(cursor) = page.next_cursor else {
+                return pages;
+            };
+            assert!(pages.len() < 20, "the cursors never end");
+            query.cursor = Some(cursor);
+        }
+    }
+
+    fn refill_sizes(pages: &[RefillPage]) -> Vec<usize> {
+        pages.iter().map(|(ids, _)| ids.len()).collect()
+    }
+
+    fn refill_items(pages: &[RefillPage]) -> Vec<Uuid> {
+        pages.iter().flat_map(|(ids, _)| ids.clone()).collect()
+    }
+
+    // Post-filter pins (task 1.1). Every request lists `ListedObjects::all()`, so the
+    // path is post-filter; no embedder is registered unless a test says so.
+
+    #[tokio::test]
+    async fn post_filter_cut_stays_200_when_the_first_200_are_omitted() {
+        let missing = refill_ids(1..=200).into_iter().collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 201, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=201, true);
+
+        let pages = refill_pages(&fixture, ListedObjects::all, refill_query(20, None)).await;
+
+        assert_eq!(pages, [(Vec::new(), None)]);
+    }
+
+    #[tokio::test]
+    async fn ranked_post_filter_shown_cap_is_200() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=300, true);
+
+        let pages = refill_pages(&fixture, ListedObjects::all, refill_query(30, None)).await;
+
+        assert_eq!(refill_sizes(&pages), [30, 30, 30, 30, 30, 30, 20]);
+        assert!(pages[..6].iter().all(|(_, cursor)| cursor.is_some()));
+        assert_eq!(pages[6].1, None);
+        assert_eq!(refill_items(&pages), refill_ids(1..=200));
+    }
+
+    #[tokio::test]
+    async fn ranked_hybrid_post_filter_order_and_cut_are_unchanged() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        refill_embed(&fixture, 300, true).await;
+        refill_grant(&fixture, 1..=300, true);
+
+        let query = refill_query(100, Some(SearchMode::Hybrid));
+        let pages = refill_pages(&fixture, ListedObjects::all, query).await;
+
+        assert_eq!(refill_sizes(&pages), [100, 100]);
+        assert!(pages[0].1.is_some());
+        assert_eq!(pages[1].1, None);
+        assert_eq!(
+            refill_items(&pages),
+            refill_ids_of(&POST_FILTER_HYBRID_GOLDEN)
+        );
+    }
+
+    #[tokio::test]
+    async fn ranked_scan_window_crowding_is_unchanged() {
+        for (window, expected) in [(100, Vec::new()), (500, refill_ids(101..=101))] {
+            let (fixture, _) =
+                refill_fixture(BTreeSet::new(), false, |config| config.scan_window = window).await;
+            refill_seed(&fixture, 101, serde_json::json!({})).await;
+            refill_grant(&fixture, 1..=100, false);
+            refill_grant(&fixture, 101..=101, true);
+
+            let pages = refill_pages(&fixture, ListedObjects::all, refill_query(20, None)).await;
+
+            assert_eq!(pages, [(expected, None)], "scan_window {window}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ranked_denied_candidates_do_not_spend_the_budget_on_the_post_filter_path() {
+        let (fixture, seen) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 305, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=300, false);
+        refill_grant(&fixture, 301..=305, true);
+
+        let pages = refill_pages(&fixture, ListedObjects::all, refill_query(20, None)).await;
+
+        assert_eq!(pages, [(refill_ids(301..=305), None)]);
+        assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
