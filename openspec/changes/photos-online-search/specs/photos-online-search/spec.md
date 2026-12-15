@@ -74,7 +74,7 @@ Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries
 #### Scenario: Hidden by the caller
 
 - **WHEN** a member hid a matching photo and searches
-- **THEN** the photo is omitted from their results and the page continues past it
+- **THEN** the photo is omitted from their results; a query-less browse continues past it, and a ranked search does so only within its 200-candidate window (open decision R1)
 
 #### Scenario: Hidden by someone else
 
@@ -98,7 +98,12 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Open decision, query-less browse tail
 
 - **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
-- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted, and the separate core fix is unapproved
+- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or the separately approved browse-tail fix has landed
+
+#### Scenario: Open decision, ranked window
+
+- **WHEN** 200 hidden or stale photos rank before an eligible 201st match for a query
+- **THEN** the eligible photo is not returned today and the empty state says only "No photos found in these search results."; this is pinned, neither accepted nor approved, separate from the browse tail, and the separate core refill fix is unapproved and does not block group 2
 
 #### Scenario: Facet request
 
