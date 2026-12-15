@@ -116,7 +116,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 #### Scenario: A freed clip is searchable again
 
-- **WHEN** a clip is paired (removed), its still is trashed and the pair is cleared
+- **WHEN** a clip is paired (removed) and its still is trashed and the pair cleared, or its still is permanently deleted
 - **THEN** the clip is resubmitted at a higher revision and found by search, through single sync, the bulk job and reindex alike
 
 #### Scenario: Bulk trash and restore
