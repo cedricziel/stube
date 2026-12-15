@@ -7,6 +7,8 @@ import 'package:flutter/painting.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
+import 'photos_library_month_loader.dart';
+
 /// Opens a thumbnail byte stream; `PhotosLibraryClient.getAssetThumbnail`.
 ///
 /// The loader cancels [transfer] to stop the call and holds the request's slot
@@ -16,6 +18,14 @@ typedef PhotosThumbnailFetch = Future<Stream<List<int>>> Function({
   required String thumbV,
   required ThumbnailTransfer transfer,
 });
+
+/// Confirms a request still belongs to the accepted account, month, body and
+/// exact rendition captured when its visible tile asked for a thumbnail.
+typedef PhotosThumbnailScopeGuard = bool Function(
+  PhotosLibraryAcceptedMonth month,
+  PhotosTimelineBucketItem item,
+  int ownerGeneration,
+);
 
 /// Why a thumbnail has no image.
 sealed class PhotosThumbnailFailure {
@@ -49,10 +59,13 @@ final class PhotosThumbnailReauthenticate extends PhotosThumbnailFailure {
 }
 
 class _Job {
-  _Job(this.item, this.generation);
+  _Job(this.item, this.generation, this.scope, this.ownerGeneration);
 
+  /// Asset rendition that produced the failure.
   final PhotosTimelineBucketItem item;
   final int generation;
+  final PhotosLibraryAcceptedMonth? scope;
+  final int ownerGeneration;
   final transfer = ThumbnailTransfer();
   bool cancelled = false;
   StreamSubscription<List<int>>? subscription;
@@ -72,12 +85,43 @@ class _Job {
 }
 
 class _Entry {
-  _Entry(this.thumbV, this.job);
+  _Entry(this.item, this.job, this.scope, this.ownerGeneration)
+    : thumbV = item.thumbV;
 
+  final PhotosTimelineBucketItem item;
   final String thumbV;
+  final PhotosLibraryAcceptedMonth? scope;
+  final int ownerGeneration;
+  final Object identity = Object();
   _Job? job;
   MemoryImage? image;
   PhotosThumbnailFailure? failure;
+  bool failureHandled = false;
+}
+
+/// A terminal thumbnail outcome owned by one accepted month response.
+final class PhotosThumbnailOutcome {
+  const PhotosThumbnailOutcome._(
+    this.item,
+    this.scope,
+    this.ownerGeneration,
+    this.failure,
+    this._identity,
+  );
+
+  /// The asset rendition that produced the failure.
+  final PhotosTimelineBucketItem item;
+
+  /// The accepted month, or null for standalone tile-widget use.
+  final PhotosLibraryAcceptedMonth? scope;
+
+  /// Screen refresh identity that initiated this rendition request.
+  final int ownerGeneration;
+
+  /// The terminal result.
+  final PhotosThumbnailFailure failure;
+
+  final Object _identity;
 }
 
 /// Loads Library thumbnails into memory, at most [maxInFlight] at a time.
@@ -109,51 +153,184 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   int _generation = 0;
   int _inFlight = 0;
   bool _disposed = false;
+  PhotosThumbnailScopeGuard? _scopeGuard;
 
   /// Live requests, including cancelled ones whose cancel has not finished.
   int get inFlight => _inFlight;
 
   /// Asks for [item]'s thumbnail; repeated demand starts nothing new.
-  void demand(PhotosTimelineBucketItem item) {
+  void demand(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
     if (_disposed) return;
+    if (scope != null && !_isScopeCurrent(scope, item, ownerGeneration)) {
+      return;
+    }
     final entry = _entries[item.id];
-    if (entry != null && entry.thumbV == item.thumbV) return;
+    if (entry != null &&
+        entry.thumbV == item.thumbV &&
+        identical(entry.scope, scope) &&
+        entry.ownerGeneration == ownerGeneration) {
+      return;
+    }
     _drop(item.id);
-    _enqueue(item);
+    _enqueue(item, scope, ownerGeneration);
+  }
+
+  /// Binds this loader to its screen's account and accepted-month ownership.
+  void bindScopeGuard(PhotosThumbnailScopeGuard guard) => _scopeGuard = guard;
+
+  /// Cancels and evicts work outside the month loader's retained window.
+  /// A denied row remains as a tombstone until its accepted body is replaced,
+  /// so a tile cannot re-demand it during the parent's next rebuild.
+  void retainAcceptedMonths(
+    Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>> months, {
+    required int ownerGeneration,
+  }) {
+    if (_disposed) return;
+    for (final pair in _entries.entries.toList()) {
+      final id = pair.key;
+      final entry = pair.value;
+      final scope = entry.scope;
+      if (scope == null) continue;
+      if (entry.ownerGeneration != ownerGeneration) {
+        _drop(id);
+        continue;
+      }
+      final items = months[scope];
+      if (items == null) {
+        _drop(id);
+        continue;
+      }
+      final retained = scope.containsRendition(id, entry.thumbV);
+      if (!retained && entry.failure is! PhotosThumbnailRemoved) _drop(id);
+    }
+  }
+
+  /// Failures whose original accepted month is still retained.
+  Iterable<PhotosThumbnailOutcome> get outcomes => [
+    for (final entry in _entries.values)
+      if (entry.failure != null && !entry.failureHandled)
+        PhotosThumbnailOutcome._(
+          entry.item,
+          entry.scope,
+          entry.ownerGeneration,
+          entry.failure!,
+          entry.identity,
+        ),
+  ];
+
+  /// Claims [outcome] so reentrant loader notifications cannot deliver it twice.
+  bool markOutcomeHandled(PhotosThumbnailOutcome outcome) {
+    final entry = _entries[outcome.item.id];
+    if (entry == null ||
+        !identical(entry.identity, outcome._identity) ||
+        entry.failureHandled) {
+      return false;
+    }
+    entry.failureHandled = true;
+    return true;
+  }
+
+  /// Retires a failure whose accepted body or rendition is no longer current.
+  void discardOutcome(PhotosThumbnailOutcome outcome) {
+    final entry = _entries[outcome.item.id];
+    if (entry == null || !identical(entry.identity, outcome._identity)) return;
+    if (_drop(outcome.item.id)) _notify();
+  }
+
+  /// Evicts the decoded denied image while keeping its no-retry tombstone.
+  void evictDenied(PhotosThumbnailOutcome outcome) {
+    final entry = _entries[outcome.item.id];
+    if (entry == null ||
+        !identical(entry.identity, outcome._identity) ||
+        entry.failure is! PhotosThumbnailRemoved) {
+      return;
+    }
+    _evictImage(entry.image);
+    entry.image = null;
   }
 
   /// The loaded image for [item]'s current thumbnail version, if any.
-  ImageProvider? imageFor(PhotosTimelineBucketItem item) {
-    final entry = _entries[item.id];
-    return entry != null && entry.thumbV == item.thumbV ? entry.image : null;
+  ImageProvider? imageFor(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
+    return _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    )?.image;
   }
 
   /// Why [item] has no image, if a request failed.
-  PhotosThumbnailFailure? failureFor(PhotosTimelineBucketItem item) {
-    final entry = _entries[item.id];
-    return entry != null && entry.thumbV == item.thumbV ? entry.failure : null;
+  PhotosThumbnailFailure? failureFor(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
+    return _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    )?.failure;
   }
 
   /// Requests [item] again after a retryable failure, not before its retryAt.
-  void retry(PhotosTimelineBucketItem item) {
+  void retry(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
     if (_disposed) return;
-    final entry = _entries[item.id];
+    final entry = _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    );
     final failure = entry?.failure;
-    if (entry == null ||
-        entry.thumbV != item.thumbV ||
-        failure is! PhotosThumbnailRetryable) {
+    if (entry == null || failure is! PhotosThumbnailRetryable) {
       return;
     }
     final retryAt = failure.retryAt;
     if (retryAt != null && _now().isBefore(retryAt)) return;
     _drop(item.id);
-    _enqueue(item);
+    _enqueue(item, scope, ownerGeneration);
     notifyListeners();
+  }
+
+  _Entry? _entryFor(
+    PhotosTimelineBucketItem item, {
+    required PhotosLibraryAcceptedMonth? scope,
+    required int ownerGeneration,
+  }) {
+    final entry = _entries[item.id];
+    if (entry == null ||
+        entry.thumbV != item.thumbV ||
+        !identical(entry.scope, scope) ||
+        entry.ownerGeneration != ownerGeneration ||
+        (scope != null && !_isScopeCurrent(scope, item, ownerGeneration))) {
+      return null;
+    }
+    return entry;
   }
 
   /// Forgets [assetId]: its image, failure and queued or active work.
   void evict(String assetId) {
     if (_drop(assetId)) _notify();
+  }
+
+  /// Clears every image and invalidates queued or in-flight results.
+  void clear() {
+    if (_disposed) return;
+    _cancelAll();
+    _generation++;
+    _entries.clear();
+    _queue.clear();
+    _notify();
   }
 
   /// Starts a new generation for a new session or refresh generation.
@@ -201,9 +378,13 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     if (image != null) unawaited(image.evict().catchError((Object _) => false));
   }
 
-  void _enqueue(PhotosTimelineBucketItem item) {
-    final job = _Job(item, _generation);
-    _entries[item.id] = _Entry(item.thumbV, job);
+  void _enqueue(
+    PhotosTimelineBucketItem item,
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration,
+  ) {
+    final job = _Job(item, _generation, scope, ownerGeneration);
+    _entries[item.id] = _Entry(item, job, scope, ownerGeneration);
     _queue.add(job);
     _pump();
   }
@@ -216,23 +397,49 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   }
 
   bool _stale(_Job job) =>
-      _disposed || job.cancelled || job.generation != _generation;
+      _disposed ||
+      job.cancelled ||
+      job.generation != _generation ||
+      !_ownsScope(job);
+
+  bool _isScopeCurrent(
+    PhotosLibraryAcceptedMonth scope,
+    PhotosTimelineBucketItem item,
+    int ownerGeneration,
+  ) => _scopeGuard?.call(scope, item, ownerGeneration) ?? true;
+
+  bool _ownsScope(_Job job) =>
+      job.scope == null ||
+      _isScopeCurrent(job.scope!, job.item, job.ownerGeneration);
 
   Future<void> _run(_Job job) async {
     _inFlight++;
     final bytes = BytesBuilder(copy: false);
     Object? error;
     try {
+      if (_stale(job)) {
+        job.cancel();
+        _inFlight--;
+        _pump();
+        return;
+      }
       final stream = await _fetch(
         assetId: job.item.id,
         thumbV: job.item.thumbV,
         transfer: job.transfer,
       );
-      if (job.cancelled) {
+      if (_stale(job)) {
+        job.cancel();
         await stream.listen(null).cancel();
       } else {
         job.subscription = stream.listen(
-          bytes.add,
+          (chunk) {
+            if (_stale(job)) {
+              job.cancel();
+              return;
+            }
+            bytes.add(chunk);
+          },
           onError: (Object e) {
             error = e;
             job._finish();
@@ -266,11 +473,14 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     }
     if (error != null) {
       entry.failure = _classify(error);
+      entry.failureHandled = false;
       if (entry.failure is PhotosThumbnailRemoved) _evictImage(entry.image);
     } else if (bytes.isEmpty) {
       entry.failure = const PhotosThumbnailRetryable(null);
+      entry.failureHandled = false;
     } else {
       entry.image = MemoryImage(bytes.takeBytes());
+      entry.failure = null;
     }
     _notify();
   }

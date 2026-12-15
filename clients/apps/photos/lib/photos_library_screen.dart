@@ -6,7 +6,9 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_failure.dart';
 import 'photos_library_month_loader.dart';
+import 'photos_library_month_thumbnails.dart';
 import 'photos_library_status.dart';
+import 'photos_library_thumbnail_loader.dart';
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -25,6 +27,13 @@ typedef PhotosLibraryMonthRenderer = Widget Function(
 typedef PhotosLibraryLoaderFactory = PhotosLibraryMonthLoader Function(
   AccountSession session,
 );
+
+/// Builds the account-bound thumbnail loader for one signed-in session.
+typedef PhotosLibraryThumbnailLoaderFactory =
+    PhotosLibraryThumbnailLoader Function(
+      AccountSession session,
+      Future<void> Function(AccountSession session) onReauthenticationRequired,
+    );
 
 class _PhotosLibraryEmptyTraversal {
   _PhotosLibraryEmptyTraversal({
@@ -62,20 +71,20 @@ typedef _PhotosLibraryIndexContinuation = ({
 
 /// Presents the online Library for one active account session.
 ///
-/// This body owns the loader returned by [createLoader] and disposes it when
-/// the body leaves or its session changes. It owns no route, API transport,
-/// item cache or image state.
+/// This body owns and disposes its month loader and optional thumbnail loader.
+/// It owns no route or API transport.
 class PhotosLibraryScreen extends StatefulWidget {
   /// Creates the session-scoped Library body.
   const PhotosLibraryScreen({
     required this.session,
     required this.createLoader,
     required this.isSessionActive,
-    required this.renderMonth,
+    this.renderMonth,
+    this.createThumbnailLoader,
     this.now,
     this.refreshRequest = 0,
     super.key,
-  });
+  }) : assert(renderMonth != null || createThumbnailLoader != null);
 
   /// The account that owns all of the loader's requests and visible items.
   final AccountSession session;
@@ -87,7 +96,12 @@ class PhotosLibraryScreen extends StatefulWidget {
   final bool Function(AccountSession session) isSessionActive;
 
   /// Renders the accepted month without taking over request or cache ownership.
-  final PhotosLibraryMonthRenderer renderMonth;
+  /// Optional custom month renderer, retained for composition and tests.
+  final PhotosLibraryMonthRenderer? renderMonth;
+
+  /// Creates the memory-only authenticated thumbnail loader for [session].
+  /// When omitted, [renderMonth] must provide the month body.
+  final PhotosLibraryThumbnailLoaderFactory? createThumbnailLoader;
 
   /// Clock used for retry deadlines.
   final DateTime Function()? now;
@@ -102,6 +116,7 @@ class PhotosLibraryScreen extends StatefulWidget {
 class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     with WidgetsBindingObserver {
   late PhotosLibraryMonthLoader _loader;
+  PhotosLibraryThumbnailLoader? _thumbnailLoader;
   var _indexAccepted = false;
   var _clearing = false;
   var _reauthenticationRequired = false;
@@ -119,6 +134,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   int? _requestRefreshGeneration;
   int? _latestOwnerGeneration;
   String? _selectedMonthKey;
+  int _monthScrollIdentity = 0;
   int? _autoSkipEmptyMonthGeneration;
   bool _loadingLatest = false;
   bool _refreshAfterLoad = false;
@@ -142,6 +158,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   _PhotosLibraryIndexContinuation? _pendingIndexContinuation;
   _PhotosLibraryEmptyTraversal? _emptyTraversal;
   VoidCallback? _loaderListener;
+  VoidCallback? _thumbnailListener;
 
   @override
   void initState() {
@@ -192,7 +209,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
+    final thumbnailListener = _thumbnailListener;
+    if (thumbnailListener != null) {
+      _thumbnailLoader?.removeListener(thumbnailListener);
+    }
     _loader.dispose();
+    _thumbnailLoader?.dispose();
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -202,6 +224,28 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _createLoader() {
     _loader = widget.createLoader(widget.session);
     final owner = _loader;
+    final session = widget.session;
+    // The request's typed 401 is delivered through the thumbnail loader so it
+    // can be checked against the exact accepted month and screen generation.
+    _thumbnailLoader = widget.createThumbnailLoader?.call(
+      session,
+      (_) async {},
+    );
+    final thumbnails = _thumbnailLoader;
+    if (thumbnails != null) {
+      thumbnails.bindScopeGuard(
+        (month, item, generation) =>
+            mounted &&
+            identical(owner, _loader) &&
+            identical(session, widget.session) &&
+            generation == _loadGeneration &&
+            _isCurrentSession() &&
+            owner.containsAcceptedItem(month, item),
+      );
+      _thumbnailListener = () =>
+          _onThumbnailChanged(thumbnails, owner, session);
+      thumbnails.addListener(_thumbnailListener!);
+    }
     _loaderListener = () => _onLoaderChanged(owner);
     owner.addListener(_loaderListener!);
   }
@@ -212,7 +256,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _retryTimer = null;
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
+    final thumbnailListener = _thumbnailListener;
+    if (thumbnailListener != null) {
+      _thumbnailLoader?.removeListener(thumbnailListener);
+    }
     _loader.dispose();
+    _thumbnailLoader?.dispose();
+    _thumbnailLoader = null;
     setState(() {
       _indexAccepted = false;
       _reauthenticationRequired = false;
@@ -232,7 +282,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _olderAdvanceToken = null;
       _retryNotBefore = null;
       _emptyTraversal = null;
-      _selectedMonthKey = null;
+      _selectMonth(null);
       _autoSkipEmptyMonthGeneration = null;
       _clearDeferredRetryIntent();
       _pendingIndexContinuation = null;
@@ -252,6 +302,52 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
+
+  void _onThumbnailChanged(
+    PhotosLibraryThumbnailLoader thumbnails,
+    PhotosLibraryMonthLoader owner,
+    AccountSession session,
+  ) {
+    if (!mounted ||
+        !identical(thumbnails, _thumbnailLoader) ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        !_isCurrentSession()) {
+      return;
+    }
+    for (final outcome in thumbnails.outcomes.toList()) {
+      if (!thumbnails.markOutcomeHandled(outcome)) continue;
+      final accepted = outcome.scope;
+      if (accepted == null ||
+          outcome.ownerGeneration != _loadGeneration ||
+          !owner.containsAcceptedItem(accepted, outcome.item)) {
+        thumbnails.discardOutcome(outcome);
+        continue;
+      }
+      switch (outcome.failure) {
+        case PhotosThumbnailRemoved():
+          owner.removeAcceptedItem(accepted, outcome.item);
+          thumbnails.evictDenied(outcome);
+        case PhotosThumbnailReauthenticate():
+          unawaited(
+            _handleThumbnailReauthentication(
+              owner,
+              session,
+              outcome.ownerGeneration,
+            ),
+          );
+        case PhotosThumbnailRetryable():
+          break;
+      }
+    }
+  }
+
+  void _selectMonth(String? key) {
+    if (_selectedMonthKey != key) {
+      _selectedMonthKey = key;
+      _monthScrollIdentity++;
+    }
+  }
 
   bool _ownsEmptyTraversal(_PhotosLibraryEmptyTraversal traversal) =>
       mounted &&
@@ -639,7 +735,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           advanceToken: continuation.olderAdvanceToken,
         );
       } else {
-        _selectedMonthKey = target;
+        _selectMonth(target);
         await continuation.loader.activateMonth(target);
       }
       return;
@@ -750,6 +846,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _clearing = true;
     _loader.clear();
     _clearing = false;
+    _thumbnailLoader?.clear();
     if (!mounted) return;
     setState(() {
       _indexAccepted = false;
@@ -774,6 +871,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _retryTimer = null;
     _loadingLatest = true;
     _latestOwnerGeneration = generation;
+    _thumbnailLoader?.clear();
     final failureGeneration = _failureGeneration;
     final requestRefreshGeneration = loader.refreshGeneration();
     _requestRefreshGeneration = requestRefreshGeneration;
@@ -937,7 +1035,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             sourceMonth: sourceKey,
           );
         } else {
-          _selectedMonthKey = older;
+          _selectMonth(older);
           operation.candidateMonth = older;
           await loader.activateMonth(older);
           if (!_ownsEmptyTraversal(operation) ||
@@ -961,7 +1059,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             sourceKey,
             older,
           );
-          if (loader.loadedMonths[older]?.isEmpty == true) {
+          if (loader.loadedMonths[older]?.isEmpty == true &&
+              loader.isServerEmptyMonth(older)) {
             await _refreshIndexThenAdvanceOlder(
               loader,
               session,
@@ -1103,7 +1202,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         return;
       }
       if (loader.activeMonthKey != emptyMonth) {
-        _selectedMonthKey = emptyMonth;
+        _selectMonth(emptyMonth);
         await loader.activateMonth(emptyMonth);
         if (!_ownsEmptyTraversal(traversal) ||
             generation != _loadGeneration ||
@@ -1114,7 +1213,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       }
       final selectedItems = loader.loadedMonths[emptyMonth];
       if (selectedItems == null) return;
-      if (selectedItems.isNotEmpty) {
+      if (selectedItems.isNotEmpty || !loader.isServerEmptyMonth(emptyMonth)) {
         _retireEmptyTraversal(traversal);
         _publishCurrentLibraryState(loader, session, generation);
         return;
@@ -1138,7 +1237,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         return;
       }
       traversal.candidateMonth = next;
-      _selectedMonthKey = next;
+      _selectMonth(next);
       await loader.activateMonth(next);
       if (!_ownsEmptyTraversal(traversal) ||
           generation != _loadGeneration ||
@@ -1150,7 +1249,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       }
       final nextItems = loader.loadedMonths[next];
       if (nextItems == null) return;
-      if (nextItems.isEmpty) {
+      if (nextItems.isEmpty && loader.isServerEmptyMonth(next)) {
         if (traversal.visitedMonths.length >= 3) {
           _retireEmptyTraversal(traversal);
           _publishCurrentLibraryState(loader, session, generation);
@@ -1178,6 +1277,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
+    _thumbnailLoader?.retainAcceptedMonths(
+      owner.acceptedMonths,
+      ownerGeneration: _loadGeneration,
+    );
     _discardStaleIndexContinuation(owner);
     _discardStaleEmptyTraversal(owner);
     if (_status != null || _reauthenticationRequired) {
@@ -1193,6 +1296,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearing = true;
       _loader.clear();
       _clearing = false;
+      _thumbnailLoader?.clear();
       setState(() {
         _indexAccepted = false;
         _status = null;
@@ -1218,14 +1322,14 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final active = _loader.activeMonthKey;
     final selected = _selectedMonthKey;
     if (selected != null && !_loader.monthKeys.contains(selected)) {
-      _selectedMonthKey = active;
+      _selectMonth(active);
     } else if (selected != null && active != selected) {
       unawaited(_loader.activateMonth(selected));
       return;
     } else if (active != null) {
-      _selectedMonthKey = active;
+      _selectMonth(active);
     } else {
-      _selectedMonthKey = null;
+      _selectMonth(null);
     }
     final monthError = active == null ? null : _loader.monthErrors[active];
     if (monthError != null) {
@@ -1238,6 +1342,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (active != null &&
         activeItems != null &&
         activeItems.isEmpty &&
+        _loader.isServerEmptyMonth(active) &&
         _autoSkipEmptyMonthGeneration == _loadGeneration &&
         traversal != null &&
         traversal.discovery &&
@@ -1400,6 +1505,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _clearing = true;
     _loader.clear();
     _clearing = false;
+    _thumbnailLoader?.clear();
     _clearBeforeStatus(() {
       _indexAccepted = false;
       _reauthenticationRequired = true;
@@ -1430,6 +1536,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearing = true;
       _loader.clear();
       _clearing = false;
+      _thumbnailLoader?.clear();
     }
     if (!mounted) return;
     setState(() {
@@ -1554,7 +1661,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _handledError = null;
       _retryNotBefore = null;
     });
-    if (resumesTraversalCandidate) traversal.advancing = true;
+    if (resumesTraversalCandidate) {
+      traversal.advancing = true;
+    }
     try {
       await loader.loadMonth(month);
       if (!mounted ||
@@ -1573,7 +1682,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           sourceMonth: sourceKey,
         );
       } else if (loader.loadedMonths.containsKey(month)) {
-        _selectedMonthKey = month;
+        _selectMonth(month);
         await loader.activateMonth(month);
         if (!mounted ||
             !identical(loader, _loader) ||
@@ -1584,18 +1693,23 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         }
         if (resumesTraversalCandidate &&
             loader.loadedMonths[month]?.isEmpty == true) {
-          if (traversal.visitedMonths.length >= 3) {
+          if (loader.isServerEmptyMonth(month)) {
+            if (traversal.visitedMonths.length >= 3) {
+              _retireEmptyTraversal(traversal);
+              _publishCurrentLibraryState(loader, session, generation);
+            } else {
+              traversal.advancing = false;
+              await _refreshIndexThenAdvanceOlder(
+                loader,
+                session,
+                generation,
+                month,
+                traversal,
+              );
+            }
+          } else {
             _retireEmptyTraversal(traversal);
             _publishCurrentLibraryState(loader, session, generation);
-          } else {
-            traversal.advancing = false;
-            await _refreshIndexThenAdvanceOlder(
-              loader,
-              session,
-              generation,
-              month,
-              traversal,
-            );
           }
         } else if (resumesTraversalCandidate) {
           _retireEmptyTraversal(traversal);
@@ -1626,15 +1740,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   Widget _emptyMonthMessage({
     required bool olderAvailable,
+    required bool serverWasEmpty,
     required VoidCallback? loadOlder,
   }) => _scrollableStatus(
     Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         StubeEmptyState(
-          title: 'No photos in this month',
+          title: serverWasEmpty
+              ? 'No photos in this month'
+              : 'No accessible photos in this month',
           icon: 'photos',
-          description: olderAvailable
+          description: !serverWasEmpty
+              ? 'Photos in this month are not currently accessible.'
+              : olderAvailable
               ? 'There are no photos in this month. Browse older months for more.'
               : 'There are no photos in this month.',
         ),
@@ -1654,6 +1773,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final loader = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
+    final accepted = active == null
+        ? null
+        : loader.captureAcceptedMonth(active);
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
@@ -1673,9 +1795,18 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             child: items.isEmpty
                 ? _emptyMonthMessage(
                     olderAvailable: olderAvailable,
+                    serverWasEmpty: loader.isServerEmptyMonth(active),
                     loadOlder: loadOlder,
                   )
-                : widget.renderMonth(context, active, items, loadOlder!),
+                : _renderMonthBody(
+                    context,
+                    active,
+                    items,
+                    loadOlder!,
+                    loader,
+                    generation,
+                    accepted,
+                  ),
           ),
           SizedBox(
             height: 180,
@@ -1708,9 +1839,18 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         content = items.isEmpty
             ? _emptyMonthMessage(
                 olderAvailable: olderAvailable,
+                serverWasEmpty: loader.isServerEmptyMonth(active),
                 loadOlder: loadOlder,
               )
-            : widget.renderMonth(context, active, items, loadOlder!);
+            : _renderMonthBody(
+                context,
+                active,
+                items,
+                loadOlder!,
+                loader,
+                generation,
+                accepted,
+              );
       } else {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
@@ -1724,5 +1864,59 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       ),
       child: content,
     );
+  }
+
+  Widget _renderMonthBody(
+    BuildContext context,
+    String key,
+    List<PhotosTimelineBucketItem> items,
+    VoidCallback loadOlder,
+    PhotosLibraryMonthLoader owner,
+    int generation,
+    PhotosLibraryAcceptedMonth? accepted,
+  ) {
+    final renderer = widget.renderMonth;
+    if (renderer != null) return renderer(context, key, items, loadOlder);
+    final thumbnails = _thumbnailLoader;
+    if (thumbnails == null || accepted == null) {
+      return _scrollableStatus(
+        const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
+      );
+    }
+    return PhotosLibraryMonthThumbnails(
+      bucketKey: key,
+      items: items,
+      loader: thumbnails,
+      acceptedMonth: accepted,
+      ownerGeneration: generation,
+      scrollIdentity: _monthScrollIdentity,
+      onLoadOlder: owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
+          ? loadOlder
+          : null,
+      now: widget.now,
+    );
+  }
+
+  Future<void> _handleThumbnailReauthentication(
+    PhotosLibraryMonthLoader owner,
+    AccountSession session,
+    int generation,
+  ) async {
+    if (!mounted ||
+        _reauthenticationRequired ||
+        !identical(owner, _loader) ||
+        !identical(session, widget.session) ||
+        generation != _loadGeneration ||
+        !_isCurrentSession()) {
+      return;
+    }
+    _clearBeforeStatus(() {
+      _indexAccepted = false;
+      _reauthenticationRequired = true;
+      _status = null;
+      _retryIndex = false;
+      _retryMonth = null;
+      _retryMonthSourceKey = null;
+    });
   }
 }

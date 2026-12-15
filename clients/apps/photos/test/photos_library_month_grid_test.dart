@@ -54,6 +54,56 @@ void main() {
   });
 
   testWidgets(
+    'photos_library_grid_resets_dense_month_transition_but_keeps_same_month_offset',
+    (tester) async {
+      Widget grid(String bucket, int scrollIdentity, int count) =>
+          PhotosLibraryMonthGrid(
+            bucketKey: bucket,
+            items: _assets(count),
+            scrollIdentity: scrollIdentity,
+          );
+
+      await tester.pumpWidget(app(grid('2026-07', 0, 60)));
+      var scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      var position = tester.state<ScrollableState>(scrollable.first).position;
+      position.jumpTo(360);
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+
+      await tester.pumpWidget(app(grid('2026-06', 1, 60)));
+      await tester.pumpAndSettle();
+      scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      position = tester.state<ScrollableState>(scrollable.first).position;
+      expect(
+        position.pixels,
+        0,
+        reason: 'a month change starts at its heading',
+      );
+
+      position.jumpTo(280);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(app(grid('2026-06', 1, 59)));
+      await tester.pumpAndSettle();
+      scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      position = tester.state<ScrollableState>(scrollable.first).position;
+      expect(
+        position.pixels,
+        closeTo(280, 0.1),
+        reason: 'same-month accepted updates retain the viewport',
+      );
+    },
+  );
+
+  testWidgets(
     'photos_library_grid_320dp_two_columns_compacts_heading_and_keeps_last_row_reachable_above_inset',
     (tester) async {
       tester.view.physicalSize = const Size(640, 880);

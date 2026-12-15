@@ -1,15 +1,72 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_grid.dart';
 import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_month_thumbnails.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_status.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+
+Uint8List _pngWide(int width) {
+  final crcTable = List<int>.generate(256, (n) {
+    var c = n;
+    for (var k = 0; k < 8; k++) {
+      c = c & 1 == 1 ? 0xedb88320 ^ (c >> 1) : c >> 1;
+    }
+    return c;
+  });
+  int crc(List<int> bytes) {
+    var c = 0xffffffff;
+    for (final b in bytes) {
+      c = crcTable[(c ^ b) & 0xff] ^ (c >> 8);
+    }
+    return c ^ 0xffffffff;
+  }
+
+  List<int> chunk(String type, List<int> data) {
+    final body = [...type.codeUnits, ...data];
+    return [
+      ...(ByteData(4)..setUint32(0, data.length)).buffer.asUint8List(),
+      ...body,
+      ...(ByteData(4)..setUint32(0, crc(body))).buffer.asUint8List(),
+    ];
+  }
+
+  final header = ByteData(13)
+    ..setUint32(0, width)
+    ..setUint32(4, 1)
+    ..setUint8(8, 8)
+    ..setUint8(9, 0);
+  return Uint8List.fromList([
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    ...chunk('IHDR', header.buffer.asUint8List()),
+    ...chunk('IDAT', zlib.encode([0, ...List<int>.filled(width, 128)])),
+    ...chunk('IEND', const []),
+  ]);
+}
+
+bool _cached(ImageProvider image) => PaintingBinding.instance.imageCache
+    .statusForKey(image as MemoryImage)
+    .tracked;
 
 void main() {
   late Directory locks;
@@ -20,13 +77,16 @@ void main() {
 
   tearDown(() => locks.delete(recursive: true));
 
-  Future<AccountSession> session(WidgetTester tester) async {
+  Future<AccountSession> session(
+    WidgetTester tester, {
+    http.Client? tokenClient,
+  }) async {
     final server = serverAt(home);
     final tokens = TokenManager.forAccount(
       server: server.origin,
       accountId: subject,
       secrets: FakeSecrets(),
-      httpClient: silentNetwork(),
+      httpClient: tokenClient ?? silentNetwork(),
       tokenEndpoint: server.metadata!.tokenEndpoint,
       clientId: 'stube-app-photos',
       lockDirectory: locks,
@@ -70,27 +130,31 @@ void main() {
         ],
       });
 
-  PhotosTimelineBucketContents month(List<String> ids, String key) =>
-      PhotosTimelineBucketContents.fromJson({
-        'items': [
-          for (final id in ids)
-            {
-              'archived': false,
-              'favourite': false,
-              'has_motion': false,
-              'id': id,
-              'kind': 'photo',
-              'taken_local': '$key-05T23:30:00',
-              'thumb_v': 'synthetic-v1',
-            },
-        ],
-      });
+  PhotosTimelineBucketContents month(
+    List<String> ids,
+    String key, {
+    String thumbV = 'synthetic-v1',
+  }) => PhotosTimelineBucketContents.fromJson({
+    'items': [
+      for (final id in ids)
+        {
+          'archived': false,
+          'favourite': false,
+          'has_motion': false,
+          'id': id,
+          'kind': 'photo',
+          'taken_local': '$key-05T23:30:00',
+          'thumb_v': thumbV,
+        },
+    ],
+  });
 
   PhotosLibraryScreen screen({
     required AccountSession session,
     required PhotosLibraryReadBuckets readBuckets,
     required PhotosLibraryReadMonth readMonth,
-    required PhotosLibraryMonthRenderer renderMonth,
+    PhotosLibraryMonthRenderer? renderMonth,
+    PhotosLibraryThumbnailLoaderFactory? createThumbnailLoader,
     bool Function(AccountSession)? isSessionActive,
     int Function()? refreshGeneration,
     DateTime Function()? now,
@@ -105,6 +169,7 @@ void main() {
     ),
     isSessionActive: isSessionActive ?? (_) => true,
     renderMonth: renderMonth,
+    createThumbnailLoader: createThumbnailLoader,
     now: now,
     refreshRequest: refreshRequest,
   );
@@ -114,6 +179,1376 @@ void main() {
       await tester.pump();
     }
   }
+
+  PhotosLibraryThumbnailLoader thumbnailLoader(
+    AccountSession activeSession,
+    Future<http.Response> Function(http.Request) respond, {
+    bool Function()? isCurrent,
+    int Function()? refreshGeneration,
+    Future<void> Function(AccountSession)? onReauthenticationRequired,
+    DateTime Function()? now,
+  }) {
+    final client = MockClient(respond);
+    final library = PhotosLibraryClient(
+      session: activeSession,
+      httpClient: client,
+      isCurrent: isCurrent ?? () => true,
+      refreshGeneration: refreshGeneration ?? () => 1,
+      onReauthenticationRequired: onReauthenticationRequired,
+    );
+    return PhotosLibraryThumbnailLoader(
+      accountKey: activeSession.record.accountId,
+      fetch: ({required assetId, required thumbV, required transfer}) {
+        final opened = Completer<Stream<List<int>>>();
+        Zone.root.run(() {
+          library
+              .getAssetThumbnail(
+                assetId: assetId,
+                thumbV: thumbV,
+                transfer: transfer,
+              )
+              .then(opened.complete, onError: opened.completeError);
+        });
+        return opened.future;
+      },
+      now: now,
+    );
+  }
+
+  testWidgets(
+    'photos_library_renderer_removes_denied_sdk_thumbnails_from_accepted_month',
+    (tester) async {
+      final activeSession = await session(tester);
+      const first = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const second = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      const neighbor =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+      const juneAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d8';
+      var denyAfterRefresh = false;
+      const sessionActive = true;
+      final monthReads = <String>[];
+      final requests = <String>[];
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader imageLoader;
+      PhotosLibraryThumbnailLoader createThumbs(
+        AccountSession session,
+        Future<void> Function(AccountSession) onReauthenticationRequired,
+      ) {
+        return imageLoader = thumbnailLoader(session, (request) async {
+          requests.add(request.url.path);
+          final id = request
+              .url
+              .pathSegments[request.url.pathSegments.indexOf('assets') + 1];
+          if (denyAfterRefresh && id == first.split(':').last) {
+            return http.Response(
+              jsonEncode({
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'No access',
+                'status': 403,
+              }),
+              403,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+          if (denyAfterRefresh && id == second.split(':').last) {
+            return http.Response(
+              jsonEncode({
+                'type': 'urn:stube:problem:not-found',
+                'title': 'Gone',
+                'status': 404,
+              }),
+              404,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+          if (denyAfterRefresh && id == neighbor.split(':').last) {
+            return http.Response(
+              jsonEncode({
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'No access',
+                'status': 403,
+              }),
+              403,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+          if (denyAfterRefresh && id == juneAsset.split(':').last) {
+            return http.Response(
+              jsonEncode({
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'No access',
+                'status': 403,
+              }),
+              403,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+          return http.Response.bytes(
+            _pngWide(
+              id == first.split(':').last
+                  ? 1
+                  : id == second.split(':').last
+                  ? 2
+                  : 3,
+            ),
+            200,
+            headers: {'content-type': 'image/png'},
+          );
+        }, onReauthenticationRequired: onReauthenticationRequired);
+      }
+
+      PhotosLibraryScreen screenFor(int refreshRequest) => PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (active) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async {
+            monthReads.add(key);
+            return month(
+              key == '2026-07' ? [first, second, neighbor] : [juneAsset],
+              key,
+              thumbV: denyAfterRefresh ? 'synthetic-v2' : 'synthetic-v1',
+            );
+          },
+          isSessionCurrent: () => sessionActive,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => sessionActive,
+        createThumbnailLoader: createThumbs,
+        refreshRequest: refreshRequest,
+      );
+
+      await tester.pumpWidget(app(screenFor(0)));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 10 && requests.length < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(3));
+      expect(find.text('No photos in this month'), findsNothing);
+      final staleJuly = monthLoader.captureAcceptedMonth('2026-07')!;
+      expect(
+        imageLoader.imageFor(
+          month([first], '2026-07').items.single,
+          scope: staleJuly,
+          ownerGeneration: 1,
+        ),
+        isNotNull,
+        reason:
+            'first thumbnail failure: ${imageLoader.failureFor(month([first], '2026-07').items.single, scope: staleJuly, ownerGeneration: 1)}; in-flight ${imageLoader.inFlight}',
+      );
+      expect(find.byType(RawImage), findsNWidgets(3));
+      final oldFirst = imageLoader.imageFor(
+        month([first], '2026-07').items.single,
+        scope: staleJuly,
+        ownerGeneration: 1,
+      )!;
+      final oldSecond = imageLoader.imageFor(
+        month([second], '2026-07').items.single,
+        scope: staleJuly,
+        ownerGeneration: 1,
+      )!;
+      expect(_cached(oldFirst), isTrue);
+      expect(_cached(oldSecond), isTrue);
+
+      await tester.tap(
+        find.byKey(const ValueKey('photos-library-older-action')),
+      );
+      await pumpUpdates(tester);
+      for (var i = 0; i < 10 && requests.length < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+      expect(requests, hasLength(4));
+      expect(monthReads, ['2026-07', '2026-06']);
+      expect(
+        tester
+            .widget<PhotosLibraryMonthGrid>(find.byType(PhotosLibraryMonthGrid))
+            .onLoadOlder,
+        isNull,
+        reason: 'the oldest month has no Older action',
+      );
+      expect(
+        find.byKey(const ValueKey('photos-library-older-action')),
+        findsNothing,
+      );
+
+      denyAfterRefresh = true;
+      await tester.pumpWidget(app(screenFor(1)));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 10 && requests.length < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(requests, hasLength(5));
+      expect(monthReads, ['2026-07', '2026-06', '2026-06']);
+      expect(find.byType(PhotosLibraryMonthThumbnails), findsNothing);
+      expect(find.byType(RawImage), findsNothing);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(find.text('No accessible photos in this month'), findsOneWidget);
+      expect(monthLoader.loadedMonths['2026-06'], isEmpty);
+      expect(
+        monthLoader.removeAcceptedItem(
+          staleJuly,
+          month([first], '2026-07').items.single,
+        ),
+        isFalse,
+      );
+      expect(_cached(oldFirst), isFalse);
+      expect(_cached(oldSecond), isFalse);
+      expect(find.text('Sign out'), findsNothing);
+      expect(sessionActive, isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos_library_denial_in_one_retained_month_does_not_hide_same_asset_in_another',
+    (tester) async {
+      final activeSession = await session(tester);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final secondStarted = Zone.root.run(Completer<void>.new);
+      final heldSecond = Zone.root.run(Completer<http.Response>.new);
+      var requests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnailLoader(active, (_) {
+              requests++;
+              if (requests == 1) {
+                return Future.value(
+                  http.Response(
+                    jsonEncode({
+                      'type': 'urn:stube:problem:forbidden',
+                      'title': 'No access',
+                      'status': 403,
+                    }),
+                    403,
+                    headers: {'content-type': 'application/problem+json'},
+                  ),
+                );
+              }
+              if (requests == 2) {
+                secondStarted.complete();
+                return heldSecond.future;
+              }
+              return Future.value(
+                http.Response.bytes(
+                  _pngWide(2),
+                  200,
+                  headers: {'content-type': 'image/png'},
+                ),
+              );
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+
+      try {
+        await tester.pumpWidget(app(screen));
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 &&
+              !find
+                  .text('No accessible photos in this month')
+                  .evaluate()
+                  .isNotEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(monthLoader.loadedMonths['2026-07'], isEmpty);
+        await tester.tap(find.text('Older'));
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(requests, 2);
+        await tester.runAsync(
+          () => secondStarted.future.timeout(const Duration(seconds: 2)),
+        );
+        expect(monthLoader.activeMonthKey, '2026-06');
+        expect(monthLoader.loadedMonths['2026-06']!.map((item) => item.id), [
+          asset,
+        ]);
+        expect(find.byType(StubeMediaTile), findsOneWidget);
+        expect(find.byType(RawImage), findsNothing);
+      } finally {
+        if (!heldSecond.isCompleted) {
+          heldSecond.complete(
+            http.Response.bytes(
+              _pngWide(2),
+              200,
+              headers: {'content-type': 'image/png'},
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_does_not_show_old_month_image_while_same_asset_refetches',
+    (tester) async {
+      final activeSession = await session(tester);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final secondStarted = Zone.root.run(Completer<void>.new);
+      final heldSecond = Zone.root.run(Completer<http.Response>.new);
+      var requests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnailLoader(active, (_) {
+              requests++;
+              if (requests == 1) {
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(1),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              }
+              secondStarted.complete();
+              return heldSecond.future;
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+
+      try {
+        await tester.pumpWidget(app(screen));
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 1; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 && find.byType(RawImage).evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(find.byType(RawImage), findsOneWidget);
+        expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 1);
+
+        final older = find.byKey(const ValueKey('photos-library-older-action'));
+        await tester.ensureVisible(older);
+        await tester.tap(older);
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.runAsync(
+          () => secondStarted.future.timeout(const Duration(seconds: 2)),
+        );
+        expect(monthLoader.activeMonthKey, '2026-06');
+        expect(find.byType(StubeMediaTile), findsOneWidget);
+        expect(find.byType(RawImage), findsNothing);
+
+        heldSecond.complete(
+          http.Response.bytes(
+            _pngWide(2),
+            200,
+            headers: {'content-type': 'image/png'},
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 && find.byType(RawImage).evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(find.byType(RawImage), findsOneWidget);
+        expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+      } finally {
+        if (!heldSecond.isCompleted) {
+          heldSecond.complete(
+            http.Response.bytes(
+              _pngWide(2),
+              200,
+              headers: {'content-type': 'image/png'},
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_retry_after_targets_only_the_failed_accepted_body_item',
+    (tester) async {
+      final activeSession = await session(tester);
+      const target = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const neighbor =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      var now = DateTime.utc(2026, 1, 1);
+      var targetRequests = 0;
+      var neighborRequests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader imageLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07']),
+          readMonth: (key) async => month([target, neighbor], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            imageLoader = thumbnailLoader(
+              active,
+              (request) {
+                final id =
+                    request.url.pathSegments[request.url.pathSegments.indexOf(
+                          'assets',
+                        ) +
+                        1];
+                if (id == target.split(':').last) {
+                  targetRequests++;
+                  if (targetRequests == 1) {
+                    return Future.value(
+                      http.Response(
+                        jsonEncode({
+                          'type': 'urn:stube:problem:derivative-unavailable',
+                          'title': 'Preview is not ready',
+                          'status': 404,
+                        }),
+                        404,
+                        headers: {
+                          'content-type': 'application/problem+json',
+                          'retry-after': '30',
+                        },
+                      ),
+                    );
+                  }
+                } else {
+                  neighborRequests++;
+                }
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(id == target.split(':').last ? 2 : 3),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              },
+              now: () => now,
+              onReauthenticationRequired: onReauthenticationRequired,
+            ),
+        now: () => now,
+      );
+
+      await tester.pumpWidget(app(screen));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 30 && targetRequests == 0; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await pumpUpdates(tester);
+      expect(targetRequests, 1);
+      expect(neighborRequests, 1);
+      expect(monthLoader.loadedMonths['2026-07']!.map((item) => item.id), [
+        target,
+        neighbor,
+      ]);
+      expect(find.byType(StubeMediaTile), findsNWidgets(2));
+      final retry = find.bySemanticsLabel(RegExp('Retry thumbnail'));
+      expect(retry, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(retry)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+
+      now = now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(
+        tester
+            .getSemantics(retry)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      await tester.tap(find.text('Retry'));
+      for (var i = 0; i < 30 && targetRequests < 2; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await pumpUpdates(tester);
+      expect(targetRequests, 2);
+      expect(neighborRequests, 1);
+      expect(find.byType(RawImage), findsNWidgets(2));
+      final accepted = monthLoader.captureAcceptedMonth('2026-07')!;
+      expect(
+        imageLoader.imageFor(
+          month([target], '2026-07').items.single,
+          scope: accepted,
+          ownerGeneration: 1,
+        ),
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'photos_library_renderer_ignores_held_thumbnail_after_session_replace',
+    (tester) async {
+      final firstSession = await session(tester);
+      final secondSession = await session(tester);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final heldResponse = Completer<http.Response>();
+      final oldRequestStarted = Zone.root.run(Completer<void>.new);
+      var activeSession = firstSession;
+
+      PhotosLibraryScreen view(AccountSession active) => PhotosLibraryScreen(
+        session: active,
+        createLoader: (session) => PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => identical(activeSession, session),
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (session) => identical(activeSession, session),
+        createThumbnailLoader: (session, onReauthenticationRequired) =>
+            thumbnailLoader(session, (_) {
+              if (identical(session, firstSession)) {
+                if (!oldRequestStarted.isCompleted) {
+                  oldRequestStarted.complete();
+                }
+                return heldResponse.future;
+              }
+              return Future.value(
+                http.Response.bytes(
+                  _pngWide(2),
+                  200,
+                  headers: {'content-type': 'image/png'},
+                ),
+              );
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+
+      await tester.pumpWidget(app(view(firstSession)));
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => oldRequestStarted.future.timeout(const Duration(seconds: 2)),
+      );
+
+      activeSession = secondSession;
+      await tester.pumpWidget(app(view(secondSession)));
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+
+      heldResponse.complete(
+        http.Response.bytes(
+          _pngWide(1),
+          200,
+          headers: {'content-type': 'image/png'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await pumpUpdates(tester);
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+      expect(identical(activeSession, secondSession), isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos_library_removed_thumbnail_updates_an_inactive_retained_month',
+    (tester) async {
+      final activeSession = await session(tester);
+      const denied = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const sibling = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      const june = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+      final heldDenial = Completer<http.Response>();
+      final requestStarted = Zone.root.run(Completer<void>.new);
+      final monthReads = <String>[];
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader thumbnails;
+      var reauthentications = 0;
+
+      final view = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (active) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async {
+            monthReads.add(key);
+            return month(key == '2026-07' ? [denied, sibling] : [june], key);
+          },
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (session, onReauthenticationRequired) =>
+            thumbnails = thumbnailLoader(
+              session,
+              (request) {
+                final segments = request.url.pathSegments;
+                final id = segments[segments.indexOf('assets') + 1];
+                if (id == denied.split(':').last) {
+                  if (!requestStarted.isCompleted) requestStarted.complete();
+                  return heldDenial.future;
+                }
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(3),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              },
+              onReauthenticationRequired: (session) async {
+                reauthentications++;
+                await onReauthenticationRequired(session);
+              },
+            ),
+      );
+
+      await tester.pumpWidget(app(view));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 30 && !requestStarted.isCompleted; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => requestStarted.future.timeout(const Duration(seconds: 2)),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+      final acceptedJuly = monthLoader.captureAcceptedMonth('2026-07')!;
+      final siblingImage = thumbnails.imageFor(
+        month([sibling], '2026-07').items.single,
+        scope: acceptedJuly,
+        ownerGeneration: 1,
+      );
+      expect(siblingImage, isNotNull);
+      expect(_cached(siblingImage!), isTrue);
+      await tester.tap(
+        find.byKey(const ValueKey('photos-library-older-action')),
+      );
+      await pumpUpdates(tester);
+      expect(monthReads, ['2026-07', '2026-06']);
+      expect(monthLoader.loadedMonths['2026-07']!.map((i) => i.id), [
+        denied,
+        sibling,
+      ]);
+
+      heldDenial.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:forbidden',
+            'title': 'No access',
+            'status': 403,
+          }),
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+
+      expect(monthLoader.loadedMonths['2026-07']!.map((i) => i.id), [sibling]);
+      expect(monthLoader.loadedMonths['2026-06']!.map((i) => i.id), [june]);
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(
+        identical(
+          thumbnails.imageFor(
+            month([sibling], '2026-07').items.single,
+            scope: acceptedJuly,
+            ownerGeneration: 1,
+          ),
+          siblingImage,
+        ),
+        isTrue,
+      );
+      expect(_cached(siblingImage), isTrue);
+      expect(reauthentications, 0);
+      expect(monthReads, ['2026-07', '2026-06']);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_older_dense_month_shows_heading_and_first_row',
+    (tester) async {
+      final activeSession = await session(tester);
+      String assetId(int index) =>
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-${index.toRadixString(16).padLeft(12, '0')}';
+      final july = List.generate(24, assetId);
+      final june = List.generate(24, (index) => assetId(index + 100));
+      late PhotosLibraryMonthLoader monthLoader;
+      final view = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async => month(key == '2026-07' ? july : june, key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnailLoader(
+              active,
+              (_) async => http.Response.bytes(
+                _pngWide(1),
+                200,
+                headers: {'content-type': 'image/png'},
+              ),
+              onReauthenticationRequired: onReauthenticationRequired,
+            ),
+      );
+      await tester.pumpWidget(app(view));
+      await pumpUpdates(tester);
+
+      expect(find.text('July 2026'), findsOneWidget);
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      position.jumpTo(position.maxScrollExtent);
+      await pumpUpdates(tester);
+      final older = find.byKey(const ValueKey('photos-library-older-action'));
+      expect(older, findsOneWidget);
+      await tester.ensureVisible(older);
+      await tester.tap(older);
+      for (var i = 0; i < 30 && monthLoader.activeMonthKey != '2026-06'; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await pumpUpdates(tester);
+
+      expect(monthLoader.activeMonthKey, '2026-06');
+      expect(find.text('June 2026'), findsOneWidget);
+      final heading = tester.getRect(
+        find.byKey(const ValueKey('photos-library-month-heading')),
+      );
+      final viewport = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(PhotosLibraryMonthGrid),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final visibleIds = tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .map((tile) => tile.item.id)
+          .toSet();
+      expect(visibleIds, containsAll(june.take(3)));
+      final firstRow = find.byWidgetPredicate(
+        (widget) =>
+            widget is StubeMediaTile && june.take(3).contains(widget.item.id),
+      );
+      expect(firstRow, findsNWidgets(3));
+      expect(heading.top, greaterThanOrEqualTo(viewport.top));
+      for (final tile in tester.widgetList<StubeMediaTile>(firstRow)) {
+        final rect = tester.getRect(find.byWidget(tile));
+        expect(rect.top, greaterThanOrEqualTo(viewport.top));
+        expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_denial_preserves_decoded_visible_neighbor_after_rebuild',
+    (tester) async {
+      final activeSession = await session(tester);
+      const denied = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001';
+      const neighbor =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000002';
+      final deniedResponse = Zone.root.run(Completer<http.Response>.new);
+      final deniedStarted = Zone.root.run(Completer<void>.new);
+      var deniedRequests = 0;
+      var neighborRequests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader thumbnails;
+      final view = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07']),
+          readMonth: (key) async => month([denied, neighbor], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnails = thumbnailLoader(active, (request) {
+              final segments = request.url.pathSegments;
+              final id = segments[segments.indexOf('assets') + 1];
+              if (id == denied.split(':').last) {
+                deniedRequests++;
+                deniedStarted.complete();
+                return deniedResponse.future;
+              }
+              neighborRequests++;
+              return Future.value(
+                http.Response.bytes(
+                  _pngWide(7),
+                  200,
+                  headers: {'content-type': 'image/png'},
+                ),
+              );
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+      await tester.pumpWidget(app(view));
+      await pumpUpdates(tester);
+      await tester.runAsync(
+        () => deniedStarted.future.timeout(const Duration(seconds: 2)),
+      );
+      for (var i = 0; i < 30 && find.byType(RawImage).evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(find.byType(StubeMediaTile), findsNWidgets(2));
+      expect(find.byType(RawImage), findsOneWidget);
+      final acceptedJuly = monthLoader.captureAcceptedMonth('2026-07')!;
+      final neighborItem = month([neighbor], '2026-07').items.single;
+      final neighborProvider = thumbnails.imageFor(
+        neighborItem,
+        scope: acceptedJuly,
+        ownerGeneration: 1,
+      )!;
+      expect(_cached(neighborProvider), isTrue);
+      expect(neighborRequests, 1);
+
+      deniedResponse.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:forbidden',
+            'title': 'No access',
+            'status': 403,
+          }),
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+
+      expect(monthLoader.loadedMonths['2026-07']!.map((item) => item.id), [
+        neighbor,
+      ]);
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(
+        identical(
+          thumbnails.imageFor(
+            neighborItem,
+            scope: acceptedJuly,
+            ownerGeneration: 1,
+          ),
+          neighborProvider,
+        ),
+        isTrue,
+      );
+      expect(_cached(neighborProvider), isTrue);
+      await tester.pumpAndSettle();
+      final neighborTile = find.byWidgetPredicate(
+        (widget) => widget is StubeMediaTile && widget.item.id == neighbor,
+      );
+      expect(neighborTile, findsOneWidget);
+      final neighborRawImage = find.descendant(
+        of: neighborTile,
+        matching: find.byType(RawImage),
+      );
+      expect(neighborRawImage, findsOneWidget);
+      expect(tester.widget<RawImage>(neighborRawImage).image, isNotNull);
+      expect(neighborRequests, 1);
+      expect(deniedRequests, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_current_thumbnail_401_clears_library_without_sign_out',
+    (tester) async {
+      var tokenRefreshes = 0;
+      final tokenClient = MockClient((_) async {
+        tokenRefreshes++;
+        return http.Response(
+          jsonEncode({
+            'access_token': 'refreshed-access-token',
+            'refresh_token': 'refreshed-refresh-token',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final activeSession = await session(tester, tokenClient: tokenClient);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final active = true;
+      var sdkReauthentications = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader thumbnails;
+      final view = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (session) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => active,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => active,
+        createThumbnailLoader: (session, onReauthenticationRequired) =>
+            thumbnails = thumbnailLoader(
+              session,
+              (_) async => http.Response(
+                jsonEncode({
+                  'type': 'urn:stube:problem:unauthenticated',
+                  'title': 'Sign in required',
+                  'status': 401,
+                }),
+                401,
+                headers: {'content-type': 'application/problem+json'},
+              ),
+              onReauthenticationRequired: (session) async {
+                sdkReauthentications++;
+                await onReauthenticationRequired(session);
+              },
+            ),
+      );
+
+      await tester.pumpWidget(app(view));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 30 && thumbnails.inFlight == 0; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+
+      expect(sdkReauthentications, 1);
+      expect(tokenRefreshes, 1);
+      expect(find.text('Sign in again to view your library.'), findsOneWidget);
+      expect(find.text('Sign out'), findsNothing);
+      expect(active, isTrue);
+      expect(monthLoader.loadedMonths, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'photos_library_stale_thumbnail_401_after_same_version_refresh_is_ignored',
+    (tester) async {
+      var tokenRefreshes = 0;
+      final tokenClient = MockClient((_) async {
+        tokenRefreshes++;
+        return http.Response(
+          jsonEncode({
+            'access_token': 'refreshed-access-token',
+            'refresh_token': 'refreshed-refresh-token',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final activeSession = await session(tester, tokenClient: tokenClient);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const neighbor =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      final old401 = Zone.root.run(Completer<http.Response>.new);
+      final old403 = Zone.root.run(Completer<http.Response>.new);
+      final started401 = Zone.root.run(Completer<void>.new);
+      final started403 = Zone.root.run(Completer<void>.new);
+      var currentGeneration = 1;
+      var requests = 0;
+      var reauthentications = 0;
+      final monthLoader = PhotosLibraryMonthLoader(
+        readBuckets: () async => buckets(['2026-07']),
+        readMonth: (key) async =>
+            month([asset, neighbor], key, thumbV: 'same-v'),
+        isSessionCurrent: () => true,
+        refreshGeneration: () => 1,
+      );
+      await monthLoader.loadLatest();
+      final item = month([asset], '2026-07', thumbV: 'same-v').items.single;
+      final sibling = month(
+        [neighbor],
+        '2026-07',
+        thumbV: 'same-v',
+      ).items.single;
+      final thumbnails = thumbnailLoader(activeSession, (_) {
+        requests++;
+        if (requests == 1) {
+          started401.complete();
+          return old401.future;
+        }
+        if (requests == 2) {
+          started403.complete();
+          return old403.future;
+        }
+        return Future.value(
+          http.Response.bytes(
+            _pngWide(requests),
+            200,
+            headers: {'content-type': 'image/png'},
+          ),
+        );
+      }, onReauthenticationRequired: (_) async => reauthentications++);
+      thumbnails.bindScopeGuard(
+        (accepted, candidate, generation) =>
+            generation == currentGeneration &&
+            monthLoader.containsAcceptedItem(accepted, candidate),
+      );
+      thumbnails.demand(
+        item,
+        scope: monthLoader.captureAcceptedMonth('2026-07')!,
+        ownerGeneration: currentGeneration,
+      );
+      thumbnails.demand(
+        sibling,
+        scope: monthLoader.captureAcceptedMonth('2026-07')!,
+        ownerGeneration: currentGeneration,
+      );
+      await tester.runAsync(
+        () => Future.wait([
+          started401.future.timeout(const Duration(seconds: 2)),
+          started403.future.timeout(const Duration(seconds: 2)),
+        ]),
+      );
+
+      currentGeneration++;
+      await monthLoader.loadLatest();
+      final refreshedMonth = monthLoader.captureAcceptedMonth('2026-07')!;
+      thumbnails.retainAcceptedMonths(
+        monthLoader.acceptedMonths,
+        ownerGeneration: currentGeneration,
+      );
+      expect(
+        thumbnails.imageFor(
+          item,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
+      thumbnails.demand(
+        item,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
+      thumbnails.demand(
+        sibling,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
+      for (
+        var i = 0;
+        i < 20 &&
+            (thumbnails.imageFor(
+                      item,
+                      scope: refreshedMonth,
+                      ownerGeneration: currentGeneration,
+                    ) ==
+                    null ||
+                thumbnails.imageFor(
+                      sibling,
+                      scope: refreshedMonth,
+                      ownerGeneration: currentGeneration,
+                    ) ==
+                    null);
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      expect(requests, 4);
+      final currentImage = thumbnails.imageFor(
+        item,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
+      final currentSibling = thumbnails.imageFor(
+        sibling,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
+      expect(currentImage, isNotNull);
+      expect(currentSibling, isNotNull);
+
+      old401.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:unauthenticated',
+            'title': 'Sign in required',
+            'status': 401,
+          }),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      old403.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:forbidden',
+            'title': 'No access',
+            'status': 403,
+          }),
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+
+      expect(reauthentications, 0);
+      expect(
+        tokenRefreshes,
+        0,
+        reason: 'a stale 401 cannot refresh credentials',
+      );
+      expect(
+        identical(
+          thumbnails.imageFor(
+            item,
+            scope: refreshedMonth,
+            ownerGeneration: currentGeneration,
+          ),
+          currentImage,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          thumbnails.imageFor(
+            sibling,
+            scope: refreshedMonth,
+            ownerGeneration: currentGeneration,
+          ),
+          currentSibling,
+        ),
+        isTrue,
+      );
+      expect(monthLoader.loadedMonths['2026-07']!.map((i) => i.id), [
+        asset,
+        neighbor,
+      ]);
+      expect(
+        thumbnails.failureFor(
+          item,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        thumbnails.failureFor(
+          sibling,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
+      thumbnails.dispose();
+      monthLoader.dispose();
+    },
+  );
+
+  testWidgets(
+    'photos_library_pruning_a_month_cancels_and_discards_held_thumbnail_bytes',
+    (tester) async {
+      final activeSession = await session(tester);
+      const julyAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      const mayAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+      const aprilAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d8';
+      final heldResponse = Completer<http.Response>();
+      final requestStarted = Zone.root.run(Completer<void>.new);
+      var julyRequests = 0;
+      var reauthentications = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader thumbnails;
+      final assetsByMonth = <String, String>{
+        '2026-07': julyAsset,
+        '2026-06': juneAsset,
+        '2026-05': mayAsset,
+        '2026-04': aprilAsset,
+      };
+      final view = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (session) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(assetsByMonth.keys.toList()),
+          readMonth: (key) async => month([assetsByMonth[key]!], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (session, onReauthenticationRequired) =>
+            thumbnails = thumbnailLoader(
+              session,
+              (request) {
+                final segments = request.url.pathSegments;
+                final id = segments[segments.indexOf('assets') + 1];
+                if (id == julyAsset.split(':').last) {
+                  julyRequests++;
+                  if (!requestStarted.isCompleted) requestStarted.complete();
+                  return heldResponse.future;
+                }
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(2),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              },
+              onReauthenticationRequired: (session) async {
+                reauthentications++;
+                await onReauthenticationRequired(session);
+              },
+            ),
+      );
+
+      await tester.pumpWidget(app(view));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 30 && !requestStarted.isCompleted; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.runAsync(
+        () => requestStarted.future.timeout(const Duration(seconds: 2)),
+      );
+      final retainedJuly = monthLoader.captureAcceptedMonth('2026-07')!;
+      for (final expected in ['2026-06', '2026-05', '2026-04']) {
+        await tester.tap(
+          find.byKey(const ValueKey('photos-library-older-action')),
+        );
+        await pumpUpdates(tester);
+        expect(monthLoader.activeMonthKey, expected);
+      }
+      expect(monthLoader.loadedMonths.containsKey('2026-07'), isFalse);
+      expect(
+        thumbnails.imageFor(
+          month([julyAsset], '2026-07').items.single,
+          scope: retainedJuly,
+          ownerGeneration: 1,
+        ),
+        isNull,
+      );
+
+      heldResponse.complete(
+        http.Response.bytes(
+          _pngWide(1),
+          200,
+          headers: {'content-type': 'image/png'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await pumpUpdates(tester);
+
+      expect(julyRequests, 1);
+      expect(reauthentications, 0);
+      expect(monthLoader.loadedMonths.containsKey('2026-07'), isFalse);
+      expect(
+        thumbnails.imageFor(
+          month([julyAsset], '2026-07').items.single,
+          scope: retainedJuly,
+          ownerGeneration: 1,
+        ),
+        isNull,
+      );
+      expect(monthLoader.activeMonthKey, '2026-04');
+      expect(find.text('Sign in again to view your library.'), findsNothing);
+    },
+  );
 
   Future<void> retryAfterOlderRecheckFailure(
     WidgetTester tester, {
@@ -3939,6 +5374,58 @@ void main() {
       expect(indexReads, 2);
     },
   );
+
+  testWidgets('photos_library_real_grid_short_month_supports_pull_to_refresh', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    var indexReads = 0;
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryScreen(
+          session: activeSession,
+          createLoader: (session) => PhotosLibraryMonthLoader(
+            readBuckets: () async {
+              indexReads++;
+              return buckets(['2026-07']);
+            },
+            readMonth: (key) async => month([asset], key),
+            isSessionCurrent: () => true,
+            refreshGeneration: () => 1,
+          ),
+          isSessionActive: (_) => true,
+          createThumbnailLoader: (session, onReauthenticationRequired) =>
+              thumbnailLoader(
+                session,
+                (_) async => http.Response.bytes(
+                  _pngWide(1),
+                  200,
+                  headers: {'content-type': 'image/png'},
+                ),
+                onReauthenticationRequired: (_) async {},
+              ),
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+    expect(find.byType(PhotosLibraryMonthGrid), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+
+    final scrollable = find.descendant(
+      of: find.byType(PhotosLibraryMonthGrid),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable.first).position;
+    expect(position.maxScrollExtent, 0);
+    await tester.drag(scrollable.first, const Offset(0, 180));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await pumpUpdates(tester);
+
+    expect(indexReads, 2);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('photos_library_screen_pull_refresh_waits_for_retry_after', (
     tester,
