@@ -60,7 +60,7 @@ The app SHALL run a round on launch, foreground, account change, confirmed serve
 #### Scenario: Every caller reaches one terminal outcome
 
 - **WHEN** each of the six triggers sends against a fake server (row 7), and a joiner, a reuser and a trigger with nothing bound arrive around it
-- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded`, `identityChanged`, `unbound` or `storedServerChanged` if its round is replaced, its identity changes, it is unbound or the stored server is gone; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller completes exactly once and none stays pending
+- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded`, `identityChanged`, `unbound` or `storedServerChanged` if its round is replaced, its identity changes, it is unbound or the stored server is gone; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller completes exactly once (a second completion is a no-op), an abandoned caller synchronously in the abandoning trigger's turn, and none stays pending
 
 #### Scenario: Identity triggers start a clean generation
 
@@ -89,7 +89,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: Supersede after the window
 
 - **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds, with no hold ahead (row 7)
-- **THEN** a second request is sent, the retry's caller completes as `superseded` at once and never receives either round's outcome, each caller completes once, the first reply arriving late completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
+- **THEN** a second request is sent, and the sender and the retry's caller already completed `discarded(superseded)` synchronously in the foreground's turn, before it returned, each once and never with either round's outcome; the first reply arriving late completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
 
 #### Scenario: Window boundary
 
@@ -138,12 +138,12 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: Reply after an account change or session replacement
 
 - **WHEN** account A's request is in flight and the active account becomes B, or the session is replaced, and A's reply arrives
-- **THEN** the sender completes `discarded(identityChanged)` and A's reply writes no last-known value; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
+- **THEN** the sender and every joiner already completed `discarded(identityChanged)` synchronously in the bind's turn, before it returned, each once; A's reply completes no one, writes no last-known value and only records Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
 
 #### Scenario: Reply after sign-out or a confirmed switch
 
 - **WHEN** A's request is in flight and A signs out or a switch is confirmed (U), and A's reply arrives
-- **THEN** the sender completes `discarded(unbound)`, the reply writes no last-known value, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
+- **THEN** the sender and every joiner already completed `discarded(unbound)` synchronously in the unbind's turn, each once; the late reply completes no one, writes no last-known value and only records Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
 
 #### Scenario: A reply that resolves after another identity is bound
 
