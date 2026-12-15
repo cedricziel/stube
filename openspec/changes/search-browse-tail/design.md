@@ -105,7 +105,7 @@ The `stube-search` index tests cannot run cursor, budget or per-account tests as
 - `Fixture::with_config(SearchConfig, contributions)` for `check_budget`, `scan_window` and the floor;
 - `Grants::grant_for(principal, id, bool)` for per-account denied variants, and a resolver that records the ids it is asked for.
 
-Placement: cursor walks, budget and batch boundaries, stability and denied variants by grant go in-crate (`index::tests`); per-account resolver omission, real tuples (Alice denied, Bob allowed) and REST and MCP parity go in `server/crates/stube/tests` over the real server. Its fixture work counts toward group 1's size (about 120 to 180 lines).
+Placement: cursor walks, budget and batch boundaries, stability and denied variants by grant go in-crate (`index::tests`); per-account resolver omission, real tuples (Alice denied, Bob allowed) and REST and MCP parity go in `server/crates/stube/tests` over the real server. The in-crate fixture work counts toward group 1's size (about 120 to 180 lines). The REST harness (`parity/mod.rs`) cannot omit chosen ids (`NoteResolver` returns every id) or seed an explicit `updated_at` or account (`seed_search_note` uses `now()` and the fixture account), so task 2.4 adds test-only support for both (about 130 to 170 lines, counted in group 2's PR 2b); REST has no fetch counter, so REST tests assert only items, cursors and `facets_exact`, and fetch counts are read in-crate through `Grants::batch_sizes()` and the recording resolver.
 
 ## Landing order and compatibility
 
