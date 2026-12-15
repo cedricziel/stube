@@ -14,9 +14,9 @@ The proposed rule prefers reachability: no cursor that today leads to a result m
 
 - **(i) Witness.** One renderable document beyond the last returned item was found: cursor.
 - **(ii) End.** The scan provably reached its end with no witness: `next_cursor` is `null`, the same response as for no tail.
-- **(iii) Budget.** The post-filter `check_budget` (or the pre-filter lookahead bound) ran out before the answer was known: the cursor is kept, as today, and the next request continues with a fresh budget. Next may open empty or partial. That is a named, bounded residual, not a fix.
+- **(iii) Budget.** The post-filter `check_budget`, or the pre-filter lookahead bound, ran out before the answer was known: the cursor is kept, as today, and the next request continues with a fresh bound. This is the one explicit exception: a cursor here may lead to an empty or partial page. It is not a skip, since following it reaches the next item the next request's bound reaches. A named, bounded residual, not a fix.
 
-Lookahead looks ahead batch by batch past omitted and denied rows, within the budget that already exists. The cursor format, page content, order and the REST and MCP shapes do not change. Ranked queries, feeds, facets, snippets and `limit` are untouched.
+The post-filter bound is the existing `check_budget`, counted from the request's first row; the pre-filter lookahead gets its own bound of the same size, counted from where the page fills. Guarantees are scoped to the core `SearchPage` that `stube-search` returns. Rows are counted 1-based. The cursor format, page content, order and the REST and MCP shapes do not change. Ranked queries, feeds, facets, snippets and `limit` are untouched.
 
 ## Capabilities
 

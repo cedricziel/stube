@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A query-less browse must not offer a Next that opens an empty page because only omitted documents follow, and must keep every result a cursor reaches today. A document is omitted when its summary step returns nothing (hidden, stale) or the caller's authorization withholds or denies it. A browse ends in one of three outcomes: **witness** (a renderable document beyond the page was found), **end** (the scan provably ended with none) or **budget** (the check budget ended the scan before either was known). design.md holds the bounds and tasks.md the tests.
+A query-less browse must not offer a Next that opens an empty page because only omitted documents follow, and must keep every result a cursor reaches today. A document is omitted when its summary step returns nothing (hidden, stale) or the caller's authorization withholds or denies it. A *row* is a candidate a request examines, counted 1-based from the request's first row, and `K` is `check_budget`. These rules describe the core `SearchPage` returned by the search service; the REST route's second summary pass can still drop items afterwards (design.md, Residuals). A browse ends in one of three outcomes: **witness** (a renderable document beyond the page was found), **end** (the scan provably ended with none) or **budget** (the check budget ended the scan before either was known). design.md holds the bounds and tasks.md the tests.
 
 ## ADDED Requirements
 
@@ -52,27 +52,37 @@ A search request without `query` SHALL return a non-null `next_cursor` when, in 
 
 ### Requirement: An exhausted check budget keeps the cursor so later results stay reachable
 
-When the post-filter `[search] check_budget`, or the pre-filter lookahead bound of the same size, ends a browse scan before a renderable document or the end of the scan is known, and the page is not empty, `next_cursor` SHALL be non-null, and the next request SHALL continue after the last returned item with a fresh budget. That next page MAY be empty or partial. An empty page SHALL have `next_cursor` `null`.
+When the post-filter budget `K`, or the pre-filter lookahead bound of `K` rows, ends a browse scan before a renderable document or the end of the scan is known and the page is not empty, `next_cursor` SHALL be non-null and the next request SHALL continue after the last returned item with a fresh bound. This is the one case where a cursor may lead to an empty or partial page; it SHALL NOT skip a result the next request's bound reaches. An empty page SHALL have `next_cursor` `null`.
 
 #### Scenario: A result beyond the budget is reached by the next request
 
-- **WHEN** a post-filter caller requests `limit=3` with `check_budget` 2000, renderable documents lie at scan positions 0 (A), 1500 (B) and 2100 (C), and every other row is omitted or denied
+- **WHEN** a post-filter caller requests `limit=3` with `K` 2000, renderable documents lie at rows 1 (A), 1501 (B) and 2101 (C), and every other row is omitted or denied
 - **THEN** the first response shows A and B with a non-null `next_cursor`, and following it returns C and then `null`
 
-#### Scenario: Witness on either side of the budget
+#### Scenario: Post-filter witness on either side of the budget
 
-- **WHEN** the only renderable document beyond a full page of two lies at row 2000, or at row 2001, counting from the request's first row, with a 2000-check budget
+- **WHEN** the only renderable document beyond a full page of two lies at row 2000, or at row 2001, with `K` 2000
 - **THEN** both responses have a non-null `next_cursor` and following it returns that document
 
-#### Scenario: Exactly one budget of non-renderable rows
+#### Scenario: Post-filter, exactly one budget of rows
 
-- **WHEN** the scan holds exactly 2000 rows from the request's first row, the page's two items among them and nothing renderable beyond, then the same with 1999 rows
+- **WHEN** the scan holds exactly 2000 rows, the page's two items among them and nothing renderable beyond, then the same with 1999 rows
 - **THEN** the 2000-row response has a non-null `next_cursor` and following it returns an empty page with `null`; the 1999-row response has `null`
 
-#### Scenario: Beyond a second budget
+#### Scenario: Post-filter, beyond a second budget
 
-- **WHEN** the next renderable document lies 2000 rows after the last returned item, then 2001 rows after it
+- **WHEN** the next renderable document lies at distance 2000 from the last returned item, then at distance 2001
 - **THEN** following the cursor returns that document in the first case and an empty page with `next_cursor` `null` in the second
+
+#### Scenario: Pre-filter lookahead on either side of its bound
+
+- **WHEN** a pre-filter caller's page is full, `scan_window` is smaller than `K`, and the only renderable document beyond it lies at lookahead row `K`, then at row `K + 1`
+- **THEN** both responses have a non-null `next_cursor` and following it returns that document, since the next request's page fill is unbounded over the visible list
+
+#### Scenario: Pre-filter, exactly one bound of rows
+
+- **WHEN** exactly `K` non-renderable rows follow a full page and then the visible list ends, then `K - 1` rows
+- **THEN** the first response has a non-null `next_cursor` and following it returns an empty page with `null`; the second has `null`
 
 ### Requirement: REST and MCP browse agree
 
