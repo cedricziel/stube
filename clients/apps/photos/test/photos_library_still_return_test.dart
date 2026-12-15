@@ -612,14 +612,22 @@ void main() {
       expect([jumps, looks], [2, 3], reason: 'two passes, then one look');
       expect(node.hasPrimaryFocus, isFalse);
 
-      back.scrollTo = (_, {required jump}) => true;
+      var cancelledLooks = 0;
+      back.scrollTo = (_, {required jump}) {
+        cancelledLooks++;
+        return true;
+      };
       var live = true;
+      shown = null;
       unawaited(
         back.show(item, scroll: true, valid: () => live).then((v) => shown = v),
       );
       live = false;
       await tester.pump();
+      await tester.pump();
+      expect(shown, isNotNull, reason: 'the second call has finished');
       expect(shown, isFalse, reason: 'an invalidated target is cancelled');
+      expect(cancelledLooks, 0, reason: 'no scroll for a cancelled return');
       expect(node.hasPrimaryFocus, isFalse);
     },
   );
@@ -853,8 +861,14 @@ void main() {
       final offset = rig.pixels;
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 40);
-      final focused = <FocusNode?>[];
-      void log() => focused.add(FocusManager.instance.primaryFocus);
+      // Judged when focus moves, so a tile that holds it for one frame and
+      // then unmounts still leaves its trace.
+      final tileFocus = <String>[];
+      void log() {
+        final tile = _tileKeyOf(FocusManager.instance.primaryFocus);
+        if (tile != null) tileFocus.add(tile);
+      }
+
       FocusManager.instance.addListener(log);
       addTearDown(() => FocusManager.instance.removeListener(log));
       if (cause == 'quarantine') {
@@ -871,17 +885,7 @@ void main() {
         reason:
             'only the month heading is revealed, never the last-viewed tile',
       );
-      for (final node in focused.whereType<FocusNode>()) {
-        final context = node.context;
-        final onTile =
-            context != null &&
-            [for (var n = 0; n < rig.count; n++) rig.tile(n)].any(
-              (tile) =>
-                  tile.evaluate().isNotEmpty &&
-                  _inside(context, tile.evaluate().single),
-            );
-        expect(onTile, isFalse, reason: 'no tile ever takes focus');
-      }
+      expect(tileFocus, isEmpty, reason: 'no tile ever takes focus');
       semantics.dispose();
     });
   }
@@ -1231,11 +1235,24 @@ void main() {
   );
 }
 
-bool _inside(BuildContext context, Element ancestor) {
-  var found = identical(context, ancestor);
+/// The Library item key of the tile that [node] sits in, or null.
+String? _tileKeyOf(FocusNode? node) {
+  final context = node?.context;
+  if (context == null || !context.mounted) return null;
+  String? found;
+  void look(Element element) {
+    final key = element.widget.key;
+    if (found == null &&
+        key is ValueKey<String> &&
+        key.value.startsWith('photos-library-item-')) {
+      found = key.value;
+    }
+  }
+
+  look(context as Element);
   context.visitAncestorElements((element) {
-    found = found || identical(element, ancestor);
-    return !found;
+    look(element);
+    return found == null;
   });
   return found;
 }
