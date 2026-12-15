@@ -70,7 +70,7 @@ For each capability name the app SHALL expose `supported`, `unsupported`, `unkno
 
 ### Requirement: Six triggers share one contract
 
-The app SHALL run one round on each of launch, foreground, account change, confirmed server switch, session replacement or reauthentication (one trigger: both replace the session) and manual retry: fetch the active server, reach `succeeded` or `failed`, and confirm for the bound identity and generation. A pending status SHALL always have a request in flight. Launch and the three identity triggers SHALL start a new generation.
+The app SHALL run one round on each of launch, foreground, account change, confirmed server switch, session replacement or reauthentication (one trigger: both replace the session) and manual retry: fetch the active server, reach `succeeded` or `failed`, and confirm for the bound identity and generation. A pending status SHALL always have a request in flight. Launch and the identity triggers SHALL start a new generation.
 
 #### Scenario: Each trigger reaches a terminal status
 
@@ -82,6 +82,11 @@ The app SHALL run one round on each of launch, foreground, account change, confi
 - **WHEN** the account changes, a switch is confirmed or the session is replaced, even for an equal identity
 - **THEN** the previous state and confirmation are gone before the request starts, an older request never satisfies the new generation, and the fetch inside `confirmSwitch` does not confirm the new identity
 
+#### Scenario: A confirmed switch unbinds first
+
+- **WHEN** a server switch is confirmed
+- **THEN** availability unbinds at once and the new identity's round starts only when that identity is bound
+
 #### Scenario: Foreground confirms only from its own round
 
 - **WHEN** the app returns to the foreground after an earlier success
@@ -89,17 +94,32 @@ The app SHALL run one round on each of launch, foreground, account change, confi
 
 ### Requirement: One request in flight, coalesced
 
-Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the start of the generation's latest round SHALL join it or take its result; no older result SHALL be reused as a confirmation. Identity triggers and manual retry SHALL NOT be debounced. A request superseded by a new generation SHALL be abandoned and its reply never applied.
+Per origin the app SHALL have at most one applicable request in flight. A manual retry SHALL join an in-flight round. A foreground within 2 seconds of the latest round's start SHALL join it or take its result; a later one SHALL supersede any in-flight request with a new round. No older result SHALL confirm anything. A superseded request's reply SHALL never be applied.
 
 #### Scenario: Triggers during a round
 
 - **WHEN** manual retry and a foreground 1 second after the round started arrive while it is in flight
 - **THEN** both resolve with that round's result and one request was sent
 
+#### Scenario: Identity triggers and manual retry are never coalesced
+
+- **WHEN** an identity trigger arrives within 2 seconds of a round, or a manual retry follows a terminal result
+- **THEN** the identity trigger starts a new generation with its own request, and the retry fetches again unless `Retry-After` forbids it
+
 #### Scenario: Foreground after the window
 
 - **WHEN** a foreground arrives 10 seconds after a terminal result
 - **THEN** a new round sends its own request and the old result confirms nothing
+
+#### Scenario: Foreground inside the window of a slow request
+
+- **WHEN** a request is still pending and a foreground arrives 1 second after it started
+- **THEN** it joins that round and one request was sent
+
+#### Scenario: Foreground after the window of a slow request
+
+- **WHEN** a request is still pending and a foreground arrives 3 seconds after it started
+- **THEN** a second request is sent and the first reply, arriving late, is discarded with no state change and no last-known write, while the second reply is applied
 
 ### Requirement: A result applies only to the identity and generation that started it
 
@@ -120,14 +140,38 @@ The coordinator SHALL issue the generation, increment it on every identity trigg
 - **WHEN** an account signs out
 - **THEN** its in-flight reply is discarded, its state is `idle`, and its last known values are forgotten
 
+#### Scenario: Another write to the registry
+
+- **WHEN** `registry.add` rewrites the stored server metadata while a round is in flight, as a person's retry of a refused launch can
+- **THEN** the reply is compared with the stored server as it is when the reply arrives, and the write itself confirms nothing
+
+### Requirement: Sign-out and a confirmed switch unbind availability
+
+Sign-out and a confirmed server switch SHALL unbind availability: the state becomes `idle`, every capability `unknown` with nothing offered or sent, and the in-flight reply is discarded. It SHALL stay unbound until a new identity is bound after sign-in; only that bind SHALL start a round.
+
+#### Scenario: Nothing from the previous identity is shown
+
+- **WHEN** account A on server X signs out, or a switch to server Y is confirmed, and no account of Y is signed in yet
+- **THEN** no capability of A or X is offered, readable or sent while unbound, and no request goes out
+
+#### Scenario: Bind after sign-in
+
+- **WHEN** an account then signs in on server Y
+- **THEN** that identity is bound, a new generation starts, a round fetches Y, and only its own success confirms
+
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
-A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with a reason, and never newly enable a capability. Transport errors and other 5xx SHALL be `unreachable`, 404 and 410 SHALL be `notAStubeDocument`, and 429 or 503 SHALL be `rateLimited` with the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
+A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with a reason, and never newly enable a capability. Each failure SHALL have one reason (the scenario below lists the statuses). 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
 
 #### Scenario: Failure after success
 
 - **WHEN** a round succeeded with the member and the next one times out
 - **THEN** the state is `failed`, the last known value is still supported, nothing that needs the capability is sent, and a manual retry fetches again
+
+#### Scenario: Statuses are classified
+
+- **WHEN** discovery answers a transport error, 408 or 5xx other than 503; or 404 or 410; or 429 or 503; or 401, 403, 400, 405, 406, 413, 415, 422 or another 4xx
+- **THEN** the reason is `unreachable`; `notAStubeDocument`; `rateLimited`; or `unexpectedStatus` (no credentials are ever resent), and none of them newly offers a capability
 
 #### Scenario: Failure never enables
 
@@ -141,7 +185,7 @@ A failed round SHALL keep the last known capability, origin, links, metadata and
 
 ### Requirement: A changed server identity is a failed refresh
 
-A refresh whose response names another `public_url` origin, omits one the stored document had, or has a changed, missing or cross-origin `openid-configuration` link SHALL stop as `serverIdentityChanged`. It SHALL show no prompt, fetch no metadata and write nothing. Origins SHALL be compared with the lowercased scheme and host and an explicit default port equal to none; the link SHALL also match in exact path, query and fragment.
+A refresh whose response names another `public_url` origin, omits one the stored document had, or has a changed, missing or cross-origin `openid-configuration` link SHALL stop as `serverIdentityChanged`. It SHALL show no prompt, fetch no metadata and write nothing. Origins SHALL be compared as `ServerRegistry._normalized` does (lowercased scheme and host, path dropped, a default port omitted by Dart's `Uri`); the link SHALL also match in exact path, query and fragment.
 
 #### Scenario: Another `public_url` or link
 
