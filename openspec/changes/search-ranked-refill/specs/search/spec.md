@@ -2,7 +2,7 @@
 
 ### Requirement: Ranked pages refill past candidates without a summary
 
-A ranked query SHALL fill a page from the candidates the caller may view, in rank order, skipping each whose summary step returns no summary. The sequence SHALL hold up to `200 + [search] ranked_render_budget` candidates on the prefilter path and at most 200 on the post-filter path, except where the post-filter extension requirement applies. Denied candidates SHALL be excluded before the summary step, and omissions SHALL be judged per caller.
+A ranked query SHALL fill a page from the candidates the caller may view, in rank order, skipping each whose summary step returns no summary. On the prefilter path the sequence SHALL hold up to `200 + [search] ranked_render_budget` candidates; on the post-filter path it SHALL hold at most 200, as before. Denied candidates SHALL be excluded before the summary step, and omissions SHALL be judged per caller.
 
 #### Scenario: Eligible result behind 200 omitted candidates
 
@@ -56,7 +56,7 @@ A ranked query SHALL fill a page from the candidates the caller may view, in ran
 
 ### Requirement: Ranked pages examine candidates in rounds
 
-A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SHALL examine no candidate when `need` is 0. Rounds SHALL start at `need` candidates, plus one lookahead candidate only when another page is allowed (`shown + need < 200`), and each later round SHALL double. Examination SHALL stop when the page is full and any lookahead has rendered, when the sequence ends, or when the budget is spent.
+A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SHALL examine no candidate when `need` is 0. Round 1 SHALL take `need` candidates, plus one lookahead only when another page is allowed (`shown + need < 200`). Each later round SHALL take twice the previous, clamped to the budget still unspent and the candidates still in the sequence. Examination SHALL stop when the page is full and any lookahead has rendered, the sequence ends, or the budget is spent.
 
 #### Scenario: The cap leaves no lookahead
 
@@ -67,6 +67,16 @@ A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SH
 
 - **WHEN** on the prefilter path a request with `limit` 20 and `ranked_render_budget` 600 meets 400 omitted candidates before 20 renderable ones
 - **THEN** its rounds examine 21, 42, 84, 168 and 285 candidates at most, and snippets are built for the 20 renderable items only
+
+#### Scenario: Rounds are clamped to the budget
+
+- **WHEN** on the prefilter path `ranked_render_budget` is 200, `limit` is 20, and Alice may view 300 matching candidates, all omitted
+- **THEN** the rounds examine 21, 42, 84 and 53 candidates (200 in all, never more), the response is 200 with no items, and `next_cursor` is `null`
+
+#### Scenario: Rounds are clamped to the end of the sequence
+
+- **WHEN** on the prefilter path `limit` is 20 and exactly 25 candidates Alice may view match, all omitted
+- **THEN** the rounds examine 21 and then 4 candidates, and the response has no items and `next_cursor` `null`
 
 ### Requirement: Ranked refill work is bounded
 
@@ -89,12 +99,17 @@ A request SHALL examine at most `[search] ranked_render_budget` unshown candidat
 
 ### Requirement: Ranked order keeps its first 200 positions
 
-Where retrieval is exact (lexical lists, and the exact semantic scan up to distance ties at the cut), the first 200 positions of a ranked sequence SHALL be in the order ranked results had before this change. Post-filter fusion SHALL score every authorized survivor. Prefilter fusion SHALL score ranks 1 to 200 of each list only and follow them with candidates ranked deeper. The approximate semantic (HNSW) path SHALL yield one sequence per index state and no first-200 guarantee.
+Where retrieval is exact (lexical lists, and the exact semantic scan up to distance ties at the cut), the first 200 positions SHALL keep the order ranked results had before this change. Post-filter fusion SHALL score every authorized survivor and cut at 200. Prefilter fusion SHALL score ranks 1 to 200 of each list only and follow them with deeper candidates. The approximate (HNSW) path SHALL yield one sequence per index state, with no first-200 guarantee.
 
 #### Scenario: Post-filter scores every survivor
 
 - **WHEN** Carol's survivor X is rank 201 in both lists and Y is rank 100 in one list, or Z is semantic rank 5 and lexical rank 300 while W is lexical rank 1 only
 - **THEN** X comes before Y and Z before W, as before this requirement
+
+#### Scenario: Post-filter order and cut are unchanged
+
+- **WHEN** Carol is on the post-filter path with `scan_window` 500, a hybrid query matches exactly 300 documents she may view, none is omitted, and `limit` is 100
+- **THEN** she receives the same 200 items in the same order as before this requirement, over two pages, and the second page's `next_cursor` is `null`
 
 #### Scenario: Prefilter scores ranks 1 to 200 only
 
@@ -138,27 +153,3 @@ Ranked refill SHALL expose no omitted or denied ID, count or position. A ranked 
 
 - **WHEN** a lexical prefilter query asks for `facets=year` over the same 300 documents
 - **THEN** the unique year is counted and `facets_exact` is `true`, as before this requirement
-
-### Requirement: Post-filter ranked refill is limited by the raw scan window
-
-If accepted, post-filter ranked pages SHALL extend their sequence past 200 survivors, limited to the authorized survivors of the top `scan_window` raw rows per list, which are taken before authorization. A candidate beyond that raw window SHALL be unreachable, so its reach depends on how many denied rows rank before it, as the existing post-filter window limit already allows.
-
-#### Scenario: Eligible result behind 200 omitted candidates
-
-- **WHEN** Carol is on the post-filter path with `scan_window` 500, exactly 201 documents match and she may view them, the resolver omits the best-ranked 200, and no other document matches
-- **THEN** the response contains exactly the 201st item
-
-#### Scenario: Denied rows before the scan-window edge
-
-- **WHEN** `scan_window` is 500, a lexical query (no semantic list) ranks `k` denied matches, then 200 authorized candidates her resolver omits, then one eligible match E, and no other document matches
-- **THEN** E is returned for `k` 299 and missing for `k` 300
-
-#### Scenario: Short scan window
-
-- **WHEN** `scan_window` is 100 and exactly 100 denied matches outrank Carol's only eligible match
-- **THEN** the match is missing, as before this requirement, and returned with `scan_window` 500
-
-#### Scenario: Denied candidates do not spend the budget
-
-- **WHEN** `ranked_render_budget` is 200 and 300 denied matches outrank Carol's 5 renderable matches, within `scan_window` 500
-- **THEN** her 5 matches are returned and no denied ID reaches a summary step
