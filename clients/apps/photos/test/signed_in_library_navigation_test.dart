@@ -1415,6 +1415,208 @@ void main() {
   );
 
   testWidgets(
+    'library_reauth_keeps_a_queued_albums_401_from_signing_out_the_replaced_session',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+      )..browser = browser;
+      var albumReads = 0;
+      var reauthed = false;
+      var refreshCalls = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/oauth/token' &&
+            request.bodyFields['grant_type'] == 'refresh_token') {
+          refreshCalls++;
+          if (refreshCalls > 1) {
+            return http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              400,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'access_token': 'refreshed-access-$refreshCalls',
+              'refresh_token': 'rotated-refresh-$refreshCalls',
+              'expires_in': 3600,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          return reauthed
+              ? http.Response(
+                  jsonEncode({'buckets': <Object>[]}),
+                  200,
+                  headers: {'content-type': 'application/json'},
+                )
+              : _unauthorized();
+        }
+        if (request.url.path == '/api/photos/v1/albums') {
+          albumReads++;
+          return reauthed ? _albumsPage() : _unauthorized();
+        }
+        if (request.url.path == '/oauth/token') reauthed = true;
+        return _forward(identity, request);
+      });
+      final fixture = await _phone(tester, tokenClient: client);
+      late _Sessions appSessions;
+      final accepted = Completer<void>();
+      final cleanup = Completer<void>();
+      await _start(
+        tester,
+        fixture,
+        client,
+        browser: browser,
+        onSessions: (sessions) {
+          appSessions = sessions;
+          sessions.commitAccepted = accepted;
+          sessions.commitAcceptedGate = cleanup;
+        },
+      );
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      final original = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(tester, done: () => accepted.isCompleted);
+      expect(accepted.isCompleted, isTrue);
+
+      final albumsAuthenticationFailure = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .onAuthenticationFailure!;
+      unawaited(albumsAuthenticationFailure(original));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      expect(appSessions.signOutCalls, 0);
+      cleanup.complete();
+      await settle(
+        tester,
+        done: () =>
+            appSessions.signOutCalls > 0 ||
+            (find.byType(SignedInScreen).evaluate().isNotEmpty &&
+                !identical(
+                  tester
+                      .widget<SignedInScreen>(find.byType(SignedInScreen))
+                      .session,
+                  original,
+                )),
+      );
+      expect(appSessions.signOutCalls, 0);
+      final replacement = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      expect(replacement, isNot(same(original)));
+      expect(replacement.record.accountId, original.record.accountId);
+      expect(appSessions.signOutCalls, 0);
+      expect(find.textContaining('Signed out'), findsNothing);
+      await _selectDestination(tester, 'Albums');
+      await tester.tap(find.text('Load albums'));
+      await tester.pumpAndSettle();
+      expect(albumReads, 1);
+      expect(find.text('Family'), findsOneWidget);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'library_reauth_cancel_lets_a_queued_albums_401_sign_out_the_account',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+      )..browser = browser;
+      var reauthed = false;
+      var refreshCalls = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/oauth/token' &&
+            request.bodyFields['grant_type'] == 'refresh_token') {
+          refreshCalls++;
+          if (refreshCalls > 1) {
+            return http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              400,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'access_token': 'refreshed-access-$refreshCalls',
+              'refresh_token': 'rotated-refresh-$refreshCalls',
+              'expires_in': 3600,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          return reauthed
+              ? http.Response(
+                  jsonEncode({'buckets': <Object>[]}),
+                  200,
+                  headers: {'content-type': 'application/json'},
+                )
+              : _unauthorized();
+        }
+        if (request.url.path == '/api/photos/v1/albums') {
+          return reauthed ? _albumsPage() : _unauthorized();
+        }
+        if (request.url.path == '/oauth/token') reauthed = true;
+        return _forward(identity, request);
+      });
+      final fixture = await _phone(tester, tokenClient: client);
+      late _Sessions appSessions;
+      final accepted = Completer<void>();
+      final cleanup = Completer<void>();
+      await _start(
+        tester,
+        fixture,
+        client,
+        browser: browser,
+        onSessions: (sessions) {
+          appSessions = sessions;
+          sessions.commitAccepted = accepted;
+          sessions.commitAcceptedGate = cleanup;
+        },
+      );
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      final original = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      final albumsAuthenticationFailure = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .onAuthenticationFailure!;
+      unawaited(albumsAuthenticationFailure(original));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(appSessions.signOutCalls, 0);
+      expect(find.byTooltip('Cancel sign-in'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await settle(tester, done: () => appSessions.signOutCalls == 1);
+      expect(appSessions.signOutCalls, 1);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Cancel sign-in'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets(
     'delayed_library_oauth_after_account_replacement_is_not_adopted',
     (tester) async {
       platform(TargetPlatform.android);
@@ -2475,6 +2677,35 @@ Future<_AppFixture> _phone(
 }
 
 /// MockClient hands its handler a finalized request, which cannot be sent again.
+http.Response _unauthorized() => http.Response(
+  jsonEncode({
+    'type': 'urn:stube:problem:unauthenticated',
+    'title': 'Sign in required',
+    'status': 401,
+  }),
+  401,
+  headers: {'content-type': 'application/problem+json'},
+);
+
+http.Response _albumsPage() => http.Response(
+  jsonEncode({
+    'items': [
+      {
+        'count': 2,
+        'description': '',
+        'id': 'a1',
+        'role': 'owner',
+        'shared': false,
+        'title': 'Family',
+        'updated_at': '2026-01-01T00:00:00Z',
+      },
+    ],
+    'next_cursor': null,
+  }),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
 Future<http.Response> _forward(
   FakeServer identity,
   http.Request request,

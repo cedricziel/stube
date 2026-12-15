@@ -291,6 +291,10 @@ class AppRootState extends State<AppRoot> {
   var _libraryRequestGeneration = 0;
   var _libraryReauthenticationOpen = false;
 
+  /// The session an open Library reauthentication is replacing. An authentication failure for it
+  /// waits, so signing it out cannot cancel the replacement that is being installed.
+  AccountSession? _libraryReauthenticationFor;
+
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
   late final SignInFlow _flow = SignInFlow(
@@ -323,7 +327,9 @@ class AppRootState extends State<AppRoot> {
   }
 
   Future<void> _drainPendingAuthenticationFailure() async {
-    if (!mounted || _saving || _checking) return;
+    if (!mounted || _saving || _checking || _libraryReauthenticationOpen) {
+      return;
+    }
     final session = _pendingAuthenticationFailure;
     if (session == null) return;
     _pendingAuthenticationFailure = null;
@@ -1454,6 +1460,7 @@ class AppRootState extends State<AppRoot> {
       return;
     }
     _libraryReauthenticationOpen = true;
+    _libraryReauthenticationFor = expected;
     final capturedChoice = _choice;
     var wrongAccount = false;
     var routeDismissed = false;
@@ -1558,6 +1565,10 @@ class AppRootState extends State<AppRoot> {
           _choice == capturedChoice &&
           _isActiveSession(expected) &&
           _isLibraryReplacement(expected, adopted)) {
+        if (_pendingAuthenticationFailure case final pending?
+            when isCurrentSignOutSession(expected, pending)) {
+          _pendingAuthenticationFailure = null;
+        }
         await _openAccount(adopted, reauthenticated: true);
       } else if (wrongAccount && _isActiveSession(expected)) {
         _show(
@@ -1570,6 +1581,8 @@ class AppRootState extends State<AppRoot> {
       }
     } finally {
       _libraryReauthenticationOpen = false;
+      _libraryReauthenticationFor = null;
+      scheduleMicrotask(_drainPendingAuthenticationFailure);
     }
   }
 
@@ -1629,7 +1642,12 @@ class AppRootState extends State<AppRoot> {
     if (page is! _SignedIn || !isCurrentSignOutSession(session, page.session)) {
       return;
     }
-    if (_saving || _checking) {
+    final replacing = _libraryReauthenticationFor;
+    if (_saving ||
+        _checking ||
+        (authenticationFailure &&
+            replacing != null &&
+            isCurrentSignOutSession(session, replacing))) {
       if (authenticationFailure) _pendingAuthenticationFailure = session;
       return;
     }
