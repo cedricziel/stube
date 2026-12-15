@@ -265,13 +265,24 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   bool containsAcceptedItem(
     PhotosLibraryAcceptedMonth accepted,
     PhotosTimelineBucketItem item,
-  ) =>
-      isAcceptedMonth(accepted) &&
-      (_loadedMonths[accepted.key]?.any(
-            (candidate) =>
-                candidate.id == item.id && candidate.thumbV == item.thumbV,
-          ) ??
-          false);
+  ) => containsAcceptedRendition(accepted, item.id, item.thumbV);
+
+  /// Whether this exact accepted body still contains an asset rendition.
+  /// Lookup is constant time after the body is accepted.
+  bool containsAcceptedRendition(
+    PhotosLibraryAcceptedMonth accepted,
+    String assetId,
+    String thumbV,
+  ) {
+    if (!isAcceptedMonth(accepted)) return false;
+    return _acceptedRenditionCounts[accepted]?.containsKey((assetId, thumbV)) ??
+        false;
+  }
+
+  /// Number of distinct exact renditions indexed for [accepted].
+  @visibleForTesting
+  int? indexedRenditionCount(PhotosLibraryAcceptedMonth accepted) =>
+      _acceptedRenditionCounts[accepted]?.length;
 
   /// Whether the accepted server response, before item-level denials, was empty.
   bool isServerEmptyMonth(String key) =>
@@ -291,6 +302,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       (candidate) => candidate.id == item.id && candidate.thumbV == item.thumbV,
     );
     if (index < 0) return false;
+    _removeAcceptedRendition(accepted, item.id, item.thumbV);
     _loadedMonths[accepted.key] = List.unmodifiable(<PhotosTimelineBucketItem>[
       ...current.take(index),
       ...current.skip(index + 1),
@@ -348,6 +360,8 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   List<String> _monthKeys = [];
   final _loadedMonths = <String, List<PhotosTimelineBucketItem>>{};
   final _acceptedMonths = <String, PhotosLibraryAcceptedMonth>{};
+  final _acceptedRenditionCounts =
+      <PhotosLibraryAcceptedMonth, Map<(String, String), int>>{};
   var _nextBodyGeneration = 0;
   final _monthErrors = <String, Object>{};
   final _pendingByKey = <String, _MonthRequest>{};
@@ -380,6 +394,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       _indexError = null;
       _loadedMonths.clear();
       _acceptedMonths.clear();
+      _acceptedRenditionCounts.clear();
       _monthErrors.clear();
       _loadingIndex = false;
       _pruneRetainedData();
@@ -480,8 +495,12 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         final items = List<PhotosTimelineBucketItem>.unmodifiable(
           contents.items,
         );
+        final previousAccepted = _acceptedMonths[request.key];
+        if (previousAccepted != null) {
+          _acceptedRenditionCounts.remove(previousAccepted);
+        }
         _loadedMonths[request.key] = items;
-        _acceptedMonths[request.key] = PhotosLibraryAcceptedMonth._(
+        final accepted = PhotosLibraryAcceptedMonth._(
           this,
           request.key,
           _nextBodyGeneration++,
@@ -489,6 +508,8 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
           request.refreshGeneration,
           items.isEmpty,
         );
+        _acceptedMonths[request.key] = accepted;
+        _acceptedRenditionCounts[accepted] = _countRenditions(items);
         _monthErrors.remove(request.key);
       }
     } on Object catch (error) {
@@ -562,6 +583,11 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   void _pruneRetainedData() {
     _loadedMonths.removeWhere((key, _) => !_isRetained(key));
     _acceptedMonths.removeWhere((key, _) => !_isRetained(key));
+    _acceptedRenditionCounts.removeWhere(
+      (accepted, _) =>
+          !_isRetained(accepted.key) ||
+          !identical(_acceptedMonths[accepted.key], accepted),
+    );
     _monthErrors.removeWhere((key, _) => !_isRetained(key));
     for (final request in _pendingByKey.values.toList()) {
       if (_isRetained(request.key)) continue;
@@ -605,6 +631,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _monthKeys = [];
     _loadedMonths.clear();
     _acceptedMonths.clear();
+    _acceptedRenditionCounts.clear();
     _monthErrors.clear();
     _activeMonthKey = null;
     _indexError = null;
@@ -616,6 +643,33 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  static Map<(String, String), int> _countRenditions(
+    List<PhotosTimelineBucketItem> items,
+  ) {
+    final counts = <(String, String), int>{};
+    for (final item in items) {
+      final key = (item.id, item.thumbV);
+      counts.update(key, (count) => count + 1, ifAbsent: () => 1);
+    }
+    return counts;
+  }
+
+  void _removeAcceptedRendition(
+    PhotosLibraryAcceptedMonth accepted,
+    String assetId,
+    String thumbV,
+  ) {
+    final counts = _acceptedRenditionCounts[accepted];
+    final key = (assetId, thumbV);
+    final count = counts?[key];
+    if (count == null) return;
+    if (count == 1) {
+      counts!.remove(key);
+    } else {
+      counts![key] = count - 1;
+    }
   }
 
   @override
@@ -649,6 +703,10 @@ final class PhotosLibraryAcceptedMonth {
 
   /// Server key for the accepted month.
   final String key;
+
+  /// Whether the exact [assetId] and [thumbV] are still in this accepted body.
+  bool containsRendition(String assetId, String thumbV) =>
+      _loader.containsAcceptedRendition(this, assetId, thumbV);
 }
 
 class _MonthRequest {

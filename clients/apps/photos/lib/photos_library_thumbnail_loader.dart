@@ -204,9 +204,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
         _drop(id);
         continue;
       }
-      final retained = items.any(
-        (item) => item.id == id && item.thumbV == entry.thumbV,
-      );
+      final retained = scope.containsRendition(id, entry.thumbV);
       if (!retained && entry.failure is! PhotosThumbnailRemoved) _drop(id);
     }
   }

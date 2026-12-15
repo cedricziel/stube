@@ -43,6 +43,65 @@ void main() {
     expect(loader.monthErrors, isEmpty);
   });
 
+  test('photos_library_indexes_exact_renditions_and_invalidates_membership', () async {
+    final ids = List.generate(
+      256,
+      (index) =>
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-${index.toRadixString(16).padLeft(12, '0')}',
+    );
+    final itemJson = [
+      for (final id in [...ids, ids.first])
+        {
+          'archived': false,
+          'favourite': false,
+          'has_motion': false,
+          'id': id,
+          'kind': 'photo',
+          'taken_local': '2026-07-05T23:30:00',
+          'thumb_v': 'v1',
+        },
+    ];
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async =>
+          PhotosTimelineBucketContents.fromJson({'items': itemJson}),
+    );
+    addTearDown(loader.dispose);
+
+    await loader.loadLatest();
+    final original = loader.captureAcceptedMonth('2026-07')!;
+    final items = loader.loadedMonths['2026-07']!;
+    expect(loader.indexedRenditionCount(original), ids.length);
+    expect(
+      items.every((item) => loader.containsAcceptedItem(original, item)),
+      isTrue,
+    );
+    expect(
+      loader.containsAcceptedRendition(original, ids.last, 'v2'),
+      isFalse,
+      reason: 'membership includes the exact thumbnail version',
+    );
+
+    final duplicate = items.first;
+    expect(loader.removeAcceptedItem(original, duplicate), isTrue);
+    expect(loader.containsAcceptedItem(original, duplicate), isTrue);
+    expect(loader.removeAcceptedItem(original, duplicate), isTrue);
+    expect(loader.containsAcceptedItem(original, duplicate), isFalse);
+
+    await loader.loadLatest();
+    final refreshed = loader.captureAcceptedMonth('2026-07')!;
+    expect(refreshed, isNot(same(original)));
+    expect(loader.containsAcceptedItem(original, items[1]), isFalse);
+    expect(loader.containsAcceptedItem(refreshed, items[1]), isTrue);
+
+    await loader.activateMonth('2026-06');
+    await loader.loadOlderThan('2026-06');
+    await loader.activateMonth('2026-05');
+    expect(loader.isAcceptedMonth(refreshed), isFalse);
+    expect(loader.containsAcceptedItem(refreshed, items[1]), isFalse);
+    expect(loader.indexedRenditionCount(refreshed), isNull);
+  });
+
   test('photos_library_replaces_smaller_month_body_and_keeps_empty', () async {
     const orderedIds = [
       'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
