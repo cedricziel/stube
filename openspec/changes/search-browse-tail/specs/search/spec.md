@@ -76,7 +76,7 @@ When the post-filter budget `K`, or the pre-filter lookahead bound of `K` rows, 
 
 #### Scenario: Post-filter, K that is not a multiple of the batch
 
-- **WHEN** `limit` is 2 (batches of 8) and `K` is 10, so the fetches are 8 and 2, and rows 1 and 2 render with the rest denied: exactly 10 rows, then 9 rows
+- **WHEN** `limit` is 2 (batches of 8) and `K` is 10, so the fetches are 8 and 2, rows 1 and 2 render and every other row is authorized but omitted by the resolver (so the first fetch holds 8 candidates and the lookahead asks for the last 2): exactly 10 rows, then 9 rows
 - **THEN** the 10-row response has a non-null `next_cursor` and following it returns an empty page with `null`; the 9-row response has `null`
 
 #### Scenario: Pre-filter, a witness at lookahead row K or K plus 1
