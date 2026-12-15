@@ -22,6 +22,8 @@ mod net;
 mod parity;
 #[path = "search_latency/plan.rs"]
 mod plan;
+#[path = "search_latency/preflight.rs"]
+mod preflight;
 #[path = "search_latency/record.rs"]
 mod record;
 #[path = "search_latency/seed.rs"]

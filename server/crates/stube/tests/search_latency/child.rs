@@ -13,6 +13,10 @@ use std::sync::Arc;
 
 use crate::fixture::{EmbedderState, LatencyNotes, Mode, run_block, seed};
 use crate::parity::Fixture;
+use crate::preflight::{
+    CONNECTION_ENVIRONMENT, Connection, ServerFacts, Verified, parse_connection, read_server_facts,
+    verify_run_only, verify_timing_run,
+};
 use crate::record::{
     BLOCK_ORDER, Build, Input, REQUIRED_INPUTS, TimingRecord, WARMUPS, toolchain_input,
     validate_inputs,
@@ -38,20 +42,8 @@ pub(crate) struct Run {
     pub(crate) tree: String,
     pub(crate) record_dir: PathBuf,
     pub(crate) inputs: BTreeMap<String, Input>,
-}
-
-/// Whether the database URL names this machine; the URL itself is never echoed.
-fn is_loopback(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or_default();
-    let host = match host_port.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
-        None => host_port.split(':').next().unwrap_or_default(),
-    };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    /// The non-secret parts of the database URL; the URL itself is never stored.
+    pub(crate) connection: Connection,
 }
 
 /// The bound inputs from `STUBE_LATENCY_BIND_*`. A variable that is set but empty is the
@@ -76,18 +68,32 @@ fn bound_inputs(get: &dyn Fn(&str) -> Option<String>) -> Result<BTreeMap<String,
     Ok(inputs)
 }
 
-/// Reads the child's instructions. `Ok(None)` is the inert case; once the guard variable is
-/// set, anything missing or inconsistent is an error.
+/// Reads the child's instructions and runs every check that needs no server. `Ok(None)` is
+/// the inert case; once the guard variable is set, anything missing, inconsistent or failing
+/// a check is an error, before any fixture or record exists.
 pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Run>, String> {
+    configure_with(get, cfg!(debug_assertions))
+}
+
+/// [`configure`] with the build's `debug_assertions` given, so both builds can be tested.
+pub(crate) fn configure_with(
+    get: &dyn Fn(&str) -> Option<String>,
+    debug_assertions: bool,
+) -> Result<Option<Run>, String> {
     let Some(nonce) = get(TIMING_CHILD) else {
         return Ok(None);
     };
     if nonce.trim().is_empty() {
         return Err(format!("{TIMING_CHILD} is blank"));
     }
-    if !get(DATABASE_URL).is_some_and(|url| is_loopback(&url)) {
-        return Err(format!("{DATABASE_URL} is missing or not loopback"));
+    if let Some(name) = CONNECTION_ENVIRONMENT
+        .into_iter()
+        .find(|name| get(name).is_some_and(|value| !value.is_empty()))
+    {
+        return Err(format!("{name} overrides the connection and is refused"));
     }
+    let connection =
+        parse_connection(&get(DATABASE_URL).ok_or_else(|| format!("{DATABASE_URL} is not set"))?)?;
     let need = |name: &str| get(name).ok_or_else(|| format!("{name} is not set"));
     let build = match need("STUBE_LATENCY_BUILD")?.as_str() {
         "baseline" => Build::Baseline,
@@ -105,7 +111,7 @@ pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<R
     if BLOCK_ORDER.get(sequence) != Some(&build) {
         return Err(format!("block {sequence} is not a {build:?} block"));
     }
-    Ok(Some(Run {
+    let run = Run {
         nonce,
         build,
         scenario,
@@ -114,7 +120,10 @@ pub(crate) fn configure(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<R
         tree: need("STUBE_LATENCY_TREE")?,
         record_dir: PathBuf::from(need("STUBE_LATENCY_RECORD_DIR")?),
         inputs: bound_inputs(get)?,
-    }))
+        connection,
+    };
+    verify_run_only(&run, debug_assertions)?;
+    Ok(Some(run))
 }
 
 /// Writes `record` as `<scenario>-<sequence>.json` in `dir`, atomically and never over an
@@ -139,8 +148,34 @@ pub(crate) fn write_record(dir: &Path, record: &TimingRecord) -> Result<PathBuf,
     Ok(target)
 }
 
-/// Seeds the scenario's corpus on a fresh server, measures one block and writes the record.
+/// Runs [`verify_timing_run`] and, only if it passes, `measure`. A failed check returns its
+/// error without `measure` ever being called, so nothing is seeded or written.
+pub(crate) async fn guarded<T, F, Fut>(
+    run: &Run,
+    facts: &ServerFacts,
+    debug_assertions: bool,
+    measure: F,
+) -> Result<T, String>
+where
+    F: FnOnce(Verified) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let verified = verify_timing_run(run, facts, debug_assertions)?;
+    measure(verified).await
+}
+
+/// Reads the server's settings, verifies the run, then measures one block.
 pub(crate) async fn run(run: &Run) -> Result<PathBuf, String> {
+    let url = std::env::var(DATABASE_URL).map_err(|_| format!("{DATABASE_URL} is not set"))?;
+    let facts = read_server_facts(&url).await?;
+    guarded(run, &facts, cfg!(debug_assertions), |verified| {
+        measure(run, verified)
+    })
+    .await
+}
+
+/// Seeds the scenario's corpus on a fresh server, measures one block and writes the record.
+async fn measure(run: &Run, _verified: Verified) -> Result<PathBuf, String> {
     let total = if run.scenario == Scenario::HybridHnsw {
         HNSW_TOTAL
     } else {
@@ -186,7 +221,7 @@ mod tests {
             (TIMING_CHILD, "n1"),
             (
                 DATABASE_URL,
-                "postgres://user:secret@127.0.0.1:5555/postgres",
+                "postgres://user:secret@127.0.0.1:5555/stube_latency_timing_n1",
             ),
             ("STUBE_LATENCY_BUILD", "candidate"),
             ("STUBE_LATENCY_SCENARIO", "hybrid-exact"),
@@ -198,7 +233,10 @@ mod tests {
             ("STUBE_LATENCY_BIND_IMAGE_DIGEST", digest.as_str()),
             ("STUBE_LATENCY_BIND_SUPPORT_HASH", HASH),
             ("STUBE_LATENCY_BIND_HARNESS_BLOB", HASH),
-            ("STUBE_LATENCY_BIND_CARGO_COMMAND", "cargo test --release"),
+            (
+                "STUBE_LATENCY_BIND_CARGO_COMMAND",
+                "cargo test --release -p stube",
+            ),
             ("STUBE_LATENCY_BIND_PROFILE", "release"),
             ("STUBE_LATENCY_BIND_FEATURES", "default"),
             ("STUBE_LATENCY_BIND_SEED", "0"),
@@ -218,9 +256,17 @@ mod tests {
         vars
     }
 
-    fn configured(overrides: &[(&str, Option<&str>)]) -> Result<Option<Run>, String> {
+    /// `configure` as a release build (the positive case) unless `debug` is asked for.
+    fn configured_as(
+        overrides: &[(&str, Option<&str>)],
+        debug_assertions: bool,
+    ) -> Result<Option<Run>, String> {
         let vars = environment(overrides);
-        configure(&|name| vars.get(name).cloned())
+        configure_with(&|name| vars.get(name).cloned(), debug_assertions)
+    }
+
+    fn configured(overrides: &[(&str, Option<&str>)]) -> Result<Option<Run>, String> {
+        configured_as(overrides, false)
     }
 
     #[test]
@@ -237,6 +283,7 @@ mod tests {
         assert_eq!(run.inputs["rustflags"], Input::Empty);
         assert_eq!(run.inputs["toolchain"], Input::Value(TOOLCHAIN.to_owned()));
         assert_eq!(run.inputs.len(), REQUIRED_INPUTS.len());
+        assert_eq!(run.connection.database, "stube_latency_timing_n1");
     }
 
     #[test]
@@ -244,11 +291,7 @@ mod tests {
         let bad = |overrides: &[(&str, Option<&str>)]| configured(overrides).unwrap_err();
 
         assert!(bad(&[(TIMING_CHILD, Some(" "))]).contains("blank"));
-        assert!(
-            bad(&[(DATABASE_URL, Some("postgres://u:p@db.example.com:5432/x"))])
-                .contains("loopback")
-        );
-        assert!(bad(&[(DATABASE_URL, None)]).contains("loopback"));
+        assert!(bad(&[(DATABASE_URL, None)]).contains("is not set"));
         assert!(bad(&[("STUBE_LATENCY_SCENARIO", Some("nope"))]).contains("unknown scenario"));
         assert!(bad(&[("STUBE_LATENCY_BUILD", Some("baseline"))]).contains("not a Baseline block"));
         assert!(bad(&[("STUBE_LATENCY_SEQUENCE", Some("9"))]).contains("block 9"));
@@ -257,6 +300,183 @@ mod tests {
         assert!(missing.contains("missing input seed"), "{missing}");
         let channel = bad(&[("STUBE_LATENCY_BIND_TOOLCHAIN", Some("stable"))]);
         assert!(channel.contains("rustc -vV"), "{channel}");
+    }
+
+    /// Configures with `overrides` and expects the failure `expected` (and no URL secret in
+    /// it), with nothing created in the record directory.
+    fn refuses(overrides: &[(&str, &str)], expected: &str, debug_assertions: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut all: Vec<(&str, Option<&str>)> = overrides
+            .iter()
+            .map(|(key, value)| (*key, Some(*value)))
+            .collect();
+        all.push(("STUBE_LATENCY_RECORD_DIR", dir.path().to_str()));
+
+        let error = configured_as(&all, debug_assertions).unwrap_err();
+
+        assert!(error.contains(expected), "{expected}: {error}");
+        assert!(!error.contains("secret"), "the URL leaked: {error}");
+        assert_eq!(
+            fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "nothing written"
+        );
+    }
+
+    #[test]
+    fn a_connection_that_is_not_plainly_loopback_is_refused() {
+        let ok = "stube_latency_timing_n1";
+        let at = |tail: &str| format!("postgres://u:secret@{tail}");
+        for (tail, expected) in [
+            (
+                format!("127.0.0.1:5555/{ok}?host=evil.example"),
+                "query parameters",
+            ),
+            (
+                format!("127.0.0.1:5555/{ok}?hostaddr=10.0.0.1"),
+                "query parameters",
+            ),
+            (
+                format!("127.0.0.1:5555/{ok}?options=-c%20x=1"),
+                "query parameters",
+            ),
+            (
+                format!("127.0.0.1:5555/{ok}?sslmode=disable"),
+                "query parameters",
+            ),
+            (format!("db.example.com:5432/{ok}"), "not a loopback"),
+            (format!("localhost/{ok}"), "not a loopback"),
+            (format!("127.0.0.1,10.0.0.1/{ok}"), "several or encoded"),
+            (
+                "127.0.0.1:5555/postgres".to_owned(),
+                "not this run's nonce database",
+            ),
+        ] {
+            refuses(&[(DATABASE_URL, &at(&tail))], expected, false);
+        }
+        refuses(
+            &[(
+                DATABASE_URL,
+                "postgres://127.0.0.1@evil.example.com/stube_latency_timing_n1",
+            )],
+            "not a loopback",
+            false,
+        );
+        refuses(&[("PGHOST", "evil.example.com")], "PGHOST overrides", false);
+        refuses(
+            &[("PGOPTIONS", "-c shared_preload_libraries=auto_explain")],
+            "PGOPTIONS overrides",
+            false,
+        );
+    }
+
+    #[test]
+    fn a_false_release_or_a_foreign_seed_is_refused() {
+        refuses(
+            &[("STUBE_LATENCY_BIND_SEED", "7")],
+            "not the harness's seed",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_PROFILE", "debug")],
+            "release profile",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_BIND_CARGO_COMMAND", "cargo test -p stube")],
+            "--release",
+            false,
+        );
+        refuses(&[], "debug assertions", true);
+    }
+
+    #[test]
+    fn a_malformed_revision_or_tree_is_refused() {
+        let upper = HASH.to_uppercase();
+        let zeros = "0".repeat(40);
+        let not_hex = "g".repeat(40);
+        refuses(
+            &[("STUBE_LATENCY_REVISION", &upper)],
+            "revision is not a 40-digit lowercase",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_REVISION", "abc123")],
+            "revision is not a 40-digit lowercase",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_REVISION", &zeros)],
+            "revision is all zeros",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_TREE", &not_hex)],
+            "tree is not a 40-digit lowercase",
+            false,
+        );
+        refuses(
+            &[("STUBE_LATENCY_TREE", &zeros)],
+            "tree is all zeros",
+            false,
+        );
+    }
+
+    fn facts() -> ServerFacts {
+        ServerFacts {
+            database: "stube_latency_timing_n1".to_owned(),
+            shared_preload_libraries: String::new(),
+            session_preload_libraries: String::new(),
+            auto_explain_setting: None,
+            proof_setting: None,
+        }
+    }
+
+    /// Runs `guarded` against `facts`, reporting whether measuring was started.
+    async fn started(facts: &ServerFacts) -> Result<bool, String> {
+        let run = configured(&[]).unwrap().unwrap();
+        let invoked = std::sync::atomic::AtomicBool::new(false);
+        let result = guarded(&run, facts, false, |_verified| async {
+            invoked.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        let invoked = invoked.load(std::sync::atomic::Ordering::SeqCst);
+        result.map(|()| invoked)
+    }
+
+    #[tokio::test]
+    async fn a_clean_timing_server_starts_measuring_exactly_once() {
+        assert_eq!(started(&facts()).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_wrong_server_never_reaches_the_measuring_code() {
+        let wrong = |change: fn(&mut ServerFacts), expected: &str| {
+            let mut facts = facts();
+            change(&mut facts);
+            (facts, expected.to_owned())
+        };
+        let cases = [
+            wrong(|f| f.database = "postgres".to_owned(), "connected database"),
+            wrong(
+                |f| f.shared_preload_libraries = "pg_stat_statements,auto_explain".to_owned(),
+                "shared_preload_libraries loads auto_explain",
+            ),
+            wrong(
+                |f| f.session_preload_libraries = "auto_explain".to_owned(),
+                "session_preload_libraries loads auto_explain",
+            ),
+            wrong(
+                |f| f.auto_explain_setting = Some("-1".to_owned()),
+                "auto_explain is loaded",
+            ),
+            wrong(|f| f.proof_setting = Some("abc".to_owned()), "proof server"),
+        ];
+        for (facts, expected) in cases {
+            let error = started(&facts).await.unwrap_err();
+            assert!(error.contains(&expected), "{expected}: {error}");
+        }
     }
 
     #[test]
@@ -271,13 +491,21 @@ mod tests {
     }
 
     #[test]
-    fn loopback_hosts_are_recognized_by_host_only() {
-        assert!(is_loopback("postgres://u:p@127.0.0.1:5432/db"));
-        assert!(is_loopback("postgresql://localhost/db"));
-        assert!(is_loopback("postgres://u:p@[::1]:5432/db"));
-        assert!(!is_loopback("postgres://u:p@10.0.0.1:5432/db"));
-        assert!(!is_loopback("postgres://127.0.0.1@evil.example.com/db"));
-        assert!(!is_loopback("not a url"));
+    fn loopback_hosts_are_judged_after_parsing() {
+        let ok = |url: &str| parse_connection(url).is_ok();
+        assert!(ok("postgres://u:p@127.0.0.1:5432/db"));
+        assert!(ok("postgresql://127.0.0.1/db"));
+        assert!(ok("postgres://u:p@[::1]:5432/db"));
+        assert!(!ok("postgres://u:p@10.0.0.1:5432/db"));
+        assert!(!ok("postgres://127.0.0.1@evil.example.com/db"));
+        assert!(!ok("postgres://127.0.0.1/db?host=evil.example.com"));
+        assert!(!ok("not a url"));
+        assert_eq!(
+            parse_connection("postgres://u:p@127.0.0.1/db")
+                .unwrap()
+                .port,
+            5432
+        );
     }
 
     fn record() -> TimingRecord {
