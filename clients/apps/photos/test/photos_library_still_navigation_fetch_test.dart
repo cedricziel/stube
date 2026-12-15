@@ -32,6 +32,8 @@ final _png = base64.decode(
   '60e6kgAAAABJRU5ErkJggg==',
 );
 
+const _rateLimited = 'urn:stube:problem:rate-limited';
+
 class _Session extends Fake implements AccountSession {}
 
 /// One preview call: answered by the test, or cancelled by the viewer.
@@ -71,6 +73,20 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
       .lastWhere((call) => call.id == item.id && !call.reply.isCompleted)
       .reply
       .complete(Stream.value(Uint8List.fromList(_png)));
+
+  /// Superseded calls still answering 429, as a transport that ignores its abort.
+  void lateRateLimits() {
+    for (final call in calls.where((c) => c.transfer!.isCancelled)) {
+      call.reply.completeError(
+        const StubeProblem(
+          type: 'urn:stube:problem:rate-limited',
+          title: 'Slow down',
+          status: 429,
+          retryAfter: Duration(seconds: 30),
+        ),
+      );
+    }
+  }
 }
 
 /// A viewer whose item the test moves by rebuilding it, as the Library does.
@@ -81,6 +97,8 @@ class _Host {
   final client = _Client();
   final current = ValueNotifier<PhotosTimelineBucketItem?>(null);
   final ownership = ValueNotifier<int>(0);
+  final retryAfters = <DateTime>[];
+  final holds = <DateTime>[];
 
   Future<void> open(PhotosTimelineBucketItem first) async {
     await _tester.pumpWidget(
@@ -107,7 +125,8 @@ class _Host {
           onAssetDenied: () => ownership.value++,
           onReauthenticationRequired: () {},
           retryDeadline: () => null,
-          onRetryAfter: (_) {},
+          onRetryAfter: retryAfters.add,
+          onViewerHold: holds.add,
         ),
       ),
     );
@@ -190,6 +209,14 @@ void main() {
       [for (final call in host.client.calls) call.transfer!.isCancelled],
       [true, true, true, true, false],
     );
+    expect(tester.takeAnnouncements(), isEmpty);
+    host.client.lateRateLimits();
+    await tester.pump();
+    await tester.pump();
+    expect([...host.retryAfters, ...host.holds], isEmpty, reason: 'inert 429');
+    expect(tester.takeAnnouncements(), isEmpty);
+    expect(find.byType(StubeLoading), findsOneWidget, reason: 'C still loads');
+    expect(host.client.inFlight, 1);
     await host.show(c);
     expect(host.client.inFlight, 0);
     expect(find.byType(Image), findsOneWidget);
@@ -260,31 +287,41 @@ void main() {
   });
 
   testWidgets('photos_library_still_is_memory_only', (tester) async {
-    final touched = <String>[];
-    await IOOverrides.runZoned(
-      () async {
-        await open(tester);
-        await host.show(a);
-        await host.moveTo(b);
-        await host.show(b);
-        await tester.tap(find.byTooltip('Back to Library'));
-        await tester.pumpAndSettle();
-      },
-      createFile: (path) {
-        touched.add(path);
-        return IOOverrides.current?.createFile(path) ?? File(path);
-      },
-      createDirectory: (path) {
-        touched.add(path);
-        return Directory(path);
-      },
-      createLink: (path) {
-        touched.add(path);
-        return Link(path);
-      },
-    );
+    final scratch = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-still-memory'),
+    ))!;
+    addTearDown(() => tester.runAsync(() => scratch.delete(recursive: true)));
+    final io = _RecordingIO();
+    final channels = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.allMessagesHandler = (channel, handler, message) async {
+      channels.add(channel);
+      return handler?.call(message);
+    };
+    addTearDown(() => messenger.allMessagesHandler = null);
+    bool plugin(String name) => !name.startsWith('flutter/');
+
+    await IOOverrides.runWithIOOverrides(() async {
+      // Positive control: the recorders see a file write and a plugin message.
+      final control = '${scratch.path}/control';
+      File(control).writeAsBytesSync(const [1]);
+      await messenger.send('stube/control', null);
+      expect(io.created, contains('file $control'));
+      expect(channels.where(plugin), ['stube/control']);
+      io.created.clear();
+      channels.clear();
+
+      await open(tester);
+      await host.show(a);
+      await host.moveTo(b);
+      await host.show(b);
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+    }, io);
+
     expect(host.client.requested, [a.id, b.id]);
-    expect(touched, isEmpty, reason: 'bytes and decoded images stay in memory');
+    expect(io.created, isEmpty, reason: 'nothing is written to disk');
+    expect(channels.where(plugin), isEmpty, reason: 'no plugin is called');
   });
 
   late _Screen screen;
@@ -363,20 +400,38 @@ void main() {
       await screen.openPreview(a);
       screen.move(PhotosLibraryStillDirection.next);
       await settle(tester, done: () => screen.client.requested(b));
+      expect(
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Photo 1 of 3', 'Photo 2 of 3'],
+        reason: 'opening and moving announce the position, drained here',
+      );
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'B only loads');
       screen.client.answer(a, 429);
       await settle(tester);
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'nothing for A');
       expect(find.textContaining('Retry in'), findsNothing);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(
+        find.byType(StubeLoading),
+        findsOneWidget,
+        reason: 'B still loads',
+      );
+      expect(screen.client.count(b), 1);
 
       screen.client.answer(b, 200);
       await settle(
         tester,
         done: () => find.byType(Image).evaluate().isNotEmpty,
       );
-      expect(find.byType(Image), findsOneWidget);
       expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
       await tester.pump();
       expect(screen.client.requestedIds, [a.id, b.id, c.id], reason: 'no hold');
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      await screen.openPreview(b);
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await tester.pump();
+      expect(screen.client.count(b), 2, reason: 'no deadline written for B');
+      expect(screen.client.count(a), 2, reason: 'none written for A either');
       expect(find.textContaining('Retry in'), findsNothing);
     },
   );
@@ -410,6 +465,137 @@ void main() {
       expect(screen.client.requestedIds, [a.id, b.id, b.id]);
     },
   );
+
+  testWidgets('photos_library_still_screen_move_does_not_prefetch_neighbours', (
+    tester,
+  ) async {
+    await openScreen(tester);
+    final wire = screen.client;
+    // B has a sibling on each side: A before it and C after it.
+    await screen.openPreview(b);
+    expect(wire.requestedIds, [b.id], reason: 'opening reads only the current');
+    wire.answer(b, 200);
+    await settle(tester, done: () => find.byType(Image).evaluate().isNotEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    expect(wire.requestedIds, [b.id], reason: 'no neighbour is read ahead');
+
+    // Each move reads exactly the asset it lands on, and no other.
+    for (final (direction, landed) in [
+      (PhotosLibraryStillDirection.next, c),
+      (PhotosLibraryStillDirection.previous, b),
+      (PhotosLibraryStillDirection.previous, a),
+    ]) {
+      final before = wire.requestedIds.length;
+      expect(screen.move(direction), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(wire.requestedIds.length, before + 1, reason: 'one request');
+      expect(wire.requestedIds.last, landed.id);
+      wire.answer(landed, 200);
+      await settle(
+        tester,
+        done: () => find.byType(Image).evaluate().isNotEmpty,
+      );
+      expect(wire.requestedIds.length, before + 1, reason: 'no read-ahead');
+    }
+    expect(wire.requestedIds, [b.id, c.id, b.id, a.id]);
+  });
+
+  Future<void> tick(WidgetTester tester, Duration by) async {
+    screen.clock = screen.clock.add(by);
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  Future<void> retryOnce(WidgetTester tester) async {
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+  }
+
+  Future<void> shown(WidgetTester tester, String text) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(text), findsOneWidget);
+  }
+
+  /// A holds only its own asset: B is requested at once, and moving back to A
+  /// is held by A's deadline alone, zero requests until it passes, one after.
+  for (final (name, status, type) in [
+    (
+      'photos_library_still_untyped_429_holds_only_its_asset_not_the_viewer',
+      429,
+      null,
+    ),
+    (
+      'photos_library_still_503_retry_after_holds_only_its_asset_not_the_viewer',
+      503,
+      'urn:stube:problem:not-ready',
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, status, type: type);
+      await settle(
+        tester,
+        done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+      );
+
+      expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
+      await tester.pump();
+      expect(screen.client.count(b), 1, reason: 'B is not held by the viewer');
+      expect(find.textContaining('Retry in'), findsNothing);
+
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await shown(tester, 'Retry in 30 s');
+      expect(screen.client.count(a), 1, reason: 'A is held by its own key');
+      await tick(tester, const Duration(seconds: 29));
+      expect(find.text('Retry in 1 s'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(screen.client.count(a), 1, reason: 'none a second before');
+      await tick(tester, const Duration(seconds: 2));
+      await retryOnce(tester);
+      expect(screen.client.count(a), 2, reason: 'exactly one after');
+      expect(screen.client.count(b), 1);
+    });
+  }
+
+  /// Opens A, answers 429 with [aWait], goes Back, opens B fresh, answers 429
+  /// with [bWait] and moves back to A, so A's deadline and the viewer's hold
+  /// differ. Both apply and the later one wins.
+  for (final (name, aWait, bWait) in [
+    ('asset_deadline_longer_than_viewer_hold', 60, 10),
+    ('viewer_hold_longer_than_asset_deadline', 10, 60),
+  ]) {
+    testWidgets('photos_library_still_${name}_wins', (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, 429, retryAfter: aWait);
+      await settle(
+        tester,
+        done: () => find.text('Retry in $aWait s').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      await screen.openPreview(b);
+      screen.client.answer(b, 429, retryAfter: bWait);
+      await settle(
+        tester,
+        done: () => find.text('Retry in $bWait s').evaluate().isNotEmpty,
+      );
+
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      final later = aWait > bWait ? aWait : bWait;
+      await shown(tester, 'Retry in $later s');
+      expect(screen.client.count(a), 1);
+      await tick(tester, Duration(seconds: later - 1));
+      expect(find.text('Retry in 1 s'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(screen.client.count(a), 1, reason: 'none a second before');
+      await tick(tester, const Duration(seconds: 2));
+      await retryOnce(tester);
+      expect(screen.client.count(a), 2, reason: 'exactly one after');
+    });
+  }
 }
 
 Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
@@ -466,26 +652,41 @@ class _HeldHttp extends http.BaseClient {
     return (_held[id] = Completer<http.StreamedResponse>()).future;
   }
 
-  void answer(PhotosTimelineBucketItem item, int status) {
-    _held[item.id]!.complete(switch (status) {
-      200 => http.StreamedResponse(Stream.value(_png), 200),
-      _ => http.StreamedResponse(
-        Stream.value(
-          utf8.encode(
-            jsonEncode({
-              'type': 'urn:stube:problem:rate-limited',
-              'title': 'Slow down',
-              'status': status,
-            }),
-          ),
-        ),
-        status,
-        headers: const {
-          'content-type': 'application/problem+json',
-          'retry-after': '30',
-        },
-      ),
-    });
+  int count(PhotosTimelineBucketItem item) =>
+      requestedIds.where((id) => id == item.id).length;
+
+  /// Answers [item]'s held request: a body for 200, otherwise a problem of
+  /// [type] (none sends an untyped plain-text error) with a `Retry-After`.
+  void answer(
+    PhotosTimelineBucketItem item,
+    int status, {
+    String? type = _rateLimited,
+    int retryAfter = 30,
+  }) {
+    _held[item.id]!.complete(
+      status == 200
+          ? http.StreamedResponse(Stream.value(_png), 200)
+          : http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  type == null
+                      ? 'Gateway answered'
+                      : jsonEncode({
+                          'type': type,
+                          'title': 'Slow down',
+                          'status': status,
+                        }),
+                ),
+              ),
+              status,
+              headers: {
+                'content-type': type == null
+                    ? 'text/plain'
+                    : 'application/problem+json',
+                'retry-after': '$retryAfter',
+              },
+            ),
+    );
   }
 
   @override
@@ -575,4 +776,26 @@ class _Screen {
   }
 
   void close() => client.close();
+}
+
+base class _RecordingIO extends IOOverrides {
+  final created = <String>[];
+
+  @override
+  File createFile(String path) {
+    created.add('file $path');
+    return super.createFile(path);
+  }
+
+  @override
+  Directory createDirectory(String path) {
+    created.add('directory $path');
+    return super.createDirectory(path);
+  }
+
+  @override
+  Link createLink(String path) {
+    created.add('link $path');
+    return super.createLink(path);
+  }
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_navigation.dart';
@@ -38,7 +39,17 @@ final _c = PhotosTimelineBucketItem.fromJson(_itemJson(2));
 StubeProblem _denied() =>
     StubeProblem(type: _forbidden, title: 'Synthetic', status: 403);
 
-final _png = base64.decode(
+StubeProblem _rateLimited() => StubeProblem(
+  type: 'urn:stube:problem:rate-limited',
+  title: 'Synthetic',
+  status: 429,
+  retryAfter: const Duration(minutes: 5),
+);
+
+ImageCache get _cache => PaintingBinding.instance.imageCache;
+
+/// Fresh bytes per call, so no preview shares a cache key with a thumbnail.
+List<int> _png() => base64.decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
   '60e6kgAAAABJRU5ErkJggg==',
 );
@@ -46,6 +57,8 @@ final _png = base64.decode(
 /// Answers each preview request on its own completer, keyed by asset id.
 class _Client extends Fake implements OwnerAlbumContentsClient {
   final requests = <String>[];
+
+  final delivered = <String>[];
   final _pending = <String, List<Completer<Stream<List<int>>>>>{};
 
   @override
@@ -66,55 +79,28 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
     return held.future;
   }
 
-  void body(PhotosTimelineBucketItem item) =>
-      _pending[item.id]!.removeAt(0).complete(Stream.value(_png));
+  void body(PhotosTimelineBucketItem item) {
+    delivered.add(item.id);
+    _pending[item.id]!.removeAt(0).complete(Stream.value(_png()));
+  }
 
-  void fail(PhotosTimelineBucketItem item) =>
-      _pending[item.id]!.removeAt(0).completeError(_denied());
-}
-
-/// Answers a grid thumbnail with a PNG, or a typed 403 for a denied local id.
-class _Http extends http.BaseClient {
-  _Http(this.denied);
-
-  final Set<String> denied;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final id = request.url.pathSegments[request.url.pathSegments.length - 3];
-    if (!denied.contains(id)) {
-      return http.StreamedResponse(Stream.value(_png), 200);
-    }
-    return http.StreamedResponse(
-      Stream.value(
-        utf8.encode(
-          jsonEncode({'type': _forbidden, 'title': 'Synthetic', 'status': 403}),
-        ),
-      ),
-      403,
-      headers: const {'content-type': 'application/problem+json'},
-    );
+  void fail(PhotosTimelineBucketItem item, [StubeProblem? problem]) {
+    delivered.add(item.id);
+    _pending[item.id]!.removeAt(0).completeError(problem ?? _denied());
   }
 }
 
 class _Observer extends NavigatorObserver {
-  var pops = 0;
-  var pushes = 0;
-  var removes = 0;
+  var leaves = 0;
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => pushes++;
-
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => pops++;
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => leaves++;
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      removes++;
+      leaves++;
 }
 
-/// One Library with a viewer moved from [_a] to [_b], and the levers that
-/// change the accepted token, refresh generation, session or access.
 class _Rig {
   _Rig(this.tester);
 
@@ -126,7 +112,8 @@ class _Rig {
   final thumbnails = <PhotosLibraryThumbnailLoader>[];
   final dropped = <int>{};
   final deniedThumbnails = <String>{};
-  var bucketsForbidden = false;
+  var indexForbidden = false;
+  ImageProvider<Object>? shown;
   var etag = 0;
   var active = true;
   var refreshRequest = 0;
@@ -139,11 +126,20 @@ class _Rig {
     return librarySession(tester, locks, account: account);
   }
 
-  /// Fetches grid thumbnails through the real client, so transfers release.
   PhotosThumbnailFetch _fetchFor(AccountSession session) {
     final grid = OwnerAlbumContentsClient(
       session: session,
-      httpClient: _Http(deniedThumbnails),
+      httpClient: http_testing.MockClient((request) async {
+        final id = request.url.pathSegments.reversed.elementAt(2);
+        if (!deniedThumbnails.contains(id)) {
+          return http.Response.bytes(_png(), 200);
+        }
+        return http.Response(
+          jsonEncode({'type': _forbidden, 'title': 'Synthetic', 'status': 403}),
+          403,
+          headers: const {'content-type': 'application/problem+json'},
+        );
+      }),
       isCurrent: () => true,
       onAuthenticationFailure: (_) async {},
       endSessionOnAuthenticationFailure: false,
@@ -170,7 +166,7 @@ class _Rig {
     createLoader: (_) {
       final loader = PhotosLibraryMonthLoader(
         readBuckets: () async {
-          if (bucketsForbidden) throw _denied();
+          if (indexForbidden) throw _denied();
           return PhotosTimelineBucketList.fromJson({
             'buckets': [
               {'count': 3, 'etag': 'e${++etag}', 'key': _monthKey},
@@ -200,7 +196,6 @@ class _Rig {
     createPreviewClient: ({required session, required isCurrent}) => client,
   );
 
-  /// The root app; [keyed] wraps the Library as `SignedInScreen` does.
   Widget app(AccountSession session, {bool keyed = false}) => MaterialApp(
     theme: StubeTheme.light(),
     navigatorObservers: [observer],
@@ -220,7 +215,8 @@ class _Rig {
 
   Finder get viewerImage => find.descendant(
     of: find.byType(PhotosLibraryStillPreview, skipOffstage: false),
-    matching: find.byType(Image, skipOffstage: false),
+    matching: find.byWidgetPredicate((w) => w is Image || w is RawImage),
+    skipOffstage: false,
   );
 
   /// Opens [_a], moves to [_b] with the driver and shows B's body.
@@ -243,23 +239,51 @@ class _Rig {
     if (!showB) return;
     client.body(_b);
     await settle(tester, done: () => viewerImage.evaluate().isNotEmpty);
-    expect(viewerImage, findsOneWidget, reason: 'B is shown before the change');
+    expect(viewerImage, findsAtLeastNWidgets(1), reason: 'B is shown');
+    final provider = tester.widgetList<Image>(viewerImage).first.image;
+    for (var i = 0; i < 40 && !_cache.containsKey(provider); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+    expect(_cache.containsKey(provider), isTrue, reason: 'B is decoded');
+    shown = provider;
   }
 
-  /// The first frame after a change has no viewer image or semantics, and the
-  /// viewer then leaves without a rebind or a new request.
   Future<void> expectClosedOnFirstFrame({VoidCallback? whileLeaving}) async {
-    expect(viewerImage, findsNothing, reason: 'no image on the first frame');
+    expect(
+      viewerImage,
+      findsNothing,
+      reason: 'no image or pixels on frame one',
+    );
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
+    final provider = shown;
+    expect(
+      provider == null || !_cache.containsKey(provider),
+      isTrue,
+      reason: 'B evicted',
+    );
+    expect(provider == null || !_cache.statusForKey(provider).live, isTrue);
+    final gates = find.byType(
+      PhotosLibraryPreviewPaintGate,
+      skipOffstage: false,
+    );
+    expect(
+      tester
+          .renderObjectList<PhotosLibraryPreviewPaintGateRenderObject>(gates)
+          .every((gate) => gate.paintSuppressed),
+      isTrue,
+      reason: 'B is gated on frame one',
+    );
     whileLeaving?.call();
     await tester.pumpAndSettle();
     expect(find.byType(PhotosLibraryStillPreview), findsNothing);
-    expect(observer.pops + observer.removes, 1);
+    expect(observer.leaves, 1);
     expect(client.requests, [_a.id, _b.id], reason: 'no rebind');
     expect(tester.takeException(), isNull);
   }
 
-  /// Denies [item] through the production grid path.
   Future<void> denyOnGrid(
     AccountSession session,
     PhotosTimelineBucketItem item,
@@ -313,7 +337,6 @@ void main() {
       rig.dropped.add(1);
       rig.refreshRequest++;
       await tester.pumpWidget(rig.app(session));
-      expect(rig.viewerImage, findsNothing, reason: 'closed before B is gone');
       await rig.expectClosedOnFirstFrame();
       await settle(tester, done: () => rig.tile(_c).evaluate().isNotEmpty);
       expect(rig.tile(_a), findsOneWidget);
@@ -329,16 +352,23 @@ void main() {
       final session = await rig.session('token');
       await rig.openAndMove(session);
 
+      final months = rig.months.last;
+      final token = months.captureAcceptedMonth(_monthKey)!;
       await rig.denyOnGrid(session, _c);
       await tester.pump();
-      expect(rig.viewerImage, findsOneWidget, reason: 'sibling keeps B open');
-      expect(rig.observer.pops + rig.observer.removes, 0);
+      expect(
+        identical(months.captureAcceptedMonth(_monthKey), token),
+        isTrue,
+        reason: 'a sibling quarantine keeps the accepted-month token',
+      );
+      expect(months.isAcceptedMonth(token), isTrue);
+      expect(rig.viewerImage, findsAtLeastNWidgets(1), reason: 'B stays open');
+      expect(rig.observer.leaves, 0);
       expect(rig.client.requests, [_a.id, _b.id]);
 
-      final before = rig.months.last.captureAcceptedMonth(_monthKey)!;
-      unawaited(rig.months.last.loadLatest());
+      unawaited(months.loadLatest());
       await tester.pump();
-      expect(rig.months.last.isAcceptedMonth(before), isFalse);
+      expect(months.isAcceptedMonth(token), isFalse, reason: 'token replaced');
       await rig.expectClosedOnFirstFrame();
     },
   );
@@ -355,8 +385,8 @@ void main() {
 
       await tester.pumpWidget(rig.app(second, keyed: keyed));
       await rig.expectClosedOnFirstFrame();
-      expect(rig.months, hasLength(2), reason: 'keyed=$keyed resets the state');
-      expect(rig.thumbnails, hasLength(2), reason: 'keyed=$keyed');
+      expect(rig.months, hasLength(2), reason: 'keyed=$keyed resets');
+      expect(rig.thumbnails, hasLength(2), reason: 'keyed=$keyed resets');
       await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
       expect(rig.tile(_b), findsOneWidget, reason: 'the new session loads');
       await tester.pumpWidget(const SizedBox());
@@ -367,22 +397,30 @@ void main() {
     'photos_library_still_library_access_loss_clears_and_closes_first_frame',
     (tester) async {
       platform(TargetPlatform.android);
-      for (final viaForbidden in [false, true]) {
+      for (final typed403 in [true, false]) {
         final rig = _Rig(tester);
         final session = await rig.session('access');
         await rig.openAndMove(session);
 
-        if (viaForbidden) {
-          rig.bucketsForbidden = true;
-          rig.refreshRequest++;
+        if (typed403) {
+          // The index is the only Library request that can fail with a month
+          // loaded. No refresh runs, but it replaces the token too, so the
+          // status below, not the closing, tells it from a refresh.
+          rig.indexForbidden = true;
+          unawaited(rig.months.last.loadLatest());
+          await tester.pump();
         } else {
           rig.active = false;
+          await tester.pumpWidget(rig.app(session));
         }
-        await tester.pumpWidget(rig.app(session));
         await rig.expectClosedOnFirstFrame();
         await settle(tester);
         expect(rig.tile(_a), findsNothing, reason: 'no stale sibling');
         expect(rig.tile(_c), findsNothing, reason: 'no stale sibling');
+        if (typed403) {
+          expect(find.text('No access to Photos'), findsOneWidget);
+          expect(rig.months, hasLength(1), reason: 'not a session change');
+        }
         await tester.pumpWidget(const SizedBox());
       }
     },
@@ -393,41 +431,75 @@ void main() {
     (tester) async {
       platform(TargetPlatform.android);
       for (final keyed in [true, false]) {
-        for (final late in ['body', 'forbidden']) {
+        for (final late in ['body', 'forbidden', 'rate-limited']) {
           final rig = _Rig(tester);
-          final first = await rig.session('first');
-          final second = await rig.session('second');
+          // Same account, new session: a leaked retry deadline would collide.
+          final first = await rig.session('household');
+          final second = await rig.session('household');
           await rig.openAndMove(first, keyed: keyed, showB: false);
           expect(
             [for (final a in tester.takeAnnouncements()) a.message],
             ['Photo 1 of 3', 'Photo 2 of 3'],
-            reason: 'opening and moving announce the position, drained here',
+            reason:
+                'keyed=$keyed late $late: opening and moving announce the '
+                'position, drained here',
           );
+          // The old loader is disposed by the session change; nothing may
+          // touch it or notify through it afterwards.
+          final old = rig.months.last;
+          final oldAccepted = old.captureAcceptedMonth(_monthKey)!;
+          var oldNotifications = 0;
+          old.addListener(() => oldNotifications++);
+          var oldNotified = 0;
+          Map<String, List<PhotosTimelineBucketItem>>? oldLoaded;
           await tester.pumpWidget(rig.app(second, keyed: keyed));
-          void deliver(PhotosTimelineBucketItem item) =>
-              late == 'body' ? rig.client.body(item) : rig.client.fail(item);
-          // A answers while the retired viewer is still leaving, B after.
-          await rig.expectClosedOnFirstFrame(whileLeaving: () => deliver(_a));
+          void deliver(PhotosTimelineBucketItem item) => switch (late) {
+            'body' => rig.client.body(item),
+            'forbidden' => rig.client.fail(item),
+            _ => rig.client.fail(item, _rateLimited()),
+          };
+          final reason = 'keyed=$keyed late $late';
+          // Both held responses, B the current asset, arrive mid-exit.
+          await rig.expectClosedOnFirstFrame(
+            whileLeaving: () {
+              expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+              expect(tester.takeAnnouncements(), isEmpty, reason: reason);
+              oldLoaded = old.loadedMonths;
+              oldNotified = oldNotifications;
+              deliver(_a);
+              deliver(_b);
+            },
+          );
+          expect(rig.client.delivered, [_a.id, _b.id], reason: reason);
           await settle(tester, done: () => rig.tile(_b).evaluate().isNotEmpty);
-          final pushes = rig.observer.pushes;
           final accepted = rig.months.last.captureAcceptedMonth(_monthKey)!;
 
-          deliver(_b);
-          await elapse(tester);
-
-          final reason = 'keyed=$keyed late $late';
           expect(rig.viewerImage, findsNothing, reason: reason);
-          expect(find.byType(PhotosLibraryStillPreview), findsNothing);
           expect(tester.takeAnnouncements(), isEmpty, reason: reason);
+          final loader = rig.months.last;
           for (final item in [_a, _b]) {
-            expect(
-              rig.months.last.containsAcceptedItem(accepted, item),
-              isTrue,
-              reason: '$reason: the new session keeps its own item',
-            );
+            expect(loader.containsAcceptedItem(accepted, item), isTrue);
           }
-          expect(rig.observer.pushes, pushes, reason: reason);
-          expect(rig.observer.pops + rig.observer.removes, 1, reason: reason);
+          expect(old.loadedMonths, oldLoaded, reason: '$reason: old body');
+          expect(old.isAcceptedMonth(oldAccepted), isFalse, reason: reason);
+          expect(oldNotifications, oldNotified, reason: '$reason: old loader');
+          expect(rig.observer.leaves, 1, reason: reason);
+
+          // No retry deadline survives: A and B are requested at once.
+          await tester.tap(rig.tile(_a));
+          await settle(tester, done: () => rig.client.requests.length == 3);
+          expect(
+            rig.driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
+            isTrue,
+          );
+          await tester.pump();
+          await settle(tester, done: () => rig.client.requests.length == 4);
+          expect(rig.client.requests.skip(2), [_a.id, _b.id], reason: reason);
+          expect(
+            [for (final a in tester.takeAnnouncements()) a.message],
+            ['Photo 1 of 3', 'Photo 2 of 3'],
+            reason: '$reason: reopening and moving announce the position again',
+          );
           await tester.pumpWidget(const SizedBox());
         }
       }

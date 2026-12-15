@@ -61,6 +61,9 @@ class _LibraryClient extends http.BaseClient {
   /// One held preview response per asset, keyed by the id in the request path.
   final heldPreviewResponses = <String, Completer<http.StreamedResponse>>{};
 
+  /// What each held preview request was answered with, in delivery order.
+  final delivered = <({String asset, int status, String type})>[];
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request);
@@ -126,10 +129,18 @@ class _LibraryClient extends http.BaseClient {
     if (path.endsWith('/thumbnail/preview')) {
       if (!previewStarted.isCompleted) previewStarted.complete(request);
       if (previewResponses.isNotEmpty) return previewResponses.removeAt(0);
-      final held =
-          heldPreviewResponses[path.split('/assets/').last.split('/').first] ??
-          heldPreviewResponse;
-      if (held != null) return held.future;
+      final asset = path.split('/assets/').last.split('/').first;
+      final held = heldPreviewResponses[asset] ?? heldPreviewResponse;
+      if (held != null) {
+        return held.future.then((response) {
+          delivered.add((
+            asset: asset,
+            status: response.statusCode,
+            type: response.headers['x-problem-type'] ?? 'none',
+          ));
+          return response;
+        });
+      }
       final index = previewBodies.length;
       final body = StreamController<List<int>>(
         onCancel: () => previewBodyCancelled[index] = true,
@@ -546,13 +557,16 @@ List<http.BaseRequest> _previewRequests(_LibraryClient client) => client
 
 String _localId(PhotosTimelineBucketItem item) => item.id.split(':').last;
 
+const _problemTypes = {
+  401: 'urn:stube:problem:unauthenticated',
+  403: 'urn:stube:problem:forbidden',
+  404: 'urn:stube:problem:not-found',
+};
+
 http.StreamedResponse _typedProblem(int status) => _problemResponse(
   status,
-  type: const {
-    401: 'urn:stube:problem:unauthenticated',
-    403: 'urn:stube:problem:forbidden',
-    404: 'urn:stube:problem:not-found',
-  }[status],
+  type: _problemTypes[status],
+  headers: {'x-problem-type': _problemTypes[status]!},
 );
 
 /// Fetches grid thumbnails through the same fake client the viewer uses.
@@ -1194,6 +1208,35 @@ void main() {
         expect(movedRoute.isCurrent, isTrue);
       }
 
+      final may = monthLoader!.captureAcceptedMonth('2026-05')!;
+      // The unrelated month was accepted with a replacement thumb_v, so the
+      // denied item is the accepted one, not a rebuilt revision.
+      final mayItem = monthLoader!.acceptedMonths[may]!.first;
+      expect(mayItem.thumbV, 'unrelated-new-v');
+      expect(
+        monthLoader!.containsAcceptedItem(may, mayItem),
+        isTrue,
+        reason: 'the denial will hit an item the accepted month holds',
+      );
+      final popsBefore = observer.pops;
+      await _denyOnGrid(
+        tester,
+        client: client,
+        thumbnails: thumbnailLoader!,
+        months: monthLoader!,
+        accepted: may,
+        session: active,
+        fetch: fetch,
+        item: mayItem,
+      );
+      expect(
+        monthLoader!.containsAcceptedItem(may, mayItem),
+        isFalse,
+        reason: 'the unrelated month denial removed its accepted item',
+      );
+      expectBStaysOpen();
+      expect(observer.pops, popsBefore, reason: 'nothing was popped');
+      expect(observer.removed, isEmpty, reason: 'nothing was removed');
       await deny(other);
       expect(monthLoader!.containsAcceptedItem(accepted, other), isFalse);
       expectBStaysOpen();
@@ -1415,6 +1458,7 @@ void main() {
       final driver = PhotosLibraryStillPreviewDriver();
       final fetch = _gridFetch(active, client);
       var signOutCalls = 0;
+      var reauthentications = 0;
       PhotosLibraryMonthLoader? months;
       PhotosLibraryThumbnailLoader? thumbnails;
       await tester.pumpWidget(
@@ -1427,6 +1471,7 @@ void main() {
             onMonthLoaderCreated: (loader) => months = loader,
             onThumbnailLoaderCreated: (loader) => thumbnails = loader,
             onPreviewAuthenticationFailure: (_) => signOutCalls++,
+            onReauthenticate: (_) => reauthentications++,
           ),
           observer: observer,
         ),
@@ -1434,25 +1479,8 @@ void main() {
       await tester.tap(await _showJune(tester));
       await settle(tester, done: () => _previewRequests(client).isNotEmpty);
       final accepted = months!.captureAcceptedMonth('2026-06')!;
-      if (dismissal.moved) {
-        expect(
-          driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
-          isTrue,
-        );
-        await tester.pump();
-        await settle(tester, done: () => _previewRequests(client).length == 2);
-        expect(
-          _previewRequests(client),
-          hasLength(2),
-          reason: 'B was requested',
-        );
-      }
-      final provider = dismissal.grid
-          ? await _visibleDecodedPreview(tester)
-          : null;
       final viewerRoute = observer.pushed.last;
       final viewer = tester.element(find.byType(PhotosLibraryStillPreview));
-
       final coverFocus = FocusNode();
       addTearDown(coverFocus.dispose);
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
@@ -1466,22 +1494,11 @@ void main() {
           ),
         ),
       );
-      if (dismissal.covered) {
-        unawaited(navigator.push<void>(cover));
-        await tester.pumpAndSettle();
-        expect(cover.isCurrent, isTrue);
-        expect(coverFocus.hasPrimaryFocus, isTrue);
-      }
-      if (provider != null) {
-        expect(
-          PaintingBinding.instance.imageCache.containsKey(provider),
-          isTrue,
-          reason: 'the decoded preview is cached before the grid denies it',
-        );
-      }
-
+      // An own answer is held, so its viewer never builds an image; a grid row
+      // loads one and is checked from the moment the grid denies it.
+      var imagesAllowed = dismissal.grid;
       void expectNoViewerImage() {
-        if (!viewer.mounted) return;
+        if (imagesAllowed || !viewer.mounted) return;
         final within = find.byElementPredicate(
           (element) => identical(element, viewer),
           skipOffstage: false,
@@ -1490,13 +1507,84 @@ void main() {
           expect(
             find.descendant(of: within, matching: image, skipOffstage: false),
             findsNothing,
-            reason: 'no viewer image between retirement and unmount',
+            reason: 'no viewer image is built before unmount',
           );
         }
-        if (dismissal.covered) expect(coverFocus.hasPrimaryFocus, isTrue);
       }
 
+      // The cover's autofocus control keeps focus from its push until it pops.
+      void expectCoverFocus() {
+        if (dismissal.covered && cover.isActive && cover.isCurrent) {
+          expect(
+            coverFocus.hasPrimaryFocus,
+            isTrue,
+            reason: 'the cover keeps primary focus until it pops',
+          );
+        }
+      }
+
+      void expectFrame() {
+        expectNoViewerImage();
+        expectCoverFocus();
+      }
+
+      expectFrame();
+      if (dismissal.moved) {
+        expect(
+          driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
+          isTrue,
+        );
+        await tester.pump();
+        await settle(tester, done: () => _previewRequests(client).length == 2);
+        expect(
+          _previewRequests(client),
+          hasLength(2),
+          reason: 'B was requested',
+        );
+        expectFrame();
+      }
+      expect(
+        [for (final a in tester.takeAnnouncements()) a.message],
+        ['Photo 1 of 40', if (dismissal.moved) 'Photo 2 of 40'],
+        reason: 'opening and moving announce the position, drained here',
+      );
+      final provider = dismissal.grid
+          ? await _visibleDecodedPreview(tester)
+          : null;
+
+      if (provider != null) {
+        expect(
+          PaintingBinding.instance.imageCache.containsKey(provider),
+          isTrue,
+          reason: 'the decoded preview is cached before any cover is pushed',
+        );
+      }
+      if (dismissal.covered) {
+        unawaited(navigator.push<void>(cover));
+        await tester.pumpAndSettle();
+        expect(cover.isCurrent, isTrue);
+        expect(viewerRoute.isActive, isTrue);
+        expect(viewerRoute.isCurrent, isFalse, reason: 'the viewer is covered');
+        expectFrame();
+      }
+      var quarantined = false;
+      void probeQuarantine() {
+        if (months!.isAcceptedMonth(accepted) &&
+            !months!.containsAcceptedItem(accepted, shown)) {
+          quarantined = true;
+        }
+      }
+
+      months!.addListener(probeQuarantine);
+      addTearDown(() => months!.removeListener(probeQuarantine));
+      for (var frame = 0; frame < 3; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expectFrame();
+      }
+
+      expectFrame();
       if (dismissal.grid) {
+        imagesAllowed = false;
         await _denyOnGrid(
           tester,
           client: client,
@@ -1513,21 +1601,31 @@ void main() {
       bool dismissed() => dismissal.covered
           ? observer.removed.contains(viewerRoute)
           : observer.pops > 0;
+      // An own answer arrives through real async work and removes the route in
+      // the same call; a grid removal is post-frame, so frames must run.
       for (var i = 0; i < 80 && !dismissed(); i++) {
         await tester.idle();
+        if (dismissed()) break;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)),
         );
-        await tester.pump();
-        expectNoViewerImage();
+        if (dismissal.grid) {
+          await tester.pump();
+          expectFrame();
+        }
       }
       expect(dismissed(), isTrue, reason: 'the viewer route was dismissed');
-      await tester.pump(const Duration(milliseconds: 50));
-      for (var i = 0; i < 20 && viewer.mounted; i++) {
-        expectNoViewerImage();
-        await tester.pump(const Duration(milliseconds: 50));
+      expectFrame();
+      await tester.pump();
+      if (!dismissal.covered) {
+        // A pop animates out; allowSnapshotting is off, so every frame is checked.
+        expectFrame();
+        await tester.pump(const Duration(milliseconds: 500));
       }
       expect(viewer.mounted, isFalse, reason: 'the viewer element unmounted');
+      expectCoverFocus();
+      await tester.pump();
+      expectCoverFocus();
       expect(viewerRoute.isActive, isFalse);
       if (provider != null) {
         for (var i = 0; i < 40; i++) {
@@ -1544,7 +1642,28 @@ void main() {
       }
 
       if (!dismissal.grid) {
-        expect(client.previewBodies, isEmpty, reason: 'no 200 body delivered');
+        expect(client.delivered, [
+          (
+            asset: _localId(shown),
+            status: dismissal.status,
+            type: _problemTypes[dismissal.status]!,
+          ),
+        ], reason: 'only the typed error was delivered, never a 200 body');
+        expect(
+          client.previewBodies,
+          isEmpty,
+          reason: 'no unheld fallback 200 preview request',
+        );
+      }
+      expect(quarantined, dismissal.status != 401);
+      expect(reauthentications, 0, reason: 'no reauthentication callback');
+      if (dismissal.status == 401) {
+        expect(
+          find.text('Sign in again to view your library.', skipOffstage: false),
+          findsOneWidget,
+          reason: 'built, offstage-safe, before any semantics are claimed',
+        );
+        expect(tester.binding.takeAnnouncements(), isEmpty);
       }
       if (dismissal.covered) {
         expect(observer.removed.where((r) => identical(r, viewerRoute)), [
@@ -1557,7 +1676,7 @@ void main() {
         );
         expect(cover.isCurrent, isTrue);
         expect(find.text('Cover remains visible'), findsOneWidget);
-        expect(coverFocus.hasPrimaryFocus, isTrue);
+        expectCoverFocus();
         navigator.pop();
         await tester.pumpAndSettle();
       } else {
@@ -1570,7 +1689,13 @@ void main() {
         expect(
           find.text('Sign in again to view your library.'),
           findsOneWidget,
+          reason: 'onstage once uncovered',
         );
+        final semantics = tester.ensureSemantics();
+        await tester.pump();
+        expectLiveNotice(tester, 'Sign in again to view your library.');
+        expect(tester.binding.takeAnnouncements(), isEmpty);
+        semantics.dispose();
         expect(
           signOutCalls,
           0,
@@ -1644,6 +1769,11 @@ void main() {
       expect(find.text('Still preview'), findsNothing);
       expect(months!.containsAcceptedItem(accepted, b), isFalse);
       final pushes = observer.pushed.length;
+      expect(
+        tester.binding.takeAnnouncements(),
+        isEmpty,
+        reason: "B's own dismissal announces nothing yet; group 3.2 adds it",
+      );
 
       held[a.id]!.complete(
         lateStatus == 200
@@ -1657,6 +1787,14 @@ void main() {
         await tester.pump();
       }
       final reason = 'late $lateStatus for A';
+      expect(client.delivered, [
+        (asset: _localId(b), status: 403, type: _problemTypes[403]!),
+        (
+          asset: _localId(a),
+          status: lateStatus,
+          type: lateStatus == 200 ? 'none' : _problemTypes[lateStatus]!,
+        ),
+      ], reason: '$reason was received, and ignored');
       expect(
         find.byType(PhotosLibraryStillPreview),
         findsNothing,
