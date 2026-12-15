@@ -97,7 +97,7 @@ P1, the post-filter extension, is not one of them: it is deferred and no task or
 
 ## Reach per path
 
-A renderable candidate is reached iff it is in the sequence and fewer than `budget` unshown candidates precede it.
+A renderable candidate is reached iff all three hold: it is in the sequence; fewer than `budget` unshown candidates precede it in the request (omitted ones spend the budget, shown ones do not); and it lies inside the **page stop**: the request examines candidates only while `need = min(limit, 200 − shown) > 0`, and only as one of the `need` page items or as the single lookahead, which exists only when `shown + need < 200` (D1, D3). The 200-shown cap therefore bounds *renderable* positions, not raw ones: with budget 600 and 300 renderable candidates and no omissions, candidate 201 is in the sequence and within the budget, yet two pages of 100 end the query at `shown = 200` with `need = 0` and no lookahead, so it is never examined; omissions move a renderable candidate deeper in the sequence, never past the 200th shown item.
 
 - *Lexical, prefilter:* top `D = 200 + budget` visible matches. *Post-filter:* survivors of the top `scan_window` raw rows, cut at 200, as today.
 - *Semantic:* nearest `D` (prefilter) or `scan_window` (post-filter) within `max_distance`; HNSW as D5.
