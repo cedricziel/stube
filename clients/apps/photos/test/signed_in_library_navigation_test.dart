@@ -70,10 +70,22 @@ class _Sessions extends AccountSessions {
 
 class _CountingNavigatorObserver extends NavigatorObserver {
   var pushes = 0;
+  var pops = 0;
+  var removes = 0;
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     pushes++;
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pops++;
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    removes++;
   }
 }
 
@@ -668,12 +680,32 @@ void main() {
         find.byKey(const ValueKey<String>('photos-account-picker')),
         findsOneWidget,
       );
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('photos-account-picker')),
-          matching: find.text('Cancel'),
-        ),
+      final pickerChoice = tester
+          .widget<ListTile>(
+            find.ancestor(
+              of: find.text('Bea on $_secondServer'),
+              matching: find.byType(ListTile),
+            ),
+          )
+          .onTap!;
+      final pickerSignOut = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed!;
+      final pickerNavigator = tester.state<NavigatorState>(
+        find.byType(Navigator),
       );
+      final popsBeforePicker = observer.pops;
+      final removesBeforePicker = observer.removes;
+      final pushesBeforePickerCallbacks = observer.pushes;
+      pickerNavigator.pop();
+      pickerChoice();
+      pickerSignOut();
+      expect(observer.pops, popsBeforePicker + 1);
+      expect(observer.removes, removesBeforePicker);
+      expect(observer.pushes, pushesBeforePickerCallbacks);
+      expect(choiceCalls, 0);
+      expect(signOutCalls, 0);
+      expect(find.text('Sign out of Photos?'), findsNothing);
       await tester.pumpAndSettle();
 
       setHost!(() => composeLibrary = false);
@@ -691,6 +723,30 @@ void main() {
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
           .onPressed!;
       final routesWithConfirmation = observer.pushes;
+      final confirmationNavigator = tester.state<NavigatorState>(
+        find.byType(Navigator),
+      );
+      final popsBeforeConfirmation = observer.pops;
+      final removesBeforeConfirmation = observer.removes;
+      confirmationNavigator.pop();
+      staleConfirmation();
+      expect(observer.pops, popsBeforeConfirmation + 1);
+      expect(observer.removes, removesBeforeConfirmation);
+      expect(observer.pushes, routesWithConfirmation);
+      expect(signOutCalls, 0);
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out of Photos?'), findsNothing);
+
+      final pendingInlineSignOut = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed!;
+      pendingInlineSignOut();
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      final pendingConfirmation = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
+          .onPressed!;
+      final routesWithPendingConfirmation = observer.pushes;
 
       setHost!(() => showScreen = false);
       await tester.pumpAndSettle();
@@ -704,8 +760,9 @@ void main() {
       expect(staleSwitchLaunch, returnsNormally);
       expect(staleInlineSignOut, returnsNormally);
       expect(staleConfirmation, returnsNormally);
+      expect(pendingConfirmation, returnsNormally);
       await tester.pumpAndSettle();
-      expect(observer.pushes, routesWithConfirmation);
+      expect(observer.pushes, routesWithPendingConfirmation);
       expect(signOutCalls, 0);
       expect(choiceCalls, 0);
       expect(tester.takeException(), isNull);

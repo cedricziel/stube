@@ -133,11 +133,17 @@ class _SignedInScreenState extends State<SignedInScreen> {
   bool _ownsAccountPicker(
     ModalBottomSheetRoute<void> route,
     AccountSession expected,
-  ) =>
-      identical(_accountPickerRoute, route) &&
-      !identical(_closingAccountPickerRoute, route) &&
-      identical(_accountPickerSession, expected) &&
-      _isCurrentSession(expected);
+  ) {
+    final navigator = _accountPickerNavigator;
+    return identical(_accountPickerRoute, route) &&
+        !identical(_closingAccountPickerRoute, route) &&
+        identical(_accountPickerSession, expected) &&
+        navigator?.mounted == true &&
+        identical(route.navigator, navigator) &&
+        route.isActive &&
+        route.isCurrent &&
+        _isCurrentSession(expected);
+  }
 
   static bool _sameChoices(
     List<SignedInAccountChoice> left,
@@ -393,19 +399,22 @@ class _SignedInScreenState extends State<SignedInScreen> {
     NavigatorState navigator,
     bool confirmed,
   ) {
-    if (!navigator.mounted ||
+    final capturedSession = _signOutSession;
+    if (!mounted ||
+        capturedSession == null ||
+        !_isCurrentSession(capturedSession) ||
+        !navigator.mounted ||
+        !identical(_signOutNavigator, navigator) ||
+        !identical(route.navigator, navigator) ||
         !route.isActive ||
+        !route.isCurrent ||
         !identical(_signOutConfirmationRoute, route) ||
         _signOutConfirmationCompleting ||
         _routesDismissing) {
       return;
     }
     _signOutConfirmationCompleting = true;
-    if (route.isCurrent) {
-      navigator.pop(confirmed);
-    } else {
-      navigator.removeRoute(route, confirmed);
-    }
+    navigator.pop(confirmed);
   }
 
   void _pickAccount(
@@ -531,10 +540,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
     SignedInAccountChoice displayedChoice,
     ModalBottomSheetRoute<void> route,
   ) {
-    if (!_ownsAccountPicker(route, capturedSession) || busy) {
-      _closeAccountPicker(route);
-      return;
-    }
+    if (!_ownsAccountPicker(route, capturedSession) || busy) return;
     SignedInAccountChoice? currentChoice;
     for (final candidate in accountChoices) {
       if (candidate.accountKey == displayedChoice.accountKey &&
@@ -545,8 +551,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
       }
     }
     final action = currentChoice?.onSelected;
-    _closeAccountPicker(route);
-    if (action != null && _isCurrentSession(capturedSession) && !busy) {
+    if (action == null || !_closeAccountPicker(route)) return;
+    if (_isCurrentSession(capturedSession) && !busy) {
       action();
     }
   }
@@ -557,28 +563,31 @@ class _SignedInScreenState extends State<SignedInScreen> {
   ) {
     if (!_ownsAccountPicker(route, capturedSession) ||
         busy ||
-        onSignOut == null) {
-      _closeAccountPicker(route);
+        onSignOut == null ||
+        !_closeAccountPicker(route)) {
       return;
     }
-    _closeAccountPicker(route);
     if (_isCurrentSession(capturedSession) && !busy) {
       unawaited(_confirmSignOut(capturedSession, closingPicker: route));
     }
   }
 
-  void _closeAccountPicker(ModalBottomSheetRoute<void> route) {
-    if (!identical(_accountPickerRoute, route) ||
-        identical(_closingAccountPickerRoute, route)) {
-      return;
-    }
+  bool _closeAccountPicker(ModalBottomSheetRoute<void> route) {
     final navigator = _accountPickerNavigator;
-    _closingAccountPickerRoute = route;
-    if (navigator?.mounted != true || !route.isActive) return;
-    if (route.isCurrent) {
-      navigator!.pop();
-    } else {
-      navigator!.removeRoute(route);
+    final capturedSession = _accountPickerSession;
+    if (!mounted ||
+        capturedSession == null ||
+        !_isCurrentSession(capturedSession) ||
+        !identical(_accountPickerRoute, route) ||
+        identical(_closingAccountPickerRoute, route) ||
+        navigator?.mounted != true ||
+        !identical(route.navigator, navigator) ||
+        !route.isActive ||
+        !route.isCurrent) {
+      return false;
     }
+    _closingAccountPickerRoute = route;
+    navigator!.pop();
+    return true;
   }
 }
