@@ -187,7 +187,7 @@ void main() {
         late final Outcome x;
         final events = <DiscoverySnapshot>[];
         rig.onLookup = (key) {
-          if (key == Uri.parse(hostX) && ++xReads == 2) {
+          if (key == Uri.parse(hostX) && ++xReads == 3) {
             rig.bind(hostY, trigger: _T.accountChange);
             return null;
           }
@@ -195,10 +195,10 @@ void main() {
         };
         rig.availability.snapshots.listen(events.add);
         x = rig.bind(hostX);
-        expect(xReads, 1, reason: 'the fetch reads before it sends');
+        expect(xReads, 2, reason: 'preflight and pre-send');
         rig.answerOk(0, hostX, _search);
         rig.flush();
-        expect(xReads, 2, reason: 'one reply-time read, never again');
+        expect(xReads, 3, reason: 'one reply-time read, never again');
         expect(x.result!.discardReason, DiscoveryDiscard.identityChanged);
         expect(rig.requests, 2);
         expect(rig.wire.sent[1].url.host, 'y.example');
