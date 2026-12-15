@@ -26,6 +26,40 @@ Future<DiscoveryFetch> _fetch(
 Wire _answering(http.StreamedResponse Function() reply) =>
     Wire((_) async => reply());
 
+typedef _Nest = ({String open, String close, int depth});
+const _lists = (open: '[', close: ']', depth: 120000);
+const _maps = (open: '{"a":', close: '}', depth: 40000);
+
+/// A discovery document whose `search` capability is nested [nest] levels deep, small enough for
+/// the 256 KiB cap, with [overrides] replacing members.
+String _deepDocument(_Nest nest, [Map<String, Object?> overrides = const {}]) {
+  final head = jsonEncode(doc()..addAll(overrides));
+  final text = head.replaceFirst(
+    RegExp(r'}$'),
+    ',"search":{"a":${nest.open * nest.depth}1${nest.close * nest.depth}}}',
+  );
+  expect(text.length, lessThan(256 * 1024), reason: 'inside the size cap');
+  return text;
+}
+
+/// Walks the nesting without recursion and returns how many containers it saw, failing the
+/// test if any is modifiable.
+int _levelsAllUnmodifiable(Object? root) {
+  var seen = 0;
+  var node = root;
+  while (node is Map || node is List) {
+    seen++;
+    if (node is Map) {
+      expect(node.clear, throwsUnsupportedError);
+      node = node.values.first;
+    } else if (node is List) {
+      expect(node.clear, throwsUnsupportedError);
+      node = node.first;
+    }
+  }
+  return seen;
+}
+
 void main() {
   group('capabilities', () {
     test('fetch_returns_capability_members_and_omits_the_reserved_name_version_public_url_modules_and_links_members', () async {
@@ -111,17 +145,99 @@ void main() {
         },
         {'modules': 'x'},
         {'name': 3},
+        {'version': 3},
+        {
+          'links': {'openid-configuration': 'http://['},
+        },
         {'links': 'x'},
         {'public_url': 'http://['},
       ]) {
         final body = doc()..addAll(bad);
+        var reads = 0;
         expect(
-          await _fetch(_answering(() => reply(200, body))),
+          await _fetch(
+            _answering(() => reply(200, body)),
+            storedNow: () => ++reads > 0 ? server() : null,
+          ),
           failed(_Reason.notAStubeDocument),
           reason: '$bad',
         );
+        expect(reads, 1, reason: 'no identity comparison for $bad');
       }
     });
+
+    test('a_deeply_nested_valid_capability_under_the_cap_is_fetched_deeply_unmodifiable_with_no_uncaught_error_and_no_wait_for_the_deadline', () {
+      for (final nest in [_lists, _maps]) {
+        fakeAsync((async) {
+          final errors = <Object>[];
+          DiscoveryFetch? result;
+          runZonedGuarded(
+            () =>
+                _fetch(_answering(() => reply(200, _deepDocument(nest))))
+                    .then((r) => result = r),
+            (error, _) => errors.add(error),
+          );
+          async.flushMicrotasks();
+          expect(errors, isEmpty, reason: nest.open);
+          expect(async.pendingTimers, isEmpty);
+          final capability =
+              (result! as DiscoveryFetched).capabilities['search']!;
+          expect(_levelsAllUnmodifiable(capability), nest.depth + 1);
+        });
+      }
+    });
+
+    test('deep_nesting_that_also_breaks_a_contract_rule_is_still_not_a_stube_document_by_that_rule', () {
+      for (final broken in [
+        {'name': 3},
+        {'version': 3},
+        {'modules': 'x'},
+        {'mcp': 'x'},
+        {'links': 'x'},
+      ]) {
+        fakeAsync((async) {
+          final errors = <Object>[];
+          DiscoveryFetch? result;
+          runZonedGuarded(
+            () => _fetch(
+              _answering(() => reply(200, _deepDocument(_lists, broken))),
+            ).then((r) => result = r),
+            (error, _) => errors.add(error),
+          );
+          async.flushMicrotasks();
+          expect(errors, isEmpty, reason: '$broken');
+          expect(result, failed(_Reason.notAStubeDocument), reason: '$broken');
+        });
+      }
+    });
+
+    test(
+      'capabilities_are_unmodifiable_at_every_level_of_ordinary_nesting',
+      () async {
+        final result = await _fetch(
+          _answering(
+            () => reply(
+              200,
+              doc(
+                extra: {
+                  'search': {
+                    'a': [
+                      {
+                        'b': [1],
+                      },
+                    ],
+                  },
+                },
+              ),
+            ),
+          ),
+        ) as DiscoveryFetched;
+        final entry =
+            (result.capabilities['search']!['a']! as List).first as Map;
+        expect(() => entry['c'] = 1, throwsUnsupportedError);
+        expect(() => (entry['b']! as List).add(2), throwsUnsupportedError);
+      },
+    );
 
     test('normalized_origin_is_the_registry_normalization_and_drops_a_default_port', () {
       expect(
@@ -352,6 +468,31 @@ void main() {
         );
       },
     );
+
+    test('an_all_digit_retry_after_of_any_length_is_delay_seconds_and_holds_min_of_it_and_the_ten_minute_cap', () async {
+      const cap = Duration(minutes: 10);
+      final cases = {
+        '9223372036854': cap,
+        '9223372036855': cap,
+        '9' * 30: cap,
+        '600': cap,
+        '601': cap,
+        '599': const Duration(seconds: 599),
+        '0000000001': const Duration(seconds: 1),
+        '0000000000000000000120': const Duration(minutes: 2),
+      };
+      for (final status in [429, 503]) {
+        for (final MapEntry(key: value, value: hold) in cases.entries) {
+          expect(
+            await _fetch(
+              _answering(() => reply(status, '', {'retry-after': value})),
+            ),
+            failed(_Reason.rateLimited, retryAt: now.add(hold)),
+            reason: '$status $value',
+          );
+        }
+      }
+    });
 
     test('fetch_discovery_returns_retry_at_from_429_and_503_headers_and_null_otherwise', () async {
       for (final status in [404, 500, 401]) {
@@ -747,6 +888,31 @@ void main() {
         expect(results, 1);
         expect(result, failed(_Reason.unreachable));
       });
+    });
+
+    test('a_late_send_error_after_settlement_raises_no_uncaught_error_in_a_guarded_zone', () {
+      for (final abandonIt in [false, true]) {
+        fakeAsync((async) {
+          final errors = <Object>[];
+          final results = <DiscoveryFetch>[];
+          runZonedGuarded(() {
+            final send = Completer<http.StreamedResponse>();
+            final abandoned = Completer<void>();
+            _fetch(
+              Wire((_) => send.future),
+              abandoned: abandoned.future,
+            ).then(results.add);
+            if (abandonIt) abandoned.complete();
+            async.elapse(const Duration(seconds: 15));
+            send.completeError(http.RequestAbortedException(Uri.parse(home)));
+            async.flushMicrotasks();
+          }, (error, _) => errors.add(error));
+          expect(results, [
+            abandonIt ? superseded() : failed(_Reason.unreachable),
+          ]);
+          expect(errors, isEmpty, reason: 'abandoned: $abandonIt');
+        });
+      }
     });
 
     test('fetch_discovery_resolves_superseded_once_when_its_own_abort_makes_the_stream_emit_request_aborted_exception_never_failed_never_thrown_never_awaiting_on_done', () {

@@ -453,13 +453,31 @@ class ServerRegistry {
         e.key: _frozen(e.value) as Map<String, Object?>,
   });
 
-  static Object? _frozen(Object? value) => switch (value) {
-    Map() => Map<String, Object?>.unmodifiable({
-      for (final e in value.entries) e.key.toString(): _frozen(e.value),
-    }),
-    List() => List<Object?>.unmodifiable(value.map(_frozen)),
-    _ => value,
-  };
+  /// A deep, unmodifiable copy of [root]. Iterative, with an explicit work stack: a capability
+  /// is as deep as the 256 KiB cap allows, which is far deeper than the call stack.
+  static Object? _frozen(Object? root) {
+    if (root is! Map && root is! List) {
+      return root;
+    }
+    final stack = [_Copy(root!)];
+    while (true) {
+      final top = stack.last;
+      if (top.advance()) {
+        final value = top.current;
+        if (value is Map || value is List) {
+          stack.add(_Copy(value!));
+        } else {
+          top.put(value);
+        }
+        continue;
+      }
+      stack.removeLast();
+      if (stack.isEmpty) {
+        return top.frozen();
+      }
+      stack.last.put(top.frozen());
+    }
+  }
 
   /// The time a `Retry-After` header names, capped at ten minutes; null when missing or not
   /// delay-seconds or an HTTP date.
@@ -470,12 +488,17 @@ class ServerRegistry {
     }
     const cap = Duration(minutes: 10);
     final now = _clock();
-    final seconds = RegExp(r'^\d+$').hasMatch(value)
-        ? int.tryParse(value)
-        : null;
-    final Duration? delay = seconds != null
-        ? Duration(seconds: seconds)
-        : _httpDate(value)?.difference(now);
+    final Duration? delay;
+    if (RegExp(r'^\d+$').hasMatch(value)) {
+      // `delay-seconds` is `1*DIGIT`, so any all-digit value counts, however long: compare it
+      // with the cap as digits, before any Duration (or int) could overflow.
+      final digits = value.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+      delay = digits.length > 9 || int.parse(digits) >= cap.inSeconds
+          ? cap
+          : Duration(seconds: int.parse(digits));
+    } else {
+      delay = _httpDate(value)?.difference(now);
+    }
     if (delay == null) {
       return null;
     }
@@ -776,4 +799,44 @@ final class _AddServerFailure implements Exception {
   final AddServerProblem problem;
   final String message;
   final Uri? origin;
+}
+
+/// One collection being copied by [ServerRegistry._frozen]: the source's iterator and the copy
+/// built so far.
+final class _Copy {
+  _Copy(Object source)
+    : _entries = source is Map
+          ? source.entries.map((e) => (e.key.toString(), e.value)).iterator
+          : (source as List).map((v) => (null as String?, v)).iterator,
+      _isMap = source is Map;
+
+  final Iterator<(String?, Object?)> _entries;
+  final bool _isMap;
+  final _map = <String, Object?>{};
+  final _list = <Object?>[];
+  String? _key;
+
+  Object? current;
+
+  bool advance() {
+    if (!_entries.moveNext()) {
+      return false;
+    }
+    final entry = _entries.current;
+    _key = entry.$1;
+    current = entry.$2;
+    return true;
+  }
+
+  void put(Object? value) {
+    if (_isMap) {
+      _map[_key!] = value;
+    } else {
+      _list.add(value);
+    }
+  }
+
+  Object frozen() => _isMap
+      ? Map<String, Object?>.unmodifiable(_map)
+      : List<Object?>.unmodifiable(_list);
 }
