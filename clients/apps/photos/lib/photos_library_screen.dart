@@ -2387,9 +2387,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       route.popped.then<void>((_) {
         if (retired) return;
         final target = current.value;
+        // Each pass asks again: a dialog or cover pushed since, or a screen
+        // moved away, owns focus and the scroll now.
         bool valid() =>
-            !retired &&
+            !_disposedForPreview &&
             mounted &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            !retired &&
             _isCurrentSession() &&
             epoch == _gridEpoch &&
             identical(owner, _loader) &&

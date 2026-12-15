@@ -220,20 +220,25 @@ class _PhotosLibraryVisibilityViewportState
 
   static const double _olderLoadThreshold = 1;
 
+  /// One closure for the state's life: a tear-off is new each time, so the
+  /// slot could not otherwise be compared with [identical].
+  late final bool Function(String, {required bool jump}) _scrollToCallback =
+      _scrollTo;
+
   @override
   void initState() {
     super.initState();
-    widget.tileReturn?.scrollTo = _scrollTo;
+    widget.tileReturn?.scrollTo = _scrollToCallback;
   }
 
   @override
   void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.tileReturn != widget.tileReturn) {
-      if (identical(oldWidget.tileReturn?.scrollTo, _scrollTo)) {
+      if (identical(oldWidget.tileReturn?.scrollTo, _scrollToCallback)) {
         oldWidget.tileReturn?.scrollTo = null;
       }
-      widget.tileReturn?.scrollTo = _scrollTo;
+      widget.tileReturn?.scrollTo = _scrollToCallback;
     }
   }
 
@@ -276,7 +281,7 @@ class _PhotosLibraryVisibilityViewportState
 
   @override
   void dispose() {
-    if (identical(widget.tileReturn?.scrollTo, _scrollTo)) {
+    if (identical(widget.tileReturn?.scrollTo, _scrollToCallback)) {
       widget.tileReturn?.scrollTo = null;
     }
     _controller.dispose();

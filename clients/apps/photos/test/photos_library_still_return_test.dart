@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_grid.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
@@ -207,49 +208,65 @@ class _Rig {
         canSendRequest: canSendRequest,
       );
 
+  final _screenKey = GlobalKey();
+
+  /// How the screen sits in the tree: as it is, one level deeper (a reparent
+  /// that keeps its state), or gone.
+  final placement = ValueNotifier<String>('home');
+
   Widget _app() => MaterialApp(
     theme: StubeTheme.light(),
-    home: Scaffold(
-      body: PhotosLibraryScreen(
-        session: session,
-        stillPreviewDriver: driver,
-        refreshRequest: refreshRequest,
-        now: () => clock,
-        isSessionActive: (_) => true,
-        createLoader: (_) {
-          final loader = PhotosLibraryMonthLoader(
-            readBuckets: () async {
-              bucketReads++;
-              return PhotosTimelineBucketList.fromJson({
-                'buckets': [
-                  {'count': count, 'etag': 'e', 'key': _april},
-                ],
-              });
-            },
-            readMonth: (_) async {
-              monthReads++;
-              return PhotosTimelineBucketContents.fromJson({
-                'items': [for (var n = 0; n < count; n++) _item(n)],
-              });
-            },
-            isSessionCurrent: () => true,
-            refreshGeneration: () => 1,
-          );
-          loaders.add(loader);
-          return loader;
+    home: ValueListenableBuilder<String>(
+      valueListenable: placement,
+      builder: (_, at, _) => Scaffold(
+        body: switch (at) {
+          'deeper' => Padding(padding: EdgeInsets.zero, child: _screen()),
+          'gone' => const SizedBox.shrink(),
+          _ => _screen(),
         },
-        createThumbnailLoader: (session, _) {
-          final loader = PhotosLibraryThumbnailLoader(
-            accountKey: session.record.accountId,
-            fetch: _fetch,
-            now: () => clock,
-          );
-          thumbnails.add(loader);
-          return loader;
-        },
-        createPreviewClient: ({required session, required isCurrent}) => client,
       ),
     ),
+  );
+
+  Widget _screen() => PhotosLibraryScreen(
+    key: _screenKey,
+    session: session,
+    stillPreviewDriver: driver,
+    refreshRequest: refreshRequest,
+    now: () => clock,
+    isSessionActive: (_) => true,
+    createLoader: (_) {
+      final loader = PhotosLibraryMonthLoader(
+        readBuckets: () async {
+          bucketReads++;
+          return PhotosTimelineBucketList.fromJson({
+            'buckets': [
+              {'count': count, 'etag': 'e', 'key': _april},
+            ],
+          });
+        },
+        readMonth: (_) async {
+          monthReads++;
+          return PhotosTimelineBucketContents.fromJson({
+            'items': [for (var n = 0; n < count; n++) _item(n)],
+          });
+        },
+        isSessionCurrent: () => true,
+        refreshGeneration: () => 1,
+      );
+      loaders.add(loader);
+      return loader;
+    },
+    createThumbnailLoader: (session, _) {
+      final loader = PhotosLibraryThumbnailLoader(
+        accountKey: session.record.accountId,
+        fetch: _fetch,
+        now: () => clock,
+      );
+      thumbnails.add(loader);
+      return loader;
+    },
+    createPreviewClient: ({required session, required isCurrent}) => client,
   );
 
   /// Scrolls tile [n] fully into view, so a later open leaves the offset alone.
@@ -277,6 +294,35 @@ class _Rig {
       await tester.pump();
     }
     await settle(tester, done: () => true);
+  }
+
+  /// Taps Back and pushes a dialog before the frame that runs the deferred
+  /// return, so a newer route covers the Library when that pass looks.
+  Future<FocusNode> backUnderDialog() async {
+    final dialogFocus = FocusNode(debugLabel: 'dialog');
+    addTearDown(dialogFocus.dispose);
+    final library = tester.element(
+      find.byType(PhotosLibraryScreen, skipOffstage: false),
+    );
+    await tester.tap(find.byTooltip('Back to Library'));
+    unawaited(
+      showDialog<void>(
+        context: library,
+        builder: (_) => AlertDialog(
+          content: Focus(
+            focusNode: dialogFocus,
+            autofocus: true,
+            child: const Text('Synthetic dialog'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    return dialogFocus;
   }
 
   Future<void> back() async {
@@ -669,6 +715,117 @@ void main() {
       semantics.dispose();
     });
   }
+  testWidgets(
+    'photos_library_still_back_yields_to_a_newer_route_without_focus_or_scroll',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      final offset = rig.pixels;
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 40);
+      tester.takeAnnouncements();
+      final dialogFocus = await rig.backUnderDialog();
+      expect(find.text('Synthetic dialog'), findsOneWidget);
+      expect(
+        dialogFocus.hasPrimaryFocus,
+        isTrue,
+        reason: 'the dialog keeps it',
+      );
+      expect(rig.pixels, offset, reason: 'the grid is not scrolled under it');
+      expect(rig.tile(44), findsNothing, reason: 'the far tile never mounts');
+      expect(tester.takeAnnouncements(), isEmpty);
+
+      Navigator.of(tester.element(find.text('Synthetic dialog'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester, done: () => true);
+      expect(rig.pixels, offset, reason: 'nothing jumps once it is gone');
+      expect(rig.tile(44), findsNothing);
+      expect(rig.focusedIn(rig.tile(4)), isFalse);
+      expect(tester.takeAnnouncements(), isEmpty);
+    },
+  );
+
+  for (final placement in ['deeper', 'gone']) {
+    testWidgets(
+      'photos_library_still_back_then_screen_${placement == 'gone' ? 'removed' : 'reparented'}_'
+      '${placement == 'gone' ? 'requests_nothing_and_throws_nothing' : 'keeps_its_state_and_returns_to_the_tile'}',
+      (tester) async {
+        final rig = await _Rig.open(tester);
+        await rig.openStill(4);
+        await rig.move(PhotosLibraryStillDirection.next, 40);
+        tester.takeAnnouncements();
+        await tester.tap(find.byTooltip('Back to Library'));
+        rig.placement.value = placement;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.takeException(), isNull);
+        expect(tester.takeAnnouncements(), isEmpty);
+        if (placement == 'gone') {
+          expect(
+            find.byType(PhotosLibraryScreen, skipOffstage: false),
+            findsNothing,
+          );
+          expect(rig.tile(44), findsNothing);
+          expect(
+            FocusManager.instance.primaryFocus?.context?.mounted ?? true,
+            isTrue,
+          );
+        } else {
+          // The screen kept its state through the move, so the return holds.
+          expect(rig.focusedIn(rig.tile(44)), isTrue);
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'photos_library_tile_return_scroll_slot_follows_the_live_viewport',
+    (tester) async {
+      final tileReturn = PhotosLibraryTileReturn();
+      final items = PhotosTimelineBucketContents.fromJson({
+        'items': [for (var n = 0; n < 6; n++) _item(n)],
+      }).items;
+      final identity = ValueNotifier<int>(0);
+      addTearDown(identity.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: ValueListenableBuilder<int>(
+            valueListenable: identity,
+            builder: (_, value, _) => Scaffold(
+              body: value < 0
+                  ? const SizedBox.shrink()
+                  : PhotosLibraryMonthGrid(
+                      bucketKey: _april,
+                      items: items,
+                      scrollIdentity: value,
+                      tileReturn: tileReturn,
+                    ),
+            ),
+          ),
+        ),
+      );
+      final first = tileReturn.scrollTo;
+      expect(first, isNotNull);
+
+      identity.value = 1;
+      await tester.pump();
+      final second = tileReturn.scrollTo;
+      expect(second, isNotNull, reason: 'the old viewport left the successor');
+      expect(identical(first, second), isFalse);
+      expect(
+        second!(PhotosLibraryTileReturn.keyOf(items.first), jump: false),
+        isTrue,
+      );
+
+      identity.value = -1;
+      await tester.pump();
+      expect(tileReturn.scrollTo, isNull, reason: 'the only viewport is gone');
+    },
+  );
 }
 
 bool _inside(BuildContext context, Element ancestor) {
