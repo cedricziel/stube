@@ -142,7 +142,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 #### Scenario: Bulk trash and restore
 
 - **WHEN** a folder or file holding more than 500 photos is trashed and later restored
-- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left; a removal the job misses can leave a document that query-time eligibility hides but that can still take a ranked slot until that reindex
+- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left; a removal the job misses can leave a document that query-time eligibility hides but that can still take a ranked slot until that reindex, and a restored photo the job misses, left `pending` or `failed` by a writer without a hook, is not searchable until it becomes `ready`, which is not guaranteed
 
 #### Scenario: Existing library
 
