@@ -1045,11 +1045,13 @@ void main() {
       PhotosLibraryMonthLoader? monthLoader;
       PhotosLibraryThumbnailLoader? thumbnailLoader;
       final observer = _RecordingNavigatorObserver();
+      final driver = PhotosLibraryStillPreviewDriver();
       await tester.pumpWidget(
         _app(
           _screen(
             session: active,
             client: client,
+            driver: driver,
             readMonth: readMonth,
             readBuckets: () async => PhotosTimelineBucketList.fromJson({
               'buckets': [
@@ -1153,6 +1155,69 @@ void main() {
       );
       expect(find.text('Still preview'), findsOneWidget);
       expect(previewRoute.navigator, isNotNull);
+      await tester.pumpAndSettle();
+      expect(find.text('Still preview'), findsNothing);
+
+      // After a move from A to B the grid denies a sibling, then A, then B.
+      final a = _item(6, 2);
+      final b = _item(6, 3);
+      final other = _item(6, 4);
+      final source = find.byKey(
+        ValueKey('photos-library-item-${a.id}'),
+        skipOffstage: false,
+      );
+      await tester.ensureVisible(source);
+      await tester.tap(source);
+      await _visibleDecodedPreview(tester);
+      expect(
+        driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
+        isTrue,
+      );
+      await tester.pump();
+      final movedProvider = await _visibleDecodedPreview(tester);
+      expect(_previewRequests(client).last.url.path, contains(_localId(b)));
+      final movedRoute = observer.pushed.last;
+      Future<void> deny(PhotosTimelineBucketItem denied) => _denyOnGrid(
+        tester,
+        client: client,
+        thumbnails: thumbnailLoader!,
+        months: monthLoader!,
+        accepted: accepted,
+        session: active,
+        fetch: fetch,
+        item: denied,
+      );
+      void expectBStaysOpen() {
+        expect(find.text('Still preview'), findsOneWidget);
+        expect(_previewRawImage(tester), findsOneWidget);
+        expect(_previewPaintSuppressed(tester), isFalse);
+        expect(movedRoute.isCurrent, isTrue);
+      }
+
+      await deny(other);
+      expect(monthLoader!.containsAcceptedItem(accepted, other), isFalse);
+      expectBStaysOpen();
+      expect(source, findsOneWidget, reason: 'the source tile stays attached');
+      await deny(a);
+      expect(monthLoader!.containsAcceptedItem(accepted, a), isFalse);
+      expectBStaysOpen();
+      expect(monthLoader!.containsAcceptedItem(accepted, b), isTrue);
+
+      await deny(b);
+      await tester.pump();
+      expect(_previewPaintSuppressed(tester), isTrue);
+      await tester.runAsync(() async {
+        for (var attempt = 0; attempt < 40; attempt++) {
+          if (!PaintingBinding.instance.imageCache.containsKey(movedProvider)) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      });
+      expect(
+        PaintingBinding.instance.imageCache.containsKey(movedProvider),
+        isFalse,
+      );
       await tester.pumpAndSettle();
       expect(find.text('Still preview'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1529,6 +1594,84 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('late_held_response_after_close_is_inert', (tester) async {
+    for (final lateStatus in [200, 403]) {
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-late-held'),
+      ))!;
+      addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
+      final active = await _session(tester, locks);
+      final client = _LibraryClient();
+      addTearDown(client.close);
+      final a = _item(6, 0);
+      final b = _item(6, 1);
+      final held = {
+        a.id: Completer<http.StreamedResponse>(),
+        b.id: Completer<http.StreamedResponse>(),
+      };
+      for (final item in [a, b]) {
+        client.heldPreviewResponses[_localId(item)] = held[item.id]!;
+      }
+      final observer = _RecordingNavigatorObserver();
+      final driver = PhotosLibraryStillPreviewDriver();
+      PhotosLibraryMonthLoader? months;
+      await tester.pumpWidget(
+        _app(
+          _screen(
+            session: active,
+            client: client,
+            driver: driver,
+            onMonthLoaderCreated: (loader) => months = loader,
+          ),
+          observer: observer,
+        ),
+      );
+      await tester.tap(await _showJune(tester));
+      await settle(tester, done: () => _previewRequests(client).isNotEmpty);
+      final accepted = months!.captureAcceptedMonth('2026-06')!;
+      driver.debugMoveStillPreview(PhotosLibraryStillDirection.next);
+      await tester.pump();
+      await settle(tester, done: () => _previewRequests(client).length == 2);
+      held[b.id]!.complete(_typedProblem(403));
+      await settle(tester, done: () => observer.pops == 1);
+      await tester.pumpAndSettle();
+      expect(find.text('Still preview'), findsNothing);
+      expect(months!.containsAcceptedItem(accepted, b), isFalse);
+      final pushes = observer.pushed.length;
+
+      held[a.id]!.complete(
+        lateStatus == 200
+            ? http.StreamedResponse(Stream.value(_pixel), 200)
+            : _typedProblem(lateStatus),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      final reason = 'late $lateStatus for A';
+      expect(
+        find.byType(PhotosLibraryStillPreview),
+        findsNothing,
+        reason: reason,
+      );
+      expect(find.byType(Image), findsNothing, reason: reason);
+      expect(tester.takeAnnouncements(), isEmpty, reason: reason);
+      expect(months!.containsAcceptedItem(accepted, a), isTrue, reason: reason);
+      expect(
+        find.byKey(ValueKey('photos-library-item-${a.id}')),
+        findsOneWidget,
+        reason: reason,
+      );
+      expect(observer.pops, 1, reason: reason);
+      expect(observer.pushed, hasLength(pushes), reason: reason);
+      expect(observer.removed, isEmpty, reason: reason);
+      await tester.pumpWidget(const SizedBox());
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   for (final decodedPreview in [false, true]) {
     testWidgets(
