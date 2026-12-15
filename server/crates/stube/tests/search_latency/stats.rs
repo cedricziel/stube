@@ -59,18 +59,6 @@ impl Scenario {
 /// Why a statistic or verdict cannot be computed. Any of these fails the gate.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GateError {
-    /// A query has a different number of samples than required.
-    SampleCount {
-        /// The query ordinal.
-        query: usize,
-        /// The samples found.
-        found: usize,
-    },
-    /// The build has a different number of queries than required.
-    QueryCount {
-        /// The queries found.
-        found: usize,
-    },
     /// A baseline p95 of zero cannot be a denominator.
     ZeroBaseline {
         /// The query ordinal, or `None` for the pooled value.
@@ -78,21 +66,52 @@ pub(crate) enum GateError {
     },
     /// A required scenario has no verdict.
     MissingScenario(&'static str),
+    /// A scenario has more than one verdict.
+    DuplicateScenario(&'static str),
+    /// A build has a different number of blocks than required.
+    BlockCount {
+        /// The blocks found.
+        found: usize,
+    },
+    /// A block has a different number of queries than required.
+    BlockQueries {
+        /// The block ordinal.
+        block: usize,
+        /// The queries found.
+        found: usize,
+    },
+    /// A query in a block has a different number of samples than required.
+    BlockSamples {
+        /// The block ordinal.
+        block: usize,
+        /// The query ordinal.
+        query: usize,
+        /// The samples found.
+        found: usize,
+    },
 }
 
 impl fmt::Display for GateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SampleCount { query, found } => write!(
-                f,
-                "query {query} has {found} samples, expected {SAMPLES_PER_QUERY}"
-            ),
-            Self::QueryCount { found } => write!(f, "{found} queries, expected {QUERIES}"),
             Self::ZeroBaseline { query: Some(query) } => {
                 write!(f, "baseline p95 of query {query} is zero")
             }
             Self::ZeroBaseline { query: None } => write!(f, "pooled baseline p95 is zero"),
             Self::MissingScenario(name) => write!(f, "scenario {name} has no verdict"),
+            Self::DuplicateScenario(name) => write!(f, "scenario {name} has more than one verdict"),
+            Self::BlockCount { found } => write!(f, "{found} blocks, expected {BLOCKS}"),
+            Self::BlockQueries { block, found } => {
+                write!(f, "block {block} has {found} queries, expected {QUERIES}")
+            }
+            Self::BlockSamples {
+                block,
+                query,
+                found,
+            } => write!(
+                f,
+                "block {block} query {query} has {found} samples, expected {MEASURED_PER_BLOCK}"
+            ),
         }
     }
 }
@@ -115,22 +134,39 @@ pub(crate) struct BuildSamples {
 }
 
 impl BuildSamples {
-    /// Checks the counts the gate requires; an incomplete set never yields a statistic.
-    pub(crate) fn new(per_query: Vec<Vec<u64>>) -> Result<Self, GateError> {
-        if per_query.len() != QUERIES {
-            return Err(GateError::QueryCount {
-                found: per_query.len(),
+    /// Builds from `blocks[block][query][sample]` after checking the shape the gate
+    /// requires: exactly [`BLOCKS`] blocks, each with [`QUERIES`] queries of
+    /// [`MEASURED_PER_BLOCK`] samples. An incomplete set never yields a statistic.
+    pub(crate) fn from_blocks(blocks: Vec<Vec<Vec<u64>>>) -> Result<Self, GateError> {
+        if blocks.len() != BLOCKS {
+            return Err(GateError::BlockCount {
+                found: blocks.len(),
             });
         }
-        if let Some((query, samples)) = per_query
-            .iter()
-            .enumerate()
-            .find(|(_, samples)| samples.len() != SAMPLES_PER_QUERY)
-        {
-            return Err(GateError::SampleCount {
-                query,
-                found: samples.len(),
-            });
+        for (block, queries) in blocks.iter().enumerate() {
+            if queries.len() != QUERIES {
+                return Err(GateError::BlockQueries {
+                    block,
+                    found: queries.len(),
+                });
+            }
+            if let Some((query, samples)) = queries
+                .iter()
+                .enumerate()
+                .find(|(_, samples)| samples.len() != MEASURED_PER_BLOCK)
+            {
+                return Err(GateError::BlockSamples {
+                    block,
+                    query,
+                    found: samples.len(),
+                });
+            }
+        }
+        let mut per_query: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES_PER_QUERY); QUERIES];
+        for queries in blocks {
+            for (query, samples) in queries.into_iter().enumerate() {
+                per_query[query].extend(samples);
+            }
         }
         Ok(Self { per_query })
     }
@@ -212,13 +248,8 @@ pub(crate) fn evaluate(
     baseline: &BuildSamples,
     candidate: &BuildSamples,
 ) -> Result<ScenarioVerdict, GateError> {
-    let pooled = |samples: &BuildSamples| {
-        samples
-            .pooled_p95()
-            .ok_or(GateError::QueryCount { found: 0 })
-    };
-    let pooled_baseline = pooled(baseline)?;
-    let pooled_candidate = pooled(candidate)?;
+    let pooled_baseline = baseline.pooled_p95().unwrap_or(0);
+    let pooled_candidate = candidate.pooled_p95().unwrap_or(0);
     if pooled_baseline == 0 {
         return Err(GateError::ZeroBaseline { query: None });
     }
@@ -252,15 +283,19 @@ pub(crate) struct GateVerdict {
 }
 
 impl GateVerdict {
-    /// All three scenarios must be present; a missing one fails instead of passing vacuously.
-    pub(crate) fn new(mut verdicts: Vec<(Scenario, ScenarioVerdict)>) -> Result<Self, GateError> {
+    /// Each of the three scenarios must be present exactly once: a missing one fails
+    /// instead of passing vacuously, and a repeated one fails instead of being dropped.
+    pub(crate) fn new(verdicts: Vec<(Scenario, ScenarioVerdict)>) -> Result<Self, GateError> {
         let mut scenarios = Vec::with_capacity(Scenario::ALL.len());
         for scenario in Scenario::ALL {
-            let at = verdicts
-                .iter()
-                .position(|(found, _)| *found == scenario)
+            let mut found = verdicts.iter().filter(|(have, _)| *have == scenario);
+            let verdict = found
+                .next()
                 .ok_or(GateError::MissingScenario(scenario.name()))?;
-            scenarios.push(verdicts.swap_remove(at));
+            if found.next().is_some() {
+                return Err(GateError::DuplicateScenario(scenario.name()));
+            }
+            scenarios.push(verdict.clone());
         }
         Ok(Self { scenarios })
     }
@@ -275,16 +310,27 @@ impl GateVerdict {
 mod tests {
     use super::*;
 
-    /// Twenty queries of 200 samples: `fill(query, sample)` in microseconds.
+    /// Two blocks of twenty queries of 100 samples: `fill(query, sample)` in microseconds,
+    /// where `sample` counts across both blocks.
     fn build(fill: impl Fn(usize, usize) -> u64) -> BuildSamples {
-        let per_query = (0..QUERIES)
-            .map(|query| {
-                (0..SAMPLES_PER_QUERY)
-                    .map(|sample| fill(query, sample))
+        BuildSamples::from_blocks(blocks(|block, query, sample| {
+            fill(query, block * MEASURED_PER_BLOCK + sample)
+        }))
+        .unwrap()
+    }
+
+    fn blocks(fill: impl Fn(usize, usize, usize) -> u64) -> Vec<Vec<Vec<u64>>> {
+        (0..BLOCKS)
+            .map(|block| {
+                (0..QUERIES)
+                    .map(|query| {
+                        (0..MEASURED_PER_BLOCK)
+                            .map(|sample| fill(block, query, sample))
+                            .collect()
+                    })
                     .collect()
             })
-            .collect();
-        BuildSamples::new(per_query).unwrap()
+            .collect()
     }
 
     fn flat(value: u64) -> BuildSamples {
@@ -303,20 +349,80 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_samples_never_yield_a_statistic() {
-        let mut short: Vec<Vec<u64>> = vec![vec![1; SAMPLES_PER_QUERY]; QUERIES];
-        short[3].pop();
+    fn the_valid_block_shape_is_accepted() {
+        assert!(BuildSamples::from_blocks(blocks(|_, _, _| 1)).is_ok());
+    }
 
+    #[test]
+    fn a_block_shape_other_than_two_by_twenty_by_hundred_never_yields_a_statistic() {
+        let valid = || blocks(|_, _, _| 1);
+
+        let single: Vec<Vec<Vec<u64>>> = vec![vec![vec![1; SAMPLES_PER_QUERY]; QUERIES]];
         assert_eq!(
-            BuildSamples::new(short),
-            Err(GateError::SampleCount {
-                query: 3,
-                found: 199
+            BuildSamples::from_blocks(single),
+            Err(GateError::BlockCount { found: 1 })
+        );
+
+        let mut three = valid();
+        three.push(valid().remove(0));
+        assert_eq!(
+            BuildSamples::from_blocks(three),
+            Err(GateError::BlockCount { found: 3 })
+        );
+
+        let mut uneven = valid();
+        uneven[0][5].push(1);
+        uneven[1][5].pop();
+        assert_eq!(
+            BuildSamples::from_blocks(uneven),
+            Err(GateError::BlockSamples {
+                block: 0,
+                query: 5,
+                found: 101
             })
         );
+
+        let mut short_query = valid();
+        short_query[1][3].pop();
         assert_eq!(
-            BuildSamples::new(vec![vec![1; SAMPLES_PER_QUERY]; QUERIES - 1]),
-            Err(GateError::QueryCount { found: 19 })
+            BuildSamples::from_blocks(short_query),
+            Err(GateError::BlockSamples {
+                block: 1,
+                query: 3,
+                found: 99
+            })
+        );
+
+        let mut nineteen = valid();
+        nineteen[0].pop();
+        assert_eq!(
+            BuildSamples::from_blocks(nineteen),
+            Err(GateError::BlockQueries {
+                block: 0,
+                found: 19
+            })
+        );
+
+        let mut twenty_one = valid();
+        twenty_one[1].push(vec![1; MEASURED_PER_BLOCK]);
+        assert_eq!(
+            BuildSamples::from_blocks(twenty_one),
+            Err(GateError::BlockQueries {
+                block: 1,
+                found: 21
+            })
+        );
+
+        let mut missing_query = valid();
+        missing_query[1].remove(7);
+        missing_query[1].push(Vec::new());
+        assert_eq!(
+            BuildSamples::from_blocks(missing_query),
+            Err(GateError::BlockSamples {
+                block: 1,
+                query: 19,
+                found: 0
+            })
         );
     }
 
@@ -410,5 +516,44 @@ mod tests {
             (Scenario::HybridExact, pass),
         ]);
         assert!(!one_fails.unwrap().passed());
+    }
+
+    #[test]
+    fn a_scenario_reported_twice_is_rejected_whatever_its_verdicts() {
+        let pass = evaluate(&flat(100), &flat(100)).unwrap();
+        let fail = evaluate(&flat(100), &flat(200)).unwrap();
+        let all = |extra: (Scenario, ScenarioVerdict)| {
+            let mut verdicts: Vec<_> = Scenario::ALL
+                .map(|scenario| (scenario, pass.clone()))
+                .into();
+            verdicts.push(extra);
+            GateVerdict::new(verdicts)
+        };
+
+        assert_eq!(
+            all((Scenario::Lexical, fail.clone())),
+            Err(GateError::DuplicateScenario("lexical")),
+            "pass then fail"
+        );
+        assert_eq!(
+            GateVerdict::new(vec![
+                (Scenario::HybridExact, fail),
+                (Scenario::Lexical, pass.clone()),
+                (Scenario::HybridHnsw, pass.clone()),
+                (Scenario::HybridExact, pass.clone()),
+            ]),
+            Err(GateError::DuplicateScenario("hybrid-exact")),
+            "fail then pass"
+        );
+        assert_eq!(
+            all((Scenario::HybridHnsw, pass.clone())),
+            Err(GateError::DuplicateScenario("hybrid-hnsw")),
+            "exact duplicate"
+        );
+        assert_eq!(
+            GateVerdict::new(vec![(Scenario::Lexical, pass)]),
+            Err(GateError::MissingScenario("hybrid-exact")),
+            "missing"
+        );
     }
 }
