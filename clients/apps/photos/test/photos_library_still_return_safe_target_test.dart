@@ -336,15 +336,15 @@ class _Rig {
       ),
     );
     await tester.pumpAndSettle();
-    expect(_coverFocus(name).hasPrimaryFocus, isTrue);
+    expect(coverFocus(name).hasPrimaryFocus, isTrue);
   }
 
-  FocusNode _coverFocus(String name) =>
+  FocusNode coverFocus(String name) =>
       Focus.of(tester.element(find.text(name)));
 
   Future<void> uncover(String name) async {
     expect(
-      _coverFocus(name).hasPrimaryFocus,
+      coverFocus(name).hasPrimaryFocus,
       isTrue,
       reason: '$name kept focus',
     );
@@ -404,6 +404,18 @@ class _Rig {
       expect(retiredScopes, isNot(contains(node.enclosingScope)), reason: why);
     }
   }
+
+  /// No safe target has taken focus.
+  void expectNoTarget(String why) => expect(
+    [for (final e in focusLog) e.label],
+    isNot(anyOf(contains(_heading), contains(_region))),
+    reason: '$why: nothing moved, log $focusLog',
+  );
+
+  /// The announcements made since the last call, in order.
+  List<String> said() => [
+    for (final a in tester.takeAnnouncements()) a.message,
+  ];
 
   /// A tile of the replacement scope takes actual primary focus.
   Future<void> expectReplacementTakesFocus(
@@ -960,13 +972,19 @@ void main() {
       'photos_library_still_auto_dismissal_${cause}_focuses_safe_target',
       (tester) async {
         platform(TargetPlatform.android);
-        for (final moved in [false, true]) {
-          final label = '$cause moved=$moved';
+        for (final (moved, covered) in [
+          (false, false),
+          (true, false),
+          (false, true),
+          (true, true),
+        ]) {
+          final label = '$cause moved=$moved covered=$covered';
           final rig = _Rig(tester);
           final session = await rig.session('cause');
           await rig.mount(session);
           final old = await rig.open(_a, moved: moved);
           final item = rig.current;
+          if (covered) await rig.cover('c1');
           switch (cause) {
             case 'session' || 'account':
               final next = await rig.session(
@@ -991,6 +1009,10 @@ void main() {
           await rig.untilClosed();
           await settle(tester);
           await tester.pumpAndSettle();
+          if (covered) {
+            rig.expectNoTarget(label);
+            await rig.uncover('c1');
+          }
           final status = cause == 'access' || cause == 'unauthenticated';
           rig.expectSafeTarget(status ? _region : _heading, label);
           expect(old.canRequestFocus, isFalse, reason: label);
@@ -1052,11 +1074,7 @@ void main() {
         rig.active = true;
         await tester.pumpWidget(rig.app(first, keyed: keyed));
         await tester.pump(const Duration(seconds: 2));
-        expect(
-          [for (final e in rig.focusLog) e.label],
-          isNot(anyOf(contains(_heading), contains(_region))),
-          reason: 'keyed=$keyed: nothing moves now or later',
-        );
+        rig.expectNoTarget('keyed=$keyed: now or later');
         await tester.pumpWidget(const SizedBox());
       }
     },
@@ -1111,6 +1129,147 @@ void main() {
       await tester.pumpAndSettle();
       expect(old.canRequestFocus, isFalse);
       rig.expectSafeTarget(_heading, 'pop before the replacement scope');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_auto_dismissal_makes_one_neutral_announcement',
+    (tester) async {
+      platform(TargetPlatform.android);
+      for (final moved in [false, true]) {
+        final rig = _Rig(tester);
+        await rig.mount(await rig.session('say'));
+        await rig.open(_a, moved: moved);
+        rig.said();
+        rig.client.fail(rig.current, _forbidden, 403);
+        final heard = <String>[];
+        for (var i = 0; i < 40 && heard.isEmpty; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+          heard.addAll(rig.said());
+          if (heard.isNotEmpty) {
+            expect(
+              rig.viewerOpen,
+              isFalse,
+              reason: 'said after the route left',
+            );
+          }
+        }
+        await tester.pumpAndSettle();
+        heard.addAll(rig.said());
+        expect(heard, ['Preview closed'], reason: 'moved=$moved: one, neutral');
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_auto_dismissal_401_announces_only_the_reauthentication_status',
+    (tester) async {
+      platform(TargetPlatform.android);
+      for (final moved in [false, true]) {
+        final rig = _Rig(tester);
+        await rig.mount(await rig.session('say401'));
+        final semantics = tester.ensureSemantics();
+        await rig.open(_a, moved: moved);
+        rig.said();
+        rig.client.fail(rig.current, _unauthenticated, 401);
+        await rig.untilClosed();
+        await settle(tester);
+        await tester.pumpAndSettle();
+        expectLiveNotice(tester, 'Sign in again to view your library.');
+        expect(rig.said(), isEmpty, reason: 'moved=$moved: no explicit speech');
+        semantics.dispose();
+        await tester.pumpWidget(const SizedBox());
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_covering_route_pop_401_announces_reauthentication_once_at_pop',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('cover401'));
+      await rig.open(_a);
+      await rig.cover('c1');
+      rig.said();
+      rig.client.fail(_a, _unauthenticated, 401);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sign in again to view your library.', skipOffstage: false),
+        findsOneWidget,
+        reason: 'built while covered',
+      );
+      expect(rig.said(), isEmpty, reason: 'nothing is announced while covered');
+      final semantics = tester.ensureSemantics();
+      await rig.uncover('c1');
+      expectLiveNotice(tester, 'Sign in again to view your library.');
+      expect(rig.said(), isEmpty, reason: 'the live region is the only voice');
+      rig.expectSafeTarget(_region, 'the reauthentication status');
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_auto_dismissal_under_covering_route_keeps_its_focus',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('keeps'));
+      await rig.open(_a);
+      await rig.cover('c1');
+      rig.said();
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      expect(rig.coverFocus('c1').hasPrimaryFocus, isTrue);
+      rig.expectNoTarget('while covered');
+      rig.expectNoStaleFocus('while covered');
+      expect(rig.said(), isEmpty, reason: 'nothing is announced while covered');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_covering_route_pop_after_dismissal_focuses_safe_target_once',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('once'));
+      await rig.open(_a);
+      await rig.cover('c1');
+      rig.said();
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      await rig.uncover('c1');
+      await tester.pump(const Duration(seconds: 2));
+      rig.expectSafeTarget(_heading, 'at the pop');
+      expect(rig.said(), ['Preview closed'], reason: 'once, at the pop');
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_covering_route_pop_with_another_route_on_top_moves_nothing_now_or_later',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      await rig.mount(await rig.session('nested'));
+      await rig.open(_a);
+      await rig.cover('c1');
+      await rig.cover('c2');
+      rig.said();
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      await rig.uncover('c2');
+      expect(rig.coverFocus('c1').hasPrimaryFocus, isTrue, reason: 'c1 on top');
+      await rig.uncover('c1');
+      await tester.pump(const Duration(seconds: 2));
+      rig.expectNoTarget('now or later');
+      rig.expectNoStaleFocus('now or later');
+      expect(rig.said(), isEmpty, reason: 'nothing is announced either');
     },
   );
 }
