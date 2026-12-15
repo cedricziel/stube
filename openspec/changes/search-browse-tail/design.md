@@ -121,7 +121,11 @@ Production edits are confined to `browse_page` and `continue_browse` in `index.r
 
 ## Decisions needing approval
 
-All unapproved; a green `make spec-check`, a merged proposal or a ticked task is not an approval.
+Status, per decision. A green `make spec-check`, a merged proposal or a ticked task is not an approval of any of them.
+
+- **O1 to O3:** approved by the user, as recommended (the bounded rules below).
+- **O4:** the user chose "Apply the minimum once at the end (recommended)".
+- **O5:** held. It is the user's decision alone and gates only `photos-online-search` group 2.
 
 - **O1. The rule.** Outcomes (i)–(iii), with the cursor kept at the bound so reachability is preserved (recommended), or keep today's behavior and record residual-risk acceptance of C2. Rejected: `null` at the budget, which loses C in the example above.
 - **O2. Post-filter bound.** Lookahead uses the remaining `K`; the work bound stays `K` checks per request.
