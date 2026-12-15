@@ -126,8 +126,8 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 #### Scenario: Existing library
 
-- **WHEN** photos were ingested before this change and no operator reindex has run
-- **THEN** the order is server, then a completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, then the app; this change runs none against a live household
+- **WHEN** photos were ingested before this change and no household manager has reindexed
+- **THEN** the order is server, then a household manager's completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, then the app; this change runs none against a live household
 
 #### Scenario: A deleted photo is dropped
 
@@ -192,6 +192,11 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 - **WHEN** a search, the probe, a thumbnail or the preview returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
 - **THEN** a retry is offered for that request only, `Retry-After` delays only that request and no other tile or request, already shown results remain, and an unconfirmed empty page is never shown as no matches
 
+#### Scenario: Unrecognized error
+
+- **WHEN** a search or the probe returns `403` or `404`, or any status, without a recognized problem `type`, or a non-JSON body
+- **THEN** a generic retryable error is shown with results kept, and access is never inferred as denied, disabled or no matches from the status
+
 #### Scenario: Invalid cursor
 
 - **WHEN** a next page returns `400` with `urn:stube:problem:search:invalid-cursor`
@@ -199,7 +204,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 ### Requirement: Stale and revoked results are cleared
 
-The search screen SHALL clear its results and decoded images and ignore late responses and response bodies as soon as the query changes, the active account changes, access is lost, or the session ends, and SHALL revalidate by re-running the retained query from the first page when the app returns to the foreground. A response SHALL be accepted only while its session and generation still match. Results, thumbnails, preview bytes and the query SHALL be kept in memory only.
+The search screen SHALL clear its results, decoded images and query text, and ignore late responses, as soon as the query changes, the active account, server or session changes, or access is lost; a switch SHALL send nothing for the new identity. A same-session foreground return SHALL re-run the query from the first page. A response SHALL be accepted only while its session and generation match. Everything SHALL stay in memory only.
 
 #### Scenario: New query
 
@@ -208,8 +213,8 @@ The search screen SHALL clear its results and decoded images and ignore late res
 
 #### Scenario: Denied variant, account change
 
-- **WHEN** the active account changes while results or thumbnails are loading
-- **THEN** the previous account's results, thumbnails and pending work are cleared immediately and their late responses are discarded without rendering or announcement
+- **WHEN** the active account, server or session changes while results, thumbnails or a query are pending
+- **THEN** the query text, results, thumbnails and pending requests are cleared immediately, late responses are discarded without rendering, and no request carries the old query for the new identity
 
 #### Scenario: One asset is no longer visible
 
@@ -218,8 +223,8 @@ The search screen SHALL clear its results and decoded images and ignore late res
 
 #### Scenario: Derivative unavailable or untyped failure
 
-- **WHEN** a thumbnail returns `404` with `urn:stube:problem:derivative-unavailable`, or a `403` or `404` without a typed problem
-- **THEN** the tile stays with a retry for that item only and no preview or original is requested
+- **WHEN** a thumbnail or the preview returns `404` with `urn:stube:problem:derivative-unavailable`, or a `403` or `404` without a typed problem
+- **THEN** the item stays with a retry for that item only, with no fallback to `thumb` or the original
 
 #### Scenario: Foreground return clears before it revalidates
 
@@ -255,23 +260,13 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 - **WHEN** opening a result returns `404` with `urn:stube:problem:not-found` or `403` with `urn:stube:problem:forbidden`
 - **THEN** only that asset is removed from the retained results across Back, with no tile, semantics or reopen action, and sibling order and cursor are preserved
 
-#### Scenario: Preview derivative unavailable
-
-- **WHEN** the preview returns `404` with `urn:stube:problem:derivative-unavailable`
-- **THEN** the result stays with a retry and no fallback to `thumb` or the original
-
 ### Requirement: Search adds no other surface or inactive control
 
 The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
 
-#### Scenario: Open and leave search
-
-- **WHEN** a person activates Search in the Library and then presses Back
-- **THEN** the search screen opens and the Library is shown again
-
 #### Scenario: Search is offered only where it can be trusted
 
-- **WHEN** the Library has not read successfully in this session, or the discovered Photos module version is below the one shipping the source
+- **WHEN** the Library is not the active destination, has not read successfully in this session, or discovery does not list the `photos/asset` source (an older server at the same version included)
 - **THEN** no Search action is shown and no search request is made
 
 #### Scenario: REST and MCP agree
