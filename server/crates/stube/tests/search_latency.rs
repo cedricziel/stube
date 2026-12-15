@@ -20,6 +20,8 @@ mod fixture;
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
+#[path = "search_latency/outer.rs"]
+mod outer;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "search_latency/plan.rs"]
@@ -39,4 +41,23 @@ mod stats;
 async fn search_latency_timing_child() {
     let run = child::configure(&|name| std::env::var(name).ok()).unwrap();
     child::run(&run).await.unwrap();
+}
+
+/// One timing block in a plain container of its own (task 2.7, step 6); inert unless the
+/// workflow names a block.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "driven by the search-latency workflow"]
+async fn search_latency_timing() {
+    if let Some(record) = outer::timing_from_environment().await.unwrap() {
+        eprintln!("recorded {} block {}", record.scenario, record.sequence);
+    }
+}
+
+/// The gate over the accepted records; fails when any scenario fails the approved thresholds.
+#[test]
+#[ignore = "driven by the search-latency workflow"]
+fn search_latency_gate() {
+    if let Some(verdict) = outer::gate_from_environment().unwrap() {
+        assert!(verdict.passed(), "{}", record::markdown(&verdict));
+    }
 }

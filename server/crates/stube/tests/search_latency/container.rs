@@ -102,11 +102,6 @@ impl Container {
         Ok(Self { docker, id })
     }
 
-    /// The container's id.
-    pub(crate) fn id(&self) -> &str {
-        &self.id
-    }
-
     /// The loopback port Docker chose for 5432.
     pub(crate) fn port(&self) -> Result<u16, String> {
         let printed = self.docker.run(&args(&["port", &self.id, "5432/tcp"]))?;
