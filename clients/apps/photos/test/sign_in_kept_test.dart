@@ -159,11 +159,50 @@ void main() {
       tester,
     ) async {
       await c.followHomeWithDan(tester);
-      await c.pumpApp(tester);
+      final selectionWriteStarted = Completer<void>();
+      final selectionWritten = Completer<void>();
+      final releaseSelectionWrite = Completer<void>();
+      await c.pumpApp(
+        tester,
+        write: (file, contents) async {
+          final written = jsonDecode(contents) as Map<String, Object?>;
+          final isAlexSelection =
+              written['account'] == c.alexKey.toString() &&
+              written['pendingServer'] == null;
+          if (isAlexSelection) {
+            if (!selectionWriteStarted.isCompleted) {
+              selectionWriteStarted.complete();
+            }
+            await releaseSelectionWrite.future;
+          }
+          await writeSelectionFile(file, contents);
+          if (isAlexSelection && !selectionWritten.isCompleted) {
+            selectionWritten.complete();
+          }
+        },
+      );
       final dan = recordOf(danSubject);
       final secret = c.phone.secrets.values[refreshTokenKey(c.danKey)];
+      final originalSelection = c.selectionFile.readAsStringSync();
+      expect(c.selection, {'account': null, 'pendingServer': home});
 
-      await signInAndOpen(tester);
+      await tester.tap(c.signIn());
+      await settle(
+        tester,
+        done: () => signedInAs('Alex') && selectionWriteStarted.isCompleted,
+      );
+      expect(signedInAs('Alex'), isTrue);
+      expect(selectionWriteStarted.isCompleted, isTrue);
+      expect(selectionWritten.isCompleted, isFalse);
+      expect(c.selectionFile.readAsStringSync(), originalSelection);
+
+      releaseSelectionWrite.complete();
+      await settle(tester, done: () => selectionWritten.isCompleted);
+      expect(
+        selectionWritten.isCompleted,
+        isTrue,
+        reason: 'atomic write completed',
+      );
 
       expect(recordOf(danSubject), dan);
       expect(c.phone.secrets.values[refreshTokenKey(c.danKey)], secret);
