@@ -235,6 +235,7 @@ class _World {
     required String assetId,
     required String thumbV,
     required ThumbnailTransfer transfer,
+    required bool Function() canSendRequest,
   }) {
     final opened = Completer<Stream<List<int>>>();
     Zone.root.run(() {
@@ -243,6 +244,7 @@ class _World {
             assetId: assetId,
             thumbV: thumbV,
             transfer: transfer,
+            canSendRequest: canSendRequest,
           )
           .then(opened.complete, onError: opened.completeError);
     });

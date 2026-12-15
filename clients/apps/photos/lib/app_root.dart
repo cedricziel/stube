@@ -1173,6 +1173,7 @@ class AppRootState extends State<AppRoot> {
     int? turn,
     bool reauthenticated = false,
   }) async {
+    if (!mounted) return;
     final key = session.record.accountKey;
     if (!reauthenticated && _suppressedAccounts.contains(key)) {
       return;
@@ -1456,6 +1457,8 @@ class AppRootState extends State<AppRoot> {
     final capturedChoice = _choice;
     var wrongAccount = false;
     var routeDismissed = false;
+    final commitAccepted = Completer<void>();
+    final committedSession = Completer<AccountSession>();
     try {
       final replacement = await showDialog<AccountSession>(
         context: context,
@@ -1517,14 +1520,25 @@ class AppRootState extends State<AppRoot> {
                       busy: _saving,
                       canAdopt: canAdopt,
                       isAttemptCurrent: routeIsCurrent,
+                      onCommitAccepted: () {
+                        if (!commitAccepted.isCompleted) {
+                          commitAccepted.complete();
+                        }
+                      },
                       onSignedIn: (session) {
-                        if (!routeIsCurrent()) return;
+                        if (!committedSession.isCompleted) {
+                          committedSession.complete(session);
+                        }
                         if (!_isLibraryReplacement(expected, session)) {
                           wrongAccount = true;
-                          Navigator.of(dialogContext).pop();
+                          if (routeIsCurrent()) {
+                            Navigator.of(dialogContext).pop();
+                          }
                           return;
                         }
-                        Navigator.of(dialogContext).pop(session);
+                        if (routeIsCurrent()) {
+                          Navigator.of(dialogContext).pop(session);
+                        }
                       },
                     ),
                   ),
@@ -1537,11 +1551,14 @@ class AppRootState extends State<AppRoot> {
         useRootNavigator: true,
         routeSettings: const RouteSettings(name: 'photos.library-reauth'),
       );
-      if (replacement != null &&
+      final adopted =
+          replacement ??
+          (commitAccepted.isCompleted ? await committedSession.future : null);
+      if (adopted != null &&
           _choice == capturedChoice &&
           _isActiveSession(expected) &&
-          _isLibraryReplacement(expected, replacement)) {
-        await _openAccount(replacement, reauthenticated: true);
+          _isLibraryReplacement(expected, adopted)) {
+        await _openAccount(adopted, reauthenticated: true);
       } else if (wrongAccount && _isActiveSession(expected)) {
         _show(
           capturedChoice,
@@ -1576,11 +1593,17 @@ class AppRootState extends State<AppRoot> {
       isSessionActive: _isActiveSession,
       createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
         accountKey: activeSession.record.accountId,
-        fetch: ({required assetId, required thumbV, required transfer}) =>
-            libraryClient.getAssetThumbnail(
+        fetch:
+            ({
+              required assetId,
+              required thumbV,
+              required transfer,
+              required canSendRequest,
+            }) => libraryClient.getAssetThumbnail(
               assetId: assetId,
               thumbV: thumbV,
               transfer: transfer,
+              canSendRequest: canSendRequest,
             ),
         now: widget.now,
       ),
@@ -1597,6 +1620,7 @@ class AppRootState extends State<AppRoot> {
           ),
       now: widget.now,
       refreshRequest: _libraryRefreshRequestFor(session),
+      currentRefreshRequest: () => _libraryRefreshRequestFor(session),
       onRefreshStarted: () => _beginLibraryRefresh(session),
       onDestinationVisibilityChanged: (visible) =>
           _libraryDestinationVisibilityChanged(session, visible),
@@ -1872,7 +1896,9 @@ class AppRootState extends State<AppRoot> {
     busy: _saving,
     declineLabel: declineLabel,
     onDecline: onDecline,
-    onSignedIn: (session) => _openAccount(session, reauthenticated: true),
+    onSignedIn: (session) {
+      if (mounted) unawaited(_openAccount(session, reauthenticated: true));
+    },
     onUseAnotherAddress: useAnotherAddress,
   );
 

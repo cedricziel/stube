@@ -151,6 +151,7 @@ class _World {
   var generation = 0;
   var refreshes = 0;
   var reauthentications = 0;
+  var visible = true;
   var notifications = 0;
   var now = DateTime.utc(2026, 1, 1);
   late final PhotosLibraryClient client;
@@ -230,10 +231,12 @@ class _World {
     required String assetId,
     required String thumbV,
     required ThumbnailTransfer transfer,
+    required bool Function() canSendRequest,
   }) => client.getAssetThumbnail(
     assetId: assetId,
     thumbV: thumbV,
     transfer: transfer,
+    canSendRequest: () => visible && canSendRequest(),
   );
 
   /// A new refresh generation: what the app does on a session change.
@@ -730,6 +733,29 @@ void main() {
     await w.settle();
     expect(w.calls, hasLength(1), reason: 'queued work never starts');
     expect(w.notifications, count);
+  });
+
+  test('queued_thumbnail_is_not_sent_after_library_is_hidden', () async {
+    final w = await _World.create(maxInFlight: 1);
+    w.loader
+      ..demand(_item(1))
+      ..demand(_item(2));
+    await w.settle();
+    expect(w.calls, hasLength(1));
+
+    w.visible = false;
+    await w.calls.single.succeed([1]);
+    await w.settle();
+    expect(w.calls, hasLength(1), reason: 'queued request was deferred');
+    expect(w.loader.imageFor(_item(2)), isNull);
+
+    w.visible = true;
+    w.loader.demand(_item(2));
+    await w.settle();
+    expect(w.calls, hasLength(2), reason: 'visible demand can recover');
+    await w.calls.last.succeed([2]);
+    await w.settle();
+    expect(_bytesOf(w.loader.imageFor(_item(2))), [2]);
   });
 
   group('decoded images leave the shared image cache', () {

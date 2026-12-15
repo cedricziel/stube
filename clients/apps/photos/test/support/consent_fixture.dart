@@ -41,6 +41,7 @@ class SpySessions extends AccountSessions {
     Server server,
     SignInSucceeded result, {
     bool Function()? isCurrent,
+    FutureOr<void> Function()? onCommitAccepted,
   }) async {
     adopted.add('${canonicalOrigin(server.origin)} ${result.account.subject}');
     await gate?.future;
@@ -53,7 +54,12 @@ class SpySessions extends AccountSessions {
       returned++;
       return AdoptFailed(failure);
     }
-    final kept = await super.adopt(server, result, isCurrent: isCurrent);
+    final kept = await super.adopt(
+      server,
+      result,
+      isCurrent: isCurrent,
+      onCommitAccepted: onCommitAccepted,
+    );
     returned++;
     return kept;
   }
