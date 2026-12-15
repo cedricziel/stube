@@ -9,42 +9,47 @@ This change is a small, independently approvable layer between the two: an onlin
 ## What Changes
 
 - Add a still viewer opened from the Library still preview, using only the authenticated `preview` rendition (`PhotosApi.getAssetThumbnail`, current `thumb_v`) through the active `AccountSession`.
-- Add Previous and Next over the rendered order of the stills in the opened asset's retained month, with announced ends and position ("Photo 3 of 42"), so navigation never depends on a gesture. Crossing months is a follow-up.
+- Add Previous and Next over the stills of the opened asset's retained month in the order the grid renders, with announced ends and position ("Photo 3 of 42"), so navigation never depends on a gesture. Crossing months is a follow-up.
 - Add pinch and double-tap zoom capped at 2x of the preview, with a Reset control shown only while zoomed.
-- Bound fetch and memory to at most one request, buffer and decoded entry, with an account-wide 429 hold.
-- Reuse the 38.1 and 3.1 authorization rules for navigation, and define three distinct Back cases. Focus restoration is new behavior.
+- Bound fetch and memory to one in-flight body, then at most one buffer and decoded entry, with a 429 hold on viewer previews only.
+- Keep 3.1's fail-closed rules: bind denial, 401, retry and late discard to the current asset, close on denial, refresh or session change, and focus a safe target. Define the Back cases by one table. Focus restoration is new behavior.
 - Add no original, video, motion, Live Photo, info sheet, Files link, sharing, selection, edit, offline storage, server route, MCP or authorization change.
 
 ## Size
 
-This proposal is large (about 480 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. The rules are stated once in the spec; design and tasks refer to them.
+This proposal is large (about 510 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset, failing closed on refresh and the focus rules ship in one group with navigation because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
-photos-online-library 3.1 stays as written; this change builds on it. mobile-apps 20.1 keeps the full viewer: the original past 2x, video and Live Photo with Range seeking, the info sheet and the Files link. The 2x cap is this layer's ceiling and 20.1 replaces it, reusing this pager. Its test `deleted_while_open_moves_to_next` moves on, where this layer stays put with a notice on 404 `not-found`; 20.1 reconciles that in its own change. No mobile-apps edit is made here.
+photos-online-library 3.1 stays as written; this change builds on it. mobile-apps 20.1 keeps the full viewer: the original past 2x, video and Live Photo with Range seeking, the info sheet and the Files link. The 2x cap is this layer's ceiling and 20.1 replaces it, reusing this pager. Its test `deleted_while_open_moves_to_next` moves on, where this layer closes on 404 `not-found`; 20.1 reconciles that in its own change. No mobile-apps edit is made here.
 
 ## Pending user decision
 
-After a 403 or 404 on the current asset, this proposal keeps the viewer open on an unavailable notice, with Back and the remaining available Previous and Next, so the person can continue through the month. The alternative is to close the viewer and return to the Library as 3.1 does. Choosing the alternative removes the unavailable-notice, neighbor-after-denial and Back-from-unavailable requirements and the access-loss test amendment. The stay-open behavior stays until the user decides.
+After a 403 or 404 on the current asset, groups 1 to 4 close the viewer, as 3.1 does. Group 5, marked "pending user decision, do not implement until approved", would instead keep it open on an unavailable state with Back and the available Previous and Next. No other group requires it. If it is rejected, delete group 5 and its two pending requirements.
 
 ## Compatibility with photos-online-library 3.1
 
-Task 3.1 is shipped and `photos-online-library` is not edited. This change supersedes parts of its proof, named here before any implementation task. Each 3.1 test, by name:
+Task 3.1 is shipped and `photos-online-library` is not edited. Refresh and month-body invalidation close the viewer, matching 3.1, with no rebind. The 3.1 tests, by file, name and group:
 
-| 3.1 test (`clients/apps/photos/test/photos_library_preview_test.dart`) | Disposition |
-| --- | --- |
-| `photos_library_still_preview_reuses_album_preview_contract` | Kept: the first request is the same authenticated `preview` call. |
-| `photos_library_preview_back_retains_scroll_and_month_data` | Kept for the exact offset and retained data (Back case 1). Returning focus to the source tile is new, not shipped in 3.1. |
-| `photos_library_preview_access_loss_quarantines_only_asset` | Amended, pending the user decision: the viewer stays open on the unavailable notice instead of closing. Group 2 lists it. |
-| `photos_library_preview_late_body_after_back_is_discarded` | Kept, and extended by a late body after navigation. |
-| `photos_library_preview_is_memory_only` | Kept, and tightened to at most one buffer and one decoded entry. |
-| `photos_library_preview_offers_only_back` | Replaced by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist`. Group 1 lists it. |
+| Test | File | Disposition |
+| --- | --- | --- |
+| `photos_library_still_preview_reuses_album_preview_contract` | `photos_library_preview_test.dart` | Kept |
+| `photos_library_preview_back_retains_scroll_and_month_data` | same | Kept for offset and data; focus restoration is new (group 3) |
+| `photos_library_preview_access_loss_quarantines_only_asset` | same | Kept by groups 1 to 4; amended only by group 5 |
+| `photos_library_preview_late_body_after_back_is_discarded` | same | Kept |
+| `photos_library_preview_late_${status}_after_back_is_inert` (401, 403) | same | Kept; group 1 binds the same rule to the current asset |
+| `photos_library_preview_is_memory_only` | same | Kept; group 2 adds tighter tests |
+| `photos_library_preview_offers_only_back` | same | Replaced in group 1 by `photos_library_preview_offers_back_and_navigation_only_when_siblings_exist` |
+| `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Kept; the 403 case is amended when group 5 lands. A 404 case is new in group 1 as `photos_library_still_covered_preview_404_removes_only_its_owned_route` |
+| `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` | same | Amended in group 1 to cover external quarantine of the current item |
+| `preview_retry_after_survives_back_and_reopen`, `preview_retry_after_is_not_read_by_another_account` | same | Kept; group 2 checks them against the viewer-wide hold |
+| `session_replacement_retires_preview_before_late_body`, `account_replacement_removes_only_covered_preview_route` | same | Kept (group 2) |
 
-Besides the table, the 429 hold becomes account-wide instead of per asset, and `docs/photos-online-library.md` no longer says "a back button and nothing else" (group 4). Memory-only bytes, the `preview` rendition only, denial quarantine, stale-response rules and the exact Back offset stay; only that offset is shipped in 3.1, and focus restoration is new behavior.
+`docs/photos-online-library.md` no longer says "a back button and nothing else" (group 4). Memory-only bytes, the `preview` rendition only, denial quarantine, stale-response rules and the exact Back offset stay; only that offset is shipped in 3.1, and focus restoration is new behavior.
 
 ## Spec amendments
 
-Each implementation PR lists its amendments under "Spec amendments": group 1 the `offers_only_back` replacement and any per-asset deadline test, group 2 the access-loss test, group 4 the guide sentence. This proposal edits none of them.
+Each implementation PR lists its amendments under "Spec amendments": group 1 the `offers_only_back` replacement and the `unrelated_month_and_sibling_denial…` test, group 3 the group 1 control tests for Reset, group 4 the guide sentence, and pending group 5 the access-loss test and the 403 covered-route case. This proposal edits none of them.
 
 ## Follow-ups
 

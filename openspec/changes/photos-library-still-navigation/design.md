@@ -1,38 +1,57 @@
 # Design
 
-The rules live once, in `specs/photos-library-still-navigation/spec.md`; this file records the seams and the reasons behind them. Requirement names are quoted so they can be found.
+The rules live once, in `specs/photos-library-still-navigation/spec.md`; this file records the seams, the layering and the Back target table. Requirement names are quoted so they can be found.
 
 ## Scope and seams
 
 A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPreview` already owns one preview request, its decoded `MemoryImage`, the paint gate that suppresses stale pixels and semantics, and the ownership signal (`_PhotosLibraryPreviewOwnership`). The viewer keeps them and turns "one fixed asset" into "a moving position inside one accepted month". No server route, MCP surface, schema, event or durable store is added, and only the `preview` rendition is called.
 
-- `PhotosLibraryAcceptedMonth`, `containsAcceptedItem`, `containsRendition` and `removeAcceptedItem` (`photos_library_month_loader.dart`) prove an item belongs to the accepted body. Navigation adds one read: the available stills in rendered order, repeated on every move.
+- `PhotosLibraryAcceptedMonth`, `containsAcceptedItem` and `removeAcceptedItem` (`photos_library_month_loader.dart`) prove an item belongs to the accepted body. Navigation adds one read, the available stills in rendered order, repeated on every sibling removal.
 - `_openStillPreview` (`photos_library_screen.dart`) builds the route and its `isCurrent`, `onAssetDenied`, `onReauthenticationRequired` and retry callbacks. They are generalized from "this item" to "the current item".
-- `_PhotosLibraryTile` carries `ValueKey('photos-library-item-${item.id}')`, which locates the return tile; `photos-library-month-heading` locates the neutral target.
+- `_PhotosLibraryTile` carries `ValueKey('photos-library-item-${item.id}')`, which locates the return tile; `photos-library-month-heading` locates the safe target.
+
+## Layering
+
+Group 1 binds the ownership guard, the denial, 401 and retry callbacks and the late-result discard to the current asset in the same PR that exposes Previous and Next, and keeps 3.1's close-on-denial, so no intermediate layer can quarantine A for B's denial or apply a late result for A to B. The stay-open unavailable state is a separate, pending group 5 that no other group requires.
 
 ## Navigation order
 
-The grid renders `_groupByLocalDay`, which collects items by local day in first-seen order, so non-adjacent same-day items in the loader body are adjacent on screen. Next and Previous follow the rendered order (newest first), over stills only, since videos do not open. Absent controls follow the Library rule of showing no inactive control. Crossing months needs a neighbor body and the three-month window, so it stays a follow-up.
+The grid renders `_groupByLocalDay`, which collects items by local day in first-seen order, so non-adjacent same-day items in the loader body are adjacent on screen. The rendered grouping is authoritative; Next and Previous follow it, over stills only, since videos do not open. Absent controls follow the Library rule of showing no inactive control. Crossing months needs a neighbor body and the three-month window, so it stays a follow-up.
 
 ## Zoom, fetch and the rate-limit hold
 
-Zoom is a clamped 1x to 2x transform of the preview; the cap is that rendition's ceiling, and the original past 2x is mobile-apps 20.1's. Each move increments the generation, cancels the `ThumbnailTransfer` and stream iterator, evicts the `MemoryImage` from `PaintingBinding.instance.imageCache`, then requests once, so a rapid sequence leaves one request in flight. The shipped retry deadline is keyed by account, asset and `thumb_v`; moving would bypass it, so "A rate limit holds every viewer preview request" replaces it with one per-account hold, cleared with the Library's per-account state.
+Zoom is a clamped 1x to 2x transform of the preview; the original past 2x is mobile-apps 20.1's. Each move increments the generation, cancels the `ThumbnailTransfer` and stream iterator and evicts the `MemoryImage` from `PaintingBinding.instance.imageCache` before requesting once, so while loading only the in-flight body is live.
+
+Checked by reading the code: the Library screen's `_retryNotBefore` covers bucket and month requests, the thumbnail loader's `retryAt` covers one asset's thumbnail, and `_previewRetryDeadlines` (key: account, asset and `thumb_v`) covers preview requests of one asset. No account-bound deadline spans previews across assets, so "A rate limit holds viewer preview requests" widens `_previewRetryDeadlines` to one entry per account for viewer previews only, cleared with the Library's per-account state, and adds no cross-surface infrastructure.
 
 ## Authorization causes
 
-The four causes are separate behaviors with separate tests: item quarantine through `removeAcceptedItem` (the viewer stays open; this does not replace the accepted body); a refresh that drops the current id and `thumb_v` (hidden on the first frame, then closed; a refresh that keeps it rebinds); session, account, generation or Library access loss (the ownership signal retires and pops the viewer); and 401 or derivative-unavailable. A result applies only if the generation, the asset id with `thumb_v` and the route identity still match, so a covered route's denial cannot touch the covering route. Neighbors are rechecked on each move, never trusted from open time.
+Group 1 keeps 3.1's close on denial. An external quarantine of the current item, such as a grid thumbnail 403 or 404, clears bytes, decoded entry, paint and semantics on that frame, invalidates callbacks and closes the viewer. A refresh fails closed like 3.1: a change of refresh generation or of the accepted body clears and closes the viewer with no rebind. The session generation (identity of the active `AccountSession`) and the refresh generation are distinct: a session change always clears and resets the Library, a refresh does not. A result applies only if the generation, asset and route still match, so a covered route's denial cannot touch the covering route.
 
 ## Compatibility with photos-online-library 3.1
 
-The proposal tables each 3.1 test by name. Previous, Next, Reset and the position are added; the per-asset deadline becomes an account hold; and, pending the user decision in the proposal, a 403 or 404 no longer pops the route. Memory-only, preview-only, denial quarantine, stale-response rules and the exact Back offset stay. Only the scroll offset is shipped behavior; returning focus to the source tile is new. Each implementation PR lists its amendments under "Spec amendments"; no `photos-online-library` file is edited here.
+The proposal tables each 3.1 test by file, name and group. Refresh and body invalidation close the viewer, matching 3.1, with no rebind. Only the exact scroll offset is shipped behavior on Back; focus on the source tile is new. The stay-open decision stays pending.
 
-## Return position and focus
+## Back target table
 
-Back pops the route, so month data, thumbnails and the scroll controller are retained. The viewer reports the last-viewed authorized asset on pop; the three Back requirements pick the target. Denied A then a successful move to B is "after navigation", targeting B. The lazy grid may not have built the target tile and variable-height day headings may be unmeasured, so the tile is located by its rendered position and the reveal re-runs after layout. A nearest-sibling target for the removed-item case is rejected because it would imply the removed item's position, so focus goes to the month heading, made programmatically focusable but never a tab stop.
+The currently shown item decides, whatever happened earlier.
+
+| Currently shown item | Back or dismissal target |
+| --- | --- |
+| Authorized, no Previous or Next used (zoomed or not) | The source tile at the exact original offset (case 1) |
+| Authorized after moves, including after an earlier denial of another asset | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
+| Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
+| Unavailable or quarantined, shown only in the pending stay-open state | The month heading, else the Library status or heading; overrides any earlier success |
+| Dismissed without Back by session, account, access, refresh-generation or quarantine change | The month heading if still in the accepted body and authorized, else the status or heading region, never the stale tile |
+| Dismissed by a refresh whose new body, in the same session, still contains the last-viewed id and `thumb_v` | That tile |
+
+## Return reveal
+
+Back pops the route, so month data, thumbnails and the scroll controller are retained. The lazy grid may not have built the target tile and variable-height day headings may be unmeasured, so the tile is located by its rendered position and the reveal re-runs after layout for at most two passes. A pass is cancelled when the target or month is invalidated, and the Library falls back to the safe target, which is kept if visible and otherwise scrolled into view minimally. The reveal may issue the normal first thumbnail request for every newly visible uncached tile, row-mates included, and reloads nothing retained. A nearest-sibling target for a removed item is rejected because it would imply that item's position.
 
 ## Chrome and focus
 
-The leading "Back to Library" control and "Still preview" title are kept. Control sizes come from the shared tokens and components. System Back and Escape reuse the Back path, so they apply the same return case. A disappearing focused control hands focus to the defined survivor in "Navigation is announced and never depends on a gesture".
+The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule applies when a focused control disappears: the surviving opposite control, else the position label or status. The month heading is programmatically focusable but never a tab stop.
 
 ## Rollback
 
