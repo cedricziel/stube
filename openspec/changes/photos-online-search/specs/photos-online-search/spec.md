@@ -310,7 +310,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer and send a Search only from the current round's own `supported` (`photos/asset` listed) for the current (origin, account), refreshed on launch, foreground, each identity change and manual retry. A refresh SHALL be read-only: it writes nothing, opens no prompt and switches nothing. A failed one, `serverIdentityChanged` included, SHALL NOT offer Search, and no availability SHALL carry across accounts or origins.
+The Photos app SHALL offer and send a Search only from the current round's own `supported` (`photos/asset` listed) for the current (origin, account), refreshed on launch, foreground, account change, confirmed switch, session replacement (reauthentication included) and manual retry. A refresh SHALL be read-only and open no prompt. A failed one, `serverIdentityChanged` included, SHALL NOT offer Search, and no availability SHALL cross accounts or origins.
 
 #### Scenario: Server upgrade
 
@@ -351,6 +351,21 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 
 - **WHEN** a person taps Retry on "cannot confirm search on this server"
 - **THEN** `DiscoveryAvailability.refresh(manualRetry)` fetches discovery of the active server unless the per-origin `Retry-After` forbids it (then it ends `failed(rateLimited)` at once), its status goes pending then terminal, bound to the current account, server, session and generation; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
+
+#### Scenario: Foreground joins or supersedes a round
+
+- **WHEN** a foreground arrives no more than 2 seconds after the latest round started, or later than that while a slow round is still in flight
+- **THEN** the first joins the round in flight, and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
+
+#### Scenario: Discarded or superseded outcome
+
+- **WHEN** a refresh call returns a `discarded` result (any reason), or completes as `superseded` for a caller that joined a superseded round, a manual retry included
+- **THEN** the caller ignores its own outcome and reads the current snapshot; Search is offered only when that snapshot's current round is `confirmed` (`supported`) and lists `photos/asset`, and before any bind or while unbound nothing is offered or sent
+
+#### Scenario: Pending or failed availability on an open Photos screen
+
+- **WHEN** the availability is pending (a round in flight, or `unknown` after an unbind or foreground) or failed
+- **THEN** pending shows no Search and no Retry and clears nothing; failed shows no Search but one Retry action that calls `refresh(manualRetry)` subject to `Retry-After`; in both, the Library stays visible and usable and only Search is withheld
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
