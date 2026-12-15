@@ -114,6 +114,84 @@ void main() {
     }
   }
 
+  Future<void> retryAfterOlderRecheckFailure(
+    WidgetTester tester, {
+    required bool repopulateJuneOnRetry,
+  }) async {
+    final activeSession = await session(tester);
+    var indexReads = 0;
+    var juneReads = 0;
+    var mayReads = 0;
+    final callbacks = <VoidCallback>[];
+    const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    const mayId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          readBuckets: () async {
+            indexReads++;
+            return buckets(['2026-07', '2026-06', '2026-05']);
+          },
+          readMonth: (key) {
+            if (key == '2026-07') return Future.value(month([julyId], key));
+            if (key == '2026-06') {
+              juneReads++;
+              if (juneReads == 2) {
+                throw const StubeProblem(
+                  type: 'urn:stube:problem:unavailable',
+                  title: 'Month unavailable',
+                  status: 503,
+                );
+              }
+              if (juneReads == 3 && repopulateJuneOnRetry) {
+                return Future.value(month([juneId], key));
+              }
+              return Future.value(month(const [], key));
+            }
+            mayReads++;
+            return Future.value(month([mayId], key));
+          },
+          renderMonth: (_, key, items, loadOlder) {
+            callbacks.add(loadOlder);
+            return ListView(
+              children: [
+                Text('Rendered $key'),
+                for (final item in items) Text(item.id),
+                TextButton(onPressed: loadOlder, child: const Text('Older')),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+    callbacks.last();
+    await pumpUpdates(tester);
+
+    expect(indexReads, 2);
+    expect(juneReads, 2);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await pumpUpdates(tester);
+
+    if (repopulateJuneOnRetry) {
+      expect(indexReads, 2);
+      expect(juneReads, 3);
+      expect(mayReads, 0);
+      expect(find.text('Rendered 2026-06'), findsOneWidget);
+      expect(find.text(juneId), findsOneWidget);
+    } else {
+      expect(indexReads, 3);
+      expect(juneReads, 4);
+      expect(mayReads, 1);
+      expect(find.text('Rendered 2026-05'), findsOneWidget);
+      expect(find.text(mayId), findsOneWidget);
+    }
+    expect(find.text('Retry'), findsNothing);
+  }
+
   testWidgets(
     'photos_library_screen_loads_newest_server_ordered_granted_items',
     (tester) async {
@@ -1073,7 +1151,85 @@ void main() {
   );
 
   testWidgets(
-    'photos_library_screen_explicit_older_traverses_consecutive_empty_months_within_limit',
+    'photos_library_screen_older_retry_resumes_after_index_unavailable',
+    (tester) async {
+      final activeSession = await session(tester);
+      var indexReads = 0;
+      var juneReads = 0;
+      var mayReads = 0;
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const mayId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            readBuckets: () async {
+              indexReads++;
+              if (indexReads == 2) {
+                throw const StubeProblem(
+                  type: 'urn:stube:problem:unavailable',
+                  title: 'Index unavailable',
+                  status: 503,
+                );
+              }
+              return buckets(['2026-07', '2026-06', '2026-05']);
+            },
+            readMonth: (key) {
+              if (key == '2026-07') return Future.value(month([julyId], key));
+              if (key == '2026-06') {
+                juneReads++;
+                return Future.value(month(const [], key));
+              }
+              mayReads++;
+              return Future.value(month([mayId], key));
+            },
+            renderMonth: (_, key, items, loadOlder) {
+              callbacks.add(loadOlder);
+              return ListView(
+                children: [
+                  Text('Rendered $key'),
+                  for (final item in items) Text(item.id),
+                  TextButton(onPressed: loadOlder, child: const Text('Older')),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await pumpUpdates(tester);
+      callbacks.last();
+      await pumpUpdates(tester);
+      expect(indexReads, 2);
+      expect(juneReads, 1);
+      expect(find.text('Photos is unavailable'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await pumpUpdates(tester);
+      expect(indexReads, 3);
+      expect(juneReads, 2);
+      expect(mayReads, 1);
+      expect(find.text('Rendered 2026-05'), findsOneWidget);
+      expect(find.text(mayId), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_older_retry_after_recheck_body_failure_stays_or_advances',
+    (tester) async {
+      await retryAfterOlderRecheckFailure(tester, repopulateJuneOnRetry: false);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_older_retry_keeps_repopulated_recheck_month',
+    (tester) async {
+      await retryAfterOlderRecheckFailure(tester, repopulateJuneOnRetry: true);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_discovery_and_fresh_older_each_get_own_empty_month_budget',
     (tester) async {
       final activeSession = await session(tester);
       var indexReads = 0;
@@ -1081,31 +1237,52 @@ void main() {
       var juneReads = 0;
       var mayReads = 0;
       var aprilReads = 0;
+      var marchReads = 0;
+      var februaryReads = 0;
+      var januaryReads = 0;
       final callbacks = <VoidCallback>[];
-      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
       const aprilId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d8';
+      const januaryId =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d9';
       await tester.pumpWidget(
         app(
           screen(
             session: activeSession,
             readBuckets: () async {
               indexReads++;
-              return buckets(['2026-07', '2026-06', '2026-05', '2026-04']);
+              return buckets([
+                '2026-07',
+                '2026-06',
+                '2026-05',
+                '2026-04',
+                '2026-03',
+                '2026-02',
+                '2026-01',
+              ]);
             },
             readMonth: (key) {
               switch (key) {
                 case '2026-07':
                   julyReads++;
-                  return Future.value(month([julyId], key));
+                  return Future.value(month(const [], key));
                 case '2026-06':
                   juneReads++;
                   return Future.value(month(const [], key));
                 case '2026-05':
                   mayReads++;
                   return Future.value(month(const [], key));
-                default:
+                case '2026-04':
                   aprilReads++;
                   return Future.value(month([aprilId], key));
+                case '2026-03':
+                  marchReads++;
+                  return Future.value(month(const [], key));
+                case '2026-02':
+                  februaryReads++;
+                  return Future.value(month(const [], key));
+                default:
+                  januaryReads++;
+                  return Future.value(month([januaryId], key));
               }
             },
             renderMonth: (_, key, items, loadOlder) {
@@ -1123,16 +1300,22 @@ void main() {
         ),
       );
       await pumpUpdates(tester);
-      callbacks.last();
-      await pumpUpdates(tester);
-
-      expect(indexReads, 3);
-      expect(julyReads, 1);
+      expect(indexReads, 4);
+      expect(julyReads, 2);
       expect(juneReads, 2);
       expect(mayReads, 2);
       expect(aprilReads, 1);
       expect(find.text('Rendered 2026-04'), findsOneWidget);
       expect(find.text(aprilId), findsOneWidget);
+
+      callbacks.last();
+      await pumpUpdates(tester);
+      expect(indexReads, 6);
+      expect(marchReads, 2);
+      expect(februaryReads, 2);
+      expect(januaryReads, 1);
+      expect(find.text('Rendered 2026-01'), findsOneWidget);
+      expect(find.text(januaryId), findsOneWidget);
     },
   );
 
