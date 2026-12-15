@@ -48,9 +48,8 @@ typedef _PhotosLibraryIndexContinuation = ({
 
 /// Presents the online Library for one active account session.
 ///
-/// This body owns the loader returned by [createLoader] and disposes it when
-/// the body leaves or its session changes. It owns no route, API transport,
-/// item cache or image state.
+/// This body owns and disposes its month loader and optional thumbnail loader.
+/// It owns no route or API transport.
 class PhotosLibraryScreen extends StatefulWidget {
   /// Creates the session-scoped Library body.
   const PhotosLibraryScreen({

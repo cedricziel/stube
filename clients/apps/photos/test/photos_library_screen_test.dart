@@ -4,13 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/painting.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_loader.dart';
-import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_month_thumbnails.dart';
+import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -206,7 +205,7 @@ void main() {
       const neighbor =
           'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7';
       var denyAfterRefresh = false;
-      var sessionActive = true;
+      const sessionActive = true;
       final monthReads = <String>[];
       final requests = <String>[];
       late Future<void> Function(AccountSession) signalReauthentication;
