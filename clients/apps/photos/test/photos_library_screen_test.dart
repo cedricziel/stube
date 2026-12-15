@@ -1,0 +1,457 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_month_loader.dart';
+import 'package:photos/photos_library_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+
+void main() {
+  late Directory locks;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('photos-library-screen');
+  });
+
+  tearDown(() => locks.delete(recursive: true));
+
+  Future<AccountSession> session(WidgetTester tester) async {
+    final server = serverAt(home);
+    final tokens = TokenManager.forAccount(
+      server: server.origin,
+      accountId: subject,
+      secrets: FakeSecrets(),
+      httpClient: silentNetwork(),
+      tokenEndpoint: server.metadata!.tokenEndpoint,
+      clientId: 'stube-app-photos',
+      lockDirectory: locks,
+    );
+    await tester.runAsync(
+      () => tokens.adopt(
+        TokenSet(
+          accessToken: accessToken,
+          refreshToken: refreshToken,
+          expiresAt: DateTime.now().add(const Duration(hours: 1)),
+          scopes: const ['photos:read'],
+        ),
+        SignedInAccount(
+          subject: subject,
+          sessionId: 'synthetic-session',
+          household: 'stube:identity:household:h1',
+        ),
+        server: server.origin,
+      ),
+    );
+    return AccountSession(
+      record: AccountRecord(
+        server: Uri.parse(home),
+        accountId: subject,
+        name: 'Synthetic Alex',
+      ),
+      server: server,
+      tokens: tokens,
+    );
+  }
+
+  Widget app(PhotosLibraryScreen screen) => MaterialApp(
+    theme: StubeTheme.light(),
+    home: Scaffold(body: screen),
+  );
+
+  PhotosTimelineBucketList buckets(List<String> keys) =>
+      PhotosTimelineBucketList.fromJson({
+        'buckets': [
+          for (final key in keys) {'count': 1, 'etag': 'etag-$key', 'key': key},
+        ],
+      });
+
+  PhotosTimelineBucketContents month(List<String> ids, String key) =>
+      PhotosTimelineBucketContents.fromJson({
+        'items': [
+          for (final id in ids)
+            {
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'id': id,
+              'kind': 'photo',
+              'taken_local': '$key-05T23:30:00',
+              'thumb_v': 'synthetic-v1',
+            },
+        ],
+      });
+
+  PhotosLibraryScreen screen({
+    required AccountSession session,
+    required PhotosLibraryReadBuckets readBuckets,
+    required PhotosLibraryReadMonth readMonth,
+    required PhotosLibraryMonthRenderer renderMonth,
+    bool Function(AccountSession)? isSessionActive,
+    int Function()? refreshGeneration,
+    int refreshRequest = 0,
+  }) => PhotosLibraryScreen(
+    session: session,
+    createLoader: (activeSession) => PhotosLibraryMonthLoader(
+      readBuckets: readBuckets,
+      readMonth: readMonth,
+      isSessionCurrent: () => (isSessionActive ?? (_) => true)(activeSession),
+      refreshGeneration: refreshGeneration ?? () => 1,
+    ),
+    isSessionActive: isSessionActive ?? (_) => true,
+    renderMonth: renderMonth,
+    refreshRequest: refreshRequest,
+  );
+
+  Future<void> pumpUpdates(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+  }
+
+  testWidgets(
+    'photos_library_screen_loads_newest_server_ordered_granted_items',
+    (tester) async {
+      final activeSession = await session(tester);
+      final ids = <String>[];
+      final monthKeys = <String>[];
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            readBuckets: () async => buckets(['2026-07', '2026-06']),
+            readMonth: (key) async => month([
+              'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
+              'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+            ], key),
+            renderMonth: (context, key, items, loadOlder) {
+              monthKeys.add(key);
+              ids
+                ..clear()
+                ..addAll(items.map((item) => item.id));
+              return ListView(
+                children: [
+                  Text('Rendered $key'),
+                  for (final id in ids) Text(id),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await pumpUpdates(tester);
+
+      expect(find.text('Rendered 2026-07'), findsOneWidget);
+      expect(monthKeys.last, '2026-07');
+      expect(ids, [
+        'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d7',
+        'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+      ]);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_empty_month_with_neighbors_is_not_library_empty',
+    (tester) async {
+      final activeSession = await session(tester);
+      var renderedKey = '';
+      var renderedCount = -1;
+      await tester.pumpWidget(
+        app(
+          screen(
+            session: activeSession,
+            readBuckets: () async => buckets(['2026-07', '2026-06']),
+            readMonth: (key) async => month(const [], key),
+            renderMonth: (context, key, items, loadOlder) {
+              renderedKey = key;
+              renderedCount = items.length;
+              return ListView(children: [Text('Month $key: ${items.length}')]);
+            },
+          ),
+        ),
+      );
+      await pumpUpdates(tester);
+
+      expect(find.text('No photos yet'), findsNothing);
+      expect(renderedKey, '2026-07');
+      expect(renderedCount, 0);
+    },
+  );
+
+  testWidgets('photos_library_screen_empty_requires_an_empty_index', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          readBuckets: () async => buckets(const []),
+          readMonth: (key) async => month(const [], key),
+          renderMonth: (_, _, _, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+
+    expect(find.text('No photos yet'), findsOneWidget);
+  });
+
+  testWidgets('photos_library_screen_scoped_401_clears_without_sign_out', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    var indexReads = 0;
+    const assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    PhotosLibraryScreen screenFor(int refreshRequest) => screen(
+      session: activeSession,
+      refreshRequest: refreshRequest,
+      readBuckets: () async {
+        indexReads++;
+        if (indexReads == 1) return buckets(['2026-07']);
+        if (indexReads == 2) {
+          throw const StubeProblem(
+            type: 'urn:stube:problem:forbidden',
+            title: 'No access',
+            status: 403,
+          );
+        }
+        throw const StubeProblem(
+          type: 'urn:stube:problem:unauthenticated',
+          title: 'Sign in required',
+          status: 401,
+        );
+      },
+      readMonth: (key) async => month([assetId], key),
+      renderMonth: (_, key, items, _) => ListView(
+        children: [Text('Month $key'), for (final item in items) Text(item.id)],
+      ),
+    );
+    await tester.pumpWidget(app(screenFor(0)));
+    await pumpUpdates(tester);
+    expect(find.text(assetId), findsOneWidget);
+
+    await tester.pumpWidget(app(screenFor(1)));
+    await pumpUpdates(tester);
+    expect(find.text('No access to Photos'), findsOneWidget);
+    expect(find.text(assetId), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+
+    await tester.pumpWidget(app(screenFor(2)));
+    await pumpUpdates(tester);
+
+    expect(find.text('Sign in again to view your library.'), findsOneWidget);
+    expect(find.text(assetId), findsNothing);
+    expect(find.text('Sign out'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('photos_library_screen_retries_only_the_failed_month', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    var indexReads = 0;
+    var monthReads = 0;
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          readBuckets: () async {
+            indexReads++;
+            return buckets(['2026-07', '2026-06']);
+          },
+          readMonth: (key) async {
+            monthReads++;
+            if (monthReads == 1) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:unavailable',
+                title: 'Synthetic month outage',
+                status: 503,
+              );
+            }
+            return month([
+              'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+            ], key);
+          },
+          renderMonth: (context, key, items, loadOlder) => ListView(
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+            ],
+          ),
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+
+    expect(find.text('Photos is unavailable'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await pumpUpdates(tester);
+
+    expect(indexReads, 1);
+    expect(monthReads, 2);
+    expect(find.text('Rendered 2026-07'), findsOneWidget);
+  });
+
+  testWidgets('photos_library_screen_revalidates_month_not_found_once', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    var indexReads = 0;
+    var monthReads = 0;
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          readBuckets: () async {
+            indexReads++;
+            return buckets(['2026-07', '2026-06']);
+          },
+          readMonth: (key) async {
+            monthReads++;
+            throw const StubeProblem(
+              type: 'urn:stube:problem:not-found',
+              title: 'Synthetic missing month',
+              status: 404,
+            );
+          },
+          renderMonth: (_, _, _, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+    await pumpUpdates(tester);
+
+    expect(indexReads, 2);
+    expect(monthReads, 2);
+    expect(find.text('Month no longer available'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('photos_library_screen_discards_results_after_session_loss', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    final response = Completer<PhotosTimelineBucketList>();
+    var active = true;
+    var rendered = false;
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          isSessionActive: (_) => active,
+          readBuckets: () => response.future,
+          readMonth: (key) async => month(const [], key),
+          renderMonth: (_, _, _, _) {
+            rendered = true;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    active = false;
+    response.complete(buckets(['2026-07']));
+    await pumpUpdates(tester);
+
+    expect(rendered, isFalse);
+    expect(find.text('Sign in again to view your library.'), findsOneWidget);
+    expect(find.text('No photos yet'), findsNothing);
+  });
+
+  testWidgets('photos_library_screen_reloads_after_generation_change', (
+    tester,
+  ) async {
+    final activeSession = await session(tester);
+    final staleIndex = Completer<PhotosTimelineBucketList>();
+    var generation = 1;
+    var indexReads = 0;
+    await tester.pumpWidget(
+      app(
+        screen(
+          session: activeSession,
+          refreshGeneration: () => generation,
+          readBuckets: () {
+            indexReads++;
+            return indexReads == 1
+                ? staleIndex.future
+                : Future.value(buckets(['2026-07']));
+          },
+          readMonth: (key) async => month([
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+          ], key),
+          renderMonth: (context, key, items, loadOlder) => ListView(
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    generation++;
+    staleIndex.complete(buckets(['2026-06']));
+    await pumpUpdates(tester);
+
+    expect(indexReads, 2);
+    expect(find.text('Rendered 2026-06'), findsNothing);
+    expect(find.text('Rendered 2026-07'), findsOneWidget);
+  });
+
+  testWidgets(
+    'photos_library_screen_maps_terminal_and_retryable_index_states',
+    (tester) async {
+      for (final (type, title, retry) in [
+        ('urn:stube:problem:not-found', 'Photos is turned off', false),
+        ('urn:stube:problem:forbidden', 'No access to Photos', false),
+        (
+          'urn:stube:problem:photos:library-too-large',
+          'Library too large',
+          false,
+        ),
+        ('urn:stube:problem:unavailable', 'Photos is unavailable', true),
+      ]) {
+        final activeSession = await session(tester);
+        var reads = 0;
+        await tester.pumpWidget(
+          app(
+            screen(
+              session: activeSession,
+              readBuckets: () async {
+                reads++;
+                if (retry && reads > 1) return buckets(const []);
+                final status = switch (type) {
+                  'urn:stube:problem:not-found' => 404,
+                  'urn:stube:problem:forbidden' => 403,
+                  'urn:stube:problem:photos:library-too-large' => 503,
+                  _ => 503,
+                };
+                throw StubeProblem(
+                  type: type,
+                  title: 'Synthetic error',
+                  status: status,
+                );
+              },
+              readMonth: (key) async => month(const [], key),
+              renderMonth: (_, _, _, _) => const SizedBox.shrink(),
+            ),
+          ),
+        );
+        await pumpUpdates(tester);
+
+        expect(find.text(title), findsOneWidget, reason: type);
+        expect(find.text('Retry'), retry ? findsOneWidget : findsNothing);
+        if (retry) {
+          await tester.tap(find.text('Retry'));
+          await pumpUpdates(tester);
+          expect(reads, 2);
+          expect(find.text('No photos yet'), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+}
