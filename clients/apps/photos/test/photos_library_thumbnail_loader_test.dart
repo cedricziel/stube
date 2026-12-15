@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -757,6 +758,72 @@ void main() {
     await w.settle();
     expect(_bytesOf(w.loader.imageFor(_item(2))), [2]);
   });
+
+  test(
+    'thumbnail_scope_lost_before_a_queued_start_can_be_demanded_again',
+    () async {
+      final w = await _World.create(maxInFlight: 1);
+      final items = [_item(1), _item(2)];
+      final months = PhotosLibraryMonthLoader(
+        readBuckets: () async => PhotosTimelineBucketList.fromJson({
+          'buckets': [
+            {'count': 2, 'etag': 'e', 'key': '2026-01'},
+          ],
+        }),
+        readMonth: (key) async => PhotosTimelineBucketContents.fromJson({
+          'items': [
+            for (final item in items)
+              {
+                'archived': false,
+                'favourite': false,
+                'has_motion': false,
+                'id': item.id,
+                'kind': 'photo',
+                'taken_local': '2026-01-05T10:00:00',
+                'thumb_v': item.thumbV,
+              },
+          ],
+        }),
+        isSessionCurrent: () => true,
+        refreshGeneration: () => 1,
+      );
+      await months.loadLatest();
+      final scope = months.captureAcceptedMonth('2026-01')!;
+      var owned = true;
+      w.loader
+        ..bindScopeGuard(
+          (month, item, _) => owned && months.containsAcceptedItem(month, item),
+        )
+        ..demand(items[0], scope: scope)
+        ..demand(items[1], scope: scope);
+      await w.settle();
+      expect(w.calls, hasLength(1));
+
+      owned = false;
+      await w.calls.single.succeed([1]);
+      await w.settle();
+      expect(w.calls, hasLength(1), reason: 'nothing is sent while not owned');
+
+      owned = true;
+      w.loader.demand(items[1], scope: scope);
+      await w.settle();
+      expect(w.calls, hasLength(2), reason: 'the queued tile asks again');
+      await w.calls.last.succeed([2]);
+      await w.settle();
+      expect(_bytesOf(w.loader.imageFor(items[1], scope: scope)), [2]);
+
+      w.loader.demand(items[0], scope: scope);
+      await w.settle();
+      expect(
+        w.calls,
+        hasLength(3),
+        reason: 'so does the tile that was loading',
+      );
+      await w.calls.last.succeed([3]);
+      await w.settle();
+      expect(_bytesOf(w.loader.imageFor(items[0], scope: scope)), [3]);
+    },
+  );
 
   group('decoded images leave the shared image cache', () {
     Future<_World> loaded(WidgetTester tester) async {
