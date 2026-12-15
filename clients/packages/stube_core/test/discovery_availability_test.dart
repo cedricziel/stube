@@ -135,6 +135,25 @@ void main() {
       });
     });
 
+    test('a_discarded_result_carries_its_own_rounds_generation_and_never_confirms_the_new_account', () {
+      withRig((rig) {
+        final a = rig.bind(hostX, account: 'a');
+        final first = rig.availability.snapshot.generation;
+        final b = rig.bind(hostX, account: 'b', trigger: _T.accountChange);
+        final second = rig.availability.snapshot.generation;
+        rig.flush();
+        expect(a.result!.generation, first);
+        expect(a.result!.generation, lessThan(second));
+        expect(a.result!.confirms, isFalse);
+        rig.answerOk(1, hostX, _search);
+        rig.flush();
+        expect(b.result!.generation, second);
+        expect(b.result!.confirms, isTrue);
+        expect(a.result!.confirms, isFalse, reason: 'it can never confirm B');
+        expect(rig.availability.snapshot.confirmation!.generation, second);
+      });
+    });
+
     test('a_discarded_reply_writes_neither_state_nor_last_known', () {
       withRig((rig) {
         rig.bind(hostX, account: 'a');
