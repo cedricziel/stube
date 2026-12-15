@@ -96,6 +96,8 @@ void main() {
         final search = rig.availability.snapshot.capability('search');
         expect(search.kind, CapabilityKind.unknown);
         expect(search.lastKnown, CapabilityKind.unknown);
+        expect(search.offered, isFalse);
+        expect(search.confirmed, isFalse);
         for (final trigger in [_T.foreground, _T.manualRetry]) {
           final out = rig.refresh(trigger);
           rig.flush();
