@@ -12,7 +12,7 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 ## Layering
 
-Group 1 binds the ownership guard, the denial, 401 and retry callbacks and the late-result discard to the current asset in the same PR that exposes Previous and Next, and keeps 3.1's close-on-denial, so no intermediate layer can quarantine A for B's denial or apply a late result for A to B. The stay-open unavailable state is a separate, pending group 5 that no other group requires.
+Group 1 gives the viewer a current-asset slot and binds the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, the zero-completed-entries rule and the cross-asset 429 hold to it, driven by a test-only move seam with no visible control. Group 2 exposes Previous and Next, so the controls never exist in a group that lacks those protections. 3.1's close-on-denial stays throughout. The stay-open unavailable state is the pending group 6, required by no other group.
 
 ## Navigation order
 
@@ -26,11 +26,13 @@ Checked by reading the code: the Library screen's `_retryNotBefore` covers bucke
 
 ## Authorization causes
 
-Group 1 keeps 3.1's close on denial. An external quarantine of the current item, such as a grid thumbnail 403 or 404, clears bytes, decoded entry, paint and semantics on that frame, invalidates callbacks and closes the viewer. A refresh fails closed like 3.1: a change of refresh generation or of the accepted body clears and closes the viewer with no rebind. The session generation (identity of the active `AccountSession`) and the refresh generation are distinct: a session change always clears and resets the Library, a refresh does not. A result applies only if the generation, asset and route still match, so a covered route's denial cannot touch the covering route.
+3.1's close on denial stays. Only typed `forbidden` or `not-found` quarantines; untyped 403 and 404 keep their retry behavior. An external quarantine of the current item, such as a grid thumbnail 403 or 404, clears bytes, decoded entry, paint and semantics on that frame, invalidates callbacks and closes the viewer. If another route covers the viewer, only the viewer's own route is removed and the covering route keeps focus.
+
+Body invalidation means the accepted month-response token: `PhotosLibraryAcceptedMonth` stops being accepted by `isAcceptedMonth` (`photos_library_month_loader.dart`), not a list or object identity. `removeAcceptedItem` keeps the token, so sibling quarantine does not close the viewer; a change of the token, the refresh generation or the session generation does, with no rebind. A session change always clears and resets the Library; a refresh does not. A result applies only if the generation, asset and route still match.
 
 ## Compatibility with photos-online-library 3.1
 
-The proposal tables each 3.1 test by file, name and group. Refresh and body invalidation close the viewer, matching 3.1, with no rebind. Only the exact scroll offset is shipped behavior on Back; focus on the source tile is new. The stay-open decision stays pending.
+The proposal tables each 3.1 test by file, name and group. Token, refresh and session changes close the viewer, matching 3.1, with no rebind. Only the exact scroll offset is shipped behavior on Back; focus on the source tile is new. The stay-open decision stays pending.
 
 ## Back target table
 
@@ -39,11 +41,10 @@ The currently shown item decides, whatever happened earlier.
 | Currently shown item | Back or dismissal target |
 | --- | --- |
 | Authorized, no Previous or Next used (zoomed or not) | The source tile at the exact original offset (case 1) |
-| Authorized after moves, including after an earlier denial of another asset | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
+| Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
-| Unavailable or quarantined, shown only in the pending stay-open state | The month heading, else the Library status or heading; overrides any earlier success |
-| Dismissed without Back by session, account, access, refresh-generation or quarantine change | The month heading if still in the accepted body and authorized, else the status or heading region, never the stale tile |
-| Dismissed by a refresh whose new body, in the same session, still contains the last-viewed id and `thumb_v` | That tile |
+| Unavailable, shown only in the pending group 6 stay-open state | The month heading, else the Library status or heading; overrides any earlier success |
+| Dismissed without Back by session, account, access, refresh-generation or quarantine change, or a 401 | Once, if the viewer is the top route: the month heading if still in the accepted body and authorized, else the status or heading region (the reauthentication status for a 401); never a tile, and no later re-focus |
 
 ## Return reveal
 
@@ -51,7 +52,7 @@ Back pops the route, so month data, thumbnails and the scroll controller are ret
 
 ## Chrome and focus
 
-The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule applies when a focused control disappears: the surviving opposite control, else the position label or status. The month heading is programmatically focusable but never a tab stop.
+The leading "Back to Library" control and "Still preview" title are kept. Control sizes use `tokens.targetMin` and `tokens.touchTarget`. System Back and Escape reuse the Back path. One focus rule: only when the control that disappears had focus, focus goes to the surviving opposite control, else the position label or status; a swipe never moves focus. The position label and the month heading are programmatically focusable but never tab stops.
 
 ## Rollback
 

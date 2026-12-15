@@ -22,7 +22,7 @@ The Photos app SHALL open a still viewer from the Library still preview. It SHAL
 
 ### Requirement: A result applies only to the request that owns the current asset and route
 
-Before any Previous or Next is exposed, the viewer SHALL bind its ownership guard, denial, 401 and retry callbacks and late-result discard to the current asset. A result, success or error, SHALL apply only if its request still owns the current asset and its own route. A late result for an earlier asset SHALL be inert.
+Before any Previous or Next is exposed, the viewer SHALL bind its ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move and the cross-asset 429 hold to the current asset. A result, success or error, SHALL apply only if its request still owns the current asset and its own route. A late result for an earlier asset SHALL be inert.
 
 #### Scenario: A to B denial quarantines only B
 
@@ -34,10 +34,10 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 - **WHEN** an error or body for A completes after the person moved to B
 - **THEN** it cannot quarantine an asset, change B's state, or be announced
 
-#### Scenario: A covered preview is denied
+#### Scenario: A covered viewer loses its asset
 
-- **WHEN** a preview route covered by another route answers a denial
-- **THEN** only the covered route's bytes, decoded entry and its own state change, and the covering route is unaffected
+- **WHEN** another route covers the viewer and the current asset is denied or externally quarantined
+- **THEN** on the first frame the viewer's bytes, decoded entry, paint and semantics are cleared, only the viewer's own route is removed, and the covering route and its focus are unaffected
 
 #### Scenario: Unrelated denial keeps the preview
 
@@ -46,7 +46,7 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 
 ### Requirement: A denied current asset is quarantined and closes the viewer
 
-A 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset, from its own preview request or from the grid, SHALL clear its bytes, decoded entry, paint and semantics on that frame, quarantine only that asset, invalidate pending callbacks, and close the viewer as 3.1 does. A 404 `urn:stube:problem:derivative-unavailable` SHALL keep the asset and offer Retry with no fallback rendition.
+A typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the current asset, from its own preview request or from the grid, SHALL clear its bytes, decoded entry, paint and semantics on that frame, quarantine only that asset, invalidate pending callbacks, and close the viewer as 3.1 does. A 404 `urn:stube:problem:derivative-unavailable` SHALL keep the asset and offer Retry with no fallback rendition.
 
 #### Scenario: The current asset is denied
 
@@ -62,6 +62,11 @@ A 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` on the 
 
 - **WHEN** a grid thumbnail 403 or 404 quarantines the current item while the viewer covers the grid
 - **THEN** on that frame its bytes, decoded entry, paint and semantics are cleared, pending callbacks are invalidated, and the viewer closes
+
+#### Scenario: Untyped 403 or 404 is retryable
+
+- **WHEN** the current preview answers an untyped 403 or 404
+- **THEN** the asset is not quarantined and the existing retry behavior applies
 
 #### Scenario: Preview derivative is not ready
 
@@ -100,11 +105,11 @@ The viewer SHALL move between the available still photos of the opened asset's m
 #### Scenario: A sibling is quarantined elsewhere
 
 - **WHEN** a thumbnail denial removes a sibling while another still is shown
-- **THEN** the controls and the count update at once, an endpoint control disappears if nothing remains in its direction, and no control targets the removed sibling
+- **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, an endpoint control disappears if nothing remains in its direction, and no control targets the removed sibling
 
 ### Requirement: Navigation is announced and never depends on a gesture
 
-Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. When a focused control disappears, focus SHALL move to the surviving opposite control, and when none survives to the position label or status.
+Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the position label or status; a swipe SHALL NOT move focus.
 
 #### Scenario: Announce the position
 
@@ -114,12 +119,12 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 #### Scenario: Reach an end of the month
 
 - **WHEN** the person moves to the last or first available still in the retained month body
-- **THEN** the matching Next or Previous is absent, the viewer announces "Last photo in this month" or "First photo in this month", and focus moves to the opposite control if present, otherwise to the position label
+- **THEN** the matching Next or Previous is absent, the viewer announces "Last photo in this month" or "First photo in this month", and focus moves to the opposite control if present, otherwise to the position label, only if the vanishing control had focus
 
 #### Scenario: Keyboard operation
 
 - **WHEN** the person uses Tab, Shift+Tab, Enter and Space
-- **THEN** focus order is Back, the image, Previous, Next, Reset when shown, and Enter or Space on a focused control activates it
+- **THEN** focus order is Back, the image, Previous, Next, Reset when shown, Enter or Space on a focused control activates it, and the position label, programmatically focusable, is not a tab stop
 
 #### Scenario: Swipe only at 1x
 
@@ -219,11 +224,11 @@ The viewer SHALL keep the leading "Back to Library" control and the "Still previ
 
 ### Requirement: Refresh, session and access changes close the viewer immediately
 
-A change of the session generation (the active `AccountSession`), of the refresh generation, of the accepted month body, or of Library access SHALL clear the viewer's bytes, decoded entry, paint and semantics on that frame and close it. The viewer SHALL NOT rebind to a replaced body. A session change SHALL always clear and reset the Library; a refresh SHALL NOT. A 401 `urn:stube:problem:unauthenticated` SHALL show the existing reauthentication state without signing out.
+A change of the session generation (the active `AccountSession`), the refresh generation, the accepted month-response token (`PhotosLibraryAcceptedMonth`, no longer accepted by `isAcceptedMonth`) or Library access SHALL clear the viewer's bytes, decoded entry, paint and semantics on that frame and close it, with no rebind. A session change always clears and resets the Library; a refresh does not. A 401 shows the reauthentication state without signing out.
 
 #### Scenario: Refresh generation changes while viewing
 
-- **WHEN** the refresh generation changes or the accepted month body is replaced while the viewer is open, with or without navigation
+- **WHEN** the refresh generation changes or the accepted month-response token is replaced while the viewer is open, with or without navigation
 - **THEN** on that frame the viewer clears and closes, including when B, reached by navigation, was dropped by the refresh
 
 #### Scenario: Session change is distinct from refresh
@@ -252,7 +257,7 @@ When the person opens a still, optionally zooms it, and returns with Back withou
 
 ### Requirement: Back after navigation reveals the last-viewed tile
 
-When the person returns with Back after moving, the currently shown item decides, per the Back target table in design.md. If it is authorized, including while loading, rate-limit held or derivative-unavailable, its tile is the target even after an earlier denial. Visible means inside the viewport excluding app bars and system insets. The Library SHALL keep the offset if the tile is visible, otherwise scroll to the nearest edge within 1dp, then focus the tile.
+When the person returns with Back after moving, the currently shown item decides, per the Back target table in design.md. If it is authorized, including while loading, rate-limit held or derivative-unavailable, its tile is the target. Visible means inside the viewport excluding app bars and system insets. The Library SHALL keep the offset if the tile is visible, otherwise scroll to the nearest edge within 1dp, then focus the tile.
 
 #### Scenario: Back to a visible tile
 
@@ -269,39 +274,29 @@ When the person returns with Back after moving, the currently shown item decides
 - **WHEN** variable-height day headings between the viewport and the tile are not yet built
 - **THEN** the reveal re-runs after layout for at most two passes, and when the target or month is invalidated first or the tile is still not visible, focus goes to the safe target below
 
+#### Scenario: A sibling is denied after moving
+
+- **WHEN** the person moves from A to B, the grid then quarantines A, and the person activates Back
+- **THEN** Back targets B's tile, and A has no tile or announcement
+
 #### Scenario: Revealing tiles requests only newly visible uncached thumbnails
 
 - **WHEN** the return makes tiles visible whose thumbnails the Library has not cached, including row-mates of the target
 - **THEN** the normal first thumbnail request for each such tile may occur, and no retained month data or cached thumbnail reloads
 
-#### Scenario: Denied first, then a successful move
-
-- **WHEN** the opened asset A was denied, the person moved to authorized B, and then activates Back
-- **THEN** Back targets B's tile, and A has no tile or announcement
-
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation or quarantine change, focus SHALL move to a safe target: the retained month heading if it is still in the accepted body and authorized, otherwise the Library status or heading region, and never the stale source tile. The Library SHALL make one neutral announcement.
+When the viewer closes without Back, by a session, account, access, refresh-generation or quarantine change or a 401, focus SHALL move once, and only if the viewer is the top route, to a safe target: the retained month heading if still in the accepted body and authorized, otherwise the Library status or heading region, which for a 401 is the reauthentication status. A covering route keeps focus, there is no later re-focus, and the Library SHALL make one neutral announcement.
 
 #### Scenario: Auto-dismissal focuses the safe target
 
-- **WHEN** the viewer closes by session change, account change, Library access loss, refresh-generation change or quarantine of the current item
-- **THEN** keyboard and assistive focus land on the retained month heading, or on the status or heading region when the heading is gone, one neutral announcement is made, and no stale tile is focused
+- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, quarantine of the current item or a 401
+- **THEN** keyboard and assistive focus land once on the retained month heading, or on the status or heading region when the heading is gone, or on the reauthentication status for a 401, one neutral announcement is made, and no stale tile is ever focused afterwards, even if a refresh still contains it
 
 #### Scenario: The safe target is made visible
 
 - **WHEN** the safe target is not visible after dismissal
 - **THEN** the offset is kept if the heading is visible, and otherwise the list scrolls minimally to show it
-
-#### Scenario: Refresh drops the current asset
-
-- **WHEN** a refresh closes the viewer and the new accepted body no longer contains the current asset with the same id and `thumb_v`
-- **THEN** focus goes to the safe target, not the old tile
-
-#### Scenario: Refresh keeps the last-viewed asset
-
-- **WHEN** a refresh closes the viewer and the new accepted body, in the same session, still contains the last-viewed asset with the same id and `thumb_v`
-- **THEN** focus returns to that tile
 
 ### Requirement: Pending user decision, do not implement until approved: an unavailable current asset keeps the viewer open
 
@@ -320,6 +315,11 @@ If approved, a 403 or 404 on the current asset SHALL instead keep the viewer ope
 ### Requirement: Pending user decision, do not implement until approved: Back from an unavailable item restores a safe target
 
 If the stay-open state is approved, Back while an unavailable item is shown SHALL focus the retained month heading, or the safe Library status or heading when none exists, and disclose nothing about the removed item. This takes priority over any earlier authorized item or successful move.
+
+#### Scenario: Denied first, then a successful move
+
+- **WHEN** A was denied and kept the viewer open, the person moved to authorized B, and then activates Back
+- **THEN** Back targets B's tile, and A has no tile or announcement
 
 #### Scenario: Back while the unavailable state is shown
 
