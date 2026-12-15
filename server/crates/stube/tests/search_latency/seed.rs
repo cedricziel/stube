@@ -28,8 +28,9 @@ pub(crate) const HNSW_TOTAL: usize = 50_001;
 pub(crate) const MAX_DISTANCE: f64 = 0.3;
 /// `200 + budget` at the default budget of 600.
 pub(crate) const DEPTH: usize = 800;
-/// The seed of every generator below.
-pub(crate) const SEED: u64 = 0x5eed_1a7e;
+/// The seed of every generator below, chosen with `find_seed`: the first of 0 to 63
+/// whose corpus passes every check in `tests::check`.
+pub(crate) const SEED: u64 = 0;
 /// Adjacent ranked distances at the measured cuts must differ by more than this.
 pub(crate) const MIN_CUT_GAP: f64 = 1e-6;
 
