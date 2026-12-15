@@ -331,27 +331,36 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, with or without an earlier move, focus SHALL move once to the safe target, never to a tile or by Back's last-viewed rule, and only for a valid Library that is the top route. A covering route keeps focus until it pops, nothing re-focuses later, and the Library SHALL make one neutral announcement.
+When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, with or without an earlier move, focus SHALL go to the safe target. The safe target is the retained, authorized month heading in the accepted body, otherwise the Library status or heading region, and for a 401 the reauthentication status. It SHALL never be a tile, and Back's last-viewed rule SHALL NOT apply.
 
 #### Scenario: Auto-dismissal focuses the safe target
 
-- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, accepted-token change without a refresh-generation change, quarantine of the current item or a 401
-- **THEN** the safe target is the retained month heading, or on the status or heading region when the heading is gone, or the reauthentication status for a 401, and focus lands there once
+- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, accepted-token change without a refresh-generation change, quarantine of the current item or a 401, without an earlier move
+- **THEN** focus lands once on the safe target, the Library makes exactly one neutral announcement, and no tile is focused later, even when a refresh retains the source tile
 
 #### Scenario: Auto-dismissal after a move
 
 - **WHEN** the person moved from A to B by Next, Previous or swipe and the viewer then closes by any cause above
-- **THEN** the safe target and the announcement are those of the scenario above, and Back's last-viewed rule is not applied
-
-#### Scenario: A covering route pops after dismissal
-
-- **WHEN** the viewer was dismissed while another route covered it, with or without an earlier move, and that route is later popped
-- **THEN** focus goes once to the then-current safe target, if the Library is valid and the top route
+- **THEN** focus lands once on the same safe target, the Library makes exactly one neutral announcement, Back's last-viewed rule is not applied, and neither A's nor B's tile is focused later, even when a refresh retains it
 
 #### Scenario: The safe target is made visible
 
 - **WHEN** the safe target is not visible after dismissal
 - **THEN** the offset is kept if the heading is visible, and otherwise the list scrolls minimally to show it
+
+### Requirement: Automatic dismissal moves focus once, when the Library can take it
+
+Focus and its one neutral announcement SHALL move once, together, and only when the Library is valid and the top route. A route that covers the dismissed viewer keeps focus until it pops, and focus then moves once to the then-current safe target under the same condition. Nothing SHALL re-focus later.
+
+#### Scenario: A covering route pops after dismissal
+
+- **WHEN** the viewer was dismissed while another route covered it, with or without an earlier move, and that route is later popped while the Library is valid and the top route
+- **THEN** the cover kept focus until the pop, then focus goes once to the then-current safe target with one neutral announcement, never to a tile, and nothing re-focuses later
+
+#### Scenario: The Library cannot take focus
+
+- **WHEN** the viewer is dismissed, or its covering route pops, while the Library is not valid or another route is on top
+- **THEN** no focus moves and no announcement is made, and nothing re-focuses later
 
 ### Requirement: The full viewer reconciles with this layer when it ships
 

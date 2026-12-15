@@ -29,17 +29,17 @@ Group 1 gives the viewer a current-asset slot and enforces every invalidation be
 | Stale callback | W | same | `photos_library_still_late_errors_after_navigation_are_inert` |
 | Unrelated sibling or month denial, or grid thumbnail 403 quarantines A (i) | S | `photos_library_preview_signed_in_test.dart` | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame`, post-move case |
 | Grid thumbnail 403 quarantines B (ii) | S | same | same test, post-move case; the no-move case stays |
-| Covered viewer, B's own held typed 403 (iii-a) | S | same | amended `covered_preview_${status}_removes_only_its_owned_route`, case `moved_own_403`: quarantines B |
-| Covered viewer, B's own 401 (iii-b) | S | same | same test, case `moved_own_401`: reauthentication status, no quarantine, no sign-out |
-| Covered viewer, grid thumbnail typed 403 on B (iii-c) | S | same | same test, case `moved_grid_403`: quarantines B |
+| Covered viewer, own held typed 403 or 404 (iii-a) | S | same | amended `covered_preview_${status}_removes_only_its_owned_route`: shipped `403` (no move) stays; planned `unmoved_own_404`, `moved_own_403`, `moved_own_404` quarantine the current asset |
+| Covered viewer, own 401 (iii-b) | S | same | same test: shipped `401` (no move) stays; planned `moved_own_401`: reauthentication status, no quarantine, no sign-out |
+| Covered viewer, grid thumbnail typed 403 on the current asset (iii-c) | S | same | same test, planned `unmoved_grid_403` and `moved_grid_403`: quarantine the current asset |
 | Late 429 for A | S | `photos_library_still_navigation_fetch_test.dart` | `photos_library_still_driver_move_then_late_429_for_a_does_not_hold_b` |
-| 429 hold after a move | S | same | `photos_library_still_429_holds_viewer_preview_requests_until_retry_after` |
-| Per-asset deadline across viewer lifetimes, forward: 429 on A, Back, fresh open of B, move B to A | S | same | extended `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held`: B is requested, A is not |
-| Per-asset deadline, reverse: move A to B, B's own 429, Back, reopen B | S | same | `photos_library_still_move_then_b_429_then_back_and_reopen_b_stays_held` |
+| 429 hold after a move | S | same | `photos_library_still_429_holds_viewer_preview_requests_until_retry_after`: rate-limited state shown, zero requests for B before the deadline, exactly one after |
+| Per-asset deadline across viewer lifetimes, forward: 429 on A, Back, fresh open of B, move B to A | S | same | extended `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held`: B is requested; for A the rate-limited state is shown, zero requests are made before A's deadline and exactly one after |
+| Per-asset deadline, reverse: move A to B, B's own 429, Back, reopen B | S | same | `photos_library_still_move_then_b_429_then_back_and_reopen_b_stays_held`: for B the rate-limited state is shown, zero requests are made before B's deadline and exactly one after |
 
 **Production grid path.** Rows (i), (ii) and (iii-c) drive the real route a grid denial takes, as `photos_library_preview_signed_in_test.dart` already does for a sibling: the test client's `thumbnailStatuses[localId] = 403` answers a thumbnail, `thumbnailLoader.reset(accountKey:, fetch:)` then `thumbnailLoader.demand(item, scope: accepted, ownerGeneration: n)` fetches it, and the screen's thumbnail outcome handler reaches `removeAcceptedItem` (`photos_library_screen.dart:401`). A direct `removeAcceptedItem(accepted, item)`, which that file uses today for the current item, is not the only proof. These stay distinct from the viewer's own held response, rows (iii-a) and (iii-b).
 
-A late result for a superseded request is discarded before `onAssetDenied` runs (`photos_library_still_preview.dart:293-294`), so in 3.1, and here, a late typed 403 for A does not quarantine A; the grid learns of it from its own thumbnail or a refresh. Every covered case (iii-a to iii-c) clears on the first frame, removes only the viewer's own route and leaves the cover's focus; the no-move cases of the same test stay, so each of the own response (typed 403 or 401) and the grid is tested with and without a move.
+A late result for a superseded request is discarded before `onAssetDenied` runs (`photos_library_still_preview.dart:293-294`), so in 3.1, and here, a late typed 403 for A does not quarantine A; the grid learns of it from its own thumbnail or a refresh. **Own 403 and own 404 are one code path**: `photos_library_still_preview.dart:314-315` tests `problem.type == 'urn:stube:problem:forbidden' || problem.type == 'urn:stube:problem:not-found'` in one branch that calls `onAssetDenied`; the explicit 404 cases still run, so the equivalence is tested rather than assumed. Every covered case (iii-a to iii-c) clears on the first frame, removes only the viewer's own route and leaves the cover's focus; the no-move cases of the same test stay, so each of the own response (typed 403 or 401) and the grid is tested with and without a move.
 
 ## Navigation order
 
@@ -70,7 +70,7 @@ A valid Library is mounted, not disposed, and in the current session, including 
 | Authorized, no successful Previous, Next or swipe move (zoomed or not) | The source tile at the exact original offset (case 1) |
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
-| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, with or without an earlier move, when the viewer is the top route or when a covering route pops: the spec's safe target, never the last-viewed tile |
+| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, with or without an earlier move, and with one announcement, when the Library is valid and the viewer is the top route or a covering route pops, even after a refresh that retains the tile: the spec's safe target, never any tile, including A or B, and never the last-viewed tile |
 
 ## Return reveal
 
