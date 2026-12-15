@@ -423,6 +423,51 @@ void main() {
     },
   );
 
+  testWidgets('photos_library_still_screen_move_does_not_prefetch_neighbours', (
+    tester,
+  ) async {
+    await openScreen(tester);
+    final wire = screen.client;
+    // B has a sibling on each side: A before it and C after it.
+    await screen.openPreview(b);
+    expect(wire.requestedIds, [b.id], reason: 'opening reads only the current');
+    wire.answer(b, 200);
+    await settle(tester, done: () => find.byType(Image).evaluate().isNotEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    expect(
+      [
+        for (final x in [a, b, c]) wire.count(x),
+      ],
+      [0, 1, 0],
+    );
+
+    // Each move reads exactly the asset it lands on, and no other.
+    for (final (direction, landed) in [
+      (PhotosLibraryStillDirection.next, c),
+      (PhotosLibraryStillDirection.previous, b),
+      (PhotosLibraryStillDirection.previous, a),
+    ]) {
+      final before = wire.requestedIds.length;
+      expect(screen.move(direction), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(wire.requestedIds.length, before + 1, reason: 'one request');
+      expect(wire.requestedIds.last, landed.id);
+      wire.answer(landed, 200);
+      await settle(
+        tester,
+        done: () => find.byType(Image).evaluate().isNotEmpty,
+      );
+      expect(wire.requestedIds.length, before + 1, reason: 'no read-ahead');
+    }
+    expect(
+      [
+        for (final x in [a, b, c]) wire.count(x),
+      ],
+      [1, 2, 1],
+    );
+  });
+
   Future<void> tick(WidgetTester tester, Duration by) async {
     screen.clock = screen.clock.add(by);
     await tester.pump(const Duration(seconds: 1));
