@@ -8,7 +8,7 @@ Defines how a signed-in Stube app learns the current discovery capabilities of i
 
 ### Requirement: A refresh is a separate read-only fetch
 
-The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capabilities: top-level members named `[a-z][a-z0-9-]*` whose value is a JSON object, never the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`); other members are ignored. A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps the 15 s and 256 KiB bounds.
+The app SHALL refresh the active server's discovery with its own credential-free request to `/.well-known/stube` and return its capabilities: top-level members named `[a-z][a-z0-9-]*` whose value is a JSON object, never the reserved `name`, `version`, `public_url`, `modules` and `links` (`discovery.rs:16`). A refresh SHALL NOT call `add`, `confirmSwitch` or `_accept`, write the stored server or start sign-in, and keeps one 15 s deadline from the send to the end of the body and the 256 KiB bound.
 
 #### Scenario: Capability appears after a server upgrade
 
@@ -93,8 +93,8 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: A request with no reply times out
 
-- **WHEN** a current round's request gets no reply and the fake clock advances past the 15 second timeout, with a joiner waiting
-- **THEN** the sender and the joiner each receive `failed(unreachable)` once, a reply arriving later is stale and only records Retry-After, and an abandoned round's timeout completes no one
+- **WHEN** a current round's request gets no reply, or its headers arrive after 10 seconds and the body then stalls, and the fake clock advances past 15 seconds from the send, with a joiner waiting
+- **THEN** the sender and the joiner each receive `failed(unreachable)` once, a body chunk or reply arriving later is not applied (no state, no last-known value, no second outcome, no throw) and only Retry-After is recorded, and an abandoned round's timeout completes no one
 
 #### Scenario: Window boundary
 
@@ -142,12 +142,12 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: Reply after an account change or session replacement
 
-- **WHEN** account A's request is in flight and the active account becomes B, or the session is replaced, and A's reply arrives
+- **WHEN** account A's request is in flight with a manual-retry joiner created before the trigger, the active account becomes B or the session is replaced, and A's reply arrives
 - **THEN** the round is abandoned in the bind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(identityChanged)` once; A's late reply throws nothing, completes no one, writes no last-known value and only records Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
 
 #### Scenario: Reply after sign-out or a confirmed switch
 
-- **WHEN** A's request is in flight and A signs out or a switch is confirmed (U), and A's reply arrives
+- **WHEN** A's request is in flight with a manual-retry joiner created before the trigger, A signs out or a switch is confirmed (U), and A's reply arrives
 - **THEN** the round is abandoned in the unbind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(unbound)` once; the late reply throws nothing, completes no one, writes no last-known value and only records Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
 
 #### Scenario: A reply that resolves after another identity is bound
