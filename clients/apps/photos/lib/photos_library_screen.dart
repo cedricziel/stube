@@ -31,11 +31,13 @@ class _PhotosLibraryEmptyTraversal {
     required this.loader,
     required this.session,
     required this.discovery,
+    required this.refreshGeneration,
   });
 
   final PhotosLibraryMonthLoader loader;
   final AccountSession session;
   final bool discovery;
+  int refreshGeneration;
   final visitedMonths = <String>{};
   final recheckedMonths = <String>{};
   String? candidateMonth;
@@ -255,6 +257,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       identical(_emptyTraversal, traversal) &&
       identical(traversal.loader, _loader) &&
       identical(traversal.session, widget.session) &&
+      traversal.refreshGeneration == traversal.loader.refreshGeneration() &&
       _isCurrentSession();
 
   _PhotosLibraryEmptyTraversal _startEmptyTraversal({required bool discovery}) {
@@ -262,6 +265,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       loader: _loader,
       session: widget.session,
       discovery: discovery,
+      refreshGeneration: _loader.refreshGeneration(),
     );
     _emptyTraversal = traversal;
     return traversal;
@@ -272,7 +276,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (existing != null &&
         existing.discovery &&
         identical(existing.loader, _loader) &&
-        identical(existing.session, widget.session)) {
+        identical(existing.session, widget.session) &&
+        existing.refreshGeneration == _loader.refreshGeneration()) {
       return existing;
     }
     return _startEmptyTraversal(discovery: true);
@@ -286,8 +291,28 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return;
     }
     _pendingIndexContinuation = null;
-    if (identical(_emptyTraversal, continuation.emptyTraversal)) {
+    final traversal = continuation.emptyTraversal;
+    if (traversal != null && identical(_emptyTraversal, traversal)) {
+      _retireEmptyTraversal(traversal);
+    }
+  }
+
+  void _retireEmptyTraversal(_PhotosLibraryEmptyTraversal traversal) {
+    if (identical(_emptyTraversal, traversal)) {
       _emptyTraversal = null;
+      if (traversal.discovery) _autoSkipEmptyMonthGeneration = null;
+    }
+    if (identical(_pendingIndexContinuation?.emptyTraversal, traversal)) {
+      _pendingIndexContinuation = null;
+    }
+  }
+
+  void _discardStaleEmptyTraversal(PhotosLibraryMonthLoader loader) {
+    final traversal = _emptyTraversal;
+    if (traversal != null &&
+        identical(traversal.loader, loader) &&
+        traversal.refreshGeneration != loader.refreshGeneration()) {
+      _retireEmptyTraversal(traversal);
     }
   }
 
@@ -489,12 +514,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     bool resetMissingMonthRetries = true,
   }) async {
     final sourceKey = olderSourceKey ?? retrySourceKey;
-    final traversal = _emptyTraversal;
+    var traversal = _emptyTraversal;
+    if (traversal != null &&
+        traversal.refreshGeneration != loader.refreshGeneration()) {
+      _retireEmptyTraversal(traversal);
+      traversal = null;
+    }
     final olderAdvanceToken = _olderAdvanceToken;
     final refresh = _loadLatest(
       resetMissingMonthRetries: resetMissingMonthRetries,
       preservePendingContinuation: traversal != null,
     );
+    if (traversal != null && !_ownsEmptyTraversal(traversal)) {
+      traversal = null;
+    }
     final issuedRefreshGeneration = loader.refreshGeneration();
     final issuedGeneration = _loadGeneration;
     if (sourceKey != null || retryMonth != null) {
@@ -524,8 +557,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         continuation.issuedRefreshGeneration !=
             continuation.loader.refreshGeneration()) {
       _pendingIndexContinuation = null;
-      if (identical(_emptyTraversal, continuation.emptyTraversal)) {
-        _emptyTraversal = null;
+      final traversal = continuation.emptyTraversal;
+      if (traversal != null && identical(_emptyTraversal, traversal)) {
+        _retireEmptyTraversal(traversal);
       }
       return;
     }
@@ -618,6 +652,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
+    }
+    final previousTraversal = _emptyTraversal;
+    final previousContinuation = _pendingIndexContinuation;
+    _discardStaleIndexContinuation(_loader);
+    _discardStaleEmptyTraversal(_loader);
+    if ((previousTraversal != null &&
+            !identical(_emptyTraversal, previousTraversal)) ||
+        (previousContinuation != null &&
+            !identical(_pendingIndexContinuation, previousContinuation))) {
+      autoSkipEmptyMonth = false;
     }
     if (!preservePendingContinuation) _pendingIndexContinuation = null;
     final continuingEmptyTraversal =
@@ -747,6 +791,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     if (!mounted || !identical(loader, _loader)) return;
     _discardStaleIndexContinuation(loader);
+    _discardStaleEmptyTraversal(loader);
     if (_refreshAfterLoad) {
       final resetRetries = _resetRetriesAfterLoad;
       final autoSkipEmpty = _autoSkipEmptyAfterLoad;
@@ -847,7 +892,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       final keys = loader.monthKeys;
       final index = keys.indexOf(sourceKey);
       if (index < 0 || index + 1 >= keys.length) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(operation);
         return;
       }
       final older = keys[index + 1];
@@ -987,6 +1032,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       autoSkipEmptyMonth: traversal.discovery,
       preservePendingContinuation: true,
     );
+    if (!_ownsEmptyTraversal(traversal)) {
+      await refresh;
+      return;
+    }
     final refreshGeneration = _loadGeneration;
     final issuedRefreshGeneration = loader.refreshGeneration();
     _pendingIndexContinuation = (
@@ -1033,7 +1082,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       final keys = loader.monthKeys;
       final index = keys.indexOf(emptyMonth);
       if (index < 0) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
         return;
       }
       if (loader.activeMonthKey != emptyMonth) {
@@ -1049,22 +1098,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       final selectedItems = loader.loadedMonths[emptyMonth];
       if (selectedItems == null) return;
       if (selectedItems.isNotEmpty) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
         return;
       }
       if (!traversal.visitedMonths.contains(emptyMonth) &&
           traversal.visitedMonths.length >= 3) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
         return;
       }
       traversal.visitedMonths.add(emptyMonth);
       if (index + 1 >= keys.length) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
         return;
       }
       final next = keys[index + 1];
       if (traversal.visitedMonths.contains(next)) {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
         return;
       }
       traversal.candidateMonth = next;
@@ -1082,7 +1131,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (nextItems == null) return;
       if (nextItems.isEmpty) {
         if (traversal.visitedMonths.length >= 3) {
-          _emptyTraversal = null;
+          _retireEmptyTraversal(traversal);
           return;
         }
         await _refreshIndexThenAdvanceOlder(
@@ -1093,7 +1142,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           traversal,
         );
       } else {
-        _emptyTraversal = null;
+        _retireEmptyTraversal(traversal);
       }
     } finally {
       if (_ownsEmptyTraversal(traversal)) traversal.advancing = false;
@@ -1106,6 +1155,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
+    _discardStaleIndexContinuation(owner);
+    _discardStaleEmptyTraversal(owner);
     if (_status != null || _reauthenticationRequired) {
       setState(() {});
       return;
@@ -1114,7 +1165,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (requestedRefresh != null &&
         requestedRefresh != _loader.refreshGeneration()) {
       _pendingIndexContinuation = null;
-      _emptyTraversal = null;
+      final traversal = _emptyTraversal;
+      if (traversal != null) _retireEmptyTraversal(traversal);
       _clearing = true;
       _loader.clear();
       _clearing = false;
@@ -1345,7 +1397,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _retryTimer = null;
       _clearDeferredRetryIntent();
       _pendingIndexContinuation = null;
-      _emptyTraversal = null;
+      final traversal = _emptyTraversal;
+      if (traversal != null) _retireEmptyTraversal(traversal);
       _olderAdvanceToken = null;
       _clearing = true;
       _loader.clear();
@@ -1457,36 +1510,55 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _handledError = null;
       _retryNotBefore = null;
     });
-    await loader.loadMonth(month);
-    if (!mounted ||
-        !identical(loader, _loader) ||
-        !identical(session, widget.session) ||
-        generation != _loadGeneration ||
-        !_isCurrentSession()) {
-      return;
-    }
-    final error = loader.monthErrors[month];
-    if (error != null) {
-      _handleFailure(
-        error,
-        PhotosLibraryRequest.month,
-        month: month,
-        sourceMonth: sourceKey,
-      );
-    } else if (loader.loadedMonths.containsKey(month)) {
-      _selectedMonthKey = month;
-      await loader.activateMonth(month);
-      if (resumesTraversalCandidate &&
-          loader.loadedMonths[month]?.isEmpty == true) {
-        await _refreshIndexThenAdvanceOlder(
-          loader,
-          session,
-          generation,
-          month,
-          traversal,
+    if (resumesTraversalCandidate) traversal.advancing = true;
+    try {
+      await loader.loadMonth(month);
+      if (!mounted ||
+          !identical(loader, _loader) ||
+          !identical(session, widget.session) ||
+          generation != _loadGeneration ||
+          !_isCurrentSession()) {
+        return;
+      }
+      final error = loader.monthErrors[month];
+      if (error != null) {
+        _handleFailure(
+          error,
+          PhotosLibraryRequest.month,
+          month: month,
+          sourceMonth: sourceKey,
         );
-      } else if (resumesTraversalCandidate) {
-        _emptyTraversal = null;
+      } else if (loader.loadedMonths.containsKey(month)) {
+        _selectedMonthKey = month;
+        await loader.activateMonth(month);
+        if (!mounted ||
+            !identical(loader, _loader) ||
+            !identical(session, widget.session) ||
+            generation != _loadGeneration ||
+            !_isCurrentSession()) {
+          return;
+        }
+        if (resumesTraversalCandidate &&
+            loader.loadedMonths[month]?.isEmpty == true) {
+          if (traversal.visitedMonths.length >= 3) {
+            _retireEmptyTraversal(traversal);
+          } else {
+            traversal.advancing = false;
+            await _refreshIndexThenAdvanceOlder(
+              loader,
+              session,
+              generation,
+              month,
+              traversal,
+            );
+          }
+        } else if (resumesTraversalCandidate) {
+          _retireEmptyTraversal(traversal);
+        }
+      }
+    } finally {
+      if (resumesTraversalCandidate && _ownsEmptyTraversal(traversal)) {
+        traversal.advancing = false;
       }
     }
   }
