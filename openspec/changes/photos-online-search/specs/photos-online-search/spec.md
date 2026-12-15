@@ -114,10 +114,15 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 - **WHEN** a photo is moved to the trash
 - **THEN** its document is removed and a search no longer returns it
 
-#### Scenario: A freed clip is searchable again
+#### Scenario: A clip freed by unpairing is searchable again
 
-- **WHEN** a clip is paired (removed) and its still is trashed and the pair cleared, or its still is permanently deleted
-- **THEN** the clip is resubmitted at a higher revision and found by search, through single sync, the bulk job and reindex alike
+- **WHEN** a clip is paired (removed), its still is trashed and the pair is cleared
+- **THEN** the clip is resubmitted at a higher revision and found by search, through the pair job, the bulk job and reindex alike
+
+#### Scenario: A clip freed by permanent deletion is searchable again
+
+- **WHEN** a paired clip's still is permanently deleted
+- **THEN** the inline hook from `delete_file`, with no bulk scan, resubmits the clip under current eligibility at a higher revision, and a later reindex keeps it
 
 #### Scenario: Bulk trash and restore
 
@@ -127,7 +132,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 #### Scenario: Existing library
 
 - **WHEN** photos were ingested before this change and no household manager has reindexed
-- **THEN** the order is server, then a household manager's completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search, then the app; this change runs none against a live household
+- **THEN** before the app release discovery lists `photos/asset` and, per household, an owner or admin (`core:admin`) has a completed `POST /api/v1/search/reindex` for `photos/asset` verified by its run state and a smoke search; this change runs none against a live household
 
 #### Scenario: A deleted photo is dropped
 
@@ -179,8 +184,8 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: Denied
 
-- **WHEN** a search returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`, or the probe returns `403`
-- **THEN** the results are cleared, the denied problem is shown and no retry repeats the forbidden request
+- **WHEN** a search returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`, or the probe returns `403` with `urn:stube:problem:forbidden`
+- **THEN** the results are cleared, the query text of this identity stays, the denied problem is shown and no retry repeats the forbidden request
 
 #### Scenario: Session expired
 
@@ -194,7 +199,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: Unrecognized error
 
-- **WHEN** a search or the probe returns `403` or `404`, or any status, without a recognized problem `type`, or a non-JSON body
+- **WHEN** a search or the probe returns any `404`, or a `403` or any status without a recognized problem `type`, or a non-JSON body
 - **THEN** a generic retryable error is shown with results kept, and access is never inferred as denied, disabled or no matches from the status
 
 #### Scenario: Invalid cursor
@@ -204,17 +209,12 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 ### Requirement: Stale and revoked results are cleared
 
-The search screen SHALL clear its results, decoded images and query text, and ignore late responses, as soon as the query changes, the active account, server or session changes, or access is lost; a switch SHALL send nothing for the new identity. A same-session foreground return SHALL re-run the query from the first page. A response SHALL be accepted only while its session and generation match. Everything SHALL stay in memory only.
+The search screen SHALL clear results, decoded images, semantics and any preview, and ignore late responses, when the query changes, the active account, server or session changes, or access is lost, and SHALL accept a response only while its session and generation match. A new query or access loss SHALL NOT erase the text just submitted. Everything SHALL stay in memory only.
 
 #### Scenario: New query
 
 - **WHEN** a second query is submitted while the first is loading
-- **THEN** the first query's results and late responses never appear
-
-#### Scenario: Denied variant, account change
-
-- **WHEN** the active account, server or session changes while results, thumbnails or a query are pending
-- **THEN** the query text, results, thumbnails and pending requests are cleared immediately, late responses are discarded without rendering, and no request carries the old query for the new identity
+- **THEN** the first query's results and late responses never appear, and the second query's text stays in the field
 
 #### Scenario: One asset is no longer visible
 
@@ -226,11 +226,6 @@ The search screen SHALL clear its results, decoded images and query text, and ig
 - **WHEN** a thumbnail or the preview returns `404` with `urn:stube:problem:derivative-unavailable`, or a `403` or `404` without a typed problem
 - **THEN** the item stays with a retry for that item only, with no fallback to `thumb` or the original
 
-#### Scenario: Foreground return clears before it revalidates
-
-- **WHEN** the app returns to the foreground, or a person returns after the session or generation changed
-- **THEN** results, decoded images, semantics and any open preview are removed before the new request and stay removed if it fails, paging and scroll reset, the retained query re-runs once from the first page, and focus moves once to the results heading unless a covering route keeps it
-
 #### Scenario: Page failure keeps loaded pages
 
 - **WHEN** a next page fails in the same generation
@@ -240,6 +235,20 @@ The search screen SHALL clear its results, decoded images and query text, and ig
 
 - **WHEN** the person searches, leaves the screen or closes the app
 - **THEN** no query, result, thumbnail, preview or validator is written to durable storage
+
+### Requirement: An identity switch clears the query and sends nothing
+
+A change of active account, server or session SHALL clear the query text, pages, cursor, results, decoded images, semantics and pending search, thumbnail, preview and probe requests, SHALL render or announce nothing from the old identity, and SHALL send nothing for the new identity before its own submit. Only a foreground return with the same account, server and session SHALL retain the query text, and it re-runs it once from page 1.
+
+#### Scenario: Denied variant, identity switch
+
+- **WHEN** the active account, server or session changes, also while the app was in the background, while results, thumbnails or a query are pending
+- **THEN** the query text, results, thumbnails and pending requests are cleared immediately, late responses are discarded without rendering or accessibility announcement, and no request carries the old query for the new identity
+
+#### Scenario: Foreground return clears before it revalidates
+
+- **WHEN** the app returns to the foreground with the same account, server and session
+- **THEN** results, decoded images, semantics and any open preview are removed before the new request and stay removed if it fails, paging and scroll reset, the retained query text re-runs once from the first page, and focus moves once to the results heading unless a covering route keeps it
 
 ### Requirement: A still result opens in a single-result preview and Back returns to the results
 
@@ -255,14 +264,67 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 - **WHEN** a person opens a still result and presses Back
 - **THEN** the same query, pages and scroll position are shown with focus on that tile, without new search or thumbnail requests, and preview bytes are gone
 
+#### Scenario: Late body after Back
+
+- **WHEN** a preview body completes after Back or an identity switch
+- **THEN** it is discarded without rendering, caching or accessibility announcement
+
 #### Scenario: Denied variant, asset hidden or trashed after the search
 
 - **WHEN** opening a result returns `404` with `urn:stube:problem:not-found` or `403` with `urn:stube:problem:forbidden`
 - **THEN** only that asset is removed from the retained results across Back, with no tile, semantics or reopen action, and sibling order and cursor are preserved
 
+### Requirement: Discovery lists registered search source kinds
+
+`GET /.well-known/stube` SHALL add to its `search` object an optional `source_types` list of the `SearchSource` kinds registered by instance-enabled modules. The document is identical for every caller, so it cannot reflect per-household enablement, which stays on `GET /api/v1/household/modules`. Clients SHALL treat an absent member as unsupported. It extends, and does not edit, "Discovery advertises search capabilities".
+
+#### Scenario: Source registered
+
+- **WHEN** Photos registers its `photos/asset` source
+- **THEN** discovery lists `photos/asset` under `search.source_types`
+
+#### Scenario: Same-version server without the source
+
+- **WHEN** a server with the same module versions registers no Photos source
+- **THEN** discovery omits `photos/asset`, or the member, and a client offers no Search
+
+#### Scenario: Identical for every caller
+
+- **WHEN** an anonymous caller and a signed-in member of a household with Photos disabled fetch it
+- **THEN** both receive the same document, and the disabled household is detected by the modules probe
+
+### Requirement: Search follows the active server's current capability
+
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding the server or signing in again. A failed refresh SHALL keep the last known value and never newly enable Search; a refresh that removes support SHALL clear results. An empty page SHALL read as no matches only when support was confirmed by a successful refresh in this run.
+
+#### Scenario: Server upgrade
+
+- **WHEN** a signed-in account's server is upgraded to list `photos/asset` at an unchanged version and the app is next launched or foregrounded
+- **THEN** Search appears without sign-in
+
+#### Scenario: Downgrade or stale cache
+
+- **WHEN** a refresh no longer lists `photos/asset` while the stored value said supported
+- **THEN** Search disappears, results clear and no search request is sent
+
+#### Scenario: Refresh failure or other server
+
+- **WHEN** a refresh fails, or another server or account is active
+- **THEN** the last known value of the active server is kept, Search is never newly enabled, and no value crosses servers or accounts
+
+#### Scenario: Unconfirmed support and an empty page
+
+- **WHEN** support is only the stored value and the first page is empty
+- **THEN** a retryable "cannot confirm search on this server" state is shown, not no matches
+
 ### Requirement: Search adds no other surface or inactive control
 
 The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
+
+#### Scenario: Open and leave search
+
+- **WHEN** a person activates Search in the Library and then presses Back
+- **THEN** the search screen opens and the Library is shown again
 
 #### Scenario: Search is offered only where it can be trusted
 
