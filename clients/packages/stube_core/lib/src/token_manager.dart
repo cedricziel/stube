@@ -200,6 +200,10 @@ class TokenManager {
   /// attempt restores the prior token and account state. [onCommitAccepted]
   /// runs after that final current check and durable account commit, before
   /// journal cleanup and lock release. Once called, adoption is irrevocable.
+  ///
+  /// Throws [ArgumentError], before taking the lock or writing anything, when
+  /// [isCurrent] is supplied with a `steps.commit` but no `steps.rollback`: an
+  /// attempt abandoned after that commit could not be undone.
   Future<String?> adoptWith(
     TokenSet tokens,
     SignedInAccount account, {
@@ -209,6 +213,13 @@ class TokenManager {
     bool Function()? isCurrent,
     FutureOr<void> Function()? onCommitAccepted,
   }) async {
+    if (isCurrent != null && steps.commit != null && steps.rollback == null) {
+      throw ArgumentError.value(
+        steps,
+        'steps',
+        'a guarded adopt with a commit step needs a rollback step',
+      );
+    }
     bool current() => isCurrent?.call() ?? true;
 
     if (!current()) throw const AdoptRefused(AdoptProblem.abandoned);

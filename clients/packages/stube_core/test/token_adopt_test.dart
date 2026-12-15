@@ -158,6 +158,60 @@ void main() {
     expect(store.reads, [refreshTokenKey(_keyA)]);
   });
 
+  test('adopt_with_a_guard_and_a_commit_needs_a_rollback', () async {
+    var commits = 0;
+    Future<void> commit() async => commits++;
+    Future<void> rollback() async {}
+
+    final unsafe = _RecordingStore();
+    await expectLater(
+      managerFor(unsafe).adoptWith(
+        _tokens(),
+        _account(),
+        server: _serverX,
+        isCurrent: () => true,
+        steps: AdoptSteps(commit: commit),
+      ),
+      throwsArgumentError,
+    );
+    expect(unsafe.writes, isEmpty);
+    expect(unsafe.reads, isEmpty);
+    expect(commits, 0);
+    expect(
+      Directory('${temp.path}/locks').existsSync(),
+      isFalse,
+      reason: 'a refused call must not even take the lock',
+    );
+
+    final unguarded = _RecordingStore();
+    await managerFor(unguarded).adoptWith(
+      _tokens(),
+      _account(),
+      server: _serverX,
+      steps: AdoptSteps(commit: commit),
+    );
+    expect(unguarded.values.values, contains(_refresh));
+    final guarded = _RecordingStore();
+    await managerFor(guarded).adoptWith(
+      _tokens(),
+      _account(),
+      server: _serverX,
+      isCurrent: () => true,
+      steps: AdoptSteps(commit: commit, rollback: rollback),
+    );
+    expect(guarded.values.values, contains(_refresh));
+    final noCommit = _RecordingStore();
+    await managerFor(noCommit).adoptWith(
+      _tokens(),
+      _account(),
+      server: _serverX,
+      isCurrent: () => true,
+      steps: const AdoptSteps(),
+    );
+    expect(noCommit.values.values, contains(_refresh));
+    expect(commits, 2);
+  });
+
   test('adopt_without_refresh_token_is_refused_and_writes_nothing', () async {
     for (final missing in <String?>[null, '']) {
       final store = _RecordingStore();
