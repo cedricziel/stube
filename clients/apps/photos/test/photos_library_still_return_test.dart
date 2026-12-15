@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,7 @@ import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
 import 'package:photos/photos_library_still_preview.dart';
 import 'package:photos/photos_library_thumbnail_loader.dart';
+import 'package:photos/photos_library_tile_return.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -16,6 +18,9 @@ import 'support/app_fixture.dart';
 import 'support/library_session.dart';
 
 const _april = '2026-04';
+const _forbidden = 'urn:stube:problem:forbidden';
+
+String _local(int n) => _id(n).split(':').last;
 
 String _id(int n) =>
     'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
@@ -65,10 +70,16 @@ class _Rig {
   final count = 60;
   final client = _Client();
   final driver = PhotosLibraryStillPreviewDriver();
+  final fetched = <String>[];
+  final denied = <String>{};
   final loaders = <PhotosLibraryMonthLoader>[];
   final thumbnails = <PhotosLibraryThumbnailLoader>[];
   var bucketReads = 0;
+  var refreshRequest = 0;
   var monthReads = 0;
+  var holdThumbnails = false;
+  final held = <Completer<void>>[];
+  var peakHeld = 0;
   late AccountSession session;
 
   Finder tile(int n) => find.byKey(
@@ -82,6 +93,10 @@ class _Rig {
         skipOffstage: false,
       )
       .first;
+  Finder get image => find.descendant(
+    of: find.byType(PhotosLibraryStillPreview),
+    matching: find.byType(Image),
+  );
   double get pixels =>
       tester.state<ScrollableState>(scrollable).position.pixels;
   Rect get viewport =>
@@ -104,10 +119,27 @@ class _Rig {
     return rig;
   }
 
-  /// The grid's thumbnail client over a synthetic server that answers a photo.
+  /// The grid's thumbnail client over a synthetic server: a typed 403 for a
+  /// denied asset, a held answer while [holdThumbnails], a photo otherwise.
   late final _grid = OwnerAlbumContentsClient(
     session: session,
     httpClient: http_testing.MockClient((request) async {
+      final id = request.url.pathSegments.reversed.elementAt(2);
+      fetched.add(id);
+      if (denied.contains(id)) {
+        return http.Response(
+          jsonEncode({'type': _forbidden, 'title': 'Synthetic', 'status': 403}),
+          403,
+          headers: const {'content-type': 'application/problem+json'},
+        );
+      }
+      if (holdThumbnails) {
+        final pending = Completer<void>();
+        held.add(pending);
+        final open = held.where((c) => !c.isCompleted).length;
+        if (open > peakHeld) peakHeld = open;
+        await pending.future;
+      }
       return http.Response.bytes(_png, 200);
     }),
     isCurrent: () => true,
@@ -135,6 +167,7 @@ class _Rig {
       body: PhotosLibraryScreen(
         session: session,
         stillPreviewDriver: driver,
+        refreshRequest: refreshRequest,
         isSessionActive: (_) => true,
         createLoader: (_) {
           final loader = PhotosLibraryMonthLoader(
@@ -219,6 +252,29 @@ class _Rig {
     });
     return found;
   }
+
+  /// Asks the Library for a refresh, which retires an open viewer on its own
+  /// and leaves every tile that the new month still holds in the grid.
+  Future<void> refresh() async {
+    refreshRequest++;
+    await tester.pumpWidget(_app());
+    await settle(tester, done: () => true);
+  }
+
+  /// Denies [n] through the production grid path: a typed 403 thumbnail.
+  Future<void> denyOnGrid(int n) async {
+    final month = loaders.last;
+    final accepted = month.captureAcceptedMonth(_april)!;
+    final item = PhotosTimelineBucketItem.fromJson(_item(n));
+    denied.add(_local(n));
+    final loader = thumbnails.last;
+    loader.reset(accountKey: session.record.accountId, fetch: _fetch);
+    for (var g = 1; g <= 4 && month.containsAcceptedItem(accepted, item); g++) {
+      loader.demand(item, scope: accepted, ownerGeneration: g);
+      await settle(tester, done: () => loader.inFlight == 0);
+    }
+    expect(month.containsAcceptedItem(accepted, item), isFalse);
+  }
 }
 
 void main() {
@@ -241,6 +297,58 @@ void main() {
       expect(tester.getTopLeft(source), at);
       expect(rig.focusedIn(source), isTrue, reason: 'the source tile');
       expect([rig.bucketReads, rig.monthReads], [bucketReads, monthReads]);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_after_zoom_without_navigation_restores_exact_offset',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await tester.drag(rig.scrollable, const Offset(0, -377.5));
+      await rig.reveal(21);
+      final offset = rig.pixels;
+      await rig.openStill(21);
+      await tester.pump();
+      await tester.runAsync(
+        () => precacheImage(
+          tester.widget<Image>(rig.image).image,
+          tester.element(rig.image),
+        ),
+      );
+      await tester.pump();
+      final center = tester.getCenter(rig.image);
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.byKey(const ValueKey('photos-library-still-reset')),
+        findsOneWidget,
+        reason: 'the viewer is zoomed',
+      );
+      await rig.back();
+      expect(rig.pixels, offset);
+      expect(rig.focusedIn(rig.tile(21)), isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_after_navigation_keeps_offset_when_tile_visible',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await rig.reveal(4);
+      await tester.drag(rig.scrollable, const Offset(0, 90));
+      await settle(tester, done: () => true);
+      final offset = rig.pixels;
+      final row = tester.getRect(rig.tile(5));
+      expect(row.top, greaterThan(rig.viewport.top + 40), reason: 'mid-view');
+      expect(rig.viewport.contains(row.bottomRight), isTrue);
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 1);
+      await rig.back();
+      expect(rig.pixels, offset, reason: 'the offset is kept');
+      expect(rig.focusedIn(rig.tile(5)), isTrue);
+      expect(rig.focusedIn(rig.tile(4)), isFalse);
     },
   );
 
@@ -271,6 +379,46 @@ void main() {
   });
 
   testWidgets(
+    'photos_library_still_back_reveal_stops_after_two_layout_passes_and_falls_back',
+    (tester) async {
+      await tester.pumpWidget(const SizedBox());
+      final back = PhotosLibraryTileReturn();
+      final item = PhotosTimelineBucketItem.fromJson(_item(7));
+      final key = PhotosLibraryTileReturn.keyOf(item);
+      final node = FocusNode();
+      addTearDown(node.dispose);
+      back.nodes[key] = node;
+      var looks = 0;
+      var jumps = 0;
+      back.scrollTo = (_, {required jump}) {
+        looks++;
+        if (jump) jumps++;
+        return false;
+      };
+      bool? shown;
+      unawaited(
+        back.show(item, scroll: true, valid: () => true).then((v) => shown = v),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(shown, isFalse, reason: 'never visible: the caller falls back');
+      expect([jumps, looks], [2, 3], reason: 'two passes, then one look');
+      expect(node.hasPrimaryFocus, isFalse);
+
+      back.scrollTo = (_, {required jump}) => true;
+      var live = true;
+      unawaited(
+        back.show(item, scroll: true, valid: () => live).then((v) => shown = v),
+      );
+      live = false;
+      await tester.pump();
+      expect(shown, isFalse, reason: 'an invalidated target is cancelled');
+      expect(node.hasPrimaryFocus, isFalse);
+    },
+  );
+
+  testWidgets(
     'photos_library_still_back_after_navigation_focuses_last_viewed_tile',
     (tester) async {
       final rig = await _Rig.open(tester);
@@ -298,4 +446,125 @@ void main() {
     expect([rig.bucketReads, rig.monthReads], reads);
     expect(rig.loaders, hasLength(1), reason: 'month data is retained');
   });
+
+  testWidgets(
+    'photos_library_still_back_reveal_requests_every_newly_visible_eligible_uncached_thumbnail_and_reloads_nothing',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
+      final before = [...rig.fetched];
+      expect(before, isNotEmpty);
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 40);
+      rig.holdThumbnails = true;
+      await rig.back();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
+      while (rig.held.any((c) => !c.isCompleted)) {
+        rig.held.firstWhere((c) => !c.isCompleted).complete();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final visible = [
+        for (var n = 0; n < rig.count; n++)
+          if (rig.tile(n).evaluate().isNotEmpty &&
+              rig.viewport.overlaps(tester.getRect(rig.tile(n))))
+            _local(n),
+      ];
+      final fresh = rig.fetched.skip(before.length).toList();
+      expect(visible, isNotEmpty);
+      expect(fresh.toSet(), containsAll(visible), reason: 'row-mates too');
+      expect(
+        fresh.toSet().intersection(before.toSet()),
+        isEmpty,
+        reason: 'nothing retained reloads',
+      );
+      expect(rig.fetched.toSet(), hasLength(rig.fetched.length));
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_after_swipe_only_move_targets_current_tile',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await rig.openStill(4);
+      await tester.fling(
+        find.byType(PhotosLibraryStillPreview),
+        const Offset(-300, 0),
+        1200,
+      );
+      await settle(tester, done: () => rig.client.requests.length == 2);
+      expect(rig.client.requests.last, _id(5), reason: 'the swipe moved');
+      await rig.back();
+      expect(rig.focusedIn(rig.tile(5)), isTrue);
+      expect(rig.focusedIn(rig.tile(4)), isFalse);
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_back_after_sibling_denied_externally_targets_current_tile',
+    (tester) async {
+      final rig = await _Rig.open(tester);
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 1);
+      await rig.denyOnGrid(4);
+      await tester.pump();
+      expect(rig.tile(4), findsNothing, reason: 'the quarantined tile is gone');
+      await rig.back();
+      expect(rig.focusedIn(rig.tile(5)), isTrue, reason: 'never a sibling');
+      for (final sibling in [3, 6]) {
+        expect(rig.focusedIn(rig.tile(sibling)), isFalse);
+      }
+    },
+  );
+
+  for (final cause in ['quarantine', 'refresh']) {
+    testWidgets('photos_library_still_auto_dismissal_after_navigation_never_uses_back_last_viewed_logic'
+        '${cause == 'quarantine' ? '' : '_by_$cause'}', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final rig = await _Rig.open(tester);
+      await rig.reveal(4);
+      final offset = rig.pixels;
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 40);
+      final focused = <FocusNode?>[];
+      void log() => focused.add(FocusManager.instance.primaryFocus);
+      FocusManager.instance.addListener(log);
+      addTearDown(() => FocusManager.instance.removeListener(log));
+      if (cause == 'quarantine') {
+        await rig.denyOnGrid(44);
+      } else {
+        await rig.refresh();
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+      expect(rig.tile(44), findsNothing, reason: 'the far tile never mounts');
+      expect(
+        rig.pixels,
+        lessThanOrEqualTo(offset),
+        reason:
+            'only the month heading is revealed, never the last-viewed tile',
+      );
+      for (final node in focused.whereType<FocusNode>()) {
+        final context = node.context;
+        final onTile =
+            context != null &&
+            [for (var n = 0; n < rig.count; n++) rig.tile(n)].any(
+              (tile) =>
+                  tile.evaluate().isNotEmpty &&
+                  _inside(context, tile.evaluate().single),
+            );
+        expect(onTile, isFalse, reason: 'no tile ever takes focus');
+      }
+      semantics.dispose();
+    });
+  }
+}
+
+bool _inside(BuildContext context, Element ancestor) {
+  var found = identical(context, ancestor);
+  context.visitAncestorElements((element) {
+    found = found || identical(element, ancestor);
+    return !found;
+  });
+  return found;
 }
