@@ -218,7 +218,15 @@ impl Authz for Grants {
 /// a token only for the principal, operation and query it was sealed for.
 #[derive(Debug, Default)]
 pub(crate) struct TokenCursors {
-    sealed: Mutex<Vec<(Principal, String, [u8; 32], serde_json::Value)>>,
+    sealed: Mutex<Vec<SealedCursor>>,
+}
+
+#[derive(Debug)]
+struct SealedCursor {
+    principal: Principal,
+    op: String,
+    query_fp: [u8; 32],
+    keyset: serde_json::Value,
 }
 
 impl Cursors for TokenCursors {
@@ -230,7 +238,12 @@ impl Cursors for TokenCursors {
         keyset: &serde_json::Value,
     ) -> Result<String, Problem> {
         let mut sealed = self.sealed.lock().unwrap();
-        sealed.push((principal.clone(), op.to_owned(), query_fp, keyset.clone()));
+        sealed.push(SealedCursor {
+            principal: principal.clone(),
+            op: op.to_owned(),
+            query_fp,
+            keyset: keyset.clone(),
+        });
         Ok(format!("token-{}", sealed.len() - 1))
     }
 
@@ -247,11 +260,11 @@ impl Cursors for TokenCursors {
             .and_then(|index| index.parse().ok())
             .ok_or_else(invalid)?;
         let sealed = self.sealed.lock().unwrap();
-        let (owner, sealed_op, fingerprint, keyset) = sealed.get(index).ok_or_else(invalid)?;
-        if owner != principal || sealed_op != op || *fingerprint != query_fp {
+        let sealed = sealed.get(index).ok_or_else(invalid)?;
+        if sealed.principal != *principal || sealed.op != op || sealed.query_fp != query_fp {
             return Err(invalid());
         }
-        Ok(keyset.clone())
+        Ok(sealed.keyset.clone())
     }
 }
 
