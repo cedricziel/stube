@@ -89,7 +89,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: Supersede after the window
 
 - **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds, with no hold ahead (row 7)
-- **THEN** a second request is sent, and the first round is abandoned in the foreground's turn; once microtasks flush the sender and the retry's caller have each received `discarded(superseded)` once, never either round's outcome; the first reply arriving late throws nothing, completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
+- **THEN** a second request is sent, and the first round is abandoned in the foreground's turn; once microtasks flush the sender and the retry's caller have each received `discarded(superseded)` once, never either round's outcome; the first reply arriving late throws nothing, completes no one, changes no state, writes no last-known value and records at most its own 429 or 503 Retry-After, and the second reply is applied
 
 #### Scenario: A request with no reply times out
 
@@ -143,12 +143,12 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: Reply after an account change or session replacement
 
 - **WHEN** account A's request is in flight with a manual-retry joiner created before the trigger, the active account becomes B or the session is replaced, and A's reply arrives
-- **THEN** the round is abandoned in the bind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(identityChanged)` once; A's late reply throws nothing, completes no one, writes no last-known value and only records Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
+- **THEN** the round is abandoned in the bind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(identityChanged)` once; A's late reply throws nothing, completes no one, writes no last-known value and records at most its own 429 or 503 Retry-After; the bind fetches with its own request, subject to rows 6 and 3, A's result never confirms B, and B cannot read A's last known value
 
 #### Scenario: Reply after sign-out or a confirmed switch
 
 - **WHEN** A's request is in flight with a manual-retry joiner created before the trigger, A signs out or a switch is confirmed (U), and A's reply arrives
-- **THEN** the round is abandoned in the unbind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(unbound)` once; the late reply throws nothing, completes no one, writes no last-known value and only records Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
+- **THEN** the round is abandoned in the unbind's turn and, once microtasks flush, the sender and every joiner have each received `discarded(unbound)` once; the late reply throws nothing, completes no one, writes no last-known value and records at most its own 429 or 503 Retry-After, the state is `idle` with A's last known values forgotten on sign-out, and the request count stays unchanged until the next bind
 
 #### Scenario: A reply that resolves after another identity is bound
 
@@ -157,12 +157,12 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: The coordinator re-checks after the fetch resolves
 
-- **WHEN** X's stored server is removed, X's fetch resolves `storedServerChanged`, and `bind(Y)` runs synchronously before the coordinator continues, with no await between them
-- **THEN** the coordinator's own generation and request id check after the await fails, so X's result is not applied and does not unbind Y: Y stays bound with its round pending, and X's Retry-After is still recorded
+- **WHEN** X's stored server is removed, X's fetch resolves `storedServerChanged` (from a 2xx whose reply-time `storedNow()` returns null, or a preflight miss; never a 429 or 503, which end at their headers), and `bind(Y)` runs synchronously before the coordinator continues, with no await between them
+- **THEN** the coordinator's own generation and request id check after the await fails, so X's result is not applied and does not unbind Y: Y stays bound with its round pending, no Retry-After is recorded (X's result has none), and there is no extra `storedNow` call
 
 #### Scenario: The stored server is gone or changed
 
-- **WHEN** the current round's reply arrives and the stored server for its key was removed, or no longer normalizes to that origin
+- **WHEN** the current round's 2xx reply arrives and the stored server for its key was removed, or no longer normalizes to that origin
 - **THEN** the reply is discarded as `storedServerChanged`, no state or last-known value is written, nothing is offered, and the coordinator is idle and unbound
 
 #### Scenario: The stored document changes between request and reply
@@ -172,13 +172,13 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: Retry-After in a dropped reply
 
-- **WHEN** a round is abandoned (superseded, identity-changed, unbound or `storedServerChanged`) at 5 seconds, and its headers arrive at 10 seconds with 429 or 503 and `Retry-After`, or no headers arrive by 15 seconds
-- **THEN** no transport abort fires at 5 seconds; in the first the fetch returns `Superseded` with `retryAt` and the coordinator records it once under the round's stored origin key (holding that origin only), no body is read, and the transport aborts after the headers; the second returns `Superseded(null)` and aborts at 15 seconds, recording nothing
+- **WHEN** a round is abandoned (its callers get `superseded`, `identityChanged`, `unbound` or `storedServerChanged`) at 5 seconds, and its headers arrive at 10 seconds with 429 or 503 and `Retry-After`, or no headers arrive by 15 seconds
+- **THEN** no transport abort fires at 5 seconds; in the first the fetch returns `Superseded` with `retryAt` (never `storedServerChanged`) and the coordinator records it once under the round's stored origin key (holding that origin only), no body is read, and the transport aborts after the headers; the second returns `Superseded(null)` and aborts at 15 seconds, recording nothing
 
 #### Scenario: No usable stored server
 
 - **WHEN** a bind, foreground or manual retry that does not join a round (a bind's old sender and joiners get `identityChanged`, its own result `storedServerChanged`) finds no stored server for the key or one that does not normalize to it (row 6), even with a hold ahead or a reusable success, or a foreground more than 2 seconds after an in-flight request finds it while manual-retry callers joined that request
-- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner receive `discarded(storedServerChanged)` once microtasks flush (not `superseded`, which only a foreground reaching row 7 after the window causes), the round being abandoned in that trigger's turn, and the late reply is stale, never a confirmation or current failure, completes no one and only records Retry-After
+- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner receive `discarded(storedServerChanged)` once microtasks flush (not `superseded`, which only a foreground reaching row 7 after the window causes), the round being abandoned in that trigger's turn, and the late reply is the older in-flight request's, superseded or abandoned: it keeps its own status-dependent `retryAt` (recorded only from a 429 or 503), is stale, never a confirmation or current failure, and completes no one
 
 #### Scenario: Preflight and registration are synchronous
 
