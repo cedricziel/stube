@@ -28,12 +28,35 @@ pub(crate) enum Kind {
     Timing,
 }
 
-/// The `pgvector/pgvector:<tag>` literal in `testing_rs`.
+/// The tag characters Docker allows after the colon.
+fn is_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 128
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// The image of the one `"pgvector/pgvector:<tag>"` string literal in `testing_rs`, as passed
+/// to `docker run`; a mention in a doc comment is not a literal. No literal, a malformed tag
+/// or two different images give `None`.
 pub(crate) fn image_tag(testing_rs: &str) -> Option<String> {
-    let start = testing_rs.find("pgvector/pgvector:")?;
-    let rest = &testing_rs[start..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_owned())
+    let mut found: Vec<&str> = Vec::new();
+    for (at, _) in testing_rs.match_indices("\"pgvector/pgvector:") {
+        let literal = &testing_rs[at + 1..];
+        let end = literal.find('"')?;
+        let image = &literal[..end];
+        if !is_tag(&image["pgvector/pgvector:".len()..]) {
+            return None;
+        }
+        if !found.contains(&image) {
+            found.push(image);
+        }
+    }
+    match found.as_slice() {
+        [image] => Some((*image).to_owned()),
+        _ => None,
+    }
 }
 
 /// The image `stube-db` uses today.
@@ -75,7 +98,6 @@ pub(crate) fn run_args(kind: Kind, nonce: &str, image: &str) -> Vec<String> {
             "session_preload_libraries=auto_explain".to_owned(),
             "auto_explain.log_min_duration=0".to_owned(),
             "auto_explain.log_analyze=on".to_owned(),
-            "auto_explain.log_buffers=on".to_owned(),
             "auto_explain.log_nested_statements=on".to_owned(),
             "auto_explain.log_format=json".to_owned(),
             format!("auto_explain.log_parameter_max_length={PARAMETER_BOUND}"),
@@ -102,16 +124,40 @@ mod tests {
     const IMAGE: &str = "pgvector/pgvector:test";
 
     #[test]
-    fn the_image_is_read_from_stube_dbs_test_support() {
-        let image = current_image().unwrap();
+    fn the_image_is_the_literal_in_stube_dbs_test_support_not_its_doc_comment() {
+        assert!(
+            DB_TESTING.contains("`pgvector/pgvector:"),
+            "the real source mentions the image in a doc comment first"
+        );
 
-        assert!(image.starts_with("pgvector/pgvector:"), "{image}");
-        assert!(image.contains("pg19"), "{image}");
         assert_eq!(
-            image_tag(r#"let id = docker(&["run", "pgvector/pgvector:1-pg9", ]);"#),
-            Some("pgvector/pgvector:1-pg9".to_owned())
+            current_image().as_deref(),
+            Some("pgvector/pgvector:0.8.7-pg19-trixie")
+        );
+    }
+
+    #[test]
+    fn only_a_well_formed_single_literal_is_an_image() {
+        let literal = |tag: &str| {
+            format!("//! uses `pgvector/pgvector:1` here\n    \"pgvector/pgvector:{tag}\",\n")
+        };
+
+        assert_eq!(
+            image_tag(&literal("1.2-pg9_x")),
+            Some("pgvector/pgvector:1.2-pg9_x".to_owned())
+        );
+        for bad in ["", "a b", "a\nb", "a`b", "-é"] {
+            assert_eq!(image_tag(&literal(bad)), None, "{bad:?}");
+        }
+        assert_eq!(
+            image_tag("//! only `pgvector/pgvector:1` in a comment"),
+            None
         );
         assert_eq!(image_tag("no image here"), None);
+        let two = format!("{}{}", literal("1"), literal("2"));
+        assert_eq!(image_tag(&two), None, "two different images are ambiguous");
+        let same = format!("{}{}", literal("1"), literal("1"));
+        assert_eq!(image_tag(&same), Some("pgvector/pgvector:1".to_owned()));
     }
 
     #[test]
@@ -133,7 +179,7 @@ mod tests {
         assert!(after.contains(&"session_preload_libraries=auto_explain"));
         assert!(after.contains(&"auto_explain.log_min_duration=0"));
         assert!(after.contains(&"auto_explain.log_analyze=on"));
-        assert!(after.contains(&"auto_explain.log_buffers=on"));
+        assert!(!after.iter().any(|setting| setting.contains("buffers")));
         assert!(after.contains(&"auto_explain.log_parameter_max_length=4096"));
     }
 
