@@ -2371,6 +2371,76 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn bucket_list_empty_account_then_only_directly_shared_items() {
+        let db = migrated().await;
+        let home = household(db.db(), "Timeline").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let private = asset(&mut tx, &alice, Uuid::now_v7(), "2026-05-01 10:00:00").await;
+        tx.commit().await.unwrap();
+
+        let empty = get(&app(db.db(), bob.clone()), "/timeline/buckets", None).await;
+
+        assert_eq!(empty.0, http::StatusCode::OK);
+        assert_eq!(empty.2["buckets"], serde_json::json!([]));
+
+        let mut tx = begin(db.db(), home).await;
+        let shared_file = Uuid::now_v7();
+        let shared = asset(&mut tx, &alice, shared_file, "2026-07-01 10:00:00").await;
+        let album_only = asset(&mut tx, &alice, Uuid::now_v7(), "2026-06-01 10:00:00").await;
+        let album = Uuid::now_v7();
+        let grant = |object: ObjectRef, relation: &str, subject: SubjectRef| {
+            TupleWrite::permanent(TupleKey::new(object, relation, subject))
+        };
+        let add = [
+            grant(
+                ObjectRef::new("files/file", shared_file),
+                "viewer",
+                account(&bob),
+            ),
+            grant(
+                ObjectRef::new("photos/album", album),
+                "owner",
+                account(&alice),
+            ),
+            grant(
+                ObjectRef::new("photos/album", album),
+                "viewer",
+                account(&bob),
+            ),
+            grant(
+                ObjectRef::new("photos/asset", album_only),
+                "in_album",
+                SubjectRef::new("photos/album", album),
+            ),
+        ];
+        engine().write(&mut tx, &alice, &add, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        let app = app(db.db(), bob);
+
+        let list = get(&app, "/timeline/buckets", None).await;
+
+        assert_eq!(list.0, http::StatusCode::OK);
+        let buckets = list.2["buckets"].as_array().unwrap();
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(buckets[0]["key"], "2026-07");
+        assert_eq!(buckets[0]["count"], 1);
+        for hidden in ["2026-06", "2026-05"] {
+            let month = get(&app, &format!("/timeline/buckets/{hidden}"), None).await;
+            assert_eq!(month.2["items"].as_array().unwrap().len(), 0, "{hidden}");
+        }
+        let month = get(&app, "/timeline/buckets/2026-07", None).await;
+        assert_eq!(month.0, http::StatusCode::OK);
+        let items = month.2["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], format!("stube:photos:asset:{shared}"));
+        let body = month.2.to_string();
+        assert!(!body.contains(&private.to_string()));
+        assert!(!body.contains(&album_only.to_string()));
+    }
+
+    #[tokio::test]
     async fn bucket_contents_are_ordered_and_compact() {
         let db = migrated().await;
         let home = household(db.db(), "Timeline").await;
