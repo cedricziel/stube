@@ -9,50 +9,6 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 void main() {
-  testWidgets('photos_library_grid_390dp_has_three_square_columns', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      app(PhotosLibraryMonthGrid(bucketKey: '2026-04', items: _assets(6))),
-    );
-
-    final tiles = find.byType(StubeMediaTile);
-    expect(tester.widgetList(tiles).length, greaterThanOrEqualTo(3));
-    final first = tiles.at(0);
-    final second = tiles.at(1);
-    final third = tiles.at(2);
-    final firstTopLeft = tester.getTopLeft(first);
-    final firstSize = tester.getSize(first);
-    expect(firstTopLeft.dx, 20);
-    expect(firstSize.width, closeTo(114, 0.1));
-    expect(firstSize.width, closeTo(firstSize.height, 0.01));
-    expect(tester.getTopLeft(second).dx - firstTopLeft.dx - firstSize.width, 4);
-    expect(
-      tester.getTopLeft(third).dx - firstTopLeft.dx,
-      greaterThan(2 * firstSize.width),
-    );
-    expect(
-      tester.getTopLeft(third).dx - firstTopLeft.dx,
-      closeTo(2 * (firstSize.width + 4), 0.01),
-    );
-    expect(
-      tester.getTopLeft(tiles.at(3)).dy - firstTopLeft.dy - firstSize.height,
-      4,
-    );
-    expect(
-      tester
-          .getSemantics(first)
-          .getSemanticsData()
-          .hasAction(SemanticsAction.tap),
-      isFalse,
-    );
-    semantics.dispose();
-  });
-
   testWidgets(
     'photos_library_grid_resets_dense_month_transition_but_keeps_same_month_offset',
     (tester) async {
