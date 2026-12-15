@@ -60,7 +60,7 @@ The app SHALL run a round on launch, foreground, account change, confirmed serve
 #### Scenario: Every caller reaches one terminal outcome
 
 - **WHEN** each of the six triggers sends against a fake server (row 7), and a joiner, a reuser and a trigger with nothing bound arrive around it
-- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded`, `identityChanged`, `unbound` or `storedServerChanged` if its round is replaced, its identity changes, it is unbound or the stored server is gone; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; none stays pending
+- **THEN** each sender performs one request and ends `succeeded` or `failed`, or `discarded` as `superseded`, `identityChanged`, `unbound` or `storedServerChanged` if its round is replaced, its identity changes, it is unbound or the stored server is gone; a joiner gets that round's own terminal result flagged `shared`, or `discarded` as `superseded`, `identityChanged` or `unbound` if the round ends first, and never another round's outcome; a reuser gets the reused result; row 1 is a no-op; every caller completes exactly once and none stays pending
 
 #### Scenario: Identity triggers start a clean generation
 
@@ -89,7 +89,7 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 #### Scenario: Supersede after the window
 
 - **WHEN** a manual retry joined a still-pending request at 1 second and a foreground arrives at 3 seconds, with no hold ahead (row 7)
-- **THEN** a second request is sent, the retry's caller completes as `superseded` at once and never receives either round's outcome, the first reply arriving late changes no state and writes no last-known value, and the second reply is applied
+- **THEN** a second request is sent, the retry's caller completes as `superseded` at once and never receives either round's outcome, each caller completes once, the first reply arriving late completes no one, changes no state, writes no last-known value and only records Retry-After, and the second reply is applied
 
 #### Scenario: Window boundary
 
@@ -173,7 +173,7 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 #### Scenario: No usable stored server
 
 - **WHEN** a bind, foreground or manual retry that does not join a round finds no stored server for the key or one that does not normalize to it (row 6), even with a hold ahead or a reusable success, or a foreground more than 2 seconds after an in-flight request finds it while manual-retry callers joined that request
-- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner complete `discarded(storedServerChanged)`, and its late reply is dropped, recording only Retry-After
+- **THEN** row 6 is tried before rows 3, 4 and 5: zero requests are sent, it ends `storedServerChanged` by the same path as at reply time, idle and unbound and never pending, nothing is offered, with no held marker and no earlier snapshot kept; an in-flight request is abandoned, the foreground, the original sender and every joiner complete `discarded(storedServerChanged)` (not `superseded`, which only a foreground reaching row 7 causes) synchronously within that trigger's turn, each exactly once, and the late reply completes no one and only records Retry-After
 
 #### Scenario: Preflight and registration are synchronous
 
