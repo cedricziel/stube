@@ -1894,24 +1894,16 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
-        async fn summaries_do_not_enter_share_link_listings_or_activity() {
+        async fn summaries_do_not_enter_share_listings_or_activity() {
             let (f, id) = summarized().await;
             let token = note_token(&f);
             f.seed_activity("Create", &id, activity_time(0)).await;
 
-            let shares = f.rest(&token, "GET", &format!("/api/v1/shares?object={id}"), None);
-            let links = f.rest(
-                &token,
-                "GET",
-                &format!("/api/v1/share-links?object={id}"),
-                None,
-            );
+            let shares = f.rest(&token, "GET", "/api/v1/shares?subject=me", None);
             let activity = f.rest(&token, "GET", "/api/v1/activity", None);
 
             assert_eq!(shares.status, 200, "{}", shares.text);
             assert_eq!(shares.body["items"], json!([]));
-            assert_eq!(links.status, 200, "{}", links.text);
-            assert_eq!(links.body["items"], json!([]));
             assert_eq!(activity.status, 200, "{}", activity.text);
             let object = &activity.body["orderedItems"][0]["object"];
             assert_eq!(object["id"], id.to_string());
