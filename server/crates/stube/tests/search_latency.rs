@@ -5,3 +5,5 @@
 
 #[path = "search_latency/stats.rs"]
 mod stats;
+#[path = "search_latency/seed.rs"]
+mod seed;
