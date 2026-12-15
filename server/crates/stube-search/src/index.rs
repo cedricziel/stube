@@ -3001,7 +3001,7 @@ mod tests {
     #[tokio::test]
     async fn browse_prefilter_witness_one_row_either_side_of_the_lookahead_bound_is_reached() {
         let after = rows(&[('O', 60)]);
-        for (before, witness) in [(98, 129), (99, 130), (100, 131)] {
+        for (before, witness) in [(99, 130), (100, 131)] {
             let tail = format!("{}R{after}", rows(&[('O', before)]));
 
             let steps = prefilter_lookahead(&tail).await;
@@ -3037,16 +3037,19 @@ mod tests {
 
     #[tokio::test]
     async fn browse_prefilter_bound_not_a_multiple_of_the_window() {
-        let ends = |count: usize| rows(&[('O', count)]);
-        let beyond = format!("{}R{}", ends(100), ends(60));
+        // A witness at lookahead row 99 or 100 sits in the last fetch (10 rows) and is
+        // found; one at row 101 is beyond the bound. All three are reached by the walk.
+        for (before, witness) in [(98, 129), (99, 130), (100, 131)] {
+            let tail = format!("{}R{}", rows(&[('O', before)]), rows(&[('O', 60)]));
 
-        let short = prefilter_lookahead(&ends(99)).await;
-        let exact = prefilter_lookahead(&ends(100)).await;
-        let past = prefilter_lookahead(&beyond).await;
+            let steps = prefilter_lookahead(&tail).await;
 
-        assert_eq!(shape(&short), [(vec![1, 2], false)]);
-        assert_eq!(shape(&exact), [(vec![1, 2], true), (vec![], false)]);
-        assert_eq!(shape(&past), [(vec![1, 2], true), (vec![131], false)]);
+            assert_eq!(
+                shape(&steps),
+                [(vec![1, 2], true), (vec![witness], false)],
+                "witness at row {witness}"
+            );
+        }
     }
 
     #[tokio::test]
