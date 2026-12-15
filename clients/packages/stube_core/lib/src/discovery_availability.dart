@@ -283,6 +283,7 @@ class _Round {
   final Uri key;
   final DateTime sentAt;
   final sender = Completer<DiscoveryResult>();
+  final joiners = <Completer<DiscoveryResult>>[];
   final abandonedSignal = Completer<void>();
   var abandoned = false;
   var inflight = true;
@@ -293,6 +294,9 @@ class _Round {
 /// Only the coordinator issues and compares the generation. A reply applies only to the identity,
 /// generation and request that started it.
 final class DiscoveryAvailability {
+  /// A foreground within this long of the latest round's send joins or reuses it.
+  static const coalesceWindow = Duration(seconds: 2);
+
   /// Creates a coordinator over [registry]; [storedLookup] and [clock] exist for tests.
   DiscoveryAvailability({
     required ServerRegistry registry,
@@ -371,7 +375,7 @@ final class DiscoveryAvailability {
     return _send(old, DiscoveryDiscard.identityChanged);
   }
 
-  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 6, 7).
+  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 2, 6, 7).
   Future<DiscoveryResult> refresh(DiscoveryTrigger trigger) {
     if (trigger != DiscoveryTrigger.foreground &&
         trigger != DiscoveryTrigger.manualRetry) {
@@ -380,11 +384,24 @@ final class DiscoveryAvailability {
     if (_identity == null) {
       return Future.value(_result(DiscoveryDiscard.unbound));
     }
-    final old = _detach();
-    if (!_stored(_identity!.origin)) {
-      return _unbound(old, DiscoveryDiscard.storedServerChanged);
+    final round = _round;
+    final foreground = trigger == DiscoveryTrigger.foreground;
+    final inWindow =
+        round != null && _clock().difference(round.sentAt) <= coalesceWindow;
+    if (round != null && round.inflight && (!foreground || inWindow)) {
+      return _join(round);
     }
-    return _send(old, DiscoveryDiscard.superseded);
+    if (!_stored(_identity!.origin)) {
+      return _unbound(_detach(), DiscoveryDiscard.storedServerChanged);
+    }
+    return _send(_detach(), DiscoveryDiscard.superseded);
+  }
+
+  /// Row 2: takes part in the round already in flight; its own terminal result, flagged joined.
+  Future<DiscoveryResult> _join(_Round round) {
+    final joiner = Completer<DiscoveryResult>();
+    round.joiners.add(joiner);
+    return joiner.future;
   }
 
   /// Unbinds on sign-out or a confirmed switch: idle, nothing offered or sent, the in-flight
@@ -433,10 +450,15 @@ final class DiscoveryAvailability {
   }
 
   void _discard(_Round? round, DiscoveryDiscard reason) {
-    if (round != null && !round.sender.isCompleted) {
-      round.sender.complete(
-        DiscoveryResult(_snapshot, round.generation, discardReason: reason),
-      );
+    if (round == null) {
+      return;
+    }
+    for (final caller in [round.sender, ...round.joiners]) {
+      if (!caller.isCompleted) {
+        caller.complete(
+          DiscoveryResult(_snapshot, round.generation, discardReason: reason),
+        );
+      }
     }
   }
 
@@ -514,5 +536,14 @@ final class DiscoveryAvailability {
     }
     _publish();
     round.sender.complete(_result());
+    for (final joiner in round.joiners) {
+      joiner.complete(
+        DiscoveryResult(
+          _snapshot,
+          round.generation,
+          shared: DiscoveryShared.joined,
+        ),
+      );
+    }
   }
 }

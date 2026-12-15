@@ -160,6 +160,21 @@ void main() {
       });
     });
 
+    test('decision_table_row_2_unbind_with_a_joined_manual_retry', () {
+      withRig((rig) {
+        final sender = rig.bind(hostX);
+        final retry = rig.refresh(_T.manualRetry);
+        unbind(rig);
+        expectUnbound(rig, sent: 1);
+        expect([sender.count, retry.count], [0, 0], reason: 'T(a)');
+        rig.flush();
+        for (final o in [sender, retry]) {
+          expect(o.count, 1);
+          expect(o.result!.discardReason, DiscoveryDiscard.unbound);
+        }
+      });
+    });
+
     test('decision_table_row_6_unbind', () {
       withRig((rig) {
         rig.respondOk();
@@ -211,5 +226,49 @@ void main() {
         expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
       });
     });
+  });
+
+  group('row 2', () {
+    // name, gap before the trigger, trigger, requests it sends, shared result.
+    final cells = <(String, int, Outcome Function(Rig), int, DiscoveryShared?)>[
+      (
+        'row_2_foreground',
+        1,
+        (r) => r.refresh(_T.foreground),
+        0,
+        DiscoveryShared.joined,
+      ),
+      (
+        'row_2_manual_retry',
+        10,
+        (r) => r.refresh(_T.manualRetry),
+        0,
+        DiscoveryShared.joined,
+      ),
+      ('row_2_bind', 1, _bind, 1, null),
+    ];
+    for (final (name, gap, act, sent, shared) in cells) {
+      test('decision_table_$name', () {
+        withRig((rig) {
+          rig.bind(hostX);
+          rig.advance(Duration(seconds: gap));
+          final requests = rig.requests;
+          final out = act(rig);
+          rig.flush();
+          expect(rig.requests - requests, sent);
+          if (sent == 1) {
+            expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+            rig.answerOk(1, hostX);
+          } else {
+            expect(out.count, 0, reason: 'a joiner waits for the round');
+            expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
+            rig.answerOk(0, hostX);
+          }
+          rig.flush();
+          expect(out.result!.shared, shared);
+          expect(out.result!.confirms, isTrue);
+        });
+      });
+    }
   });
 }
