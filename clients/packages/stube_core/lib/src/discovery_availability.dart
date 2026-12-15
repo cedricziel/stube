@@ -287,6 +287,8 @@ class _Round {
   final abandonedSignal = Completer<void>();
   var abandoned = false;
   var inflight = true;
+  DiscoveryFailureReason? failure;
+  var succeeded = false;
 }
 
 /// Keeps the active server's discovery capabilities current, bound to one identity.
@@ -375,7 +377,7 @@ final class DiscoveryAvailability {
     return _send(old, DiscoveryDiscard.identityChanged);
   }
 
-  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 2, 6, 7).
+  /// Runs a round for a foreground or a manual retry of the bound identity (rows 1, 2, 4, 5, 6, 7).
   Future<DiscoveryResult> refresh(DiscoveryTrigger trigger) {
     if (trigger != DiscoveryTrigger.foreground &&
         trigger != DiscoveryTrigger.manualRetry) {
@@ -393,6 +395,19 @@ final class DiscoveryAvailability {
     }
     if (!_stored(_identity!.origin)) {
       return _unbound(_detach(), DiscoveryDiscard.storedServerChanged);
+    }
+    if (foreground &&
+        inWindow &&
+        !round.inflight &&
+        (round.succeeded ||
+            round.failure != DiscoveryFailureReason.rateLimited)) {
+      return Future.value(
+        DiscoveryResult(
+          _snapshot,
+          _snapshot.generation,
+          shared: DiscoveryShared.reused,
+        ),
+      );
     }
     return _send(_detach(), DiscoveryDiscard.superseded);
   }
@@ -518,6 +533,7 @@ final class DiscoveryAvailability {
         _lastKnown[(id.origin, id.accountKey)] = capabilities;
         _status = DiscoveryStatus.succeeded;
         _confirmation = DiscoveryConfirmation(id, round.generation);
+        round.succeeded = true;
       case DiscoveryFetchFailed(
         reason: DiscoveryFailureReason.storedServerChanged,
       ):
@@ -530,9 +546,11 @@ final class DiscoveryAvailability {
         _status = DiscoveryStatus.failed;
         _failure = reason;
         _retryAt = retryAt;
+        round.failure = reason;
       case DiscoveryFetchSuperseded():
         _status = DiscoveryStatus.failed;
         _failure = DiscoveryFailureReason.unreachable;
+        round.failure = DiscoveryFailureReason.unreachable;
     }
     _publish();
     round.sender.complete(_result());

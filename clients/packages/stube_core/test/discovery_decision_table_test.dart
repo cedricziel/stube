@@ -228,45 +228,128 @@ void main() {
     });
   });
 
-  group('row 2', () {
-    // name, gap before the trigger, trigger, requests it sends, shared result.
-    final cells = <(String, int, Outcome Function(Rig), int, DiscoveryShared?)>[
-      (
-        'row_2_foreground',
-        1,
-        (r) => r.refresh(_T.foreground),
-        0,
-        DiscoveryShared.joined,
-      ),
-      (
-        'row_2_manual_retry',
-        10,
-        (r) => r.refresh(_T.manualRetry),
-        0,
-        DiscoveryShared.joined,
-      ),
-      ('row_2_bind', 1, _bind, 1, null),
-    ];
-    for (final (name, gap, act, sent, shared) in cells) {
+  group('rows 2, 4 and 5', () {
+    void inFlight(Rig rig) => rig.bind(hostX);
+    void succeededAtZero(Rig rig) {
+      rig.bind(hostX);
+      rig.answerOk(0, hostX);
+      rig.flush();
+    }
+
+    void failedAtZero(Rig rig) {
+      rig.bind(hostX);
+      rig.answer(0, 500);
+      rig.flush();
+    }
+
+    // name, state before, gap before the trigger, trigger, requests it sends, shared result.
+    final cells =
+        <
+          (
+            String,
+            void Function(Rig),
+            int,
+            Outcome Function(Rig),
+            int,
+            DiscoveryShared?,
+          )
+        >[
+          (
+            'row_2_foreground',
+            inFlight,
+            1,
+            (r) => r.refresh(_T.foreground),
+            0,
+            DiscoveryShared.joined,
+          ),
+          (
+            'row_2_manual_retry',
+            inFlight,
+            10,
+            (r) => r.refresh(_T.manualRetry),
+            0,
+            DiscoveryShared.joined,
+          ),
+          ('row_2_bind', inFlight, 1, _bind, 1, null),
+          (
+            'row_4_foreground',
+            succeededAtZero,
+            1,
+            (r) => r.refresh(_T.foreground),
+            0,
+            DiscoveryShared.reused,
+          ),
+          (
+            'row_4_manual_retry',
+            succeededAtZero,
+            1,
+            (r) => r.refresh(_T.manualRetry),
+            1,
+            null,
+          ),
+          ('row_4_bind', succeededAtZero, 1, _bind, 1, null),
+          (
+            'row_5_foreground',
+            failedAtZero,
+            1,
+            (r) => r.refresh(_T.foreground),
+            0,
+            DiscoveryShared.reused,
+          ),
+          (
+            'row_5_manual_retry',
+            failedAtZero,
+            1,
+            (r) => r.refresh(_T.manualRetry),
+            1,
+            null,
+          ),
+          ('row_5_bind', failedAtZero, 1, _bind, 1, null),
+        ];
+    for (final (name, before, gap, act, sent, shared) in cells) {
       test('decision_table_$name', () {
         withRig((rig) {
-          rig.bind(hostX);
+          before(rig);
           rig.advance(Duration(seconds: gap));
+          final held = rig.held.length;
           final requests = rig.requests;
           final out = act(rig);
           rig.flush();
           expect(rig.requests - requests, sent);
           if (sent == 1) {
             expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
-            rig.answerOk(1, hostX);
-          } else {
+            rig.answerOk(held, hostX);
+            rig.flush();
+            expect(out.result!.confirms, isTrue);
+            expect(out.result!.shared, isNull);
+          } else if (shared == DiscoveryShared.joined) {
             expect(out.count, 0, reason: 'a joiner waits for the round');
             expect(rig.availability.snapshot.status, DiscoveryStatus.pending);
-            rig.answerOk(0, hostX);
+            rig.answerOk(held - 1, hostX);
+            rig.flush();
+            expect(out.result!.shared, shared);
+            expect(out.result!.confirms, isTrue);
+          } else {
+            expect(out.result!.shared, shared);
+            expect(out.result!.discarded, isFalse);
+            final ok = name.startsWith('row_4');
+            expect(out.result!.confirms, ok);
+            expect(
+              rig.availability.snapshot.status,
+              ok ? DiscoveryStatus.succeeded : DiscoveryStatus.failed,
+            );
           }
-          rig.flush();
-          expect(out.result!.shared, shared);
-          expect(out.result!.confirms, isTrue);
+        });
+      });
+    }
+
+    for (final (row, before) in [('4', succeededAtZero), ('5', failedAtZero)]) {
+      test('decision_table_row_${row}_unbind', () {
+        withRig((rig) {
+          before(rig);
+          rig.availability.unbind(reason: DiscoveryUnbind.signOut);
+          expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+          expect(rig.requests, 1);
         });
       });
     }
