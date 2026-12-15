@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/photos_library_screen.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -90,17 +91,317 @@ class _CountingNavigatorObserver extends NavigatorObserver {
 }
 
 void main() {
-  testWidgets('signed_in_default_has_no_library_placeholder', (tester) async {
-    platform(TargetPlatform.android);
-    final fixture = await _phone(tester);
-    final client = MockClient((_) async => http.Response('{}', 404));
-    await _start(tester, fixture, client);
+  testWidgets(
+    'signed_in_default_loads_unalbumed_library_and_refreshes_on_return',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final fixture = await _phone(tester);
+      const julyAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneAsset =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      final requests = <http.Request>[];
+      var indexReads = 0;
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.url.path == '/api/photos/v1/timeline/buckets') {
+          indexReads++;
+          return http.Response(
+            jsonEncode({
+              'buckets': [
+                {'count': 1, 'etag': 'july', 'key': '2026-07'},
+                {'count': 1, 'etag': 'june', 'key': '2026-06'},
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.startsWith('/api/photos/v1/timeline/buckets/')) {
+          final key = request.url.pathSegments.last;
+          final id = key == '2026-07' ? julyAsset : juneAsset;
+          return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'archived': false,
+                  'favourite': false,
+                  'has_motion': false,
+                  'id': id,
+                  'kind': 'photo',
+                  'taken_local': '$key-05T23:30:00',
+                  'thumb_v': 'v1',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.endsWith('/thumbnail/thumb')) {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unavailable',
+              'title': 'Try again',
+              'status': 503,
+            }),
+            503,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
+        if (request.url.path == '/api/photos/v1/albums') {
+          return http.Response(
+            jsonEncode({'items': <Object>[], 'next_cursor': null}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      await _start(tester, fixture, client);
 
-    expect(find.text('Signed in as Alex'), findsOneWidget);
-    expect(find.byType(PhotosLibraryNavigation), findsNothing);
-    expect(find.text('Library for Alex'), findsNothing);
+      await settle(
+        tester,
+        done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      );
+      expect(find.byType(PhotosLibraryNavigation), findsOneWidget);
+      expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+      expect(
+        tester
+            .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+            .any((tile) => tile.item.id == julyAsset),
+        isTrue,
+        reason: 'timeline items include assets that are not in an album',
+      );
+      expect(indexReads, 1);
+      expect(
+        requests.where((request) => request.url.path.endsWith('/albums')),
+        isEmpty,
+        reason: 'Library loads independently of the Albums destination',
+      );
+
+      final older = find.byKey(
+        const ValueKey<String>('photos-library-older-action'),
+      );
+      await tester.tap(older);
+      await settle(
+        tester,
+        done: () => tester
+            .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+            .any((tile) => tile.item.id == juneAsset),
+      );
+      expect(indexReads, 1);
+      expect(find.text('June 2026'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bea on $_secondServer'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(indexReads, 1, reason: 'account-picker rebuilds are not returns');
+
+      await _selectDestination(tester, 'Albums');
+      await tester.tap(find.text('Load albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('No albums yet'), findsOneWidget);
+      expect(indexReads, 1, reason: 'opening Albums does not refresh Library');
+
+      await _selectDestination(tester, 'Library');
+      await settle(tester, done: () => indexReads == 2);
+      expect(indexReads, 2, reason: 'returning to Library revalidates once');
+      expect(
+        requests.every(
+          (request) =>
+              request.headers['authorization'] == 'Bearer $accessToken',
+        ),
+        isTrue,
+        reason: 'all Photos surfaces use the active session and shared client',
+      );
+      expect(find.text('Library for Alex'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets('signed_in_library_genuine_empty_index_shows_empty_state', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    _size(tester);
+    final fixture = await _phone(tester);
+    var indexReads = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/timeline/buckets') {
+        indexReads++;
+        return http.Response(
+          jsonEncode({'buckets': <Object>[]}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    late _Sessions appSessions;
+    await _start(
+      tester,
+      fixture,
+      client,
+      onSessions: (sessions) => appSessions = sessions,
+    );
+    await settle(
+      tester,
+      done: () => find.text('No photos yet').evaluate().isNotEmpty,
+    );
+
+    expect(indexReads, 1);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(appSessions.signOutCalls, 0);
     client.close();
   });
+
+  testWidgets('signed_in_library_401_does_not_sign_out_owner_albums', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    _size(tester);
+    final fixture = await _phone(tester);
+    late _Sessions appSessions;
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/timeline/buckets') {
+        return http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:unauthenticated',
+            'title': 'Sign in required',
+            'status': 401,
+          }),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      if (request.url.path == '/api/photos/v1/albums') {
+        return http.Response(
+          jsonEncode({'items': <Object>[], 'next_cursor': null}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    await _start(
+      tester,
+      fixture,
+      client,
+      onSessions: (sessions) => appSessions = sessions,
+    );
+    await settle(
+      tester,
+      done: () => find
+          .text('Sign in again to view your library.')
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.byType(PhotosLibraryNavigation), findsOneWidget);
+    expect(appSessions.signOutCalls, 0);
+    await _selectDestination(tester, 'Albums');
+    await tester.tap(find.text('Load albums'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No albums yet'), findsOneWidget);
+    expect(appSessions.signOutCalls, 0);
+    client.close();
+  });
+
+  testWidgets(
+    'signed_in_library_discards_held_old_account_index_after_switch',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final fixture = await _phone(tester);
+      final heldAlexIndex = Completer<http.Response>();
+      final alexIndexStarted = Completer<void>();
+      var alexMonthReads = 0;
+      var beaIndexReads = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/timeline/buckets' &&
+            request.url.host == fixture.alex.server.origin.host) {
+          alexIndexStarted.complete();
+          return heldAlexIndex.future;
+        }
+        if (request.url.path == '/api/photos/v1/timeline/buckets' &&
+            request.url.host == fixture.bea.server.origin.host) {
+          beaIndexReads++;
+          return http.Response(
+            jsonEncode({'buckets': <Object>[]}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path.startsWith('/api/photos/v1/timeline/buckets/') &&
+            request.url.host == fixture.alex.server.origin.host) {
+          alexMonthReads++;
+          return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'archived': false,
+                  'favourite': false,
+                  'has_motion': false,
+                  'id':
+                      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+                  'kind': 'photo',
+                  'taken_local': '2026-07-05T23:30:00',
+                  'thumb_v': 'v1',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      await _start(tester, fixture, client);
+      await tester.runAsync(
+        () => alexIndexStarted.future.timeout(const Duration(seconds: 2)),
+      );
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await settle(
+        tester,
+        done: () =>
+            beaIndexReads == 1 &&
+            find.text('No photos yet').evaluate().isNotEmpty,
+      );
+      expect(find.text('B'), findsOneWidget);
+
+      heldAlexIndex.complete(
+        http.Response(
+          jsonEncode({
+            'buckets': [
+              {'count': 1, 'etag': 'old', 'key': '2026-07'},
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('No photos yet'), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(alexMonthReads, 0);
+      expect(beaIndexReads, 1);
+      expect(find.textContaining('Signed out'), findsNothing);
+      client.close();
+    },
+  );
 
   testWidgets(
     'signed_in_navigation_retains_album_cursor_contents_and_scroll_offset',
@@ -969,7 +1270,8 @@ Future<void> _start(
     tester,
     done: () =>
         find.text('Signed in as Alex').evaluate().isNotEmpty ||
-        find.text('Library for Alex').evaluate().isNotEmpty,
+        find.text('Library for Alex').evaluate().isNotEmpty ||
+        find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
   );
 }
 

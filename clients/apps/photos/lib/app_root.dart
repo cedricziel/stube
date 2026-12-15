@@ -10,6 +10,9 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'photos_library_month_loader.dart';
+import 'photos_library_screen.dart';
+import 'photos_library_thumbnail_loader.dart';
 import 'server_connect_screen.dart';
 import 'server_switch_dialog.dart';
 import 'sign_in_panel.dart';
@@ -252,6 +255,10 @@ class AppRootState extends State<AppRoot> {
   set _page(_Page page) {
     if (page is _SignedIn) {
       _draft = '';
+      if (!identical(_libraryRefreshSession, page.session)) {
+        _libraryRefreshSession = page.session;
+        _libraryRefreshRequest = 0;
+      }
     }
     _shown = page;
   }
@@ -278,6 +285,8 @@ class AppRootState extends State<AppRoot> {
   bool _saving = false;
   AccountSession? _pendingAuthenticationFailure;
   final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
+  AccountSession? _libraryRefreshSession;
+  var _libraryRefreshRequest = 0;
 
   /// The one browser sign-in at a time. Reaching its commit point holds every competing action
   /// ([_saving]) until the sign-in is kept.
@@ -1383,6 +1392,52 @@ class AppRootState extends State<AppRoot> {
       _page is _SignedIn &&
       isCurrentSignOutSession(session, (_page as _SignedIn).session);
 
+  int _libraryRefreshRequestFor(AccountSession session) =>
+      identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
+
+  void _onLibraryReturned(AccountSession session) {
+    if (!_isActiveSession(session)) return;
+    setState(() {
+      if (!identical(_libraryRefreshSession, session)) {
+        _libraryRefreshSession = session;
+        _libraryRefreshRequest = 0;
+      }
+      _libraryRefreshRequest++;
+    });
+  }
+
+  Widget _buildLibraryContent(AccountSession session) {
+    final libraryClient = PhotosLibraryClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => _isActiveSession(session),
+      refreshGeneration: () => _libraryRefreshRequestFor(session),
+    );
+    return PhotosLibraryScreen(
+      session: session,
+      createLoader: (activeSession) => PhotosLibraryMonthLoader(
+        readBuckets: libraryClient.listTimelineBuckets,
+        readMonth: (key) => libraryClient.getTimelineBucket(key: key),
+        isSessionCurrent: () =>
+            identical(activeSession, session) && _isActiveSession(session),
+        refreshGeneration: () => _libraryRefreshRequestFor(session),
+      ),
+      isSessionActive: _isActiveSession,
+      createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
+        accountKey: activeSession.record.accountId,
+        fetch: ({required assetId, required thumbV, required transfer}) =>
+            libraryClient.getAssetThumbnail(
+              assetId: assetId,
+              thumbV: thumbV,
+              transfer: transfer,
+            ),
+        now: widget.now,
+      ),
+      now: widget.now,
+      refreshRequest: _libraryRefreshRequestFor(session),
+    );
+  }
+
   /// Confirms the still-active session, persists its safe next route, then delegates all
   /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
   Future<void> _authenticationFailure(AccountSession session) =>
@@ -1787,7 +1842,9 @@ class AppRootState extends State<AppRoot> {
           notice: notice,
           accountChoices: accountChoices,
           busy: _saving,
-          libraryContentBuilder: widget.libraryContentBuilder,
+          libraryContentBuilder:
+              widget.libraryContentBuilder ?? _buildLibraryContent,
+          onLibraryReturned: _onLibraryReturned,
         ),
     };
   }

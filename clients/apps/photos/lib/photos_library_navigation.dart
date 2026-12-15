@@ -13,6 +13,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     required this.albums,
     required this.accountName,
     required this.onAccount,
+    this.onLibraryReturned,
     this.notice,
     super.key,
   });
@@ -29,6 +30,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Opens the existing account-selection surface.
   final VoidCallback onAccount;
 
+  /// Runs only when the person switches from Albums back to Library.
+  final VoidCallback? onLibraryReturned;
+
   /// One account-scoped AppRoot notice, announced once as a live region.
   final String? notice;
 
@@ -43,6 +47,13 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _libraryController = ScrollController();
   final _albumsController = ScrollController();
   int _current = 0;
+
+  void _selectDestination(int index) {
+    if (index == _current) return;
+    final returningToLibrary = _current == 1 && index == 0;
+    setState(() => _current = index);
+    if (returningToLibrary) widget.onLibraryReturned?.call();
+  }
 
   Widget _slot(PageStorageBucket bucket, String key, Widget child) =>
       PageStorage(
@@ -86,7 +97,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       controller: _current == 0 ? _libraryController : _albumsController,
       child: StubeScaffold(
         current: _current,
-        onSelected: (index) => setState(() => _current = index),
+        onSelected: _selectDestination,
         destinations: <StubeDestination>[
           StubeDestination(
             label: 'Library',
