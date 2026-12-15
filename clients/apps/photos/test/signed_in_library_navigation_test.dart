@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 
@@ -61,6 +65,15 @@ class _Sessions extends AccountSessions {
           if (session.record.accountKey == accountKey) session,
       ],
     );
+  }
+}
+
+class _CountingNavigatorObserver extends NavigatorObserver {
+  var pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushes++;
   }
 }
 
@@ -488,6 +501,290 @@ void main() {
       client.close();
     },
   );
+
+  testWidgets(
+    'hidden_album_auth_expiry_dismisses_pending_signout_confirmation',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final albumResponse = Completer<http.Response>();
+      final albumStarted = Completer<void>();
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/photos/v1/albums') {
+          albumStarted.complete();
+          return albumResponse.future;
+        }
+        if (request.url.path == '/oauth/token') {
+          return http.Response(
+            jsonEncode({'error': 'invalid_grant'}),
+            400,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final fixture = await _phone(tester, tokenClient: client);
+      late _Sessions appSessions;
+      await _start(
+        tester,
+        fixture,
+        client,
+        libraryContentBuilder: _library,
+        onSessions: (sessions) => appSessions = sessions,
+      );
+
+      await _selectDestination(tester, 'Albums');
+      await tester.tap(find.text('Load albums'));
+      await tester.pump();
+      expect(albumStarted.isCompleted, isTrue);
+      await _selectDestination(tester, 'Library');
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('photos-account-picker')),
+          matching: find.text('Sign out'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      final staleConfirmation = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
+          .onPressed!;
+
+      albumResponse.complete(
+        http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:unauthenticated',
+            'title': 'Sign in required',
+            'status': 401,
+          }),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        ),
+      );
+      await settle(
+        tester,
+        done: () => find.textContaining('Signed out').evaluate().isNotEmpty,
+      );
+
+      expect(appSessions.signOutCalls, 1);
+      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.textContaining('Signed out'), findsOneWidget);
+      staleConfirmation();
+      await tester.pumpAndSettle();
+      expect(appSessions.signOutCalls, 1);
+      expect(find.textContaining('Signed out'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'saved_signedin_launch_callbacks_are_bound_to_rendered_session_and_lifetime',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final fixture = await _phone(tester);
+      final observer = _CountingNavigatorObserver();
+      var activeSession = fixture.alex;
+      var showScreen = true;
+      var composeLibrary = true;
+      var signOutCalls = 0;
+      var choiceCalls = 0;
+      StateSetter? setHost;
+      final client = MockClient((_) async => http.Response('{}', 404));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          navigatorObservers: [observer],
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              setHost = setState;
+              if (!showScreen) return const SizedBox.shrink();
+              return SignedInScreen(
+                session: activeSession,
+                httpClient: client,
+                isSessionActive: (session) => identical(session, activeSession),
+                onAuthenticationFailure: (_) async {},
+                onSignOut: (_) async {
+                  signOutCalls++;
+                },
+                accountChoices: [
+                  (
+                    accountKey: fixture.bea.record.accountKey,
+                    label: 'Bea on $_secondServer',
+                    explanation: 'A separate server',
+                    onSelected: () => choiceCalls++,
+                  ),
+                ],
+                libraryContentBuilder: composeLibrary ? _library : null,
+              );
+            },
+          ),
+        ),
+      );
+      final stateBeforeReplacement = tester.state(find.byType(SignedInScreen));
+      final staleAccountLaunch = tester
+          .widget<IconButton>(find.byType(IconButton))
+          .onPressed!;
+
+      setHost!(() => activeSession = fixture.bea);
+      await tester.pumpAndSettle();
+      expect(
+        identical(
+          tester.state(find.byType(SignedInScreen)),
+          stateBeforeReplacement,
+        ),
+        isTrue,
+      );
+      final routesBeforeStaleLaunch = observer.pushes;
+      staleAccountLaunch();
+      await tester.pumpAndSettle();
+      expect(observer.pushes, routesBeforeStaleLaunch);
+      expect(
+        find.byKey(const ValueKey<String>('photos-account-picker')),
+        findsNothing,
+      );
+
+      setHost!(() => composeLibrary = false);
+      await tester.pumpAndSettle();
+      final staleSwitchLaunch = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Switch account'))
+          .onPressed!;
+      final staleInlineSignOut = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed!;
+      staleInlineSignOut();
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      final staleConfirmation = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
+          .onPressed!;
+      final routesWithConfirmation = observer.pushes;
+
+      setHost!(() => showScreen = false);
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(
+        tester.state<NavigatorState>(find.byType(Navigator)).mounted,
+        isTrue,
+      );
+
+      expect(staleAccountLaunch, returnsNormally);
+      expect(staleSwitchLaunch, returnsNormally);
+      expect(staleInlineSignOut, returnsNormally);
+      expect(staleConfirmation, returnsNormally);
+      await tester.pumpAndSettle();
+      expect(observer.pushes, routesWithConfirmation);
+      expect(signOutCalls, 0);
+      expect(choiceCalls, 0);
+      expect(tester.takeException(), isNull);
+      client.close();
+    },
+  );
+
+  testWidgets('desktop_page_down_from_account_targets_real_owner_album_list', (
+    tester,
+  ) async {
+    platform(TargetPlatform.windows);
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final fixture = await _phone(tester);
+    final albums = [
+      for (var index = 0; index < 40; index++)
+        {
+          'count': 0,
+          'description': '',
+          'id':
+              '00000000-0000-7000-8000-${(index + 100).toRadixString(16).padLeft(12, '0')}',
+          'role': 'owner',
+          'shared': false,
+          'title': 'Desktop album $index',
+          'updated_at': '2026-01-01T00:00:00Z',
+        },
+    ];
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/photos/v1/albums') {
+        return http.Response(
+          jsonEncode({'items': albums, 'next_cursor': null}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInScreen(
+          session: fixture.alex,
+          httpClient: client,
+          isSessionActive: (_) => true,
+          onAuthenticationFailure: (_) async {},
+          retryDeadline: (_) => null,
+          onRetryAfter: (_, _) {},
+          libraryContentBuilder: _library,
+        ),
+      ),
+    );
+    final libraryScroll = find.descendant(
+      of: find.byKey(const ValueKey<String>('photos-library-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(libraryScroll, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    final libraryOffset = tester
+        .state<ScrollableState>(libraryScroll)
+        .position
+        .pixels;
+    final libraryPosition = tester
+        .state<ScrollableState>(libraryScroll)
+        .position;
+    expect(libraryOffset, greaterThan(0));
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.text('Albums'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Load albums'));
+    await tester.pumpAndSettle();
+    expect(find.text('Desktop album 39'), findsOneWidget);
+    final albumScroll = find.descendant(
+      of: find.byKey(const ValueKey<String>('owner-albums-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    expect(albumScroll, findsOneWidget);
+
+    final account = find.byTooltip('Account');
+    for (var index = 0; index < 20; index++) {
+      if (tester.getSemantics(account).flagsCollection.isFocused ==
+          Tristate.isTrue) {
+        break;
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(
+      tester.getSemantics(account).flagsCollection.isFocused,
+      Tristate.isTrue,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.state<ScrollableState>(albumScroll).position.pixels,
+      greaterThan(0),
+    );
+    expect(libraryPosition.pixels, libraryOffset);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+    client.close();
+  });
 }
 
 Future<_AppFixture> _phone(

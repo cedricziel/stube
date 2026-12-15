@@ -180,6 +180,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final renderedSession = session;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final name = session.record.name?.trim();
@@ -206,10 +207,11 @@ class _SignedInScreenState extends State<SignedInScreen> {
           library: buildLibrary(session),
           albums: SingleChildScrollView(
             key: const ValueKey<String>('owner-albums-scroll'),
+            primary: true,
             child: ownerAlbums,
           ),
           accountName: name ?? '',
-          onAccount: () => _pickAccount(context),
+          onAccount: () => _pickAccount(context, renderedSession),
           notice: notice,
         );
       }
@@ -235,7 +237,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
                 SizedBox(height: tokens.space4),
                 if (accountChoices.isNotEmpty) ...<Widget>[
                   TextButton(
-                    onPressed: busy ? null : () => _pickAccount(context),
+                    onPressed: busy
+                        ? null
+                        : () => _pickAccount(context, renderedSession),
                     style: touchTarget(),
                     child: const Text('Switch account'),
                   ),
@@ -244,7 +248,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                 TextButton(
                   onPressed: busy || onSignOut == null
                       ? null
-                      : () => _confirmSignOut(session),
+                      : () => _confirmSignOut(renderedSession),
                   style: touchTarget(),
                   child: const Text('Sign out'),
                 ),
@@ -329,22 +333,28 @@ class _SignedInScreenState extends State<SignedInScreen> {
     _signOutNavigator = navigator;
     _signOutSession = capturedSession;
     final confirmed = await navigator.push<bool>(route);
+    if (!mounted) return;
     final stillOwned =
         identical(_signOutConfirmationRoute, route) &&
         identical(_signOutSession, capturedSession);
-    if (stillOwned) {
-      _signOutConfirmationRoute = null;
-      _signOutNavigator = null;
-      _signOutSession = null;
+    if (!stillOwned) return;
+    if (!_isCurrentSession(capturedSession)) {
+      _scheduleDismissOwnedRoutes();
+      return;
     }
-    final signOut = onSignOut;
-    if (confirmed == true &&
-        stillOwned &&
-        _isCurrentSession(capturedSession) &&
-        !busy &&
-        signOut != null) {
+    final signOut = widget.onSignOut;
+    final isBusy = widget.busy;
+    _clearSignOutConfirmation(route);
+    if (confirmed == true && !isBusy && signOut != null) {
       await signOut(capturedSession);
     }
+  }
+
+  void _clearSignOutConfirmation(DialogRoute<bool> route) {
+    if (!identical(_signOutConfirmationRoute, route)) return;
+    _signOutConfirmationRoute = null;
+    _signOutNavigator = null;
+    _signOutSession = null;
   }
 
   void _completeSignOutConfirmation(
@@ -360,14 +370,12 @@ class _SignedInScreenState extends State<SignedInScreen> {
     }
   }
 
-  void _pickAccount(BuildContext screenContext) {
-    final capturedSession = session;
-    if (!screenContext.mounted ||
-        !_isCurrentSession(capturedSession) ||
-        busy ||
-        _accountPickerRoute != null) {
-      return;
-    }
+  void _pickAccount(
+    BuildContext screenContext,
+    AccountSession capturedSession,
+  ) {
+    if (!_isCurrentSession(capturedSession)) return;
+    if (!screenContext.mounted || busy || _accountPickerRoute != null) return;
     final navigator = Navigator.of(screenContext);
     final localizations = MaterialLocalizations.of(screenContext);
     late final ModalBottomSheetRoute<void> route;
