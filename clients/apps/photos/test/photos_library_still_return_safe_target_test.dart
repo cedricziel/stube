@@ -743,6 +743,15 @@ void main() {
         }) async {
           rig.tileNode(from).requestFocus();
           await tester.pump();
+          expect(
+            rig.tileNode(from).hasPrimaryFocus,
+            isTrue,
+            reason:
+                '$label: ${replaced ? 'replacement' : 'initial'} scope, '
+                'tile ${from.id} must hold focus before ${k.keyLabel}'
+                '${shift ? ' with Shift' : ''}; '
+                'primaryFocus is ${FocusManager.instance.primaryFocus}',
+          );
           await key(tester, k, shift: shift);
           return FocusManager.instance.primaryFocus;
         }
