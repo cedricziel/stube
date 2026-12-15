@@ -423,6 +423,75 @@ void main() {
       }
     });
 
+    /// Search and faces last known; the next success offers search only.
+    void searchAndFacesThenSearchAtZero(Rig rig) {
+      rig.bind(hostX);
+      rig.answerOk(0, hostX, {..._search, 'faces': <String, Object?>{}});
+      rig.flush();
+      rig.advance(const Duration(seconds: 5));
+      rig.refresh(_T.foreground);
+      rig.answerOk(1, hostX, _search);
+      rig.flush();
+    }
+
+    void expectOnlySearchOfferedAndConfirmed(Rig rig) {
+      final snapshot = rig.availability.snapshot;
+      final search = snapshot.capability('search');
+      expect([search.offered, search.confirmed], [true, true]);
+      for (final name in ['faces', 'photos']) {
+        final c = snapshot.capability(name);
+        expect(
+          [c.offered, c.confirmed],
+          [false, false],
+          reason: '$name was never confirmed by this round',
+        );
+      }
+    }
+
+    test('a_reused_success_offers_only_what_it_confirmed_and_at_exactly_2000_ms_a_returning_user_sees_search_offered_and_confirmed_and_nothing_unconfirmed_newly_offered', () {
+      withRig((rig) {
+        searchAndFacesThenSearchAtZero(rig);
+        expectOnlySearchOfferedAndConfirmed(rig);
+        final before = rig.availability.snapshot;
+        rig.advance(const Duration(milliseconds: 2000));
+        final fg = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(rig.requests, 2, reason: 'reused, nothing sent');
+        expect(fg.result!.shared, DiscoveryShared.reused);
+        expect(fg.result!.confirms, isTrue);
+        expectOnlySearchOfferedAndConfirmed(rig);
+        expect(identical(rig.availability.snapshot, before), isTrue);
+      });
+    });
+
+    test('a_joined_round_leaves_the_snapshot_pending_offers_only_what_was_last_known_and_confirms_nothing_until_it_ends', () {
+      withRig((rig) {
+        rig.bind(hostX);
+        rig.answerOk(0, hostX, {..._search, 'faces': <String, Object?>{}});
+        rig.flush();
+        rig.advance(const Duration(seconds: 5));
+        rig.refresh(_T.foreground);
+        rig.advance(const Duration(milliseconds: 500));
+        final pending = rig.availability.snapshot;
+        final joined = rig.refresh(_T.foreground);
+        rig.flush();
+        expect(rig.requests, 2);
+        expect(joined.count, 0);
+        expect(identical(rig.availability.snapshot, pending), isTrue);
+        expect(pending.status, DiscoveryStatus.pending);
+        for (final name in ['search', 'faces']) {
+          final c = pending.capability(name);
+          expect([c.offered, c.confirmed], [true, false], reason: name);
+        }
+        expect(pending.capability('photos').offered, isFalse);
+        rig.answerOk(1, hostX, _search);
+        rig.flush();
+        expect(joined.result!.shared, DiscoveryShared.joined);
+        expect(joined.result!.confirms, isTrue);
+        expectOnlySearchOfferedAndConfirmed(rig);
+      });
+    });
+
     test('a_finished_429_is_never_reused_so_a_foreground_inside_the_window_sends_a_new_request', () {
       withRig((rig) {
         rig.bind(hostX);
