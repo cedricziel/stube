@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RendererBinding;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
-import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/semantics.dart' show SemanticsNode, SemanticsService;
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -444,6 +446,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final moment = covering == null || identical(covering, route)
         ? routeGone
         : covering.popped;
+    // The Navigator tells the screen reader to return to the node it recorded
+    // for this route, a tile, once the route above it is popped and disposed.
+    // Before then, point that record at the heading, the route's own target.
+    final popped = covering == null || identical(covering, route)
+        ? route.popped
+        : covering.popped;
+    unawaited(
+      popped.then<void>(
+        (_) => WidgetsBinding.instance
+          ..addPostFrameCallback((_) => _redirectScreenReaderRestore())
+          ..ensureVisualUpdate(),
+      ),
+    );
     unawaited(
       moment.then<void>(
         (_) => WidgetsBinding.instance
@@ -451,6 +466,51 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ..ensureVisualUpdate(),
       ),
     );
+  }
+
+  /// Records the heading as the screen reader's restore target. The Navigator
+  /// keeps one for the route it is about to uncover and reads it when the route
+  /// above is disposed; it records into the topmost present route, which is
+  /// this one only once the pop above has run.
+  void _redirectScreenReaderRestore([int frame = 0]) {
+    if (!mounted ||
+        _disposedForPreview ||
+        !_isCurrentSession() ||
+        !_monthBodyShown ||
+        _reauthenticationRequired ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final id = _headingSemanticsId();
+    if (id != null) {
+      ServicesBinding.instance.accessibilityFocus.value = id;
+    } else if (frame < 6) {
+      // The covered Library's semantics return a frame after the pop.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => _redirectScreenReaderRestore(frame + 1))
+        ..ensureVisualUpdate();
+    }
+  }
+
+  int? _headingSemanticsId() {
+    final viewId = View.of(context).viewId;
+    for (final view in RendererBinding.instance.renderViews) {
+      if (view.flutterView.viewId != viewId) continue;
+      int? found;
+      bool visit(SemanticsNode node) {
+        if (node.identifier == 'photos-library-month-heading') {
+          found = node.id;
+          return false;
+        }
+        node.visitChildren(visit);
+        return found == null;
+      }
+
+      final root = view.owner?.semanticsOwner?.rootSemanticsNode;
+      if (root != null) visit(root);
+      return found;
+    }
+    return null;
   }
 
   void _focusSafeTarget([int frame = 0]) {

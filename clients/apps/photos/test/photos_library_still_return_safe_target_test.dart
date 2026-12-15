@@ -1352,4 +1352,83 @@ void main() {
       expect(rig.said(), isEmpty, reason: 'nothing is announced either');
     },
   );
+
+  testWidgets(
+    'photos_library_still_screen_reader_restoration_never_targets_a_stale_tile',
+    (tester) async {
+      final tileIds = <int>{};
+      for (final target in [TargetPlatform.iOS, TargetPlatform.android]) {
+        for (final flow in ['back', 'denial', 'cover']) {
+          final label = '$target $flow';
+          platform(target);
+          final semantics = tester.ensureSemantics();
+          final rig = _Rig(tester);
+          await rig.mount(await rig.session('reader'));
+          await tester.pump();
+          int idOf(Finder f) => tester.getSemantics(f).id;
+          tileIds
+            ..clear()
+            ..addAll([
+              for (final t in [_a, _b, _c]) idOf(rig.tile(t)),
+            ]);
+          final sent = <int?>[];
+          tester.binding.defaultBinaryMessenger
+              .setMockDecodedMessageHandler<dynamic>(
+                SystemChannels.accessibility,
+                (message) async {
+                  if (message case {'type': 'focus'}) {
+                    sent.add(message['nodeId'] as int?);
+                  }
+                  return null;
+                },
+              );
+          // The platform reports that the screen reader is on tile A.
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            SystemChannels.accessibility.name,
+            SystemChannels.accessibility.codec.encodeMessage(<String, Object?>{
+              'type': 'didGainFocus',
+              'nodeId': idOf(rig.tile(_a)),
+            }),
+            (_) {},
+          );
+          await rig.open(_a, moved: true);
+          if (flow == 'cover') await rig.cover('c1');
+          if (flow == 'back') {
+            rig.navigator.currentState!.pop();
+          } else {
+            rig.client.fail(rig.current, _forbidden, 403);
+          }
+          await rig.untilClosed();
+          if (flow == 'cover') await rig.uncover('c1');
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pumpAndSettle();
+          if (flow == 'back') {
+            expect(
+              sent,
+              contains(idOf(rig.tile(_a))),
+              reason: '$label: control',
+            );
+          } else {
+            expect(
+              sent.where(tileIds.contains),
+              isEmpty,
+              reason: '$label: no screen reader event for a tile, sent $sent',
+            );
+            final heading = tester.getSemantics(
+              find.byKey(const ValueKey('photos-library-month-heading')),
+            );
+            expect(sent, isNotEmpty, reason: '$label: the platform is told');
+            expect(sent, everyElement(heading.id), reason: '$label: heading');
+          }
+          if (flow != 'back') rig.expectNoStaleFocus(label);
+          tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+            SystemChannels.accessibility,
+            null,
+          );
+          semantics.dispose();
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+    },
+  );
 }

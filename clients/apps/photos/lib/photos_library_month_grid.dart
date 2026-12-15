@@ -96,13 +96,16 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                 child: Focus(
                   focusNode: headingFocus,
                   skipTraversal: true,
-                  child: Text(
-                    monthLabel,
-                    key: const ValueKey('photos-library-month-heading'),
-                    style: compactHeading
-                        ? Theme.of(context).textTheme.titleMedium
-                        : Theme.of(context).textTheme.headlineSmall,
-                    softWrap: true,
+                  child: Semantics(
+                    identifier: 'photos-library-month-heading',
+                    child: Text(
+                      monthLabel,
+                      key: const ValueKey('photos-library-month-heading'),
+                      style: compactHeading
+                          ? Theme.of(context).textTheme.titleMedium
+                          : Theme.of(context).textTheme.headlineSmall,
+                      softWrap: true,
+                    ),
                   ),
                 ),
               ),
