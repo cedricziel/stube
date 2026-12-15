@@ -2,13 +2,13 @@
 
 ## Purpose
 
-A query-less browse must not offer a Next that opens an empty page because only omitted documents follow, and must keep every result a cursor reaches today. A document is omitted when its summary step returns nothing (hidden, stale) or the caller's authorization withholds or denies it. A *row* is a candidate a request examines, counted 1-based from the request's first row, and `K` is `check_budget`. These rules describe the core `SearchPage` returned by the search service; the REST route's second summary pass can still drop items afterwards (design.md, Residuals). A browse ends in one of three outcomes: **witness** (a renderable document beyond the page was found), **end** (the scan provably ended with none) or **budget** (the check budget ended the scan before either was known). design.md holds the bounds and tasks.md the tests.
+A query-less browse must not offer a Next that opens an empty page because only omitted documents follow, and must keep every result a cursor reaches today. The one exception is an exhausted bound (outcome **budget** below), where the cursor is kept and Next may open empty or partial. A document is omitted when its summary step returns nothing (hidden, stale) or the caller's authorization withholds or denies it. A *row* is a candidate a request examines, counted 1-based from the request's first row, and `K` is `check_budget`. The pre-filter lookahead counts its own rows: its row 1 is the first row after the batch that filled the page, and the unexamined remainder `r` of that batch (rows after the last returned item) does not count toward `K`. These rules describe the core `SearchPage` returned by the search service; the REST route's second summary pass can still drop items afterwards (design.md, Residuals). A browse ends in one of three outcomes: **witness** (a renderable document beyond the page was found), **end** (the scan provably ended with none) or **budget** (the check budget ended the scan before either was known). design.md holds the bounds and tasks.md the tests.
 
 ## ADDED Requirements
 
 ### Requirement: A browse cursor is issued after a witness and withheld at a proven end
 
-A search request without `query` SHALL return a non-null `next_cursor` when, in the same request, a document after the last returned item passed the source's permission check and produced a summary. It SHALL return `null` when the scan reached its end without one. Omitted or denied documents SHALL NOT by themselves cause a cursor. The cursor format, page content and order SHALL NOT change.
+A search request without `query` SHALL return a non-null `next_cursor` when, in the same request, a document after the last returned item passed the source's permission check and produced a summary. It SHALL return `null` when the scan reached its end without one. Omitted or denied documents SHALL NOT by themselves cause a cursor, except at an exhausted bound (next requirement). The cursor format, page content and order SHALL NOT change.
 
 #### Scenario: Omitted tail after a full page
 
@@ -43,7 +43,7 @@ A search request without `query` SHALL return a non-null `next_cursor` when, in 
 #### Scenario: No repeats or silent skips across pages
 
 - **WHEN** a client follows `next_cursor` while documents are indexed, updated, hidden or deleted between requests
-- **THEN** no returned document appears twice and every document unchanged during the traversal is returned once; a document hidden between two requests may end the traversal with an empty page and `next_cursor` `null`, never an error
+- **THEN** no returned document appears twice and every document unchanged during the traversal and within reach of the bounds (design D1) is returned once; a document hidden between two requests may end the traversal with an empty page and `next_cursor` `null`, never an error
 
 #### Scenario: Cursor of another user is still rejected
 
@@ -76,8 +76,23 @@ When the post-filter budget `K`, or the pre-filter lookahead bound of `K` rows, 
 
 #### Scenario: Pre-filter lookahead on either side of its bound
 
-- **WHEN** a pre-filter caller's page is full, `scan_window` is smaller than `K`, and the only renderable document beyond it lies at lookahead row `K`, then at row `K + 1`
+- **WHEN** a pre-filter caller's page is full, `scan_window` is smaller than `K`, and the only renderable document after the filling batch lies at lookahead row `K`, then at row `K + 1`
 - **THEN** both responses have a non-null `next_cursor` and following it returns that document, since the next request's page fill is unbounded over the visible list
+
+#### Scenario: The filling batch's remainder does not count toward the bound
+
+- **WHEN** `K` is 100 and `scan_window` 30, the page of two fills in a batch of 30 whose last 28 rows are omitted (`r` = 28), and the list then holds exactly `K - r` = 72 omitted rows and ends
+- **THEN** the response has `next_cursor` `null`, since all 72 rows were examined and the end was seen (the last fetch returned fewer rows than it asked for); a lookahead that counted `r` toward `K` would have spent its bound at 72 rows and kept a cursor
+
+#### Scenario: K rows after the filling batch without a witness keep the cursor
+
+- **WHEN** the same page is followed by exactly 100 omitted rows and then the end of the list, or by 100 omitted rows and a renderable document at lookahead row 101
+- **THEN** both responses have a non-null `next_cursor`; following it returns an empty page with `null` in the first case and the document in the second
+
+#### Scenario: A witness inside the bound is found, not cut off
+
+- **WHEN** the same page is followed by omitted rows and a renderable document at lookahead row 73, 90 or 100 (rows `K - r + 1` to `K`)
+- **THEN** the lookahead examines it, so the response has a non-null `next_cursor` as a witness; a lookahead that counted `r` toward `K` would stop before row 73 and answer as an exhausted bound
 
 #### Scenario: A full answer to a short request is not the end
 
@@ -91,7 +106,7 @@ When the post-filter budget `K`, or the pre-filter lookahead bound of `K` rows, 
 
 #### Scenario: Pre-filter, exactly one bound of rows
 
-- **WHEN** exactly `K` non-renderable rows follow a full page and then the visible list ends, then `K - 1` rows
+- **WHEN** exactly `K` non-renderable rows follow the filling batch and then the visible list ends, then `K - 1` rows
 - **THEN** the first response has a non-null `next_cursor` and following it returns an empty page with `null`; the second has `null`
 
 ### Requirement: REST and MCP browse agree

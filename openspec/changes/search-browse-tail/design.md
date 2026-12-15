@@ -37,7 +37,7 @@ A partial page (the scan stopped before the page filled) takes the same exits. A
 **The bound, per path.**
 
 - **Post-filter.** `K` rows counted from the request's first row, shared with the page fill (`continue_browse` returns `None` with `more = true` at `checked == K`, `:790-791`). Row `K` is the last check; row `K + 1` is beyond. Each fetch is `min(4 × limit, K − checked)` rows, so the request examines at most `K` rows.
-- **Pre-filter.** The page fill stays unbounded. The lookahead has its own counter, started when the page fills, and each lookahead fetch asks for `min(scan_window, K − lookahead_rows)` rows: at most `K` rows beyond the page, not counting what the fill examined. A new field on `BrowseContinuation` holds the counter.
+- **Pre-filter.** The page fill stays unbounded. The lookahead has its own counter, started at lookahead row 1, the first row after the batch that filled the page; each lookahead fetch asks for `min(scan_window, K − lookahead_rows)` rows: at most `K` rows after the filling batch, not counting what the fill examined, remainder included. A new field on `BrowseContinuation` holds the counter.
 
 **End detection.** A fetch that asks for `n` rows proves the end only when it returns fewer than `n`. A full answer is not an end, even when `n` is smaller than `scan_window`. Today's pre-filter test `len >= window` (`:680`, `:782`) is correct only because those fetches always ask for `window`; the lookahead asks for `min(scan_window, K − rows)` and must compare with that number, or a full short answer would be read as the end and answer `null` where a witness lies beyond. The post-filter path already compares with the request (`full_batch = batch.len() == fetch_limit`, `:718`; `:808`).
 
@@ -55,10 +55,12 @@ A partial page (the scan stopped before the page filled) takes the same exits. A
 - a witness at row `K` is **(i)**; at row `K + 1` the request ends **(iii)** and the next one reaches it;
 - from the last returned item the next request reaches a witness at distance `K` and not at `K + 1`; there it opens empty with `null`.
 
-**Boundaries, pre-filter** (distance counted from the end of the page):
+**Boundaries, pre-filter** (lookahead rows, counted from the first row after the filling batch; `r` is the omitted remainder of that batch after the last returned item, with `K` 100, `scan_window` 30 and `r` 28 in the examples):
 
 - a witness at lookahead row `K` is **(i)**; at `K + 1` the lookahead ends **(iii)** and the next request, whose fill is unbounded over the visible list, reaches it at any distance; no pre-filter witness is unreachable;
-- exactly `K` non-renderable rows then the end of the list: **(iii)** (the last fetch is full), next request empty with `null`; fewer than `K`: **(ii)**.
+- exactly `K` non-renderable rows then the end of the list: **(iii)** (the last fetch is full), next request empty with `null`; fewer than `K`: **(ii)**;
+- **example (a), the end comes first:** only `K − r` = 72 rows follow the filling batch, then the list ends. The lookahead asks 30, 30 and 30, gets 12 on the third, sees the end: **(ii)**, `null`, which is right because nothing is left. A lookahead that counted `r` toward `K` would have a bound of 72 rows, would see its last fetch answered in full, and would keep a cursor;
+- **example (b), `K` rows and no witness:** 100 omitted rows follow, then more rows or the end. All 100 are examined, none a witness: **(iii)**, cursor kept. With a witness at lookahead row 73 to 100 (`K − r + 1` to `K`) the correct rule finds it, **(i)**; a lookahead that counted `r` toward `K` stops at row 72 and answers **(iii)**. Rows 73 to 100 are why `r` must not count.
 
 Task 2.1 walks each position ±1 on each path.
 
@@ -71,7 +73,14 @@ The intended property is that every result a cursor reaches today stays reachabl
 ## D3. Privacy, stated per case
 
 - **(i) and (ii).** Cursor presence depends only on renderable documents. An omitted or denied tail with a scan that reaches its end gives the same response as no tail; a real next item gives a cursor either way. These cases get the indistinguishability scenarios, with denied variants.
-- **(iii).** A cursor with no witness reveals that the request examined `check_budget` rows without finding a witness or the end. The rows that rendered were at most the shown items, so roughly `check_budget` minus those are omitted, denied, or unknown. That is a lower bound on the omitted-or-denied count, and today's behavior; it is named, not removed, and no id, timestamp, snippet or count is added.
+- **(iii), per path.** A cursor kept at an exhausted bound, and the empty Next that can follow it, disclose different things on the two paths, because they count differently:
+
+| Path | Where counting starts | What an empty Next reveals | Denied rows counted |
+| --- | --- | --- | --- |
+| Pre-filter | lookahead row 1 = the first row after the batch that filled the page; that batch's remainder is not counted | at least `K` visible but omitted candidates (stale, withheld or summary-omitted) lie after the filling batch | No: the scan runs over the caller's visible id list (`d.object_id = ANY($1)`, `query.rs:87`), so denied rows are never fetched |
+| Post-filter | the request's first row | the request examined at least `K` candidates in total, the rendered ones included, with no witness after the last returned item; at least `K − j` lie after it, `j` being the rows examined through the last returned one | Yes: denied, omitted and unknown rows count together (`checked += batch.len()` before `authorize_batch`, `:722`) |
+
+  The pre-filter bound is on rows the caller is already allowed to see; the caller learns that at least `K` of them cannot be rendered. The post-filter bound is weaker in number, because the first `j` rows of the budget were spent before the last returned item, so only `K − j` rows after it are guaranteed, between 0 and `K − 1`. It is wider in kind, since it counts rows the caller may not see. Both are today's behavior in kind; they are named, not removed, and no id, timestamp, snippet or count is added.
 - **Per account.** A document withheld for one account (Photos hides per account) still gives another account that may see it a cursor.
 - **Timing.** The response floor `post_filter_floor_ms` is applied once after the first post-filter scan (`:741-745`) and exists only on that path; later batches and any lookahead add unpadded time, and the pre-filter path has no floor. Response time can therefore reveal how deep the lookahead went, in both modes. Not claimed constant. O4 proposes padding once at the end of the post-filter request; a wall-clock assertion would be flaky, so none is proposed.
 
@@ -84,7 +93,7 @@ The cursor stays a keyset on `(updated_at, id)` descending. No returned document
 - **Case (iii).** Next may open empty or partial, with the lower-bound disclosure in D3.
 - **REST second pass.** After core builds the page, the REST route re-resolves its hits and drops any without a summary (`stube/src/search.rs:269-304`). A race there can drop the witness, so Next may open empty. Not part of the core guarantee; "`null` on a proven end" is scoped to the core `SearchPage`. Summary providers are the business of `photos-online-search` group 1.
 - **Empty first page.** No cursor, so rows beyond the first request's budget stay unreachable.
-- **Distance.** Any empty post-filter page reached through a case (iii) cursor reveals that the request before it examined at least `K` candidates without finding a witness (or that its list ended exactly at the bound). The empty page itself carries `null`, so the caller cannot tell the two apart. Same lower-bound disclosure as D3, stated here as a residual.
+- **Distance.** An empty Next reached through a case (iii) cursor reveals what the table in D3 says for its path: on pre-filter, at least `K` visible-but-omitted candidates after the filling batch; on post-filter, at least `K` candidates examined in total and at least `K − j` after the last returned item, denied rows included. The empty page carries `null`, so the caller cannot tell an exhausted bound from a list that ended exactly at it.
 
 ## Test support
 
@@ -100,7 +109,7 @@ Placement: cursor walks, budget and batch boundaries, stability and denied varia
 
 Production edits are confined to `browse_page` and `continue_browse` in `index.rs` (plus the lookahead counter on `BrowseContinuation`); no ranked, `rank.rs`, `config.rs` or `cursor.rs` code changes.
 
-- **`photos-online-search`.** Group 1 task 1.2 moves the `resolve_summaries` call sites (`:861`, `:919`) into a search-render function. **That group owns the browse call site and is the coordination point:** if it lands first, our group 1 adapts the render step; if ours lands first, theirs swaps the call. Its `summary_omission_drops_hit_and_refills_page` stays green, since omitted summaries are the rows lookahead skips. Its group 2 is blocked on C2; preferred order is **our group 1, then its group 2**. Already in its current text (no change needed): it names this change as the C2 fix, says C2 is narrowed and not closed, keeps the exhausted-budget residual and the empty-first-page residual, defers to O5, and says its pin flips only for the cases fixed. Still open there, not edited here: its task 5.2 pin test lives in its file, so flipping it is an edit to another change's test: if our group 1 lands after that test exists, the edit needs an approved amendment to `photos-online-search` naming that single test (task 1.4); if it lands before, its owner writes the post-fix form. This change does not decide which.
+- **`photos-online-search`.** Group 1 task 1.2 moves the `resolve_summaries` call sites (`:861`, `:919`) into a search-render function. **That group owns the browse call site and is the coordination point:** if it lands first, our group 1 adapts the render step; if ours lands first, theirs swaps the call. Its `summary_omission_drops_hit_and_refills_page` stays green, since omitted summaries are the rows lookahead skips. Its group 2 is blocked on C2; preferred order is **our group 1, then its group 2**. Already in its current text (no change needed): it names this change as the C2 fix, says C2 is narrowed and not closed, keeps the exhausted-budget residual and the empty-first-page residual, defers to O5, and says its pin flips only for the cases fixed. Still open there, not edited here: its task 5.2 pin test lives in its file, so flipping it is an edit to another change's test: if our group 1 lands after that test exists, the edit needs an approved amendment to `photos-online-search` naming that single test (task 1.4); if it lands before, its owner writes the post-fix form. This change does not decide which. Its tasks already pin the exhausted-budget residual as `browse_exhausted_budget_keeps_a_cursor_and_next_may_open_empty_or_partial_pins_the_residual_c2_case`. Before merge, recheck every `photos-online-search` or `search-ranked-refill` name used here against that change's current head (no SHA is pinned here): `summary_omission_drops_hit_and_refills_page`, the two pin tests above, task 1.2 and group 2's C2 gate.
 - **`search-ranked-refill`.** Ranked path only; it shares only `render_results` lines (ours leaves `has_more` as written) and owns no browse call site. It also extends the same in-crate fixture: its tasks seal cursors through `cursor::seal` and need a sealing `Cursors` in place of `NoCursors`. Whichever change lands second adapts to the other's fixture extension and keeps both suites green; neither is edited here, and in either order any edit to the other change's tests needs an approved amendment to that change. Ours keeps its group 1 baselines and `ranked_*` tests green (ranked queries carry no `BrowseContinuation`, `:553-557`).
 - **Files.** Not edited.
 
@@ -112,7 +121,12 @@ All unapproved; a green `make spec-check`, a merged proposal or a ticked task is
 - **O2. Post-filter bound.** Lookahead uses the remaining `K`; the work bound stays `K` checks per request.
 - **O3. Lookahead bound.** (a, recommended) post-filter: remaining `K`; pre-filter: `K` rows counted from the lookahead start, then (iii); (b) pre-filter walks the visible list to its end (up to 20,000 ids, 40 batches at `scan_window` 500, no (iii) there, higher cost on a fully omitted tail); (c) post-filter only: look `K` rows past the last returned item, at most `2K` rows per request, so a cursor means the next request finds a witness and the post-filter budget cursor of (iii) disappears; it needs raw-row accounting past the last returned item (denied rows are dropped by `authorize_batch`, so the count comes from the raw batch) and doubles the worst-case work. The pre-filter path keeps its own lookahead bound under (a) or (b); (c) does not apply to it.
 - **O4. Padding.** Pad the post-filter response once at the end of the request (task 2.5), or leave it.
-- **O5. Gate.** Whether the landed fix, with the case (iii) residual, satisfies the C2 gate of `photos-online-search` group 2, or that group still needs the user's residual-risk acceptance for (iii).
+- **O5. Gate.** Whether the landed fix, with the case (iii) residual, satisfies the C2 gate of `photos-online-search` group 2, or that group still needs the user's residual-risk acceptance for (iii). The reviewer decides on both statements of the D3 table together:
+
+| Path | Where counting starts | What an empty Next reveals | Denied rows counted |
+| --- | --- | --- | --- |
+| Pre-filter | the first row after the batch that filled the page; its remainder is not counted | at least `K` visible but omitted candidates after the filling batch | No |
+| Post-filter | the request's first row | at least `K` candidates examined in total, at least `K − j` after the last returned item | Yes |
 
 ## Data, schema and rollback
 
