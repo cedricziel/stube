@@ -3171,9 +3171,14 @@ mod tests {
 
         // Post-filter (every object listed, each one checked), then pre-filter (only the
         // visible object listed).
-        for listed in [ListedObjects::all as fn() -> ListedObjects, || {
-            ListedObjects::page(vec![object(1)], None)
-        }] {
+        for prefilter in [false, true] {
+            let listed = || {
+                if prefilter {
+                    ListedObjects::page(vec![allowed], None)
+                } else {
+                    ListedObjects::all()
+                }
+            };
             fixture.authz.listings([listed(), listed()]);
             let browse = fixture.search(SearchQuery::default()).await;
             let ranked = fixture.search(SearchQuery::new("note")).await;
@@ -3184,7 +3189,7 @@ mod tests {
         }
         // The provider was never asked about the denied note, in any path.
         let seen = seen.lock().unwrap().clone();
-        assert!(!seen.is_empty());
+        assert!(seen.contains(&allowed), "{seen:?}");
         assert!(!seen.contains(&denied), "{seen:?}");
     }
 
