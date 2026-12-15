@@ -17,7 +17,7 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal is large (about 530 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
+This proposal exceeds 500 lines (about 530) because it carries the rules of five groups, the 3.1 compatibility table and the check matrix, and its access, focus and return requirements must be approved together to stay consistent; separate approvals would contradict each other. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists. Group 1 lands as a 3-layer native `gh stack`, a documented exception to one group, one PR, because safety needs all three layers before the controls and each is safe alone. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 

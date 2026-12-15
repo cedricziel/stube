@@ -31,8 +31,8 @@ Before any Previous or Next is exposed, the viewer SHALL bind its ownership guar
 
 #### Scenario: Late errors after navigation are inert
 
-- **WHEN** an error or body for A completes after the person moved to B
-- **THEN** it cannot quarantine an asset, change B's state, or be announced
+- **WHEN** a late typed 403 `urn:stube:problem:forbidden`, a typed 404 `urn:stube:problem:not-found`, a 429 or a body for A completes after the person moved from A to B
+- **THEN** it cannot quarantine or hold B, change what is displayed, or be announced, and, as in 3.1, a superseded request's late result is discarded, so it does not quarantine A either
 
 #### Scenario: A covered viewer loses its asset
 
@@ -296,12 +296,12 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 #### Scenario: Revealing tiles requests their thumbnails
 
-- **WHEN** the return makes tiles visible whose thumbnails are uncached and that are eligible (authorized and not quarantined), including row-mates of the target
-- **THEN** the normal first thumbnail request is made for every such tile, and no retained month data or cached thumbnail reloads
+- **WHEN** the return makes tiles visible whose thumbnails are uncached and that are eligible (authorized, not quarantined), including row-mates of the target
+- **THEN** the existing thumbnail loader receives the normal first demand for every such tile and drains it with at most six in flight, respecting per-asset retry and failure deadlines and the reauthentication state, and no retained month data or cached thumbnail reloads
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, focus SHALL move once, and only if the viewer is the top route, to a safe target: the retained month heading if still in the accepted body and authorized, otherwise the Library status or heading region, which for a 401 is the reauthentication status. A covering route keeps focus, there is no later re-focus, and the Library SHALL make one neutral announcement.
+When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, focus SHALL move once to the current safe target, only if the Library is valid and the top route. A covering route keeps focus until it pops. Focus SHALL never go to a stale tile, nothing SHALL re-focus later, and the Library SHALL make one neutral announcement.
 
 #### Scenario: Auto-dismissal focuses the safe target
 
@@ -311,7 +311,7 @@ When the viewer closes without Back, by a session, account, access, refresh-gene
 #### Scenario: A covering route pops after dismissal
 
 - **WHEN** the viewer was dismissed while another route covered it and that route is later popped
-- **THEN** focus goes once to the current safe target, only if the Library is valid and the top route, and never to the stale source tile
+- **THEN** focus goes once to the then-current safe target (the month heading if still in the accepted body and authorized, else the status or heading region), only if the Library is valid and the top route, never to the stale source tile, and nothing re-focuses later
 
 #### Scenario: The safe target is made visible
 
