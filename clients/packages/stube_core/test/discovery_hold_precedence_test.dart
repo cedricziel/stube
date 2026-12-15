@@ -132,6 +132,32 @@ void main() {
       );
     }
 
+    test('a_held_refresh_keeps_an_existing_confirmation_and_never_downgrades_or_clears_it', () {
+      withRig((rig) {
+        final second = _freshSuccessAndDroppedHold(rig, seconds: 60);
+        final confirmed = rig.availability.snapshot;
+        final confirmation = confirmed.confirmation;
+        expect(confirmation, isNotNull);
+        expect(second.result!.confirms, isTrue);
+        for (final trigger in [_T.foreground, _T.manualRetry]) {
+          rig.advance(const Duration(seconds: 5));
+          final out = rig.refresh(trigger);
+          rig.flush();
+          expect(out.result!.held, isTrue, reason: '$trigger');
+          final now = rig.availability.snapshot;
+          expect(identical(now.confirmation, confirmation), isTrue);
+          expect(now.status, DiscoveryStatus.succeeded);
+          expect(now.capability('search').confirmed, isTrue);
+          expect(
+            out.result!.confirms,
+            isFalse,
+            reason: 'held is never its own',
+          );
+        }
+        expect(rig.requests, 2);
+      });
+    });
+
     test('an_older_deadline_never_shortens_a_later_one', () {
       withRig((rig) {
         rig.bind(hostX);
@@ -184,10 +210,12 @@ void main() {
         rig.flush();
         for (final o in [early, late, manual]) {
           expect(o.result!.shared, DiscoveryShared.joined);
+          expect(o.result!.heldUntil, isNull);
           expect(o.result!.held, isFalse);
           expect(o.result!.confirms, isTrue);
         }
         expect(second.result!.confirms, isTrue);
+        expect(rig.requests, 2, reason: 'the join started no new request');
       });
     });
 
