@@ -297,18 +297,36 @@ mod tests {
         serde_json::json!({"Node Type": "Limit", "Actual Rows": rows, "Plans": [{"Node Type": "Sort", "Actual Rows": rows}]})
     }
 
+    /// The shape PostgreSQL printed for the semantic statement on the exact arm (EXPLAIN
+    /// ANALYZE, FORMAT JSON, PostgreSQL 19, 4,000 embeddings, 2,000 visible, LIMIT 200): the
+    /// single-use candidate set is inlined, so the distance filter sits on a `Subquery Scan`
+    /// above the `Limit`. Row counts are parameters; sort keys and index conditions are cut.
     fn semantic_plan(inner: u64, filtered: u64, hnsw: bool) -> Value {
         let scan = if hnsw {
             serde_json::json!({"Node Type": "Index Scan", "Index Name": "search_embeddings_hnsw_clip", "Actual Rows": inner})
         } else {
-            serde_json::json!({"Node Type": "Sort", "Actual Rows": inner})
+            serde_json::json!({"Node Type": "Sort", "Actual Rows": inner, "Plans": [{"Node Type": "Nested Loop", "Join Type": "Anti", "Actual Rows": 2000}]})
         };
-        serde_json::json!({"Node Type": "CTE Scan", "Actual Rows": filtered, "Plans": [{"Node Type": "Limit", "Actual Rows": inner, "Plans": [scan]}]})
+        serde_json::json!({
+            "Node Type": "Incremental Sort", "Actual Rows": filtered,
+            "Sort Key": ["candidates.distance", "candidates.updated_at DESC", "candidates.object_id DESC"],
+            "Plans": [{
+                "Node Type": "Subquery Scan", "Parent Relationship": "Outer", "Alias": "candidates",
+                "Filter": "(candidates.distance <= '0.3'::double precision)",
+                "Rows Removed by Filter": inner - filtered, "Actual Rows": filtered,
+                "Plans": [{"Node Type": "Limit", "Parent Relationship": "Subquery", "Actual Rows": inner, "Plans": [scan]}]
+            }]
+        })
     }
 
     const LEXICAL: &str = "SELECT d.object_id FROM core.search_documents d, (SELECT websearch_to_tsquery($2::regconfig, $3)) q ORDER BY ts_rank_cd(d.tsv, q.tsq, 32) DESC LIMIT $8";
     const SEMANTIC: &str =
         "SELECT e.embedding <=> $3::vector(64) FROM core.search_embeddings e LIMIT $10";
+
+    /// The binding of what a log holds to what the record expects.
+    fn bound(log: &str, expected: &[Expect]) -> Result<(), String> {
+        bind(&extract_plans(log), expected)
+    }
 
     fn lexical_entry(token: &str, limit: u64, rows: u64) -> String {
         entry(
@@ -318,12 +336,19 @@ mod tests {
         )
     }
 
-    fn semantic_entry(ordinal: u16, limit: u64, inner: u64, filtered: u64, hnsw: bool) -> String {
-        let parameters = format!(
+    fn semantic_parameters(ordinal: u16, limit: u64) -> String {
+        format!(
             "$3 = '{}', $4 = '{{a,b}}', $9 = '0.3', $10 = '{limit}'",
             vector(ordinal)
-        );
-        entry(SEMANTIC, &parameters, &semantic_plan(inner, filtered, hnsw))
+        )
+    }
+
+    fn semantic_entry(ordinal: u16, limit: u64, inner: u64, filtered: u64, hnsw: bool) -> String {
+        entry(
+            SEMANTIC,
+            &semantic_parameters(ordinal, limit),
+            &semantic_plan(inner, filtered, hnsw),
+        )
     }
 
     fn lexical_expect(token: &str, bound: u64, rows: u64) -> Expect {
@@ -500,5 +525,75 @@ mod tests {
         );
 
         assert!(result.unwrap_err().contains("no visible array"));
+    }
+
+    /// The first 60% of `entry`, as a log cut off mid-plan.
+    fn truncated(entry: &str) -> String {
+        entry[..entry.len() * 6 / 10].to_owned()
+    }
+
+    /// `entry` with another process's log line written into the middle of its JSON.
+    fn interleaved(entry: &str) -> String {
+        let mut lines: Vec<&str> = entry.split_inclusive('\n').collect();
+        lines.insert(
+            4,
+            "2026-01-01 00:00:01 UTC [43] LOG:  duration: 0.2 ms  statement: SELECT 1\n",
+        );
+        lines.concat()
+    }
+
+    #[test]
+    fn an_unreadable_entry_among_valid_matches_is_not_recorded() {
+        let wanted = [
+            lexical_expect("zqabc12345x1", 800, 800),
+            lexical_expect("zqabc12345x2", 800, 800),
+        ];
+        let first = lexical_entry("zqabc12345x1", 800, 800);
+        let last = lexical_entry("zqabc12345x2", 800, 800);
+        let stray = lexical_entry("zqabc12345x3", 800, 800);
+
+        assert_eq!(bound(&format!("{first}{last}"), &wanted), Ok(()));
+        for broken in [truncated(&stray), interleaved(&stray)] {
+            let log = format!("{first}{broken}\n{last}");
+            let why = bound(&log, &wanted).unwrap_err();
+            assert!(why.contains("unreadable"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_distance_filter_binds_to_the_one_node_that_holds_it() {
+        let wanted = [semantic_expect(1, 800, 800, Some(640), false)];
+        let with = |plan: Value| {
+            bound(
+                &entry(SEMANTIC, &semantic_parameters(1, 800), &plan),
+                &wanted,
+            )
+        };
+        let real = semantic_plan(800, 640, false);
+        assert_eq!(with(real.clone()), Ok(()));
+
+        // The rows come from the filter node, not from the plan's top node.
+        let mut other_top = real.clone();
+        other_top["Actual Rows"] = serde_json::json!(999);
+        assert_eq!(with(other_top), Ok(()));
+        let mut wrong_rows = real.clone();
+        wrong_rows["Plans"][0]["Actual Rows"] = serde_json::json!(700);
+        assert!(with(wrong_rows).unwrap_err().contains("700"));
+
+        // No node holds the filter, e.g. the old `CTE Scan` shape without one.
+        let mut none = real.clone();
+        none["Plans"][0]["Filter"] = serde_json::json!("(candidates.kind = 'note'::text)");
+        assert!(with(none).unwrap_err().contains("0 nodes hold"));
+
+        // Two nodes hold it: ambiguous, so rejected.
+        let mut two = real.clone();
+        two["Filter"] = serde_json::json!("(distance <= 0.3)");
+        assert!(with(two).unwrap_err().contains("2 nodes hold"));
+
+        // The filter is not applied above a Limit.
+        let mut unlimited = real;
+        unlimited["Plans"][0]["Plans"] =
+            serde_json::json!([{"Node Type": "Sort", "Actual Rows": 800}]);
+        assert!(with(unlimited).is_err());
     }
 }
