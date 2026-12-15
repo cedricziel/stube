@@ -4472,6 +4472,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ranked_pages_do_not_repeat_when_a_newer_document_is_indexed() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        refill_seed(&fixture, 45, serde_json::json!({})).await;
+        let mut query = refill_query(10, None);
+        fixture.authz.listing(refill_listing(45)());
+        let first = fixture.search(query.clone()).await;
+        assert_eq!(
+            first
+                .items
+                .iter()
+                .map(|hit| hit.id.uuid())
+                .collect::<Vec<_>>(),
+            refill_ids(1..=10)
+        );
+
+        // A newer note outranks every earlier one and is indexed between the pages.
+        let newest = OffsetDateTime::from_unix_timestamp(1_700_001_000).unwrap();
+        fixture
+            .index_document(object(46), "alpha", newest, serde_json::json!({}))
+            .await;
+        fixture.authz.listing(refill_listing(46)());
+        query.cursor = first.next_cursor;
+        let second = fixture.search(query).await;
+
+        let mut expected = vec![object(46)];
+        expected.extend(refill_ids(11..=19));
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|hit| hit.id.uuid())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[tokio::test]
     async fn ranked_snippets_are_built_only_for_page_items() {
         let missing = refill_ids(1..=400).into_iter().collect();
         let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
