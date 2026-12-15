@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,8 +12,8 @@ import 'package:photos/photos_library_month_grid.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_month_thumbnails.dart';
 import 'package:photos/photos_library_screen.dart';
-import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:photos/photos_library_status.dart';
+import 'package:photos/photos_library_thumbnail_loader.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -183,6 +184,7 @@ void main() {
     bool Function()? isCurrent,
     int Function()? refreshGeneration,
     Future<void> Function(AccountSession)? onReauthenticationRequired,
+    DateTime Function()? now,
   }) {
     final client = MockClient(respond);
     final library = PhotosLibraryClient(
@@ -207,6 +209,7 @@ void main() {
         });
         return opened.future;
       },
+      now: now,
     );
   }
 
@@ -328,20 +331,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, hasLength(3));
       expect(find.text('No photos in this month'), findsNothing);
+      final staleJuly = monthLoader.captureAcceptedMonth('2026-07')!;
       expect(
-        imageLoader.imageFor(month([first], '2026-07').items.single),
+        imageLoader.imageFor(
+          month([first], '2026-07').items.single,
+          scope: staleJuly,
+          ownerGeneration: 1,
+        ),
         isNotNull,
         reason:
-            'first thumbnail failure: ${imageLoader.failureFor(month([first], '2026-07').items.single)}; in-flight ${imageLoader.inFlight}',
+            'first thumbnail failure: ${imageLoader.failureFor(month([first], '2026-07').items.single, scope: staleJuly, ownerGeneration: 1)}; in-flight ${imageLoader.inFlight}',
       );
       expect(find.byType(RawImage), findsNWidgets(3));
       final oldFirst = imageLoader.imageFor(
         month([first], '2026-07').items.single,
+        scope: staleJuly,
+        ownerGeneration: 1,
       )!;
       final oldSecond = imageLoader.imageFor(
         month([second], '2026-07').items.single,
+        scope: staleJuly,
+        ownerGeneration: 1,
       )!;
-      final staleJuly = monthLoader.captureAcceptedMonth('2026-07')!;
       expect(_cached(oldFirst), isTrue);
       expect(_cached(oldSecond), isTrue);
 
@@ -403,6 +414,349 @@ void main() {
       expect(_cached(oldSecond), isFalse);
       expect(find.text('Sign out'), findsNothing);
       expect(sessionActive, isTrue);
+    },
+  );
+
+  testWidgets(
+    'photos_library_denial_in_one_retained_month_does_not_hide_same_asset_in_another',
+    (tester) async {
+      final activeSession = await session(tester);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final secondStarted = Zone.root.run(Completer<void>.new);
+      final heldSecond = Zone.root.run(Completer<http.Response>.new);
+      var requests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnailLoader(active, (_) {
+              requests++;
+              if (requests == 1) {
+                return Future.value(
+                  http.Response(
+                    jsonEncode({
+                      'type': 'urn:stube:problem:forbidden',
+                      'title': 'No access',
+                      'status': 403,
+                    }),
+                    403,
+                    headers: {'content-type': 'application/problem+json'},
+                  ),
+                );
+              }
+              if (requests == 2) {
+                secondStarted.complete();
+                return heldSecond.future;
+              }
+              return Future.value(
+                http.Response.bytes(
+                  _pngWide(2),
+                  200,
+                  headers: {'content-type': 'image/png'},
+                ),
+              );
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+
+      try {
+        await tester.pumpWidget(app(screen));
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 &&
+              !find
+                  .text('No accessible photos in this month')
+                  .evaluate()
+                  .isNotEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(monthLoader.loadedMonths['2026-07'], isEmpty);
+        await tester.tap(find.text('Older'));
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(requests, 2);
+        await tester.runAsync(
+          () => secondStarted.future.timeout(const Duration(seconds: 2)),
+        );
+        expect(monthLoader.activeMonthKey, '2026-06');
+        expect(monthLoader.loadedMonths['2026-06']!.map((item) => item.id), [
+          asset,
+        ]);
+        expect(find.byType(StubeMediaTile), findsOneWidget);
+        expect(find.byType(RawImage), findsNothing);
+      } finally {
+        if (!heldSecond.isCompleted) {
+          heldSecond.complete(
+            http.Response.bytes(
+              _pngWide(2),
+              200,
+              headers: {'content-type': 'image/png'},
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_does_not_show_old_month_image_while_same_asset_refetches',
+    (tester) async {
+      final activeSession = await session(tester);
+      const asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      final secondStarted = Zone.root.run(Completer<void>.new);
+      final heldSecond = Zone.root.run(Completer<http.Response>.new);
+      var requests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07', '2026-06']),
+          readMonth: (key) async => month([asset], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            thumbnailLoader(active, (_) {
+              requests++;
+              if (requests == 1) {
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(1),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              }
+              secondStarted.complete();
+              return heldSecond.future;
+            }, onReauthenticationRequired: onReauthenticationRequired),
+      );
+
+      try {
+        await tester.pumpWidget(app(screen));
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 1; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 && find.byType(RawImage).evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(find.byType(RawImage), findsOneWidget);
+        expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 1);
+
+        final older = find.byKey(const ValueKey('photos-library-older-action'));
+        await tester.ensureVisible(older);
+        await tester.tap(older);
+        await pumpUpdates(tester);
+        for (var i = 0; i < 30 && requests < 2; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.runAsync(
+          () => secondStarted.future.timeout(const Duration(seconds: 2)),
+        );
+        expect(monthLoader.activeMonthKey, '2026-06');
+        expect(find.byType(StubeMediaTile), findsOneWidget);
+        expect(find.byType(RawImage), findsNothing);
+
+        heldSecond.complete(
+          http.Response.bytes(
+            _pngWide(2),
+            200,
+            headers: {'content-type': 'image/png'},
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await pumpUpdates(tester);
+        for (
+          var i = 0;
+          i < 30 && find.byType(RawImage).evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(find.byType(RawImage), findsOneWidget);
+        expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+      } finally {
+        if (!heldSecond.isCompleted) {
+          heldSecond.complete(
+            http.Response.bytes(
+              _pngWide(2),
+              200,
+              headers: {'content-type': 'image/png'},
+            ),
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'photos_library_retry_after_targets_only_the_failed_accepted_body_item',
+    (tester) async {
+      final activeSession = await session(tester);
+      const target = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const neighbor =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      var now = DateTime.utc(2026, 1, 1);
+      var targetRequests = 0;
+      var neighborRequests = 0;
+      late PhotosLibraryMonthLoader monthLoader;
+      late PhotosLibraryThumbnailLoader imageLoader;
+      final screen = PhotosLibraryScreen(
+        session: activeSession,
+        createLoader: (_) => monthLoader = PhotosLibraryMonthLoader(
+          readBuckets: () async => buckets(['2026-07']),
+          readMonth: (key) async => month([target, neighbor], key),
+          isSessionCurrent: () => true,
+          refreshGeneration: () => 1,
+        ),
+        isSessionActive: (_) => true,
+        createThumbnailLoader: (active, onReauthenticationRequired) =>
+            imageLoader = thumbnailLoader(
+              active,
+              (request) {
+                final id =
+                    request.url.pathSegments[request.url.pathSegments.indexOf(
+                          'assets',
+                        ) +
+                        1];
+                if (id == target.split(':').last) {
+                  targetRequests++;
+                  if (targetRequests == 1) {
+                    return Future.value(
+                      http.Response(
+                        jsonEncode({
+                          'type': 'urn:stube:problem:derivative-unavailable',
+                          'title': 'Preview is not ready',
+                          'status': 404,
+                        }),
+                        404,
+                        headers: {
+                          'content-type': 'application/problem+json',
+                          'retry-after': '30',
+                        },
+                      ),
+                    );
+                  }
+                } else {
+                  neighborRequests++;
+                }
+                return Future.value(
+                  http.Response.bytes(
+                    _pngWide(id == target.split(':').last ? 2 : 3),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                );
+              },
+              now: () => now,
+              onReauthenticationRequired: onReauthenticationRequired,
+            ),
+        now: () => now,
+      );
+
+      await tester.pumpWidget(app(screen));
+      await pumpUpdates(tester);
+      for (var i = 0; i < 30 && targetRequests == 0; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await pumpUpdates(tester);
+      expect(targetRequests, 1);
+      expect(neighborRequests, 1);
+      expect(monthLoader.loadedMonths['2026-07']!.map((item) => item.id), [
+        target,
+        neighbor,
+      ]);
+      expect(find.byType(StubeMediaTile), findsNWidgets(2));
+      final retry = find.bySemanticsLabel(RegExp('Retry thumbnail'));
+      expect(retry, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(retry)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+
+      now = now.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(
+        tester
+            .getSemantics(retry)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      await tester.tap(find.text('Retry'));
+      for (var i = 0; i < 30 && targetRequests < 2; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await pumpUpdates(tester);
+      expect(targetRequests, 2);
+      expect(neighborRequests, 1);
+      expect(find.byType(RawImage), findsNWidgets(2));
+      final accepted = monthLoader.captureAcceptedMonth('2026-07')!;
+      expect(
+        imageLoader.imageFor(
+          month([target], '2026-07').items.single,
+          scope: accepted,
+          ownerGeneration: 1,
+        ),
+        isNotNull,
+      );
     },
   );
 
@@ -543,8 +897,11 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await pumpUpdates(tester);
+      final acceptedJuly = monthLoader.captureAcceptedMonth('2026-07')!;
       final siblingImage = thumbnails.imageFor(
         month([sibling], '2026-07').items.single,
+        scope: acceptedJuly,
+        ownerGeneration: 1,
       );
       expect(siblingImage, isNotNull);
       expect(_cached(siblingImage!), isTrue);
@@ -579,7 +936,11 @@ void main() {
       expect(find.byType(StubeMediaTile), findsOneWidget);
       expect(
         identical(
-          thumbnails.imageFor(month([sibling], '2026-07').items.single),
+          thumbnails.imageFor(
+            month([sibling], '2026-07').items.single,
+            scope: acceptedJuly,
+            ownerGeneration: 1,
+          ),
           siblingImage,
         ),
         isTrue,
@@ -742,26 +1103,44 @@ void main() {
 
       currentGeneration++;
       await monthLoader.loadLatest();
+      final refreshedMonth = monthLoader.captureAcceptedMonth('2026-07')!;
       thumbnails.retainAcceptedMonths(
         monthLoader.acceptedMonths,
         ownerGeneration: currentGeneration,
       );
-      expect(thumbnails.imageFor(item), isNull);
+      expect(
+        thumbnails.imageFor(
+          item,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
       thumbnails.demand(
         item,
-        scope: monthLoader.captureAcceptedMonth('2026-07')!,
+        scope: refreshedMonth,
         ownerGeneration: currentGeneration,
       );
       thumbnails.demand(
         sibling,
-        scope: monthLoader.captureAcceptedMonth('2026-07')!,
+        scope: refreshedMonth,
         ownerGeneration: currentGeneration,
       );
       for (
         var i = 0;
         i < 20 &&
-            (thumbnails.imageFor(item) == null ||
-                thumbnails.imageFor(sibling) == null);
+            (thumbnails.imageFor(
+                      item,
+                      scope: refreshedMonth,
+                      ownerGeneration: currentGeneration,
+                    ) ==
+                    null ||
+                thumbnails.imageFor(
+                      sibling,
+                      scope: refreshedMonth,
+                      ownerGeneration: currentGeneration,
+                    ) ==
+                    null);
         i++
       ) {
         await tester.runAsync(
@@ -769,8 +1148,16 @@ void main() {
         );
       }
       expect(requests, 4);
-      final currentImage = thumbnails.imageFor(item);
-      final currentSibling = thumbnails.imageFor(sibling);
+      final currentImage = thumbnails.imageFor(
+        item,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
+      final currentSibling = thumbnails.imageFor(
+        sibling,
+        scope: refreshedMonth,
+        ownerGeneration: currentGeneration,
+      );
       expect(currentImage, isNotNull);
       expect(currentSibling, isNotNull);
 
@@ -806,14 +1193,48 @@ void main() {
         0,
         reason: 'a stale 401 cannot refresh credentials',
       );
-      expect(identical(thumbnails.imageFor(item), currentImage), isTrue);
-      expect(identical(thumbnails.imageFor(sibling), currentSibling), isTrue);
+      expect(
+        identical(
+          thumbnails.imageFor(
+            item,
+            scope: refreshedMonth,
+            ownerGeneration: currentGeneration,
+          ),
+          currentImage,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          thumbnails.imageFor(
+            sibling,
+            scope: refreshedMonth,
+            ownerGeneration: currentGeneration,
+          ),
+          currentSibling,
+        ),
+        isTrue,
+      );
       expect(monthLoader.loadedMonths['2026-07']!.map((i) => i.id), [
         asset,
         neighbor,
       ]);
-      expect(thumbnails.failureFor(item), isNull);
-      expect(thumbnails.failureFor(sibling), isNull);
+      expect(
+        thumbnails.failureFor(
+          item,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
+      expect(
+        thumbnails.failureFor(
+          sibling,
+          scope: refreshedMonth,
+          ownerGeneration: currentGeneration,
+        ),
+        isNull,
+      );
       thumbnails.dispose();
       monthLoader.dispose();
     },
@@ -886,6 +1307,7 @@ void main() {
       await tester.runAsync(
         () => requestStarted.future.timeout(const Duration(seconds: 2)),
       );
+      final retainedJuly = monthLoader.captureAcceptedMonth('2026-07')!;
       for (final expected in ['2026-06', '2026-05', '2026-04']) {
         await tester.tap(
           find.byKey(const ValueKey('photos-library-older-action')),
@@ -895,7 +1317,11 @@ void main() {
       }
       expect(monthLoader.loadedMonths.containsKey('2026-07'), isFalse);
       expect(
-        thumbnails.imageFor(month([julyAsset], '2026-07').items.single),
+        thumbnails.imageFor(
+          month([julyAsset], '2026-07').items.single,
+          scope: retainedJuly,
+          ownerGeneration: 1,
+        ),
         isNull,
       );
 
@@ -915,7 +1341,11 @@ void main() {
       expect(reauthentications, 0);
       expect(monthLoader.loadedMonths.containsKey('2026-07'), isFalse);
       expect(
-        thumbnails.imageFor(month([julyAsset], '2026-07').items.single),
+        thumbnails.imageFor(
+          month([julyAsset], '2026-07').items.single,
+          scope: retainedJuly,
+          ownerGeneration: 1,
+        ),
         isNull,
       );
       expect(monthLoader.activeMonthKey, '2026-04');

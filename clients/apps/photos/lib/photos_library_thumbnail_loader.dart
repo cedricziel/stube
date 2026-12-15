@@ -256,37 +256,68 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   }
 
   /// The loaded image for [item]'s current thumbnail version, if any.
-  ImageProvider? imageFor(PhotosTimelineBucketItem item) {
-    final entry = _entries[item.id];
-    return entry != null && entry.thumbV == item.thumbV ? entry.image : null;
+  ImageProvider? imageFor(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
+    return _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    )?.image;
   }
 
   /// Why [item] has no image, if a request failed.
-  PhotosThumbnailFailure? failureFor(PhotosTimelineBucketItem item) {
-    final entry = _entries[item.id];
-    return entry != null && entry.thumbV == item.thumbV ? entry.failure : null;
+  PhotosThumbnailFailure? failureFor(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
+    return _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    )?.failure;
   }
 
   /// Requests [item] again after a retryable failure, not before its retryAt.
-  void retry(PhotosTimelineBucketItem item) {
+  void retry(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
     if (_disposed) return;
-    final entry = _entries[item.id];
+    final entry = _entryFor(
+      item,
+      scope: scope,
+      ownerGeneration: ownerGeneration,
+    );
     final failure = entry?.failure;
-    if (entry == null ||
-        entry.thumbV != item.thumbV ||
-        failure is! PhotosThumbnailRetryable) {
+    if (entry == null || failure is! PhotosThumbnailRetryable) {
       return;
     }
     final retryAt = failure.retryAt;
     if (retryAt != null && _now().isBefore(retryAt)) return;
-    final scope = entry.scope;
-    final ownerGeneration = entry.ownerGeneration;
-    if (scope != null && !_isScopeCurrent(scope, item, ownerGeneration)) {
-      return;
-    }
     _drop(item.id);
     _enqueue(item, scope, ownerGeneration);
     notifyListeners();
+  }
+
+  _Entry? _entryFor(
+    PhotosTimelineBucketItem item, {
+    required PhotosLibraryAcceptedMonth? scope,
+    required int ownerGeneration,
+  }) {
+    final entry = _entries[item.id];
+    if (entry == null ||
+        entry.thumbV != item.thumbV ||
+        !identical(entry.scope, scope) ||
+        entry.ownerGeneration != ownerGeneration ||
+        (scope != null && !_isScopeCurrent(scope, item, ownerGeneration))) {
+      return null;
+    }
+    return entry;
   }
 
   /// Forgets [assetId]: its image, failure and queued or active work.

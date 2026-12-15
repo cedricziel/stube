@@ -87,10 +87,17 @@ class _PhotosLibraryMonthThumbnailsState
   @override
   void didUpdateWidget(PhotosLibraryMonthThumbnails oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final bodyChanged =
+        !identical(oldWidget.acceptedMonth, widget.acceptedMonth) ||
+        oldWidget.ownerGeneration != widget.ownerGeneration ||
+        oldWidget.bucketKey != widget.bucketKey;
     if (!identical(oldWidget.loader, widget.loader)) {
       oldWidget.loader.removeListener(_scheduleInspection);
       widget.loader.addListener(_scheduleInspection);
       // What was reported belongs to the old loader's outcomes.
+      _reportedRemovals.clear();
+      _reauthenticationReported = false;
+    } else if (bodyChanged) {
       _reportedRemovals.clear();
       _reauthenticationReported = false;
     }
@@ -124,12 +131,11 @@ class _PhotosLibraryMonthThumbnailsState
   /// applied whatever the callback asked for.
   void _inspectFailures() {
     _armRetryTimer();
-    final loader = widget.loader;
     PhotosTimelineBucketItem? removal;
     var reauthenticate = false;
     for (final item in widget.items) {
       final key = '${item.id}|${item.thumbV}';
-      final failure = loader.failureFor(item);
+      final failure = _failureFor(item);
       if (failure is PhotosThumbnailRemoved) {
         if (!_reportedRemovals.contains(key)) removal ??= item;
       } else {
@@ -160,7 +166,7 @@ class _PhotosLibraryMonthThumbnailsState
     final now = _now();
     DateTime? earliest;
     for (final item in widget.items) {
-      final failure = widget.loader.failureFor(item);
+      final failure = _failureFor(item);
       final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
       if (at != null && at.isAfter(now)) {
         if (earliest == null || at.isBefore(earliest)) earliest = at;
@@ -177,38 +183,75 @@ class _PhotosLibraryMonthThumbnailsState
   @override
   Widget build(BuildContext context) {
     final loader = widget.loader;
+    final acceptedMonth = widget.acceptedMonth;
+    final ownerGeneration = widget.ownerGeneration;
     return ListenableBuilder(
       listenable: loader,
       builder: (context, _) {
         // A new callback on every notification makes mounted tiles demand
         // again, which is how visible tiles refill after `reset` cleared the
         // loader. The loader ignores demand it already holds.
-        void demand(PhotosTimelineBucketItem item) => loader.demand(
-          item,
-          scope: widget.acceptedMonth,
-          ownerGeneration: widget.ownerGeneration,
-        );
+        void demand(PhotosTimelineBucketItem item) {
+          if (!mounted ||
+              !identical(widget.loader, loader) ||
+              !identical(widget.acceptedMonth, acceptedMonth) ||
+              widget.ownerGeneration != ownerGeneration) {
+            return;
+          }
+          loader.demand(
+            item,
+            scope: acceptedMonth,
+            ownerGeneration: ownerGeneration,
+          );
+        }
+
         return PhotosLibraryMonthGrid(
           bucketKey: widget.bucketKey,
           scrollIdentity: widget.scrollIdentity,
           items: [
             for (final item in widget.items)
-              if (loader.failureFor(item) is! PhotosThumbnailRemoved) item,
+              if (_failureFor(item) is! PhotosThumbnailRemoved) item,
           ],
-          imageForAsset: loader.imageFor,
+          imageForAsset: (item) => loader.imageFor(
+            item,
+            scope: acceptedMonth,
+            ownerGeneration: ownerGeneration,
+          ),
           onThumbnailDemand: demand,
           onLoadOlder: widget.onLoadOlder,
           retryForAsset: (item) {
-            final failure = loader.failureFor(item);
+            final failure = _failureFor(item);
             if (failure is! PhotosThumbnailRetryable) return null;
             final retryAt = failure.retryAt;
             final ready = retryAt == null || !_now().isBefore(retryAt);
+            final scope = acceptedMonth;
             return PhotosLibraryTileRetry(
-              onRetry: ready ? () => loader.retry(item) : null,
+              onRetry: ready
+                  ? () {
+                      if (!mounted ||
+                          !identical(widget.loader, loader) ||
+                          !identical(widget.acceptedMonth, scope) ||
+                          widget.ownerGeneration != ownerGeneration) {
+                        return;
+                      }
+                      loader.retry(
+                        item,
+                        scope: scope,
+                        ownerGeneration: ownerGeneration,
+                      );
+                    }
+                  : null,
             );
           },
         );
       },
     );
   }
+
+  PhotosThumbnailFailure? _failureFor(PhotosTimelineBucketItem item) =>
+      widget.loader.failureFor(
+        item,
+        scope: widget.acceptedMonth,
+        ownerGeneration: widget.ownerGeneration,
+      );
 }
