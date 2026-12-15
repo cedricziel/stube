@@ -595,7 +595,10 @@ void main() {
       rig.client.fail(source, _forbidden, 403);
       await rig.untilClosed();
       await tester.pumpAndSettle();
-      expect(scrollable.position.pixels, offset, reason: 'the offset survives');
+      final live = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      expect(live.mounted, isTrue, reason: 'the scroll view is still mounted');
+      expect(identical(live, scrollable), isTrue, reason: 'it was reparented');
+      expect(live.position.pixels, offset, reason: 'the offset survives');
       await rig.expectReplacementTakesFocus(
         old,
         PhotosTimelineBucketItem.fromJson(_itemJson(10)),
