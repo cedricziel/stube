@@ -141,7 +141,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 #### Scenario: Reindex rebuilds the same documents
 
-- **WHEN** an administrator reindexes `photos/asset`
+- **WHEN** a household owner or admin (`core:admin`) reindexes `photos/asset`
 - **THEN** the rebuilt documents equal those that submission produced, and a lower revision never replaces a higher one
 
 ### Requirement: Search runs only through the active account and core search
@@ -175,7 +175,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: No matches
 
 - **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
-- **THEN** the no-matches state is shown without claiming the library is empty, and points to an administrator rebuilding the search index; the Library bucket list is never requested
+- **THEN** the no-matches state is shown without claiming the library is empty, and points to a household owner or admin rebuilding the search index; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
@@ -184,7 +184,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 #### Scenario: Denied
 
-- **WHEN** a search returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`, or the probe returns `403` with `urn:stube:problem:forbidden`
+- **WHEN** a search returns `403` with `urn:stube:problem:forbidden` or `urn:stube:problem:household-required`, or the probe returns `403` with either type
 - **THEN** the results are cleared, the query text of this identity stays, the denied problem is shown and no retry repeats the forbidden request
 
 #### Scenario: Session expired
@@ -295,7 +295,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url` or OIDC pin; a failed one, or one naming another `public_url` or issuer, SHALL keep the last known value and never newly enable Search. An empty page SHALL read as no matches only after a successful refresh in this run.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url` or OIDC pin; a failed one, or one naming another `public_url` or issuer, SHALL keep the last known value and never newly enable Search. No matches SHALL be shown only after a successful refresh in this run, which a foreground return awaits.
 
 #### Scenario: Server upgrade
 
@@ -319,8 +319,13 @@ The Photos app SHALL offer Search only while discovery of the active server list
 
 #### Scenario: Unconfirmed support and an empty page
 
-- **WHEN** support is only the stored value and the first page is empty
-- **THEN** a retryable "cannot confirm search on this server" state is shown, not no matches
+- **WHEN** support is only the stored value (a foreground refresh has not succeeded or failed) and a query would report an empty page
+- **THEN** the query waits, a retryable "cannot confirm search on this server" state is shown with retry, and no matches is never shown
+
+#### Scenario: Rollback during a query
+
+- **WHEN** a refresh removes support while a query is in flight
+- **THEN** results are cleared, no matches is not shown, and the late response is discarded without rendering or announcement
 
 ### Requirement: Search adds no other surface or inactive control
 
