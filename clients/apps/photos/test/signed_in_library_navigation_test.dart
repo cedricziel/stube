@@ -1640,7 +1640,15 @@ void main() {
       final identity = FakeServer(
         JsonWebKey.generate('RS256', keyBitLength: 2048),
       )..browser = browser;
-      final client = _libraryAuthClient(identity);
+      final inner = _libraryAuthClient(identity);
+      final events = <String>[];
+      final client = MockClient((request) async {
+        if (request.url.path == '/oauth/token' &&
+            request.bodyFields['grant_type'] == 'authorization_code') {
+          events.add('token');
+        }
+        return http.Response.fromStream(await inner.send(_copy(request)));
+      });
       final fixture = await _phone(tester, tokenClient: client);
       late _Sessions appSessions;
       await _start(
@@ -1649,6 +1657,7 @@ void main() {
         client,
         browser: browser,
         onSessions: (sessions) => appSessions = sessions,
+        selectionLog: (code) => events.add('log:$code'),
       );
       await settle(
         tester,
@@ -1680,16 +1689,28 @@ void main() {
       );
 
       expect(browser.opened, hasLength(1));
+      expect(browser.answered, 0);
+      final tokenRequestsBefore = identity.tokenRequests.length;
+      final marker = events.length;
+      events.add('release');
       browserGate.complete();
       await tester.runAsync(() async {
-        while (browser.answered < 1) {
-          await Future<void>.delayed(Duration.zero);
+        for (var i = 0; i < 100; i++) {
+          if (events.contains('log:sign_in_abandoned')) return;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
         }
-        await pumpEventQueue();
       });
       await tester.pump();
+      expect(
+        events.sublist(marker),
+        ['release', 'token', 'log:sign_in_abandoned'],
+        reason:
+            'the released attempt exchanged its code, then found itself stale',
+      );
+      expect(identity.tokenRequests.length, tokenRequestsBefore + 1);
       expect(browser.answered, 1);
       expect(appSessions.adoptionCalls, 0);
+      expect(appSessions.signOutCalls, 0);
       expect(fixture.phone.accountsFile.readAsStringSync(), recordsBefore);
       expect(fixture.phone.secrets.values, secretsBefore);
       expect(
@@ -1701,6 +1722,7 @@ void main() {
         fixture.bea.record.accountKey,
       );
       client.close();
+      inner.close();
     },
   );
 
@@ -2768,11 +2790,13 @@ Future<void> _start(
   List<AccountSession>? sessions,
   String? failRestoreAccount,
   void Function(_Sessions sessions)? onSessions,
+  void Function(String code)? selectionLog,
 }) async {
   await tester.pumpWidget(
     StubeApp(
       httpClient: client,
       browser: browser,
+      selectionLog: selectionLog,
       openStorage: fixture.phone.open,
       secrets: fixture.phone.secrets,
       createSessions: (base) {
