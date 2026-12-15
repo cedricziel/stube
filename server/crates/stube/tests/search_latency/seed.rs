@@ -283,7 +283,11 @@ impl BlobManifest {
             embeddings: corpus.total,
             visible,
             lexical_matches,
-            sha256: format!("{:x}", hasher.finalize()),
+            sha256: hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
         }
     }
 }
