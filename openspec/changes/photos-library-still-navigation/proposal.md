@@ -17,7 +17,7 @@ This change is a small, independently approvable layer between the two: an onlin
 
 ## Size
 
-This proposal is large (about 520 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
+This proposal is large (about 530 lines) because its access, focus and return requirements must be approved together to stay consistent; it is not split. Binding results to the current asset and failing closed on every invalidation ship in group 1, before any control exists, because splitting them would leave an unsafe intermediate layer. The rules are stated once in the spec; design and tasks refer to them.
 
 ## Relationship to existing changes
 
@@ -43,7 +43,7 @@ Task 3.1 is shipped and `photos-online-library` is not edited. A change of the a
 | `covered_preview_${status}_removes_only_its_owned_route` (401, 403) | `photos_library_preview_signed_in_test.dart` | Amended in group 1 to assert the covering route keeps focus and to cover external quarantine of the current item while covered |
 | `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` | same | Amended in group 1 to cover external quarantine of the current item |
 | Every other existing preview and signed-in test | both files | Kept unchanged: decode and derivative retry, untyped 403 and 404 retry, thumbnail 401, keyed revocation, exact offset, invalidation before build, reparenting, short landscape and live-region errors. Only typed `urn:stube:problem:forbidden` or `not-found` quarantines |
-| `preview_retry_after_survives_back_and_reopen`, `preview_retry_after_is_not_read_by_another_account` | same | Kept; group 1 checks them against the cross-asset hold |
+| `preview_retry_after_survives_back_and_reopen`, `preview_retry_after_is_not_read_by_another_account` | same | Kept. The account preview deadline stays per account, asset and `thumb_v`, so it does not span assets: after a 429 on A, Back and a fresh open of B, B is requested and A stays held. The viewer-wide hold lasts one viewer lifetime. Group 1 tests the sequence |
 | `session_replacement_retires_preview_before_late_body`, `account_replacement_removes_only_covered_preview_route` | same | Kept (group 1) |
 
 `docs/photos-online-library.md` no longer says "a back button and nothing else" (group 5). Memory-only bytes, the `preview` rendition only, denial quarantine, stale-response rules and the exact Back offset stay; only that offset is shipped in 3.1, and focus restoration is new behavior.

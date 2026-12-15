@@ -201,17 +201,17 @@ The viewer SHALL keep at most one preview request in flight, cancel or discard t
 
 ### Requirement: A rate limit holds viewer preview requests
 
-A `429 urn:stube:problem:rate-limited` with a `Retry-After` on a viewer preview request SHALL hold all viewer preview requests of the active account until it expires, including after the person moves to another still. The hold SHALL cover viewer preview requests only, because no existing deadline spans previews across assets, and SHALL add no cross-surface infrastructure.
+A `429 urn:stube:problem:rate-limited` with a `Retry-After` on a viewer preview request SHALL hold all preview requests of that viewer until it expires, including after the person moves to another still. The hold lasts one viewer lifetime, because no existing deadline spans previews across assets, and adds no cross-surface infrastructure.
 
 #### Scenario: Moving does not bypass a rate limit
 
 - **WHEN** a preview for A answers 429 with a `Retry-After` that has not elapsed, the person moves to B, and later the deadline passes and the person retries
 - **THEN** no request for B is made before the deadline, the rate-limited state is shown for B, and exactly one request for B is made after it
 
-#### Scenario: A rate limit does not cross accounts
+#### Scenario: The hold ends with the viewer
 
-- **WHEN** the active account changes while a hold is pending
-- **THEN** the hold is cleared with the Library's other per-account state and the new account's requests are not held
+- **WHEN** a preview for A answers 429 with a `Retry-After` that has not elapsed, the person goes Back, and then opens B afresh from the grid
+- **THEN** B is requested normally, and opening A again before the deadline stays held by the existing per-asset account deadline
 
 ### Requirement: Viewer chrome keeps Back and the Still preview title and handles system Back and Escape
 

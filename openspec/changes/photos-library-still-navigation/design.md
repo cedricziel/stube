@@ -14,20 +14,21 @@ A client-only layer on shipped photos-online-library 3.1. `PhotosLibraryStillPre
 
 Group 1 gives the viewer a current-asset slot and enforces every invalidation before any control exists: the ownership guard, denial, 401 and retry callbacks, late-result discard, eviction on a move, zero completed entries, the cross-asset 429 hold, and fail-closed refresh, token, session, access-loss and external-quarantine handling. Group 2 only exposes Previous, Next and swipe, which all call the one move path group 1 tests. Group 3 adds only the focus target after an automatic dismissal. 3.1's close-on-denial stays.
 
-**Seam (read from the code).** `PhotosLibraryStillPreview` is a public widget whose `item` is a constructor field (`photos_library_still_preview.dart:140,157`) read only as `widget.item` (lines 270, 272). Its `didUpdateWidget` (line 238) only rechecks ownership and never reloads, and `_load` (256) and `_retry` (343) each bump `_generation`. Group 1 makes a rebuild with a different `item` the move: `didUpdateWidget` bumps the generation, cancels the transfer, evicts the image and loads once. The Library screen's callbacks captured the opened item (`_openStillPreview`, `photos_library_screen.dart:2139,2148,2149,2156`), so group 1 changes `isCurrent`, `retryDeadline`, `onRetryAfter` and `onAssetDenied` to take the current item. Tests host the public widget with its injected dependencies (`createClient`, `ownershipChanges`, `isCurrent`) inside a `ValueListenableBuilder` that changes the item, or reach it through the existing `screen(...)` helper in `photos_library_preview_test.dart`. No public control or new API is needed.
+**Seam (read from the code).** `_openStillPreview` (`photos_library_screen.dart:2109`) builds each route with closures that capture one fixed `item`, the accepted month token, the refresh generation (`_loadGeneration`), the session, and the per-account `_previewRetryDeadlines` (line 155, key from lines 2089-2096). A widget-only host with fake callbacks cannot exercise those, and the screen state is private, so a method on it cannot be `@visibleForTesting`. Group 1 therefore adds a per-route state object that holds the CURRENT item in place of the fixed one, and a public `@visibleForTesting` `PhotosLibraryStillPreviewDriver` injected through the `PhotosLibraryScreen` constructor like the existing `createPreviewClient` and `now` seams (lines 94-95). Its `debugMoveStillPreview(direction)` calls exactly the move path the controls call in group 2. `PhotosLibraryStillPreview` reads `widget.item` only at `photos_library_still_preview.dart:270,272`, and its `didUpdateWidget` (line 238) never reloads, so a move rebuilds it with the new item, bumps the generation, cancels the transfer, evicts the image and loads once. Production callbacks and stale-result guards bind to the request identity: session, refresh generation, accepted token, asset id with `thumb_v`, and route.
 
-**Check matrix.** Next, Previous and swipe all reduce to that rebuild, so each invalidation below is already enforced and tested in group 1 after a move before group 2 exists.
+**Check matrix.** Next, Previous and swipe all call that one move path, so each invalidation is enforced and tested in group 1 before group 2 exists. W is a widget test with fake callbacks; S is a screen test through the driver, in `photos_library_preview_signed_in_test.dart` or `photos_library_still_navigation_screen_test.dart`.
 
-| Invalidation after a move | Group 1 test |
-| --- | --- |
-| Refresh generation | `photos_library_still_refresh_generation_change_closes_viewer_first_frame`, `photos_library_still_refresh_drops_b_after_navigation_closes_viewer` |
-| Session generation | `photos_library_still_session_change_is_distinct_from_refresh`, `photos_library_still_late_results_after_session_change_are_discarded` |
-| 401 | `photos_library_still_unauthenticated_after_navigation_closes_without_signing_out` |
-| Accepted-token replacement | `photos_library_still_accepted_token_change_closes_but_sibling_quarantine_does_not` |
-| Library access loss | `photos_library_still_library_access_loss_clears_and_closes_first_frame` |
-| External denial of the current item | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` |
-| Stale callback | `photos_library_still_late_errors_after_navigation_are_inert` |
-| Covered viewer | amended `covered_preview_${status}_removes_only_its_owned_route` |
+| Invalidation after a move | Layer | Group 1 test |
+| --- | --- | --- |
+| Refresh generation | S | `photos_library_still_refresh_generation_change_closes_viewer_first_frame`, `photos_library_still_refresh_drops_b_after_navigation_closes_viewer` |
+| Session generation | S | `photos_library_still_session_change_is_distinct_from_refresh`, `photos_library_still_late_results_after_session_change_are_discarded` |
+| 401 | S | `photos_library_still_unauthenticated_after_navigation_closes_without_signing_out` |
+| Accepted-token replacement | S | `photos_library_still_accepted_token_change_closes_but_sibling_quarantine_does_not` |
+| Library access loss | S | `photos_library_still_library_access_loss_clears_and_closes_first_frame` |
+| External denial of the current item | S | amended `unrelated_month_and_sibling_denial_preserve_preview_then_rendition_loss_hides_first_frame` |
+| Covered viewer | S | amended `covered_preview_${status}_removes_only_its_owned_route` |
+| Account preview deadline | S | `photos_library_still_429_on_a_then_back_then_fresh_open_of_b_requests_b_while_a_stays_held` |
+| Stale callback | W | `photos_library_still_late_errors_after_navigation_are_inert` |
 
 ## Navigation order
 
@@ -37,7 +38,7 @@ The grid renders `_groupByLocalDay`, which collects items by local day in first-
 
 Zoom is a clamped 1x to 2x transform of the preview; the original past 2x is mobile-apps 20.1's. Each move increments the generation, cancels the `ThumbnailTransfer` and stream iterator and evicts the `MemoryImage` from `PaintingBinding.instance.imageCache` before requesting once, so while loading only the in-flight body is live.
 
-Checked by reading the code: the Library screen's `_retryNotBefore` covers bucket and month requests, the thumbnail loader's `retryAt` covers one asset's thumbnail, and `_previewRetryDeadlines` (key: account, asset and `thumb_v`) covers preview requests of one asset. No account-bound deadline spans previews across assets, so "A rate limit holds viewer preview requests" widens `_previewRetryDeadlines` to one entry per account for viewer previews only, cleared with the Library's per-account state, and adds no cross-surface infrastructure.
+Checked by reading the code: the Library screen's `_retryNotBefore` covers bucket and month requests, the thumbnail loader's `retryAt` covers one asset's thumbnail, and `_previewRetryDeadlines` (key: account, asset and `thumb_v`) covers preview requests of one asset. No account-bound deadline spans previews across assets, so "A rate limit holds viewer preview requests" adds a hold in the per-route state that lasts one viewer lifetime. `_previewRetryDeadlines` stays per account, asset and `thumb_v`, still survives Back and reopen of the same asset, and a fresh open of another asset after Back is requested normally. No cross-surface infrastructure is added.
 
 ## Authorization causes
 
