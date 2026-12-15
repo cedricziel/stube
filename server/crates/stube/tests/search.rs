@@ -16,7 +16,7 @@ mod http {
     mod tests {
         use super::super::fixture::{
             Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, SearchSummaryNotes,
-            UNAVAILABLE_NOTE,
+            SearchWrongTypeNotes, UNAVAILABLE_NOTE,
         };
         use serde_json::{Value, json};
         use std::sync::Arc;
@@ -1936,6 +1936,24 @@ mod http {
             assert_eq!(mcp_body, rest.body);
             assert_eq!(rest.body["items"][0]["title"], "Summarized note");
             assert_eq!(rest.body["items"][0]["updated_at"], "1970-01-01T00:00:00Z");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn summary_naming_a_wrong_type_never_reaches_rest_or_mcp() {
+            let f = Fixture::with_modules(vec![Box::new(SearchWrongTypeNotes)]).await;
+            f.seed_search_note("Invoice", "household invoice text")
+                .await;
+            let api_token = f.token("user", "core:read notes:read", "/api", f.home);
+            let mcp_token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+            let rest = f.rest(&api_token, "GET", "/api/v1/search?query=invoice", None);
+            let mcp = f.mcp_call(&mcp_token, "core_search", &json!({"query": "invoice"}));
+
+            assert_eq!(rest.status, 200, "{}", rest.text);
+            assert_eq!(rest.body["items"], json!([]));
+            assert_eq!(mcp.status, 200, "{}", mcp.text);
+            assert_eq!(mcp.structured()["items"], json!([]));
             f.stop().await;
         }
     }

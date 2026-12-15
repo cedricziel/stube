@@ -731,24 +731,48 @@ impl stube_sdk::Module for SearchSummaryNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        use stube_sdk::authz::{AuthzTypeDef, SubjectType};
-        use stube_sdk::search::SearchSource;
-
-        contributions.add(
-            AuthzTypeDef::new("note")
-                .relation("viewer", [SubjectType::ACCOUNT])
-                .permission("view", ["viewer"])
-                .visibility("view"),
-        );
-        contributions.add(
-            SearchSource::new("notes/note", Arc::new(EmptyNotes))
-                .summaries(Arc::new(NoteSummaries)),
-        );
+        contribute_summary_notes(contributions, "notes/note");
         Ok(())
     }
 }
 
-struct NoteSummaries;
+/// Like [`SearchSummaryNotes`], but its summaries name the type `notes/other` for the
+/// exact ids they were asked about.
+pub struct SearchWrongTypeNotes;
+
+impl stube_sdk::Module for SearchWrongTypeNotes {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        contribute_summary_notes(contributions, "notes/other");
+        Ok(())
+    }
+}
+
+fn contribute_summary_notes(contributions: &mut stube_sdk::Contributions, kind: &'static str) {
+    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+    use stube_sdk::search::SearchSource;
+
+    contributions.add(
+        AuthzTypeDef::new("note")
+            .relation("viewer", [SubjectType::ACCOUNT])
+            .permission("view", ["viewer"])
+            .visibility("view"),
+    );
+    contributions.add(
+        SearchSource::new("notes/note", Arc::new(EmptyNotes))
+            .summaries(Arc::new(NoteSummaries { kind })),
+    );
+}
+
+struct NoteSummaries {
+    kind: &'static str,
+}
 
 impl stube_sdk::search::SearchSummaries for NoteSummaries {
     fn object_type(&self) -> &'static str {
@@ -767,7 +791,7 @@ impl stube_sdk::search::SearchSummaries for NoteSummaries {
                 .map(|id| {
                     stube_sdk::ObjectSummary::new(
                         id.clone(),
-                        "notes/note",
+                        self.kind,
                         "Summarized note",
                         "note",
                         stube_sdk::time::OffsetDateTime::UNIX_EPOCH,
