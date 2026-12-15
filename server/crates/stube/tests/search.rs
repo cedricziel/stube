@@ -1899,8 +1899,13 @@ mod http {
             let token = note_token(&f);
             f.seed_activity("Create", &id, activity_time(0)).await;
 
-            let shares = f.rest(&token, "GET", "/api/v1/shares", None);
-            let links = f.rest(&token, "GET", "/api/v1/share-links", None);
+            let shares = f.rest(&token, "GET", &format!("/api/v1/shares?object={id}"), None);
+            let links = f.rest(
+                &token,
+                "GET",
+                &format!("/api/v1/share-links?object={id}"),
+                None,
+            );
             let activity = f.rest(&token, "GET", "/api/v1/activity", None);
 
             assert_eq!(shares.status, 200, "{}", shares.text);
