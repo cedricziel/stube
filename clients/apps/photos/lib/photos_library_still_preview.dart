@@ -796,12 +796,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     builder: (context, child) => DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        border: Border.all(
-          color: node.hasFocus
-              ? Color(tokens.colors.focus)
-              : const Color(0x00000000),
-          width: tokens.space1 / 2,
-        ),
+        border: node.hasFocus
+            ? Border.all(
+                color: Color(tokens.colors.focus),
+                width: tokens.space1 / 2,
+              )
+            : null,
         borderRadius: BorderRadius.circular(radius),
       ),
       child: child,

@@ -357,6 +357,43 @@ void main() {
     expect(rig.focused(rig.label), isTrue, reason: 'focusable by code');
   });
 
+  testWidgets('photos_library_still_focus_ring_never_shifts_layout', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester);
+    final stops = [rig.back, rig.image, rig.previous, rig.next];
+    BoxDecoration ring(Finder stop) {
+      final box = tester.widget<DecoratedBox>(
+        tester.widget(stop) is Focus
+            ? find
+                  .descendant(of: stop, matching: find.byType(DecoratedBox))
+                  .first
+            : find
+                  .ancestor(of: stop, matching: find.byType(DecoratedBox))
+                  .first,
+      );
+      expect(box.position, DecorationPosition.foreground);
+      return box.decoration as BoxDecoration;
+    }
+
+    List<Rect> rects() => [for (final stop in stops) tester.getRect(stop)];
+    final resting = rects();
+    for (final stop in stops) {
+      expect(ring(stop).border, isNull, reason: 'unfocused paints no ring');
+    }
+    for (final stop in stops) {
+      rig.focus(stop);
+      await tester.pump();
+      expect(rects(), resting, reason: 'focus moves no control');
+      final border = ring(stop).border! as Border;
+      expect(border.top.color, Color(rig.tokens.colors.focus));
+      expect(border.top.width, rig.tokens.space1 / 2);
+      for (final other in stops.where((o) => o != stop)) {
+        expect(ring(other).border, isNull, reason: 'one ring at a time');
+      }
+    }
+  });
+
   testWidgets('photos_library_still_enter_and_space_activate_focused_control', (
     tester,
   ) async {
