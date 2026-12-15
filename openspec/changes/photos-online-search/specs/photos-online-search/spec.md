@@ -90,6 +90,16 @@ Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries
 
 Photos documents SHALL carry no facets, so no facet count over `photos/asset` exists. A `facets` request SHALL return no values for photos, and no response SHALL carry a total.
 
+#### Scenario: Rare term of a hidden photo
+
+- **WHEN** a rare term matches only the caller's hidden photo, through REST and `core_search`
+- **THEN** the page has no items, snippet or `next_cursor` and empty `kind` and `year` facets, while another authorized account still finds the photo
+
+#### Scenario: Open decision, query-less browse tail
+
+- **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
+- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted, and the separate core fix is unapproved
+
 #### Scenario: Facet request
 
 - **WHEN** a member requests `facets=kind,year` while hidden, pending and trashed photos exist
@@ -195,7 +205,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: Transient failure
 
 - **WHEN** a search, the probe, a thumbnail or the preview returns `429` with `urn:stube:problem:rate-limited` or `503` with `urn:stube:problem:unavailable`, or fails in transport
-- **THEN** a retry is offered for that request only, `Retry-After` delays only that request and no other tile or request, already shown results remain, and an unconfirmed empty page is never shown as no matches
+- **THEN** a retry is offered for that request only, `Retry-After` delays only that request and no other tile or request, already shown results remain, a limited asset's wait survives Back and reopening it in the same generation, and a failed request is never shown as no matches
 
 #### Scenario: Unrecognized error
 
@@ -238,7 +248,7 @@ The search screen SHALL clear results, decoded images, semantics and any preview
 
 ### Requirement: An identity switch clears the query and sends nothing
 
-A change of active account, server or session SHALL clear the query text, pages, cursor, results, decoded images, semantics and pending search, thumbnail, preview and probe requests, SHALL render or announce nothing from the old identity, and SHALL send nothing for the new identity before its own submit. Only a foreground return with the same account, server and session SHALL retain the query text, and it re-runs it once from page 1.
+A change of active account, server or session SHALL clear the query text, pages, results, decoded images, semantics and pending requests, render or announce nothing from the old identity, and send nothing for the new identity before its own submit. Only a same-identity foreground return retains the text, and it re-runs it once from page 1 only after a successful refresh that lists `photos/asset`.
 
 #### Scenario: Denied variant, identity switch
 
@@ -295,7 +305,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed for that server on launch and foreground without re-adding it or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. No matches SHALL follow only a successful refresh in this run.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch and foreground without re-adding the server or signing in again. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
 
 #### Scenario: Server upgrade
 
@@ -317,10 +327,10 @@ The Photos app SHALL offer Search only while discovery of the active server list
 - **WHEN** a refresh response names another normalized `public_url` or `openid-configuration` link
 - **THEN** it counts as failed: origin, links, metadata, pin and capability are unchanged, Search is not newly enabled, no OpenID metadata is fetched, and only the existing confirmed switch, which validates the issuer, can change the server
 
-#### Scenario: Unconfirmed support and an empty page
+#### Scenario: Submit or resume while capability is unconfirmed
 
-- **WHEN** support is only the stored value and the foreground refresh is pending, has failed, or succeeded without `photos/asset`
-- **THEN** no query is sent; pending shows loading, failure shows the retryable "cannot confirm search on this server" state, success without support removes Search, and no matches is never shown
+- **WHEN** a person submits, or launch, foreground or retry would resume a query, while the refresh is pending, has failed, or succeeded without `photos/asset` or for a changed identity
+- **THEN** no search request is sent and nothing is queued for later; pending disables submit with loading, failure shows the retryable "cannot confirm search on this server" state, and no matches is never shown
 
 #### Scenario: Rollback during a query
 
