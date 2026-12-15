@@ -98,7 +98,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Open decision, query-less browse tail
 
 - **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
-- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or an approved C2 fix (the separate, unapproved `search-browse-tail` proposal, #825) has landed
+- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or an approved C2 fix (the separate, unapproved `search-browse-tail` proposal, #825) has landed; #825 would narrow it and leaves an exhausted-budget residual (Next may open an empty or partial page), and whether that suffices is its unapproved O5, not decided here
 
 #### Scenario: Open decision, ranked window
 
