@@ -145,17 +145,54 @@ class LibraryCaptureFixture {
   );
 
   /// Waits until the screen shows what [capture] is about, and fails if it does not.
+  ///
+  /// Readiness comes in ordered phases: the signed-in shell, then the content, then, for the
+  /// photo screens, decoded pictures. Each phase makes its own call to [settle] with its own
+  /// unchanged 80-pass budget, so startup cannot use up the content and decode budgets, and a
+  /// phase that runs out fails here by name instead of passing silently. The trade-off is a
+  /// larger worst case: up to 3 x 80 passes for library and compact, and 2 x 80 for empty and
+  /// error. No duration or pass count changed.
   Future<void> settleScreen(WidgetTester tester) async {
-    await settle(
-      tester,
-      done: () => switch (capture) {
-        LibraryCapture.library ||
-        LibraryCapture.compact => _decodedPictures() >= 3,
-        LibraryCapture.empty =>
-          find.text('No photos yet').evaluate().isNotEmpty,
-        LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
-      },
+    final watch = Stopwatch()..start();
+    Future<void> phase(String name, bool Function() ready) async {
+      var passes = 0;
+      var met = false;
+      await settle(
+        tester,
+        done: () {
+          passes++;
+          return met = ready();
+        },
+      );
+      if (met) return;
+      fail(
+        'Library capture "${capture.screen}" did not reach the "$name" phase in $passes passes: '
+        'decoded=${_decodedPictures()}, '
+        'loading=${find.byType(StubeLoading).evaluate().isNotEmpty}, '
+        'tiles=${find.byType(StubeMediaTile).evaluate().length}, '
+        'elapsed=${watch.elapsedMilliseconds} ms',
+      );
+    }
+
+    final decodes =
+        capture == LibraryCapture.library || capture == LibraryCapture.compact;
+    await phase(
+      'shell',
+      () => find.byType(NavigationBar).evaluate().isNotEmpty,
     );
+    await phase(
+      'content',
+      () =>
+          find.byType(StubeLoading).evaluate().isEmpty &&
+          switch (capture) {
+            LibraryCapture.library || LibraryCapture.compact =>
+              find.byType(StubeMediaTile).evaluate().isNotEmpty,
+            LibraryCapture.empty =>
+              find.text('No photos yet').evaluate().isNotEmpty,
+            LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
+          },
+    );
+    if (decodes) await phase('decoded', () => _decodedPictures() >= 3);
     switch (capture) {
       case LibraryCapture.library || LibraryCapture.compact:
         expect(_decodedPictures(), greaterThanOrEqualTo(3));
