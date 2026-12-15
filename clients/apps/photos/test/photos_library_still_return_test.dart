@@ -106,7 +106,11 @@ class _Rig {
   Rect get viewport =>
       tester.getRect(find.byType(CustomScrollView, skipOffstage: false));
 
-  static Future<_Rig> open(WidgetTester tester, {int at = 4}) async {
+  static Future<_Rig> open(
+    WidgetTester tester, {
+    int at = 4,
+    bool revoked = false,
+  }) async {
     platform(TargetPlatform.android);
     tester.view
       ..devicePixelRatio = 1
@@ -117,7 +121,25 @@ class _Rig {
       () => Directory.systemTemp.createTemp('photos-return-test'),
     ))!;
     addTearDown(() => tester.runAsync(() => locks.delete(recursive: true)));
-    rig.session = await librarySession(tester, locks, account: 'return');
+    // A 401 is typed as unauthenticated only once the token endpoint confirms
+    // the revocation, as in the grid-401 tests of the signed-in preview file.
+    final tokenClient = revoked
+        ? http_testing.MockClient((_) async {
+            rig.events.add('refresh:invalid_grant');
+            return http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              400,
+              headers: const {'content-type': 'application/json'},
+            );
+          })
+        : null;
+    if (tokenClient != null) addTearDown(tokenClient.close);
+    rig.session = await librarySession(
+      tester,
+      locks,
+      account: 'return',
+      tokenClient: tokenClient,
+    );
     await tester.pumpWidget(rig._app());
     await settle(tester, done: () => rig.tile(at).evaluate().isNotEmpty);
     return rig;
@@ -476,7 +498,7 @@ void main() {
   for (final unauthenticated in [false, true]) {
     testWidgets('photos_library_still_back_reveal_requests_every_newly_visible_eligible_uncached_thumbnail_and_reloads_nothing'
         '${unauthenticated ? '_and_stops_at_a_401' : ''}', (tester) async {
-      final rig = await _Rig.open(tester);
+      final rig = await _Rig.open(tester, revoked: unauthenticated);
       await settle(tester, done: () => rig.thumbnails.single.inFlight == 0);
       final before = [...rig.fetched];
       expect(before, isNotEmpty);
@@ -506,6 +528,13 @@ void main() {
         final trace = rig.events.join(' ');
         expect(happened('start:$target'), isTrue, reason: 'started: $trace');
         expect(happened('done:$target:401'), isTrue, reason: 'delivered');
+        await settle(tester, done: () => happened('refresh:invalid_grant'));
+        expect(happened('refresh:invalid_grant'), isTrue, reason: 'revoked');
+        expect(
+          rig.events.indexOf('refresh:invalid_grant'),
+          greaterThan(rig.events.indexOf('done:$target:401')),
+          reason: 'the refresh follows the 401',
+        );
         await settle(tester, done: () => signIn.evaluate().isNotEmpty);
         expect(
           signIn,
