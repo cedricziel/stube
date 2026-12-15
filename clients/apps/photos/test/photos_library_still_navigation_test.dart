@@ -211,6 +211,34 @@ class _Rig {
     return moved;
   }
 
+  Finder get previousControl =>
+      find.byKey(const ValueKey('photos-library-still-previous'));
+  Finder get nextControl =>
+      find.byKey(const ValueKey('photos-library-still-next'));
+  Finder get positionLabel =>
+      find.byKey(const ValueKey('photos-library-still-position'));
+
+  /// Activates [control] and waits for the request of the still it moved to.
+  Future<void> press(Finder control) async {
+    final before = client.requests.length;
+    await tester.tap(control);
+    await tester.pump();
+    await settle(tester, done: () => client.requests.length == before + 1);
+  }
+
+  /// Swipes the viewer by [offset] and waits for the request it caused.
+  Future<void> swipe(Offset offset) async {
+    final before = client.requests.length;
+    await tester.fling(find.byType(PhotosLibraryStillPreview), offset, 1200);
+    await tester.pump();
+    await settle(tester, done: () => client.requests.length == before + 1);
+  }
+
+  /// What was announced since the last call, in order.
+  List<String> announced() => [
+    for (final announcement in tester.takeAnnouncements()) announcement.message,
+  ];
+
   /// Walks until an edge and returns the asset ids requested on the way.
   Future<List<String>> walk(PhotosLibraryStillDirection direction) async {
     final seen = <String>[];
@@ -341,19 +369,33 @@ void main() {
       await rig.open('quarantine', 2);
       expect(rig.orderIds, [_id(0), _id(2), _id(1), _id(4)]);
       expect(rig.driver.debugStillOrder()!.count, 4);
+      expect(find.text('Photo 2 of 4'), findsOneWidget);
+      rig.announced();
 
       await rig.denyOnGrid(1);
+      await tester.pump();
       expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       var order = rig.driver.debugStillOrder()!;
       expect(order.count, 3, reason: 'the removed sibling left the count');
       expect([for (final s in order.stills) s.id], [_id(0), _id(2), _id(4)]);
       expect(order.index, 1);
       expect(order.hasPrevious && order.hasNext, isTrue);
+      expect(find.text('Photo 2 of 3'), findsOneWidget, reason: 'no move made');
+      expect(rig.previousControl, findsOneWidget);
+      expect(rig.nextControl, findsOneWidget);
+      final said = rig.announced();
+      expect(said, ['Photo 2 of 3'], reason: 'once, and without the sibling');
+      expect(said.join(), isNot(contains(_id(1).split(':').last)));
 
       await rig.denyOnGrid(0);
+      await tester.pump();
       order = rig.driver.debugStillOrder()!;
       expect(order.count, 2);
       expect(order.hasPrevious, isFalse, reason: 'p0 is gone, p2 is first');
+      expect(find.text('Photo 1 of 2'), findsOneWidget);
+      expect(rig.previousControl, findsNothing, reason: 'the edge is hidden');
+      expect(rig.nextControl, findsOneWidget);
+      expect(rig.announced(), ['Photo 1 of 2']);
       expect(await rig.move(PhotosLibraryStillDirection.previous), isFalse);
       expect(await rig.move(PhotosLibraryStillDirection.next), isTrue);
       expect(rig.client.requests.last, _id(4), reason: 'skips removed p1');
@@ -379,5 +421,104 @@ void main() {
       rig.driver.debugMoveStillPreview(PhotosLibraryStillDirection.next),
       isFalse,
     );
+  });
+
+  testWidgets('photos_library_still_edge_hides_control_and_announces', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: [_item(0), _item(1), _item(2)],
+    });
+    await rig.open('edge', 0);
+    expect(rig.previousControl, findsNothing, reason: 'first has no Previous');
+    expect(rig.nextControl, findsOneWidget);
+    rig.announced();
+
+    await rig.press(rig.nextControl);
+    expect(rig.previousControl, findsOneWidget);
+    expect(rig.nextControl, findsOneWidget);
+    expect(rig.announced(), ['Photo 2 of 3']);
+
+    await rig.press(rig.nextControl);
+    expect(rig.nextControl, findsNothing, reason: 'last has no Next');
+    expect(rig.previousControl, findsOneWidget);
+    expect(rig.announced(), ['Photo 3 of 3. Last photo in this month']);
+
+    await rig.press(rig.previousControl);
+    await rig.press(rig.previousControl);
+    expect(rig.previousControl, findsNothing);
+    expect(rig.nextControl, findsOneWidget);
+    expect(rig.announced(), [
+      'Photo 2 of 3',
+      'Photo 1 of 3. First photo in this month',
+    ]);
+    expect(rig.client.requests, [_id(0), _id(1), _id(2), _id(1), _id(0)]);
+  });
+
+  testWidgets('photos_library_still_single_still_has_no_navigation', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: [_item(0), _item(1, kind: 'video'), _item(2, kind: 'video')],
+    });
+    await rig.open('single', 0);
+
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byTooltip('Back to Library'), findsOneWidget);
+    expect(rig.previousControl, findsNothing);
+    expect(rig.nextControl, findsNothing);
+    expect(rig.positionLabel, findsNothing);
+    expect(rig.announced(), isEmpty);
+  });
+
+  testWidgets('photos_library_still_announces_position', (tester) async {
+    platform(TargetPlatform.android);
+    final semantics = tester.ensureSemantics();
+    final rig = _Rig(tester, {
+      _april: [for (var n = 0; n < 4; n++) _item(n)],
+    });
+    await rig.open('position', 1);
+
+    expect(rig.announced(), ['Photo 2 of 4'], reason: 'once, when it opens');
+    expect(find.text('Photo 2 of 4'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Photo 2 of 4, April 2026'),
+      findsOneWidget,
+      reason: 'the position is exposed with the month heading',
+    );
+    expect(find.byTooltip('Previous photo'), findsOneWidget);
+    expect(find.byTooltip('Next photo'), findsOneWidget);
+
+    await rig.press(rig.nextControl);
+    expect(find.text('Photo 3 of 4'), findsOneWidget);
+    expect(rig.announced(), ['Photo 3 of 4']);
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_still_swipe_navigates_at_1x', (tester) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: [for (var n = 0; n < 3; n++) _item(n)],
+    });
+    await rig.open('swipe', 1);
+
+    await rig.swipe(const Offset(-300, 0));
+    expect(rig.client.requests.last, _id(2), reason: 'left swipe is next');
+    expect(find.text('Photo 3 of 3'), findsOneWidget);
+
+    await rig.swipe(const Offset(300, 0));
+    expect(rig.client.requests.last, _id(1), reason: 'right swipe is previous');
+    expect(find.text('Photo 2 of 3'), findsOneWidget);
+
+    await tester.fling(
+      find.byType(PhotosLibraryStillPreview),
+      const Offset(0, -300),
+      1200,
+    );
+    await tester.pump();
+    expect(rig.client.requests, hasLength(3), reason: 'vertical is no move');
   });
 }

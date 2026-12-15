@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, visibleForTesting;
+import 'package:flutter/gestures.dart' show kMinFlingVelocity;
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestResult,
@@ -12,6 +13,7 @@ import 'package:flutter/rendering.dart'
         RenderObjectVisitor,
         RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -214,6 +216,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     this.onAutomaticRetire = _noRetireHook,
+    this.order,
+    this.monthLabel = '',
+    this.onMove,
     this.now = DateTime.now,
     super.key,
   });
@@ -254,6 +259,15 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// its own: ownership lost, a typed denial or a 401. Never on manual Back.
   final VoidCallback onAutomaticRetire;
 
+  /// The month's stills in grid order around [item]; none shows no navigation.
+  final PhotosLibraryStillOrder? order;
+
+  /// The month heading the position is exposed with.
+  final String monthLabel;
+
+  /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
+  final bool Function(PhotosLibraryStillDirection direction)? onMove;
+
   /// Where the preview reads the time; a test passes a fake.
   final DateTime Function() now;
 
@@ -263,6 +277,13 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 }
 
 void _noRetireHook() {}
+
+/// "Photo 3 of 42", or null when [order] offers no navigation: the shown still
+/// has left the month or is its only still.
+String? _positionOf(PhotosLibraryStillOrder? order) =>
+    order == null || order.index < 0 || order.count < 2
+    ? null
+    : 'Photo ${order.index + 1} of ${order.count}';
 
 class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _paintRevocation = ValueNotifier<int>(0);
@@ -286,6 +307,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     super.initState();
     _ownershipRevision = widget.ownershipChanges.value;
     widget.ownershipChanges.addListener(_onOwnershipChanged);
+    _announce();
     _start();
   }
 
@@ -324,10 +346,53 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     _checkOwnership();
     if (_closed || _retired || _handlingTerminalResult) return;
-    if (oldWidget.item.id != widget.item.id ||
-        oldWidget.item.thumbV != widget.item.thumbV) {
-      _moveToCurrentItem();
+    final moved =
+        oldWidget.item.id != widget.item.id ||
+        oldWidget.item.thumbV != widget.item.thumbV;
+    if (_positionOf(widget.order) != _positionOf(oldWidget.order)) {
+      _announce(moved: moved);
     }
+    if (moved) _moveToCurrentItem();
+  }
+
+  /// Says the position once the frame is built, plus the edge a move reached.
+  void _announce({bool moved = false}) {
+    final order = widget.order;
+    final position = _positionOf(order);
+    if (order == null || position == null) return;
+    final edge = !moved
+        ? null
+        : !order.hasNext
+        ? 'Last photo in this month'
+        : !order.hasPrevious
+        ? 'First photo in this month'
+        : null;
+    final message = edge == null ? position : '$position. $edge';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _closed || _retired) return;
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          message,
+          Directionality.of(context),
+        ),
+      );
+    });
+  }
+
+  void _move(PhotosLibraryStillDirection direction) {
+    if (_closed || _retired) return;
+    widget.onMove?.call(direction);
+  }
+
+  void _onSwipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() < kMinFlingVelocity) return;
+    _move(
+      velocity < 0
+          ? PhotosLibraryStillDirection.next
+          : PhotosLibraryStillDirection.previous,
+    );
   }
 
   /// Drops the previous item's request and pixels, then loads the new item once.
@@ -599,6 +664,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         if (mounted) _checkOwnership();
       });
     }
+    final order = canRender && _positionOf(widget.order) != null
+        ? widget.order
+        : null;
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(
@@ -610,28 +678,88 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           ),
           title: const Text('Still preview'),
         ),
-        body: Center(
-          child: PhotosLibraryPreviewPaintGate(
-            revocation: _paintRevocation,
-            child: !canRender
-                ? const SizedBox.shrink()
-                : _loading
-                ? const StubeLoading(label: 'Loading still preview')
-                : _image != null
-                ? Semantics(
-                    image: true,
-                    label: 'Photo preview',
-                    child: Image(
-                      image: _image!,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) {
-                        _showDecodeFailure(_image!);
-                        return const SizedBox.shrink();
-                      },
-                    ),
-                  )
-                : _previewError(_problem!),
+        bottomNavigationBar: order == null
+            ? null
+            : _navigationBar(context, order),
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragEnd: order == null ? null : _onSwipe,
+          child: Center(
+            child: PhotosLibraryPreviewPaintGate(
+              revocation: _paintRevocation,
+              child: !canRender
+                  ? const SizedBox.shrink()
+                  : _loading
+                  ? const StubeLoading(label: 'Loading still preview')
+                  : _image != null
+                  ? Semantics(
+                      image: true,
+                      label: 'Photo preview',
+                      child: Image(
+                        image: _image!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          _showDecodeFailure(_image!);
+                          return const SizedBox.shrink();
+                        },
+                      ),
+                    )
+                  : _previewError(_problem!),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navigationBar(BuildContext context, PhotosLibraryStillOrder order) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final position = _positionOf(order)!;
+    Widget slot(Widget? control) =>
+        SizedBox.square(dimension: tokens.touchTarget, child: control);
+    Widget button(PhotosLibraryStillDirection direction) {
+      final next = direction == PhotosLibraryStillDirection.next;
+      return IconButton(
+        key: ValueKey('photos-library-still-${next ? 'next' : 'previous'}'),
+        tooltip: next ? 'Next photo' : 'Previous photo',
+        style: IconButton.styleFrom(
+          minimumSize: Size.square(tokens.touchTarget),
+        ),
+        onPressed: () => _move(direction),
+        icon: StubeIcon(next ? 'chevron-right' : 'chevron-left'),
+      );
+    }
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: tokens.space4,
+          vertical: tokens.space2,
+        ),
+        child: Row(
+          children: <Widget>[
+            slot(
+              order.hasPrevious
+                  ? button(PhotosLibraryStillDirection.previous)
+                  : null,
+            ),
+            Expanded(
+              child: Semantics(
+                container: true,
+                excludeSemantics: true,
+                label: '$position, ${widget.monthLabel}',
+                child: Text(
+                  position,
+                  key: const ValueKey('photos-library-still-position'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            ),
+            slot(
+              order.hasNext ? button(PhotosLibraryStillDirection.next) : null,
+            ),
+          ],
         ),
       ),
     );
