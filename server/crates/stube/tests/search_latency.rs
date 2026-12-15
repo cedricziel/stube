@@ -8,6 +8,8 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+#[path = "search_latency/child.rs"]
+mod child;
 #[path = "search_latency/docker.rs"]
 mod docker;
 #[path = "search_latency/fixture.rs"]
@@ -26,3 +28,13 @@ mod record;
 mod seed;
 #[path = "search_latency/stats.rs"]
 mod stats;
+
+/// One timing block, run as a child of the outer timing test; inert without its guard.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "driven by the outer timing test"]
+async fn search_latency_timing_child() {
+    let Some(run) = child::configure(&|name| std::env::var(name).ok()).unwrap() else {
+        return;
+    };
+    child::run(&run).await.unwrap();
+}

@@ -50,7 +50,7 @@ pub(crate) enum Input {
 
 /// The inputs every record must carry, with whether `Empty` is a legitimate value: the
 /// content manifest shared by both builds.
-const REQUIRED_INPUTS: [(&str, bool); 11] = [
+pub(crate) const REQUIRED_INPUTS: [(&str, bool); 11] = [
     ("image_tag", false),
     ("image_digest", false),
     ("support_hash", false),
