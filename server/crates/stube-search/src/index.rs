@@ -2916,6 +2916,92 @@ mod tests {
         );
     }
 
+    /// A provider that also answers for an id nobody asked about and for a `notes/other`
+    /// object sharing a requested uuid.
+    struct StrayingSummaries {
+        stray: GlobalId,
+    }
+
+    impl SearchSummaries for StrayingSummaries {
+        fn object_type(&self) -> &'static str {
+            "notes/note"
+        }
+
+        fn summaries<'a>(
+            &'a self,
+            _ctx: &'a ModuleCtx,
+            _scope: &'a TxScope,
+            ids: &'a [GlobalId],
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+            let foreign = GlobalId::from_parts(MODULE, "other", ids[0].uuid()).unwrap();
+            let summaries = ids
+                .iter()
+                .cloned()
+                .chain([self.stray.clone(), foreign])
+                .map(|id| {
+                    ObjectSummary::new(id, "notes/note", "Stray", "note", at(), "/notes/stray")
+                })
+                .collect();
+            Box::pin(async move { Ok(summaries) })
+        }
+    }
+
+    #[tokio::test]
+    async fn summaries_for_unrequested_or_foreign_ids_are_dropped() {
+        struct Straying(GlobalId);
+        impl Module for Straying {
+            fn manifest(&self) -> Manifest {
+                Notes::new(BTreeSet::new()).manifest()
+            }
+
+            fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+                c.add(
+                    SearchSource::new("notes/note", Arc::new(NoDocuments)).summaries(Arc::new(
+                        StrayingSummaries {
+                            stray: self.0.clone(),
+                        },
+                    )),
+                );
+                c.add(
+                    AuthzTypeDef::new("note")
+                        .permission("view", Vec::<&str>::new())
+                        .visibility("view"),
+                );
+                Ok(())
+            }
+        }
+        let note = object(1);
+        let stray = GlobalId::from_parts(MODULE, "note", object(99)).unwrap();
+        let mut registry = Registry::default();
+        registry.register(Box::new(Straying(stray))).unwrap();
+        registry.provide(Capability::Search);
+        registry.provide(Capability::Authz);
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions;
+        let fixture = Fixture::with_contributions(collected).await;
+        let requested = GlobalId::from_parts(MODULE, "note", note).unwrap();
+        let scope = TxScope::from_principal(&fixture.principal).unwrap();
+        let runtime = fixture.service.query_runtime.get().unwrap();
+
+        let rendered = fixture
+            .service
+            .render_search_summaries(runtime, &scope, std::slice::from_ref(&requested))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            rendered
+                .iter()
+                .map(|summary| &summary.id)
+                .collect::<Vec<_>>(),
+            [&requested]
+        );
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
