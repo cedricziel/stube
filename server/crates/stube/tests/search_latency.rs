@@ -31,12 +31,10 @@ mod seed;
 #[path = "search_latency/stats.rs"]
 mod stats;
 
-/// One timing block, run as a child of the outer timing test; inert without its guard.
+/// One timing block, run as a child of the outer timing test; it fails without its guard.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "driven by the outer timing test"]
 async fn search_latency_timing_child() {
-    let Some(run) = child::configure(&|name| std::env::var(name).ok()).unwrap() else {
-        return;
-    };
+    let run = child::configure(&|name| std::env::var(name).ok()).unwrap();
     child::run(&run).await.unwrap();
 }
