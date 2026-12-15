@@ -686,11 +686,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       await openPreview(tester, item);
-      expect(
-        _interactiveLabels(tester),
-        unorderedEquals(['Photo preview', 'Back to Library', 'Next photo']),
-        reason: 'the image also exposes the swipe as scroll actions',
-      );
+      expect(_interactiveLabels(tester), [
+        'Back to Library',
+        'Next photo',
+      ], reason: 'the swipe adds no inert scroll actions to the image');
       semantics.dispose();
     },
   );
