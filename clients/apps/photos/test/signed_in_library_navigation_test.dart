@@ -688,25 +688,51 @@ void main() {
             ),
           )
           .onTap!;
-      final pickerSignOut = tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
-          .onPressed!;
       final pickerNavigator = tester.state<NavigatorState>(
         find.byType(Navigator),
       );
-      final popsBeforePicker = observer.pops;
-      final removesBeforePicker = observer.removes;
-      final pushesBeforePickerCallbacks = observer.pushes;
+      final choicePopsBefore = observer.pops;
+      final choiceRemovesBefore = observer.removes;
+      final choicePushesBefore = observer.pushes;
       pickerNavigator.pop();
       pickerChoice();
-      pickerSignOut();
-      expect(observer.pops, popsBeforePicker + 1);
-      expect(observer.removes, removesBeforePicker);
-      expect(observer.pushes, pushesBeforePickerCallbacks);
+      expect(observer.pops, choicePopsBefore + 1);
+      expect(observer.removes, choiceRemovesBefore);
+      expect(observer.pushes, choicePushesBefore);
       expect(choiceCalls, 0);
       expect(signOutCalls, 0);
       expect(find.text('Sign out of Photos?'), findsNothing);
       await tester.pumpAndSettle();
+      expect(observer.pops, choicePopsBefore + 1);
+      expect(observer.removes, choiceRemovesBefore);
+      expect(observer.pushes, choicePushesBefore);
+
+      await tester.tap(find.byType(IconButton));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('photos-account-picker')),
+        findsOneWidget,
+      );
+      final stalePickerSignOut = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+          .onPressed!;
+      final signOutNavigator = tester.state<NavigatorState>(
+        find.byType(Navigator),
+      );
+      final signOutPopsBefore = observer.pops;
+      final signOutRemovesBefore = observer.removes;
+      final signOutPushesBefore = observer.pushes;
+      signOutNavigator.pop();
+      stalePickerSignOut();
+      expect(observer.pops, signOutPopsBefore + 1);
+      expect(observer.removes, signOutRemovesBefore);
+      expect(observer.pushes, signOutPushesBefore);
+      expect(signOutCalls, 0);
+      expect(find.text('Sign out of Photos?'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(observer.pops, signOutPopsBefore + 1);
+      expect(observer.removes, signOutRemovesBefore);
+      expect(observer.pushes, signOutPushesBefore);
 
       setHost!(() => composeLibrary = false);
       await tester.pumpAndSettle();
