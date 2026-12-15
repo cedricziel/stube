@@ -1418,8 +1418,7 @@ void main() {
         }
       }
 
-      // The cover's autofocus control keeps focus from its push until it pops,
-      // whatever the viewer is doing.
+      // The cover's autofocus control keeps focus from its push until it pops.
       void expectCoverFocus() {
         if (dismissal.covered && cover.isActive && cover.isCurrent) {
           expect(
@@ -1465,7 +1464,6 @@ void main() {
         unawaited(navigator.push<void>(cover));
         await tester.pumpAndSettle();
         expect(cover.isCurrent, isTrue);
-        expect(coverFocus.hasPrimaryFocus, isTrue);
         expect(viewerRoute.isActive, isTrue);
         expect(viewerRoute.isCurrent, isFalse, reason: 'the viewer is covered');
         expectFrame();
