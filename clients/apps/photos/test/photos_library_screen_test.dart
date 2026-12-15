@@ -1017,6 +1017,328 @@ void main() {
   );
 
   testWidgets(
+    'photos_library_screen_retry_revalidates_before_retrying_retained_month',
+    (tester) async {
+      final activeSession = await session(tester);
+      var now = DateTime.utc(2026, 12, 15, 12);
+      var indexReads = 0;
+      var juneReads = 0;
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      Widget view() => app(
+        screen(
+          session: activeSession,
+          now: () => now,
+          readBuckets: () async {
+            indexReads++;
+            return buckets(['2026-07', '2026-06']);
+          },
+          readMonth: (key) {
+            if (key == '2026-07') {
+              return Future.value(month([julyId], key));
+            }
+            juneReads++;
+            if (juneReads == 1) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:rate-limited',
+                title: 'Month cooldown',
+                status: 429,
+                retryAfter: Duration(seconds: 30),
+              );
+            }
+            return Future.value(month([juneId], key));
+          },
+          renderMonth: (_, key, items, loadOlder) {
+            callbacks.add(loadOlder);
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                Text('Rendered $key'),
+                for (final item in items) Text(item.id),
+                TextButton(onPressed: loadOlder, child: const Text('Older')),
+              ],
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(view());
+      await pumpUpdates(tester);
+      final savedOlder = callbacks.last;
+      savedOlder();
+      await pumpUpdates(tester);
+      expect(indexReads, 1);
+      expect(juneReads, 1);
+
+      savedOlder();
+      await pumpUpdates(tester);
+      now = now.add(const Duration(seconds: 31));
+      await tester.pumpWidget(view());
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Retry'));
+      await pumpUpdates(tester);
+      expect(indexReads, 2);
+      expect(juneReads, 2);
+      expect(find.text(juneId), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'photos_library_screen_retry_claims_deferred_refresh_before_timer',
+    (tester) async {
+      final activeSession = await session(tester);
+      var now = DateTime.utc(2026, 12, 15, 12);
+      var indexReads = 0;
+      var juneReads = 0;
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      Widget view() => app(
+        screen(
+          session: activeSession,
+          now: () => now,
+          readBuckets: () async {
+            indexReads++;
+            if (indexReads == 1) return buckets(['2026-07', '2026-06']);
+            if (indexReads == 2) return buckets(['2026-07']);
+            if (indexReads == 3) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:rate-limited',
+                title: 'Index cooldown',
+                status: 429,
+                retryAfter: Duration(seconds: 30),
+              );
+            }
+            return buckets(['2026-07', '2026-06']);
+          },
+          readMonth: (key) {
+            if (key == '2026-07') {
+              return Future.value(month([julyId], key));
+            }
+            juneReads++;
+            if (juneReads == 1) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:rate-limited',
+                title: 'Month cooldown',
+                status: 429,
+                retryAfter: Duration(seconds: 30),
+              );
+            }
+            return Future.value(month(const [], key));
+          },
+          renderMonth: (_, key, items, loadOlder) {
+            callbacks.add(loadOlder);
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                Text('Rendered $key'),
+                for (final item in items) Text(item.id),
+                TextButton(onPressed: loadOlder, child: const Text('Older')),
+              ],
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(view());
+      await pumpUpdates(tester);
+
+      final savedOlder = callbacks.last;
+      savedOlder();
+      await pumpUpdates(tester);
+      expect(juneReads, 1);
+      expect(find.text('Retry in 30 s'), findsOneWidget);
+
+      // Queue index revalidation and the source month, but leave the fake
+      // timer pending while wall-clock time reaches its deadline.
+      savedOlder();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpUpdates(tester);
+      expect(indexReads, 1);
+      expect(juneReads, 1);
+      now = now.add(const Duration(seconds: 31));
+      await tester.pumpWidget(view());
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Retry'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await pumpUpdates(tester);
+      expect(indexReads, 2);
+      expect(juneReads, 1);
+      expect(find.text('Rendered 2026-07'), findsOneWidget);
+
+      // A later cooldown gets only its own index intent; the consumed older
+      // target cannot trigger June when the index is restored.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpUpdates(tester);
+      expect(indexReads, 3);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumpUpdates(tester);
+      now = now.add(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 31));
+      await pumpUpdates(tester);
+      expect(indexReads, 4);
+      expect(juneReads, 1);
+      expect(find.text(julyId), findsOneWidget);
+    },
+  );
+
+  Future<void> olderSuccessAfterCooldown(
+    WidgetTester tester, {
+    required bool useSavedCallback,
+  }) async {
+    final activeSession = await session(tester);
+    var now = DateTime.utc(2026, 12, 15, 12);
+    var indexReads = 0;
+    var juneReads = 0;
+    final callbacks = <VoidCallback>[];
+    const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    Widget view() => app(
+      screen(
+        session: activeSession,
+        now: () => now,
+        readBuckets: () async {
+          indexReads++;
+          return buckets(['2026-07', '2026-06']);
+        },
+        readMonth: (key) {
+          if (key == '2026-07') {
+            return Future.value(month([julyId], key));
+          }
+          juneReads++;
+          if (juneReads == 1) {
+            throw const StubeProblem(
+              type: 'urn:stube:problem:rate-limited',
+              title: 'Month cooldown',
+              status: 429,
+              retryAfter: Duration(seconds: 30),
+            );
+          }
+          return Future.value(month([juneId], key));
+        },
+        renderMonth: (_, key, items, loadOlder) {
+          callbacks.add(loadOlder);
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              Text('Rendered $key'),
+              for (final item in items) Text(item.id),
+              TextButton(onPressed: loadOlder, child: const Text('Older')),
+            ],
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(view());
+    await pumpUpdates(tester);
+    final savedOlder = callbacks.last;
+    savedOlder();
+    await pumpUpdates(tester);
+    expect(juneReads, 1);
+    expect(find.text('Retry in 30 s'), findsOneWidget);
+
+    now = now.add(const Duration(seconds: 31));
+    await tester.pumpWidget(view());
+    final older = useSavedCallback ? savedOlder : callbacks.last;
+    older();
+    await pumpUpdates(tester);
+    expect(indexReads, 1);
+    expect(juneReads, 2);
+    expect(find.text(julyId), findsNothing);
+    expect(find.text(juneId), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Retry in 30 s'), findsNothing);
+  }
+
+  testWidgets(
+    'photos_library_screen_saved_older_success_clears_expired_retry_status',
+    (tester) => olderSuccessAfterCooldown(tester, useSavedCallback: true),
+  );
+
+  testWidgets(
+    'photos_library_screen_live_older_success_clears_expired_retry_status',
+    (tester) => olderSuccessAfterCooldown(tester, useSavedCallback: false),
+  );
+
+  testWidgets(
+    'photos_library_screen_older_success_does_not_clear_newer_status',
+    (tester) async {
+      final activeSession = await session(tester);
+      var now = DateTime.utc(2026, 12, 15, 12);
+      var refreshRequest = 0;
+      var indexReads = 0;
+      var juneReads = 0;
+      final juneResponse = Completer<PhotosTimelineBucketContents>();
+      final callbacks = <VoidCallback>[];
+      const julyId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      const juneId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      Widget view() => app(
+        screen(
+          session: activeSession,
+          now: () => now,
+          refreshRequest: refreshRequest,
+          readBuckets: () async {
+            indexReads++;
+            if (indexReads == 1) return buckets(['2026-07', '2026-06']);
+            throw const StubeProblem(
+              type: 'urn:stube:problem:unavailable',
+              title: 'Newer index failure',
+              status: 503,
+            );
+          },
+          readMonth: (key) {
+            if (key == '2026-07') {
+              return Future.value(month([julyId], key));
+            }
+            juneReads++;
+            if (juneReads == 1) {
+              throw const StubeProblem(
+                type: 'urn:stube:problem:rate-limited',
+                title: 'Month cooldown',
+                status: 429,
+                retryAfter: Duration(seconds: 30),
+              );
+            }
+            return juneResponse.future;
+          },
+          renderMonth: (_, key, items, loadOlder) {
+            callbacks.add(loadOlder);
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                Text('Rendered $key'),
+                for (final item in items) Text(item.id),
+                TextButton(onPressed: loadOlder, child: const Text('Older')),
+              ],
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(view());
+      await pumpUpdates(tester);
+      callbacks.last();
+      await pumpUpdates(tester);
+      expect(find.text('Retry in 30 s'), findsOneWidget);
+
+      now = now.add(const Duration(seconds: 31));
+      await tester.pumpWidget(view());
+      callbacks.last();
+      await pumpUpdates(tester);
+      expect(juneReads, 2);
+
+      refreshRequest++;
+      await tester.pumpWidget(view());
+      await pumpUpdates(tester);
+      expect(indexReads, 2);
+      expect(find.text('Photos is unavailable'), findsOneWidget);
+
+      juneResponse.complete(month([juneId], '2026-06'));
+      await pumpUpdates(tester);
+      expect(find.text('Photos is unavailable'), findsOneWidget);
+      expect(find.text(juneId), findsNothing);
+    },
+  );
+
+  testWidgets(
     'photos_library_screen_cooldown_defers_older_navigation_to_fresh_index',
     (tester) async {
       final activeSession = await session(tester);
