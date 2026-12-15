@@ -23,7 +23,7 @@ void main() {
   Finder backButton() => find.byTooltip('Back');
 
   bool signedInAs(String who) =>
-      c.text('Signed in as $who').evaluate().isNotEmpty;
+      find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
 
   group('one sign-in for the whole page', () {
     testWidgets('two_taps_in_one_frame_and_a_rebuild_open_one_browser', (

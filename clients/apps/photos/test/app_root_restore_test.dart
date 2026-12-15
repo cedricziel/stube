@@ -95,7 +95,7 @@ void main() {
         ),
       );
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     });
 
     testWidgets('busy_or_unreadable_storage_beats_a_sign_in', (tester) async {
@@ -478,7 +478,7 @@ void main() {
       await tester.tap(button('Try again'));
       await settle(tester);
 
-      expect(text('Signed in as Alex'), findsOneWidget);
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(checks, 2);
     });
   });

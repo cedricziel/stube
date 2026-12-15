@@ -125,7 +125,7 @@ class SignInPanel extends StatefulWidget {
     required this.httpClient,
     required this.flow,
     required this.onSignedIn,
-    required this.onUseAnotherAddress,
+    this.onUseAnotherAddress,
     this.notice,
     this.busy = false,
     this.declineLabel,
@@ -167,7 +167,7 @@ class SignInPanel extends StatefulWidget {
   final VoidCallback? onDecline;
 
   /// Leaves for the address screen.
-  final VoidCallback onUseAnotherAddress;
+  final VoidCallback? onUseAnotherAddress;
 
   @override
   State<SignInPanel> createState() => _SignInPanelState();

@@ -60,7 +60,7 @@ void main() {
 
       expect(calls, 1, reason: 'the code was offered to the logger');
       expect(
-        find.text('Signed in as Bea'),
+        find.bySemanticsLabel('Account, Bea'),
         findsOneWidget,
         reason: 'the saved choice still applies',
       );

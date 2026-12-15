@@ -157,10 +157,18 @@ class Consent {
     await tester.pump();
   }
 
-  Finder text(String value) => find.text(value);
+  Finder text(String value) => value.startsWith('Signed in as ')
+      ? find.bySemanticsLabel(
+          'Account, ${value.substring('Signed in as '.length)}',
+        )
+      : value.startsWith('Account, ')
+      ? find.bySemanticsLabel(value)
+      : find.text(value);
   Finder signIn() => find.widgetWithText(FilledButton, 'Sign in');
   Finder textButton(String label) => find.widgetWithText(TextButton, label);
-  Finder textContaining(String value) => find.textContaining(value);
+  Finder textContaining(String value) => value == 'Signed in as'
+      ? find.byTooltip('Account')
+      : find.textContaining(value);
   Finder openDan() => find.textContaining('Open Dan');
 
   bool signInEnabled(WidgetTester tester) =>

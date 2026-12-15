@@ -11,13 +11,13 @@ class SignInStep extends StatelessWidget {
   const SignInStep({
     required this.server,
     required this.title,
-    required this.onUseAnotherAddress,
     required this.onSignIn,
     this.notice,
     this.signInFocus,
     this.declineLabel,
     this.onDecline,
     this.busy = false,
+    this.onUseAnotherAddress,
     super.key,
   });
 
@@ -47,7 +47,7 @@ class SignInStep extends StatelessWidget {
   final bool busy;
 
   /// Leaves for the address screen.
-  final VoidCallback onUseAnotherAddress;
+  final VoidCallback? onUseAnotherAddress;
 
   @override
   Widget build(BuildContext context) {
@@ -88,10 +88,11 @@ class SignInStep extends StatelessWidget {
         ),
         if (declineLabel case final label?)
           TextButton(onPressed: busy ? null : onDecline, child: Text(label)),
-        TextButton(
-          onPressed: busy ? null : onUseAnotherAddress,
-          child: const Text('Use a different address'),
-        ),
+        if (onUseAnotherAddress case final leave?)
+          TextButton(
+            onPressed: busy ? null : leave,
+            child: const Text('Use a different address'),
+          ),
       ],
     );
   }
