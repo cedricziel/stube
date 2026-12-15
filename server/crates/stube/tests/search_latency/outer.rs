@@ -303,7 +303,12 @@ pub(crate) fn load_records(dir: &Path) -> Result<Vec<TimingRecord>, String> {
         .map_err(|_| "cannot read the record directory".to_owned())?
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
+        .filter(|name| {
+            !name.starts_with('.')
+                && Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        })
         .collect();
     names.sort();
     names
@@ -335,6 +340,7 @@ pub(crate) fn aggregate(records_dir: &Path, out_dir: &Path) -> Result<GateVerdic
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
     use std::sync::Mutex;
 
     use super::*;
@@ -392,7 +398,10 @@ mod tests {
     }
 
     fn id_of(name: &str) -> String {
-        let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
+        let hex = name.bytes().fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        });
         format!("{hex:0<64}")[..64].to_owned()
     }
 
@@ -468,7 +477,6 @@ mod tests {
     enum Behavior {
         WriteRecord,
         Fail,
-        Panic,
     }
 
     struct FakeRunner {
@@ -513,7 +521,6 @@ mod tests {
             *self.spawned.lock().unwrap() += 1;
             self.seen.lock().unwrap().push(environment.clone());
             match self.behavior {
-                Behavior::Panic => panic!("the child runner panicked"),
                 Behavior::Fail => Ok(ChildOutcome {
                     success: false,
                     stdout: String::new(),

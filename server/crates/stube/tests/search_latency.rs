@@ -48,9 +48,7 @@ async fn search_latency_timing_child() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "driven by the search-latency workflow"]
 async fn search_latency_timing() {
-    if let Some(record) = outer::timing_from_environment().await.unwrap() {
-        eprintln!("recorded {} block {}", record.scenario, record.sequence);
-    }
+    outer::timing_from_environment().await.unwrap();
 }
 
 /// The gate over the accepted records; fails when any scenario fails the approved thresholds.
