@@ -93,8 +93,8 @@ Per origin the app SHALL have at most one applicable request in flight. A manual
 
 #### Scenario: A request with no reply times out
 
-- **WHEN** a current round's request gets no reply, or its headers arrive after 10 seconds and the body then stalls, and the fake clock advances past 15 seconds from the send, with a joiner waiting
-- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the timeout record no Retry-After (headers that arrived before it did), the stream subscription is cancelled and the request closed, and an abandoned round's timeout completes no one
+- **WHEN** a current round's request gets no reply, or its headers arrive at 10 seconds and the body then stalls, with a joiner waiting, and the clock reaches 14.999 and then 15.001 seconds from the send
+- **THEN** the coordinator retires that request id and the sender and the joiner each receive `failed(unreachable)` once; later headers, body or result of it are never applied (no state, no last-known value, no second outcome, no throw), headers arriving after the deadline record no Retry-After (headers before it did), the request is aborted through its abort trigger and its stream cancelled with the shared client never closed, and the result is still pending at 14.999 and `failed(unreachable)` by 15.001
 
 #### Scenario: Window boundary
 
@@ -172,8 +172,8 @@ The coordinator alone SHALL issue and compare the generation, incrementing it on
 
 #### Scenario: Retry-After in a dropped reply
 
-- **WHEN** a superseded, identity-changed, unbound or `storedServerChanged` reply carries 429 or 503 with `Retry-After`
-- **THEN** the deadline is recorded under the key of the round's stored origin and holds that origin only
+- **WHEN** a round is abandoned (superseded, identity-changed, unbound or `storedServerChanged`) at 5 seconds, and its headers arrive at 10 seconds with 429 or 503 and `Retry-After`, or no headers arrive by 15 seconds
+- **THEN** the first records the deadline under the round's stored origin key (holding that origin only), reads no body and cancels the stream; the second aborts at 15 seconds and records nothing
 
 #### Scenario: No usable stored server
 
@@ -220,7 +220,7 @@ A trigger that a Retry-After hold stops SHALL send nothing, start no window and 
 
 ### Requirement: A failed refresh keeps the last known value and is retryable
 
-A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with one reason, and never newly enable a capability. 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes). Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
+A failed round SHALL keep the last known capability, origin, links, metadata and pin, end `failed` with one reason, and never newly enable a capability. 429 or 503 carry the `Retry-After` time (delay-seconds or HTTP-date, capped at 10 minutes), read only from headers that arrive before the 15 s deadline. Nothing SHALL retry on its own inside a generation; manual retry and the next automatic round SHALL.
 
 #### Scenario: Failure keeps the last known value and statuses are classified
 
