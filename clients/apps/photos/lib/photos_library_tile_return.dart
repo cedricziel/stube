@@ -1,0 +1,45 @@
+import 'package:flutter/widgets.dart';
+import 'package:stube_core/stube_core.dart';
+
+/// Takes focus back to one Library tile after a viewer closes by Back.
+///
+/// The grid registers each live tile's focus node and a way to scroll a tile
+/// into view; the screen asks [show] once the viewer is gone.
+class PhotosLibraryTileReturn {
+  /// The live tiles' focus nodes, by [keyOf].
+  final Map<String, FocusNode> nodes = {};
+
+  /// Scrolls the tile named by a [keyOf] key to its nearest edge when [jump]
+  /// is true. Returns whether the tile was already fully visible.
+  bool Function(String key, {required bool jump})? scrollTo;
+
+  /// The key one tile registers under.
+  static String keyOf(PhotosTimelineBucketItem item) =>
+      '${item.id}|${item.thumbV}';
+
+  /// Brings [item] into view when [scroll] is set, then focuses its tile.
+  ///
+  /// It waits one frame first, so the pop's own focus restoration has run, and
+  /// then looks at most three times, scrolling on the first two, since a tile
+  /// that was not built has no node until the scroll has laid out. Returns
+  /// false when [valid] turns false or the tile never appears; the caller then
+  /// falls back to its safe target.
+  Future<bool> show(
+    PhotosTimelineBucketItem item, {
+    required bool scroll,
+    required bool Function() valid,
+  }) async {
+    final key = keyOf(item);
+    for (var pass = 0; pass < 3; pass++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!valid()) return false;
+      final shown = !scroll || (scrollTo?.call(key, jump: pass < 2) ?? false);
+      final node = nodes[key];
+      if (shown && node != null) {
+        node.requestFocus();
+        return true;
+      }
+    }
+    return false;
+  }
+}

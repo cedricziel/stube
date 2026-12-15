@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_loader.dart';
 import 'package:photos/photos_library_screen.dart';
@@ -18,6 +19,8 @@ import 'support/library_session.dart';
 
 const _april = '2026-04';
 const _forbidden = 'urn:stube:problem:forbidden';
+
+String _local(int n) => _id(n).split(':').last;
 
 String _id(int n) =>
     'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
@@ -61,10 +64,10 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
 
 /// A Library of [count] stills in one month with the viewer driver attached.
 class _Rig {
-  _Rig(this.tester, {this.count = 60});
+  _Rig(this.tester);
 
   final WidgetTester tester;
-  final int count;
+  final count = 60;
   final client = _Client();
   final driver = PhotosLibraryStillPreviewDriver();
   final fetched = <String>[];
@@ -74,15 +77,19 @@ class _Rig {
   var bucketReads = 0;
   var monthReads = 0;
   var holdThumbnails = false;
-  final held = <Completer<Stream<List<int>>>>[];
+  final held = <Completer<void>>[];
   var peakHeld = 0;
   late AccountSession session;
 
-  Finder tile(int n) => find.byKey(ValueKey('photos-library-item-${_id(n)}'));
+  Finder tile(int n) => find.byKey(
+    ValueKey('photos-library-item-${_id(n)}'),
+    skipOffstage: false,
+  );
   Finder get scrollable => find
       .descendant(
-        of: find.byType(CustomScrollView),
+        of: find.byType(CustomScrollView, skipOffstage: false),
         matching: find.byType(Scrollable),
+        skipOffstage: false,
       )
       .first;
   Finder get image => find.descendant(
@@ -91,7 +98,8 @@ class _Rig {
   );
   double get pixels =>
       tester.state<ScrollableState>(scrollable).position.pixels;
-  Rect get viewport => tester.getRect(find.byType(CustomScrollView));
+  Rect get viewport =>
+      tester.getRect(find.byType(CustomScrollView, skipOffstage: false));
 
   static Future<_Rig> open(WidgetTester tester, {int at = 4}) async {
     platform(TargetPlatform.android);
@@ -110,29 +118,47 @@ class _Rig {
     return rig;
   }
 
+  /// The grid's thumbnail client over a synthetic server: a typed 403 for a
+  /// denied asset, a held answer while [holdThumbnails], a photo otherwise.
+  late final _grid = OwnerAlbumContentsClient(
+    session: session,
+    httpClient: http_testing.MockClient((request) async {
+      final id = request.url.pathSegments.reversed.elementAt(2);
+      fetched.add(id);
+      if (denied.contains(id)) {
+        return http.Response(
+          jsonEncode({'type': _forbidden, 'title': 'Synthetic', 'status': 403}),
+          403,
+          headers: const {'content-type': 'application/problem+json'},
+        );
+      }
+      if (holdThumbnails) {
+        final pending = Completer<void>();
+        held.add(pending);
+        final open = held.where((c) => !c.isCompleted).length;
+        if (open > peakHeld) peakHeld = open;
+        await pending.future;
+      }
+      return http.Response.bytes(_png, 200);
+    }),
+    isCurrent: () => true,
+    onAuthenticationFailure: (_) async {},
+    endSessionOnAuthenticationFailure: false,
+  );
+
   PhotosThumbnailFetch get _fetch =>
       ({
         required assetId,
         required thumbV,
         required transfer,
         required canSendRequest,
-      }) async {
-        fetched.add(assetId);
-        if (denied.contains(assetId)) {
-          throw const StubeProblem(
-            type: _forbidden,
-            title: 'Synthetic',
-            status: 403,
-          );
-        }
-        if (!holdThumbnails) return Stream<List<int>>.value(_png);
-        final pending = Completer<Stream<List<int>>>();
-        held.add(pending);
-        peakHeld = held.where((c) => !c.isCompleted).length > peakHeld
-            ? held.where((c) => !c.isCompleted).length
-            : peakHeld;
-        return pending.future;
-      };
+      }) => _grid.getAssetThumbnail(
+        assetId: assetId,
+        variant: 'thumb',
+        version: thumbV,
+        transfer: transfer,
+        canSendRequest: canSendRequest,
+      );
 
   Widget _app() => MaterialApp(
     theme: StubeTheme.light(),
@@ -176,10 +202,15 @@ class _Rig {
     ),
   );
 
+  /// Scrolls tile [n] fully into view, so a later open leaves the offset alone.
+  Future<void> reveal(int n) async {
+    await tester.ensureVisible(tile(n));
+    await settle(tester, done: () => true);
+  }
+
   /// Opens tile [n] by tap, the way a pointer does, so no tile has focus.
   Future<void> openStill(int n) async {
-    await tester.ensureVisible(tile(n));
-    await tester.pump();
+    await reveal(n);
     await tester.tap(tile(n));
     final before = client.requests.length;
     await settle(tester, done: () => client.requests.length == before + 1);
@@ -221,7 +252,7 @@ class _Rig {
     final month = loaders.last;
     final accepted = month.captureAcceptedMonth(_april)!;
     final item = PhotosTimelineBucketItem.fromJson(_item(n));
-    denied.add(_id(n));
+    denied.add(_local(n));
     final loader = thumbnails.last;
     loader.reset(accountKey: session.record.accountId, fetch: _fetch);
     for (var g = 1; g <= 4 && month.containsAcceptedItem(accepted, item); g++) {
@@ -238,10 +269,10 @@ void main() {
     (tester) async {
       final rig = await _Rig.open(tester);
       await tester.drag(rig.scrollable, const Offset(0, -377.5));
-      await settle(tester, done: () => true);
+      await rig.reveal(21);
       final offset = rig.pixels;
       expect(offset, greaterThan(0));
-      final source = rig.tile(20 + 1);
+      final source = rig.tile(21);
       final at = tester.getTopLeft(source);
       final bucketReads = rig.bucketReads;
       final monthReads = rig.monthReads;
@@ -260,9 +291,17 @@ void main() {
     (tester) async {
       final rig = await _Rig.open(tester);
       await tester.drag(rig.scrollable, const Offset(0, -377.5));
-      await settle(tester, done: () => true);
+      await rig.reveal(21);
       final offset = rig.pixels;
       await rig.openStill(21);
+      await tester.pump();
+      await tester.runAsync(
+        () => precacheImage(
+          tester.widget<Image>(rig.image).image,
+          tester.element(rig.image),
+        ),
+      );
+      await tester.pump();
       final center = tester.getCenter(rig.image);
       await tester.tapAt(center);
       await tester.pump(const Duration(milliseconds: 60));
@@ -283,10 +322,11 @@ void main() {
     'photos_library_still_back_after_navigation_keeps_offset_when_tile_visible',
     (tester) async {
       final rig = await _Rig.open(tester);
-      await rig.openStill(4);
-      await rig.move(PhotosLibraryStillDirection.next, 1);
+      await rig.reveal(4);
       final offset = rig.pixels;
       expect(rig.viewport.overlaps(tester.getRect(rig.tile(5))), isTrue);
+      await rig.openStill(4);
+      await rig.move(PhotosLibraryStillDirection.next, 1);
       await rig.back();
       expect(rig.pixels, offset, reason: 'the offset is kept');
       expect(rig.focusedIn(rig.tile(5)), isTrue);
@@ -403,14 +443,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
       while (rig.held.any((c) => !c.isCompleted)) {
-        rig.held.firstWhere((c) => !c.isCompleted).complete(Stream.value(_png));
+        rig.held.firstWhere((c) => !c.isCompleted).complete();
         await tester.pump(const Duration(milliseconds: 50));
       }
       final visible = [
         for (var n = 0; n < rig.count; n++)
           if (rig.tile(n).evaluate().isNotEmpty &&
               rig.viewport.overlaps(tester.getRect(rig.tile(n))))
-            _id(n),
+            _local(n),
       ];
       final fresh = rig.fetched.skip(before.length).toList();
       expect(visible, isNotEmpty);
@@ -464,9 +504,10 @@ void main() {
     (tester) async {
       final semantics = tester.ensureSemantics();
       final rig = await _Rig.open(tester);
+      await rig.reveal(4);
+      final offset = rig.pixels;
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 40);
-      final offset = rig.pixels;
       final focused = <FocusNode?>[];
       void log() => focused.add(FocusManager.instance.primaryFocus);
       FocusManager.instance.addListener(log);
