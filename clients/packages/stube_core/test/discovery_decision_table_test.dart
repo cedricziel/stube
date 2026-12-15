@@ -162,14 +162,41 @@ void main() {
 
     test('decision_table_row_6_unbind', () {
       withRig((rig) {
+        rig.respondOk();
+        rig.bind(hostX);
+        rig.flush();
+        expect(rig.availability.snapshot.status, DiscoveryStatus.succeeded);
+        expect(rig.availability.snapshot.confirmation, isNotNull);
+        rig.removed.add(hostX);
+        final sent = rig.requests;
+        final lookups = rig.lookups.length;
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        unbind(rig);
+        rig.flush();
+        expectUnbound(rig, sent: sent);
+        expect(rig.availability.snapshot.confirmation, isNull);
+        expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
+        expect(
+          rig.lookups,
+          hasLength(lookups),
+          reason: 'unbind never looks up',
+        );
+      });
+    });
+
+    test('decision_table_row_6_unbind_while_unbound_by_row_6_is_row_1', () {
+      withRig((rig) {
         rig.removed.add(hostX);
         rig.bind(hostX);
         rig.flush();
+        final lookups = rig.lookups.length;
         final events = <DiscoverySnapshot>[];
         rig.availability.snapshots.listen(events.add);
         unbind(rig);
         expectUnbound(rig, sent: 0);
         expect(events, isEmpty, reason: 'row 6 already left it unbound');
+        expect(rig.lookups, hasLength(lookups));
       });
     });
 

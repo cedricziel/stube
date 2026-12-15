@@ -49,6 +49,48 @@ void main() {
     );
   }
 
+  test('snapshot_is_idle_exactly_when_unbound_and_each_call_ending_idle_from_bound_emits_exactly_one_idle_event__unbind_half', () {
+    for (final reason in DiscoveryUnbind.values) {
+      withRig((rig) {
+        expect(rig.availability.snapshot.status, DiscoveryStatus.idle);
+        _signedIn(rig);
+        expect(rig.availability.snapshot.status, DiscoveryStatus.succeeded);
+        final events = <DiscoverySnapshot>[];
+        rig.availability.snapshots.listen(events.add);
+        rig.availability.unbind(reason: reason);
+        rig.flush();
+        expect(events.map((e) => e.status), [
+          DiscoveryStatus.idle,
+        ], reason: '$reason: exactly one idle event');
+        expect(rig.availability.snapshot.identity, isNull);
+        rig.availability.unbind(reason: reason);
+        rig.flush();
+        expect(
+          events,
+          hasLength(1),
+          reason: '$reason: unbound again is silent',
+        );
+      });
+    }
+  });
+
+  test('sign_out_with_the_stored_server_gone_still_clears_availability', () {
+    withRig((rig) {
+      _signedIn(rig);
+      rig.removed.add(hostX);
+      final sent = rig.requests;
+      final lookups = rig.lookups.length;
+      final events = <DiscoverySnapshot>[];
+      rig.availability.snapshots.listen(events.add);
+      rig.availability.unbind(reason: DiscoveryUnbind.signOut);
+      rig.flush();
+      _expectNothingReadable(rig);
+      expect(events.map((e) => e.status), [DiscoveryStatus.idle]);
+      expect(rig.requests, sent);
+      expect(rig.lookups, hasLength(lookups));
+    });
+  });
+
   test('confirmed_switch_unbinds_until_the_new_account_is_bound', () {
     withRig((rig) {
       _signedIn(rig);
