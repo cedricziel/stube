@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart' show writeSelectionFile;
 
 import 'package:stube_core/stube_core.dart';
 
@@ -31,7 +33,18 @@ void main() {
       'every_other_action_waits_and_the_account_opens_when_it_is_kept',
       (tester) async {
         await c.followHomeWithDan(tester);
-        await c.pumpApp(tester);
+        final selectionWriteFinished = Completer<void>();
+        await c.pumpApp(
+          tester,
+          write: (file, contents) async {
+            await writeSelectionFile(file, contents);
+            final written = jsonDecode(contents) as Map<String, Object?>;
+            if (written['account'] != c.alexKey.toString()) return;
+            if (!selectionWriteFinished.isCompleted) {
+              selectionWriteFinished.complete();
+            }
+          },
+        );
         final gate = await c.keeping(tester);
         final selection = c.selectionFile.readAsStringSync();
 
@@ -52,7 +65,15 @@ void main() {
 
         gate.complete();
         await settle(tester, done: () => signedInAs('Alex'));
-        await elapse(tester);
+        await tester.pump();
+        for (var i = 0; i < 80 && !selectionWriteFinished.isCompleted; i++) {
+          await real(
+            tester,
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(selectionWriteFinished.isCompleted, isTrue);
         expect(c.sessions.adopted, ['$home $subject']);
         expect(c.selection, {
           'account': c.alexKey.toString(),

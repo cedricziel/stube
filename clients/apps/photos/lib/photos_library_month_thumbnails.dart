@@ -1,0 +1,193 @@
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'photos_library_month_grid.dart';
+import 'photos_library_thumbnail_loader.dart';
+
+/// Binds one loaded Library month to the screen's thumbnail loader.
+///
+/// Images, failures and request limits all come from [loader]; this widget
+/// keeps no copy of them. It never disposes or resets [loader].
+class PhotosLibraryMonthThumbnails extends StatefulWidget {
+  /// Creates the binding for the month identified by [bucketKey].
+  const PhotosLibraryMonthThumbnails({
+    required this.bucketKey,
+    required this.items,
+    required this.loader,
+    required this.onRemoved,
+    required this.onReauthenticate,
+    this.onLoadOlder,
+    this.now,
+    super.key,
+  });
+
+  /// The server key identifying the month, formatted as `YYYY-MM`.
+  final String bucketKey;
+
+  /// The month's items in server order.
+  final List<PhotosTimelineBucketItem> items;
+
+  /// The loader owned by the screen.
+  final PhotosLibraryThumbnailLoader loader;
+
+  /// Called once per item version the server reports forbidden or not found;
+  /// the screen drops the item from its month.
+  final void Function(PhotosTimelineBucketItem item) onRemoved;
+
+  /// Called when a thumbnail request needs a new sign-in.
+  final VoidCallback onReauthenticate;
+
+  /// Asks the screen to load the next older month. The screen owns cursor and
+  /// session state; this binding forwards the stable callback through loader
+  /// notifications without wrapping it.
+  final VoidCallback? onLoadOlder;
+
+  /// The clock Retry-After is judged by; defaults to [DateTime.now]. Pass the
+  /// loader's clock.
+  final DateTime Function()? now;
+
+  @override
+  State<PhotosLibraryMonthThumbnails> createState() =>
+      _PhotosLibraryMonthThumbnailsState();
+}
+
+class _PhotosLibraryMonthThumbnailsState
+    extends State<PhotosLibraryMonthThumbnails> {
+  final _reportedRemovals = <String>{};
+  var _reauthenticationReported = false;
+  var _inspectionScheduled = false;
+  Timer? _retryTimer;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.loader.addListener(_scheduleInspection);
+    _scheduleInspection();
+  }
+
+  @override
+  void didUpdateWidget(PhotosLibraryMonthThumbnails oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.loader, widget.loader)) {
+      oldWidget.loader.removeListener(_scheduleInspection);
+      widget.loader.addListener(_scheduleInspection);
+      // What was reported belongs to the old loader's outcomes.
+      _reportedRemovals.clear();
+      _reauthenticationReported = false;
+    }
+    _scheduleInspection();
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    widget.loader.removeListener(_scheduleInspection);
+    super.dispose();
+  }
+
+  /// Asks for one inspection after the next frame. Loader notifications only
+  /// schedule: a callback may have asked the parent to swap the loader, and
+  /// that rebuild must land before any further event is chosen.
+  void _scheduleInspection() {
+    if (_inspectionScheduled) return;
+    _inspectionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _inspectionScheduled = false;
+      if (mounted) _inspectFailures();
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Forwards one failure event to the screen, from a post-frame callback.
+  ///
+  /// The loader and items are read live. At most one event goes out per run,
+  /// and the rest is looked at again after the next frame, once the parent has
+  /// applied whatever the callback asked for.
+  void _inspectFailures() {
+    _armRetryTimer();
+    final loader = widget.loader;
+    PhotosTimelineBucketItem? removal;
+    var reauthenticate = false;
+    for (final item in widget.items) {
+      final key = '${item.id}|${item.thumbV}';
+      final failure = loader.failureFor(item);
+      if (failure is PhotosThumbnailRemoved) {
+        if (!_reportedRemovals.contains(key)) removal ??= item;
+      } else {
+        _reportedRemovals.remove(key);
+        if (failure is PhotosThumbnailReauthenticate) reauthenticate = true;
+      }
+    }
+    if (!reauthenticate) _reauthenticationReported = false;
+    if (reauthenticate && !_reauthenticationReported) {
+      _reauthenticationReported = true;
+      widget.onReauthenticate();
+    } else if (removal != null) {
+      _reportedRemovals.add('${removal.id}|${removal.thumbV}');
+      widget.onRemoved(removal);
+    } else {
+      return;
+    }
+    if (mounted) _scheduleInspection();
+  }
+
+  /// One timer for the earliest Retry-After still ahead, so a disabled Retry
+  /// button enables itself without another loader notification.
+  void _armRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final now = _now();
+    DateTime? earliest;
+    for (final item in widget.items) {
+      final failure = widget.loader.failureFor(item);
+      final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
+      if (at != null && at.isAfter(now)) {
+        if (earliest == null || at.isBefore(earliest)) earliest = at;
+      }
+    }
+    if (earliest == null) return;
+    _retryTimer = Timer(earliest.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _armRetryTimer();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loader = widget.loader;
+    return ListenableBuilder(
+      listenable: loader,
+      builder: (context, _) {
+        // A new callback on every notification makes mounted tiles demand
+        // again, which is how visible tiles refill after `reset` cleared the
+        // loader. The loader ignores demand it already holds.
+        void demand(PhotosTimelineBucketItem item) => loader.demand(item);
+        return PhotosLibraryMonthGrid(
+          bucketKey: widget.bucketKey,
+          items: [
+            for (final item in widget.items)
+              if (loader.failureFor(item) is! PhotosThumbnailRemoved) item,
+          ],
+          imageForAsset: loader.imageFor,
+          onThumbnailDemand: demand,
+          onLoadOlder: widget.onLoadOlder,
+          retryForAsset: (item) {
+            final failure = loader.failureFor(item);
+            if (failure is! PhotosThumbnailRetryable) return null;
+            final retryAt = failure.retryAt;
+            final ready = retryAt == null || !_now().isBefore(retryAt);
+            return PhotosLibraryTileRetry(
+              onRetry: ready ? () => loader.retry(item) : null,
+            );
+          },
+        );
+      },
+    );
+  }
+}

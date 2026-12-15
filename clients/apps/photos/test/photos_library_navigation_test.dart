@@ -1,3 +1,8 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_navigation.dart';
@@ -141,6 +146,85 @@ void main() {
         .pixels;
     expect(after, before);
     expect(find.text('Photo 0'), findsNothing);
+  });
+
+  testWidgets('page_down_from_account_targets_only_the_active_destination', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    _sizeView(tester, const Size(390, 844));
+    ScrollController? libraryController;
+    ScrollController? albumsController;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosLibraryNavigation(
+          library: Builder(
+            builder: (context) {
+              libraryController = PrimaryScrollController.of(context);
+              return ListView.builder(
+                primary: true,
+                itemCount: 80,
+                itemBuilder: (_, index) =>
+                    SizedBox(height: 80, child: Text('Library row $index')),
+              );
+            },
+          ),
+          albums: Builder(
+            builder: (context) {
+              albumsController = PrimaryScrollController.of(context);
+              return ListView.builder(
+                primary: true,
+                itemCount: 80,
+                itemBuilder: (_, index) =>
+                    SizedBox(height: 80, child: Text('Album row $index')),
+              );
+            },
+          ),
+          accountName: 'Alex',
+          onAccount: () {},
+        ),
+      ),
+    );
+
+    Future<void> focusAccount() async {
+      final account = find.byTooltip('Account');
+      for (var index = 0; index < 12; index++) {
+        if (tester.getSemantics(account).flagsCollection.isFocused ==
+            Tristate.isTrue) {
+          return;
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(
+        tester.getSemantics(account).flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
+    }
+
+    await focusAccount();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    final libraryOffset = libraryController!.position.pixels;
+    expect(libraryOffset, greaterThan(0));
+    expect(albumsController, isNot(same(libraryController)));
+    expect(albumsController!.position.pixels, 0);
+
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    await focusAccount();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    final albumsOffset = albumsController!.position.pixels;
+    expect(albumsOffset, greaterThan(0));
+    expect(libraryController!.position.pixels, libraryOffset);
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(libraryController!.position.pixels, libraryOffset);
+    expect(albumsController!.position.pixels, albumsOffset);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

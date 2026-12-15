@@ -13,6 +13,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     required this.albums,
     required this.accountName,
     required this.onAccount,
+    this.notice,
     super.key,
   });
 
@@ -28,6 +29,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Opens the existing account-selection surface.
   final VoidCallback onAccount;
 
+  /// One account-scoped AppRoot notice, announced once as a live region.
+  final String? notice;
+
   @override
   State<PhotosLibraryNavigation> createState() =>
       _PhotosLibraryNavigationState();
@@ -36,6 +40,8 @@ class PhotosLibraryNavigation extends StatefulWidget {
 class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _libraryBucket = PageStorageBucket();
   final _albumsBucket = PageStorageBucket();
+  final _libraryController = ScrollController();
+  final _albumsController = ScrollController();
   int _current = 0;
 
   Widget _slot(PageStorageBucket bucket, String key, Widget child) =>
@@ -45,25 +51,129 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       );
 
   @override
-  Widget build(BuildContext context) => StubeScaffold(
-    current: _current,
-    onSelected: (index) => setState(() => _current = index),
-    destinations: <StubeDestination>[
-      StubeDestination(
-        label: 'Library',
-        icon: 'photos',
-        page: _slot(_libraryBucket, 'photos-library', widget.library),
+  void dispose() {
+    _libraryController.dispose();
+    _albumsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = <Widget>[
+      _slot(
+        _libraryBucket,
+        'photos-library',
+        PrimaryScrollController(
+          controller: _libraryController,
+          child: widget.library,
+        ),
       ),
-      StubeDestination(
-        label: 'Albums',
-        icon: 'folder',
-        page: _slot(_albumsBucket, 'photos-albums', widget.albums),
+      _slot(
+        _albumsBucket,
+        'photos-albums',
+        PrimaryScrollController(
+          controller: _albumsController,
+          child: widget.albums,
+        ),
       ),
-    ],
-    actions: <Widget>[
-      _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
-    ],
-  );
+    ];
+    final retainedPages = _RetainedPages(
+      current: _current,
+      pages: pages,
+      notice: widget.notice,
+    );
+    return PrimaryScrollController(
+      controller: _current == 0 ? _libraryController : _albumsController,
+      child: StubeScaffold(
+        current: _current,
+        onSelected: (index) => setState(() => _current = index),
+        destinations: <StubeDestination>[
+          StubeDestination(
+            label: 'Library',
+            icon: 'photos',
+            page: retainedPages,
+          ),
+          StubeDestination(
+            label: 'Albums',
+            icon: 'folder',
+            page: retainedPages,
+          ),
+        ],
+        actions: <Widget>[
+          _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
+        ],
+      ),
+    );
+  }
+}
+
+class _RetainedPages extends StatelessWidget {
+  const _RetainedPages({
+    required this.current,
+    required this.pages,
+    required this.notice,
+  }) : super(key: const ValueKey<String>('photos-retained-destinations'));
+
+  final int current;
+  final List<Widget> pages;
+  final String? notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Column(
+      children: <Widget>[
+        if (notice case final text?)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.space4,
+              tokens.space2,
+              tokens.space4,
+              tokens.space2,
+            ),
+            child: Semantics(
+              liveRegion: true,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: IndexedStack(
+            index: current,
+            children: <Widget>[
+              for (final (index, page) in pages.indexed)
+                TickerMode(
+                  key: ValueKey<String>('photos-destination-ticker-$index'),
+                  enabled: index == current,
+                  child: ExcludeFocus(
+                    key: ValueKey<String>('photos-destination-focus-$index'),
+                    excluding: index != current,
+                    child: ExcludeSemantics(
+                      key: ValueKey<String>(
+                        'photos-destination-semantics-$index',
+                      ),
+                      excluding: index != current,
+                      child: IgnorePointer(
+                        key: ValueKey<String>(
+                          'photos-destination-pointer-$index',
+                        ),
+                        ignoring: index != current,
+                        child: page,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _AccountAvatar extends StatelessWidget {

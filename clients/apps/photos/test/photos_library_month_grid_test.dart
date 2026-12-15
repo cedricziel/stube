@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_month_grid.dart';
@@ -61,9 +62,14 @@ void main() {
       tester.view.viewPadding = const FakeViewPadding(bottom: 48);
       addTearDown(tester.view.reset);
       final items = _assets(90);
+      var olderRequests = 0;
       await tester.pumpWidget(
         app(
-          PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
+          PhotosLibraryMonthGrid(
+            bucketKey: '2026-04',
+            items: items,
+            onLoadOlder: () => olderRequests++,
+          ),
           locale: const Locale('en', 'GB'),
           textScale: 2,
         ),
@@ -137,6 +143,7 @@ void main() {
         Offset(0, -scrollState.position.maxScrollExtent - 100),
       );
       await tester.pumpAndSettle();
+      expect(olderRequests, 1);
 
       final lastTile = find.byWidgetPredicate(
         (widget) => widget is StubeMediaTile && widget.item.id == _assetId(89),
@@ -157,8 +164,316 @@ void main() {
         expect(tileRect.bottom, lessThanOrEqualTo(viewportRect.bottom));
         expect(tileRect.bottom, lessThanOrEqualTo(navTop));
       }
+      final olderButton = find.byKey(
+        const ValueKey('photos-library-older-action'),
+      );
+      expect(olderButton, findsOneWidget);
+      expect(
+        tester.getTopLeft(olderButton).dy,
+        greaterThan(tester.getRect(lastTile).bottom),
+      );
       expect(find.text('Library'), findsOneWidget);
       expect(find.text('Friday, 10 April 2026'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_older_callback_requires_user_scroll_and_runs_once_per_gesture',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 880);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      var olderRequests = 0;
+      void loadOlder() => olderRequests++;
+
+      Widget buildGrid({VoidCallback? onLoadOlder}) => app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-04',
+          items: _assets(60),
+          onLoadOlder: onLoadOlder,
+        ),
+        textScale: 2,
+      );
+
+      await tester.pumpWidget(buildGrid(onLoadOlder: loadOlder));
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      expect(position.maxScrollExtent, greaterThan(0));
+
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(
+        olderRequests,
+        0,
+        reason: 'layout and programmatic jumps do not load',
+      );
+
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.drag(
+        scrollable.first,
+        Offset(0, -position.maxScrollExtent - 100),
+      );
+      await tester.pumpAndSettle();
+      expect(olderRequests, 1);
+
+      final viewport = tester.getRect(scrollable.first);
+      for (final index in [58, 59]) {
+        final tile = find.byWidgetPredicate(
+          (widget) =>
+              widget is StubeMediaTile && widget.item.id == _assetId(index),
+        );
+        expect(tile, findsOneWidget);
+        final tileRect = tester.getRect(tile);
+        expect(tileRect.top, greaterThanOrEqualTo(viewport.top));
+        expect(tileRect.bottom, lessThanOrEqualTo(viewport.bottom));
+      }
+
+      await tester.pump();
+      expect(
+        olderRequests,
+        1,
+        reason: 'rebuilds at the boundary are coalesced',
+      );
+
+      await tester.drag(scrollable.first, const Offset(0, 180));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        scrollable.first,
+        Offset(0, -position.maxScrollExtent - 100),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        olderRequests,
+        2,
+        reason: 'leaving the boundary permits another request',
+      );
+
+      await tester.pumpWidget(buildGrid());
+      expect(
+        find.byKey(const ValueKey('photos-library-older-action')),
+        findsNothing,
+      );
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.drag(
+        scrollable.first,
+        Offset(0, -position.maxScrollExtent - 100),
+      );
+      await tester.pumpAndSettle();
+      expect(olderRequests, 2, reason: 'null means this is the oldest month');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_exposes_older_action_to_keyboard_and_semantics_when_content_fits',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 1600);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      var actions = 0;
+      void loadOlder() => actions++;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('en', 'US')],
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: PhotosLibraryMonthGrid(
+              bucketKey: '2026-04',
+              items: _assets(1),
+              onLoadOlder: loadOlder,
+            ),
+          ),
+        ),
+      );
+
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester
+            .state<ScrollableState>(scrollable.first)
+            .position
+            .maxScrollExtent,
+        0,
+      );
+      final olderButton = find.byKey(
+        const ValueKey('photos-library-older-action'),
+      );
+      expect(olderButton, findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      expect(
+        tester
+            .getSemantics(olderButton)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(actions, 1);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_only_loads_older_for_clamped_drag_not_later_programmatic_scroll',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 880);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      var olderRequests = 0;
+      void loadOlder() => olderRequests++;
+      await tester.pumpWidget(
+        app(
+          PhotosLibraryMonthGrid(
+            bucketKey: '2026-04',
+            items: _assets(60),
+            onLoadOlder: loadOlder,
+          ),
+          textScale: 2,
+        ),
+      );
+
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(olderRequests, 0, reason: 'programmatic reach does not load');
+
+      await tester.drag(scrollable.first, const Offset(0, -120));
+      await tester.pumpAndSettle();
+      expect(olderRequests, 1, reason: 'a real drag at the clamped end loads');
+
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(
+        tester.getCenter(scrollable.first),
+      );
+      await gesture.moveBy(const Offset(0, -50));
+      await tester.pump();
+      final programmaticScroll = position.animateTo(
+        position.maxScrollExtent,
+        duration: const Duration(seconds: 1),
+        curve: Curves.linear,
+      );
+      await tester.pumpAndSettle();
+      await programmaticScroll;
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        olderRequests,
+        1,
+        reason: 'an interrupted drag does not queue work',
+      );
+
+      expect(olderRequests, 1, reason: 'programmatic animation is not a drag');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_short_2x_content_allows_pull_to_refresh_without_loading_older',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 1600);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      var refreshes = 0;
+      var olderRequests = 0;
+      await tester.pumpWidget(
+        app(
+          RefreshIndicator(
+            onRefresh: () async => refreshes++,
+            child: PhotosLibraryMonthGrid(
+              bucketKey: '2026-04',
+              items: _assets(1),
+              onLoadOlder: () => olderRequests++,
+            ),
+          ),
+          textScale: 2,
+        ),
+      );
+
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      expect(position.maxScrollExtent, 0);
+      expect(
+        find.byKey(const ValueKey('photos-library-older-action')),
+        findsOneWidget,
+      );
+      await tester.drag(scrollable.first, const Offset(0, 180));
+      await tester.pumpAndSettle();
+
+      expect(refreshes, 1);
+      expect(olderRequests, 0, reason: 'short content has no older boundary');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'photos_library_grid_ignores_older_callback_replaced_during_a_drag',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 880);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      var oldRequests = 0;
+      var newRequests = 0;
+      void oldCallback() => oldRequests++;
+      void newCallback() => newRequests++;
+
+      Widget buildGrid(VoidCallback? onLoadOlder) => app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-04',
+          items: _assets(60),
+          onLoadOlder: onLoadOlder,
+        ),
+        textScale: 2,
+      );
+
+      await tester.pumpWidget(buildGrid(oldCallback));
+      final scrollable = find.descendant(
+        of: find.byType(PhotosLibraryMonthGrid),
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      final gesture = await tester.startGesture(
+        tester.getCenter(scrollable.first),
+      );
+      await gesture.moveBy(const Offset(0, -80));
+      await tester.pump();
+      await tester.pumpWidget(buildGrid(newCallback));
+      await gesture.moveBy(Offset(0, -position.maxScrollExtent - 200));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(oldRequests, 0);
+      expect(
+        newRequests,
+        0,
+        reason: 'the new callback did not own this gesture',
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -294,6 +609,41 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('month_grid_tile_retry_overlay_disabled_and_enabled', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 880);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final items = _assets(4);
+    var retries = 0;
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryMonthGrid(
+          bucketKey: '2026-04',
+          items: items,
+          retryForAsset: (item) => item.id == items[0].id
+              ? const PhotosLibraryTileRetry()
+              : item.id == items[1].id
+              ? PhotosLibraryTileRetry(onRetry: () => retries++)
+              : null,
+        ),
+        textScale: 2,
+      ),
+    );
+
+    final buttons = find.widgetWithText(FilledButton, 'Retry');
+    expect(buttons, findsNWidgets(2));
+    expect(tester.widget<FilledButton>(buttons.at(0)).onPressed, isNull);
+    expect(tester.widget<FilledButton>(buttons.at(1)).onPressed, isNotNull);
+    expect(tester.takeException(), isNull, reason: 'no overflow at 2x text');
+    await tester.ensureVisible(buttons.at(1));
+    await tester.pump();
+    expect(tester.getSize(buttons.at(1)).height, greaterThanOrEqualTo(48));
+    await tester.tap(buttons.at(1));
+    await tester.tap(buttons.at(0), warnIfMissed: false);
+    expect(retries, 1, reason: 'the disabled one does nothing');
+  });
 }
 
 Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
