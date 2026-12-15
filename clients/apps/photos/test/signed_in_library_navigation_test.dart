@@ -136,9 +136,12 @@ void main() {
           'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
       const juneAsset =
           'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+      const juneReplacement =
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4e7';
       final requests = <http.Request>[];
       final heldReturn = Completer<http.Response>();
       var indexReads = 0;
+      var juneReads = 0;
       final client = MockClient((request) async {
         requests.add(request);
         if (request.url.path == '/api/photos/v1/timeline/buckets') {
@@ -157,7 +160,11 @@ void main() {
         }
         if (request.url.path.startsWith('/api/photos/v1/timeline/buckets/')) {
           final key = request.url.pathSegments.last;
-          final id = key == '2026-07' ? julyAsset : juneAsset;
+          final id = key == '2026-07'
+              ? julyAsset
+              : ++juneReads == 1
+              ? juneAsset
+              : juneReplacement;
           return http.Response(
             jsonEncode({
               'items': [
@@ -254,7 +261,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(indexReads, 1, reason: 'a hidden Library does no resume refresh');
 
-      tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(0);
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^Library\nTab ')));
       await tester.pump();
       await settle(tester, done: () => indexReads == 2);
       expect(indexReads, 2, reason: 'one initial and one return index read');
@@ -277,6 +284,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(indexReads, 2, reason: 'returning to Library revalidates once');
       expect(find.byType(StubeMediaTile), findsWidgets);
+      final shown = tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .map((tile) => tile.item.id);
+      expect(shown, contains(juneReplacement));
+      expect(shown, isNot(contains(juneAsset)), reason: 'no old photo remains');
       expect(
         tester.state(find.byType(PhotosLibraryScreen)),
         same(libraryState),
@@ -1874,6 +1886,120 @@ void main() {
       expect(alexMonthReads, 0);
       expect(beaIndexReads, 1);
       expect(find.textContaining('Signed out'), findsNothing);
+      client.close();
+    },
+  );
+
+  testWidgets(
+    'signed_in_library_keyed_account_switch_disposes_loaded_library',
+    (tester) async {
+      platform(TargetPlatform.android);
+      _size(tester);
+      final fixture = await _phone(tester);
+      const prefix = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-';
+      const alexAsset = '${prefix}000000000001';
+      const alexLate = '${prefix}000000000002';
+      const beaAsset = '${prefix}000000000003';
+      final alexHost = fixture.alex.server.origin.host;
+      final beaHost = fixture.bea.server.origin.host;
+      final requests = <http.Request>[];
+      final beaIndex = Completer<http.Response>();
+      final lateThumbnail = Completer<http.Response>();
+      http.Response png() => http.Response.bytes(
+        base64Decode(_pixelPng),
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+      final client = MockClient((request) async {
+        requests.add(request);
+        final path = request.url.path;
+        final alex = request.url.host == alexHost;
+        if (path == '/api/photos/v1/timeline/buckets') {
+          return alex
+              ? _okJson({
+                  'buckets': [
+                    {'count': 2, 'etag': 'july', 'key': '2026-07'},
+                  ],
+                })
+              : beaIndex.future;
+        }
+        if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
+          return _okJson({
+            'items': [
+              for (final id in alex ? [alexAsset, alexLate] : [beaAsset])
+                _timelineItem(id),
+            ],
+          });
+        }
+        if (path.contains('/thumbnail/')) {
+          return alex && path.contains(alexLate.split(':').last)
+              ? lateThumbnail.future
+              : png();
+        }
+        return http.Response('{}', 404);
+      });
+      await _start(tester, fixture, client);
+
+      MemoryImage? provider(String id) =>
+          tester
+                  .widgetList<StubeMediaTile>(
+                    find.byType(StubeMediaTile, skipOffstage: false),
+                  )
+                  .where((tile) => tile.item.id == id)
+                  .firstOrNull
+                  ?.item
+                  .thumb
+              as MemoryImage?;
+      bool decoded(MemoryImage? image) =>
+          image != null &&
+          PaintingBinding.instance.imageCache.statusForKey(image).tracked;
+      await settle(tester, done: () => decoded(provider(alexAsset)));
+      final alexImage = provider(alexAsset)!;
+      expect(_libraryTileIds(tester), {alexAsset, alexLate});
+      expect(decoded(alexImage), isTrue);
+      final oldLibrary = tester.state(find.byType(PhotosLibraryScreen));
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Bea on $_secondServer'));
+      for (var i = 0; i < 80 && oldLibrary.mounted; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      final alexRequests = requests
+          .where((request) => request.url.host == alexHost)
+          .length;
+
+      expect(oldLibrary.mounted, isFalse);
+      expect(find.byType(StubeMediaTile, skipOffstage: false), findsNothing);
+      expect(decoded(alexImage), isFalse);
+      expect(find.text('Loading your library'), findsOneWidget);
+
+      lateThumbnail.complete(png());
+      await elapse(tester);
+      expect(find.byType(StubeMediaTile, skipOffstage: false), findsNothing);
+      expect(
+        requests.where((request) => request.url.host == alexHost),
+        hasLength(alexRequests),
+      );
+
+      final beforeBea = requests.length;
+      beaIndex.complete(
+        _okJson({
+          'buckets': [
+            {'count': 1, 'etag': 'july', 'key': '2026-07'},
+          ],
+        }),
+      );
+      await settle(tester, done: () => decoded(provider(beaAsset)));
+      expect(_libraryTileIds(tester), {beaAsset});
+      expect(
+        requests.skip(beforeBea).every((r) => r.url.host == beaHost),
+        isTrue,
+      );
       client.close();
     },
   );
