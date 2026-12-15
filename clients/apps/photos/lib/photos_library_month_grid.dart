@@ -454,16 +454,21 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     final open = item.kind == 'photo' && widget.onOpen != null
         ? () => widget.onOpen!(item)
         : null;
-    final tile = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: open,
+    final tile = Material(
+      type: MaterialType.transparency,
       child: Semantics(
+        container: true,
         key: ValueKey('photos-library-item-${item.id}'),
-        label: caption,
+        label: open == null ? caption : 'Open photo, $caption',
         image: item.kind == 'photo',
         button: open != null,
         onTap: open,
-        child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+        child: InkWell(
+          onTap: open,
+          canRequestFocus: open != null,
+          excludeFromSemantics: true,
+          child: ExcludeSemantics(child: StubeMediaTile(item: mediaItem)),
+        ),
       ),
     );
     final retry = widget.retry;

@@ -37,6 +37,10 @@ typedef PhotosLibraryThumbnailLoaderFactory =
       Future<void> Function(AccountSession session) onReauthenticationRequired,
     );
 
+class _PhotosLibraryPreviewOwnership extends ChangeNotifier {
+  void invalidate() => notifyListeners();
+}
+
 class _PhotosLibraryEmptyTraversal {
   _PhotosLibraryEmptyTraversal({
     required this.loader,
@@ -136,6 +140,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     with WidgetsBindingObserver {
   late PhotosLibraryMonthLoader _loader;
   PhotosLibraryThumbnailLoader? _thumbnailLoader;
+  final _previewOwnership = _PhotosLibraryPreviewOwnership();
+  var _disposedForPreview = false;
   var _indexAccepted = false;
   var _clearing = false;
   var _reauthenticationRequired = false;
@@ -235,6 +241,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   @override
   void dispose() {
+    _disposedForPreview = true;
+    _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     final listener = _loaderListener;
@@ -245,6 +253,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _loader.dispose();
     _thumbnailLoader?.dispose();
+    _previewOwnership.dispose();
     for (final waiter in _refreshWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -282,6 +291,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _replaceLoader() {
     ++_loadGeneration;
+    _previewOwnership.invalidate();
     _retryTimer?.cancel();
     _retryTimer = null;
     final listener = _loaderListener;
@@ -874,6 +884,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _invalidateForRefresh() {
+    _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
     _clearing = false;
@@ -896,6 +907,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     bool autoSkipEmptyMonth,
   ) async {
     final loader = _loader;
+    _previewOwnership.invalidate();
     _autoSkipEmptyMonthGeneration = autoSkipEmptyMonth ? generation : null;
     if (autoSkipEmptyMonth) _ensureDiscoveryTraversal();
     _retryTimer?.cancel();
@@ -1306,6 +1318,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _onLoaderChanged(PhotosLibraryMonthLoader owner) {
     if (_clearing || !mounted || !identical(owner, _loader)) return;
+    _previewOwnership.invalidate();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
@@ -1541,6 +1554,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _refreshAfterLoad = false;
     _resetRetriesAfterLoad = false;
     _olderAdvanceToken = null;
+    _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
     _clearing = false;
@@ -1565,6 +1579,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   void _clearBeforeStatus(VoidCallback update, {bool clearLibrary = true}) {
     if (clearLibrary) {
+      _previewOwnership.invalidate();
       _retryTimer?.cancel();
       _retryTimer = null;
       _clearDeferredRetryIntent();
@@ -1982,8 +1997,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             session: session,
             item: item,
             isSessionActive: widget.isSessionActive,
+            ownershipChanges: _previewOwnership,
             isCurrent: () =>
                 mounted &&
+                !_disposedForPreview &&
                 identical(owner, _loader) &&
                 identical(session, widget.session) &&
                 generation == _loadGeneration &&

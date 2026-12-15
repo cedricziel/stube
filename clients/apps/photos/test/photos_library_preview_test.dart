@@ -81,6 +81,22 @@ class _HeldPreviewClient extends http.BaseClient {
   }
 }
 
+class _HeldHeadersPreviewClient extends http.BaseClient {
+  final response = Completer<http.StreamedResponse>();
+  final started = Completer<http.BaseRequest>();
+  final requests = <http.BaseRequest>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests.add(request);
+    if (!started.isCompleted) started.complete(request);
+    return response.future;
+  }
+
+  @override
+  void close() {}
+}
+
 void main() {
   late Directory locks;
 
@@ -346,6 +362,7 @@ void main() {
 
     await openPreview(tester, retained);
     await settle(tester);
+    await tester.pumpAndSettle();
     expect(freshnessChecks, isNotEmpty);
     expect(freshnessChecks, everyElement(isTrue));
     expect(previewCalls, 2);
@@ -386,10 +403,12 @@ void main() {
     await openPreview(tester, item);
     await client.started.future;
     await tester.tap(find.byTooltip('Back to Library'));
-    await tester.pumpAndSettle();
+    expect(client.cancelled, isTrue);
     client.body.add(_pixel);
-    await client.body.close();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.bySemanticsLabel('Photo preview'), findsNothing);
     await tester.pumpAndSettle();
+    await client.body.close();
 
     expect(client.cancelled, isTrue);
     expect(find.text('Still preview'), findsNothing);
@@ -400,4 +419,81 @@ void main() {
     );
     client.close();
   });
+
+  for (final status in [401, 403]) {
+    testWidgets('photos_library_preview_late_${status}_after_back_is_inert', (
+      tester,
+    ) async {
+      final active = await session(tester);
+      final item = _item(status);
+      final client = _HeldHeadersPreviewClient();
+      var signOutCalls = 0;
+      await tester.pumpWidget(
+        app(
+          PhotosLibraryScreen(
+            session: active,
+            createLoader: (owner) => PhotosLibraryMonthLoader(
+              readBuckets: () async => _buckets(),
+              readMonth: (_) async => _month([item]),
+              isSessionCurrent: () => true,
+              refreshGeneration: () => 1,
+            ),
+            isSessionActive: (_) => true,
+            createThumbnailLoader: (owner, _) => PhotosLibraryThumbnailLoader(
+              accountKey: owner.record.accountId,
+              fetch: ({
+                required assetId,
+                required thumbV,
+                required transfer,
+              }) async => Stream<List<int>>.value(_pixel),
+            ),
+            createPreviewClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async => signOutCalls++,
+                  endSessionOnAuthenticationFailure: false,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await openPreview(tester, item);
+      await client.started.future;
+
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pump(const Duration(milliseconds: 80));
+      client.response.complete(
+        http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'type': status == 401
+                    ? 'urn:stube:problem:unauthenticated'
+                    : 'urn:stube:problem:forbidden',
+                'title': 'Late response',
+                'status': status,
+              }),
+            ),
+          ),
+          status,
+          headers: const {'content-type': 'application/problem+json'},
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Still preview'), findsNothing);
+      expect(
+        find.byKey(ValueKey('photos-library-item-${item.id}')),
+        findsOneWidget,
+      );
+      expect(find.text('Sign in again to view your library.'), findsNothing);
+      expect(signOutCalls, 0);
+      expect(client.requests, hasLength(1));
+      expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

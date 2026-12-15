@@ -22,6 +22,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.item,
     required this.isSessionActive,
     required this.isCurrent,
+    required this.ownershipChanges,
     required this.createClient,
     required this.onAssetDenied,
     required this.onReauthenticationRequired,
@@ -39,6 +40,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Confirms the originating accepted month and rendition are still current.
   final bool Function() isCurrent;
+
+  /// Notifies when the screen, accepted body, or session may have changed.
+  final Listenable ownershipChanges;
 
   /// Builds the session-scoped owner client with Library auth policy.
   final PhotosLibraryPreviewClientFactory createClient;
@@ -61,15 +65,41 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   StubeProblem? _problem;
   var _generation = 0;
   var _loading = true;
+  var _closed = false;
+  var _retired = false;
+  var _handlingTerminalResult = false;
+  var _popScheduled = false;
+  ModalRoute<dynamic>? _route;
+  NavigatorState? _navigator;
 
   @override
   void initState() {
     super.initState();
+    widget.ownershipChanges.addListener(_checkOwnership);
     unawaited(_load(++_generation));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    _navigator = Navigator.of(context);
+  }
+
+  @override
+  void didUpdateWidget(PhotosLibraryStillPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.ownershipChanges, widget.ownershipChanges)) {
+      oldWidget.ownershipChanges.removeListener(_checkOwnership);
+      widget.ownershipChanges.addListener(_checkOwnership);
+    }
+    _checkOwnership();
   }
 
   bool _isCurrent(int generation) =>
       mounted &&
+      !_closed &&
+      !_retired &&
       generation == _generation &&
       widget.isCurrent() &&
       widget.isSessionActive(widget.session);
@@ -122,7 +152,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             );
       if (problem.status == 401 ||
           problem.type == 'urn:stube:problem:unauthenticated') {
+        _handlingTerminalResult = true;
+        _retirePreview();
         widget.onReauthenticationRequired();
+        _handlingTerminalResult = false;
         if (mounted) Navigator.of(context).pop();
         return;
       }
@@ -134,7 +167,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               problem.type == 'urn:stube:problem:forbidden' ||
               problem.status == 404 ||
               problem.type == 'urn:stube:problem:not-found')) {
+        _handlingTerminalResult = true;
+        _retirePreview();
         widget.onAssetDenied();
+        _handlingTerminalResult = false;
         if (mounted) Navigator.of(context).pop();
         return;
       }
@@ -163,14 +199,64 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     unawaited(_load(++_generation));
   }
 
-  @override
-  void dispose() {
+  void _checkOwnership() {
+    if (_closed || _retired || _handlingTerminalResult) return;
+    if (_isCurrent(_generation)) return;
+    _retirePreview();
+    _closed = true;
+    _loading = false;
+    _problem = null;
+    if (_popScheduled) return;
+    _popScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _popScheduled = false;
+      if (!mounted) return;
+      setState(() => _closed = true);
+      _popOwnedRoute();
+    });
+  }
+
+  void _close() {
+    if (_closed) return;
+    _retirePreview();
+    if (mounted) {
+      setState(() {
+        _closed = true;
+        _loading = false;
+        _problem = null;
+      });
+    } else {
+      _closed = true;
+    }
+  }
+
+  void _popOwnedRoute() {
+    if (_route?.isCurrent != true || _navigator?.canPop() != true) return;
+    _navigator!.pop();
+  }
+
+  void _onPopInvoked(bool didPop) {
+    if (didPop) _close();
+  }
+
+  void _retirePreview() {
+    if (_retired) return;
+    _retired = true;
     ++_generation;
     _transfer?.cancel();
+    _transfer = null;
     final iterator = _iterator;
+    _iterator = null;
     if (iterator != null) unawaited(_cancelIterator(iterator));
     final image = _image;
+    _image = null;
     if (image != null) unawaited(image.evict());
+  }
+
+  @override
+  void dispose() {
+    widget.ownershipChanges.removeListener(_checkOwnership);
+    _retirePreview();
     super.dispose();
   }
 
@@ -191,35 +277,40 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: IconButton(
-        tooltip: 'Back to Library',
-        onPressed: () => Navigator.of(context).maybePop(),
-        icon: const Icon(Icons.arrow_back),
+  Widget build(BuildContext context) => PopScope<void>(
+    onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
+    child: Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back to Library',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: const Text('Still preview'),
       ),
-      title: const Text('Still preview'),
-    ),
-    body: Center(
-      child: _loading
-          ? const StubeLoading(label: 'Loading still preview')
-          : _image != null
-          ? Semantics(
-              image: true,
-              label: 'Photo preview',
-              child: Image(
-                image: _image!,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => _previewError(
-                  const StubeProblem(
-                    type: 'urn:stube:problem:internal',
-                    title: 'Could not display preview',
-                    status: 500,
+      body: Center(
+        child: _closed
+            ? const SizedBox.shrink()
+            : _loading
+            ? const StubeLoading(label: 'Loading still preview')
+            : _image != null
+            ? Semantics(
+                image: true,
+                label: 'Photo preview',
+                child: Image(
+                  image: _image!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) => _previewError(
+                    const StubeProblem(
+                      type: 'urn:stube:problem:internal',
+                      title: 'Could not display preview',
+                      status: 500,
+                    ),
                   ),
                 ),
-              ),
-            )
-          : _previewError(_problem!),
+              )
+            : _previewError(_problem!),
+      ),
     ),
   );
 
