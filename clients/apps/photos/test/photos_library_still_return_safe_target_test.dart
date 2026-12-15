@@ -630,6 +630,11 @@ void main() {
           reason: 'every retired scope is disposed once it has detached',
         );
       }
+      // The screen disposes in the frame after the bump, before the retired
+      // scope's own post-frame disposal: that disposal must not be a second one.
+      await rig.open(items[3]);
+      rig.client.fail(items[3], _forbidden, 403);
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
       expect(
         tester.takeException(),
