@@ -98,7 +98,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Open decision, query-less browse tail
 
 - **WHEN** a query-less browse page fills and only omitted `photos/asset` documents follow
-- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit residual-risk acceptance is recorded on the PR or an approved C2 fix (the separate, unapproved `search-browse-tail` proposal, #825) has landed; #825 would narrow it and leaves an exhausted-budget residual (Next may open an empty or partial page), and whether that suffices is its unapproved O5, not decided here
+- **THEN** current core behavior returns a `next_cursor` and then an empty page; this is pinned, not accepted or approved, and it blocks group 2 until the user's explicit C2 risk acceptance recorded on the PR, or an approved decision on #825's O5 together with a landed fix; landing #825 alone does not unblock it while O5 is undecided; #825 would narrow it and leaves an exhausted-budget residual (Next may open an empty or partial page), and whether that suffices is its unapproved O5, not decided here (#825 is the separate, unapproved `search-browse-tail` proposal)
 
 #### Scenario: Open decision, ranked window
 
@@ -329,8 +329,8 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 
 #### Scenario: Refresh that would change the server or OpenID link
 
-- **WHEN** a refresh response names another normalized `public_url` or `openid-configuration` link
-- **THEN** the round ends `serverIdentityChanged`: no prompt opens, nothing is written or switched, no OpenID metadata is fetched and Search is not offered; only a person-initiated add or confirmed switch, outside the refresh, changes the server
+- **WHEN** a refresh response names another normalized `public_url`, omits a `public_url` the stored document had, or has a changed, missing or cross-origin `openid-configuration` link
+- **THEN** each ends the round as `serverIdentityChanged`: no prompt opens, nothing is written or switched, no OpenID metadata is fetched and Search is not offered; only a person-initiated add or confirmed switch, outside the refresh, changes the server
 
 #### Scenario: Sign-out or confirmed switch
 
@@ -339,13 +339,18 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 
 #### Scenario: Fresh cycle after an identity change
 
-- **WHEN** the account switches, a server switch is confirmed, or the session is replaced, reauthentication included
+- **WHEN** the account switches, a server switch is confirmed (it unbinds, and the sign-in on the new origin binds), or the session is replaced, reauthentication included
 - **THEN** the old results and query are discarded, a discovery fetch of the active server starts and reaches a terminal status, nothing is sent before, and only after success with `photos/asset` listed does a fresh user submit work, without backgrounding; the confirmed-switch fetch itself does not confirm the new identity's cycle
+
+#### Scenario: No retry inside a failed round
+
+- **WHEN** a round fails, `unexpectedStatus` (401, 403 or another 4xx) included
+- **THEN** no timer or retry runs inside it, credentials are never resent, and only a later qualifying foreground or identity event, or a manual retry, starts a new round, subject to the per-origin `Retry-After`
 
 #### Scenario: Manual retry after a failed refresh
 
 - **WHEN** a person taps Retry on "cannot confirm search on this server"
-- **THEN** the registry refetches discovery of the active server, its status goes pending then terminal, bound to the current account, server, session and cycle; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
+- **THEN** `DiscoveryAvailability.refresh(manualRetry)` fetches discovery of the active server unless the per-origin `Retry-After` forbids it (then it ends `failed(rateLimited)` at once), its status goes pending then terminal, bound to the current account, server, session and generation; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
