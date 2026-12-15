@@ -65,18 +65,18 @@ A ranked page SHALL hold at most `need = min(limit, 200 − shown)` items and SH
 
 #### Scenario: Round sizes
 
-- **WHEN** on the prefilter path a request with `limit` 20 and `ranked_render_budget` 600 meets 400 omitted candidates before 20 renderable ones
-- **THEN** its rounds examine 21, 42, 84, 168 and 285 candidates at most, and snippets are built for the 20 renderable items only
+- **WHEN** on the prefilter path a lexical (or exact-semantic) request over an unchanged index, with `limit` 20 and `ranked_render_budget` 600, meets 400 omitted candidates before 20 renderable ones; HNSW traversal is not covered
+- **THEN** its rounds examine (hand to the summary step) 21, 42, 84, 168 and 285 candidates at most, the 21st being the lookahead, and snippets are built for the 20 items shown only
 
 #### Scenario: Rounds are clamped to the budget
 
-- **WHEN** on the prefilter path `ranked_render_budget` is 200, `limit` is 20, and Alice may view 300 matching candidates, all omitted
+- **WHEN** on the prefilter path with a lexical query over an unchanged index `ranked_render_budget` is 200, `limit` is 20, and Alice may view 300 matching candidates, all omitted
 - **THEN** the rounds examine 21, 42, 84 and 53 candidates (200 in all, never more), the response is 200 with no items, and `next_cursor` is `null`
 
 #### Scenario: Rounds are clamped to the end of the sequence
 
-- **WHEN** on the prefilter path `limit` is 20 and exactly 25 candidates Alice may view match, all omitted
-- **THEN** the rounds examine 21 and then 4 candidates, and the response has no items and `next_cursor` `null`
+- **WHEN** on the prefilter path with a lexical query over an unchanged index `limit` is 20 and exactly 25 candidates Alice may view match, all omitted
+- **THEN** the rounds examine 21 and then 4 candidates (IDs handed to the summary step), and the response has no items and `next_cursor` `null`
 
 ### Requirement: Ranked refill work is bounded
 
