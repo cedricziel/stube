@@ -1868,7 +1868,7 @@ fn truncate_utf8(body: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
@@ -1902,9 +1902,14 @@ mod tests {
         }
     }
 
-    /// A resolver for `notes/note` that omits the objects in `missing`.
+    /// The ids each `resolve` call received, one entry per call.
+    type ResolvedLog = Arc<Mutex<Vec<Vec<Uuid>>>>;
+
+    /// A resolver for `notes/note` that omits the objects in `missing` and records the
+    /// ids it is asked for.
     struct NoteResolver {
         missing: Arc<BTreeSet<Uuid>>,
+        resolved: ResolvedLog,
     }
 
     impl ObjectResolver for NoteResolver {
@@ -1919,6 +1924,10 @@ mod tests {
             ids: &'a [GlobalId],
         ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
             let missing = self.missing.clone();
+            self.resolved
+                .lock()
+                .unwrap()
+                .push(ids.iter().map(GlobalId::uuid).collect());
             let summaries = ids
                 .iter()
                 .filter(|id| !missing.contains(&id.uuid()))
@@ -1940,12 +1949,18 @@ mod tests {
     /// A module that declares the `notes/note` search source and resolver.
     struct Notes {
         missing: Arc<BTreeSet<Uuid>>,
+        resolved: ResolvedLog,
     }
 
     impl Notes {
         fn new(missing: BTreeSet<Uuid>) -> Self {
+            Self::recording(missing, ResolvedLog::default())
+        }
+
+        fn recording(missing: BTreeSet<Uuid>, resolved: ResolvedLog) -> Self {
             Self {
                 missing: Arc::new(missing),
+                resolved,
             }
         }
     }
@@ -1972,6 +1987,7 @@ mod tests {
             );
             c.add::<Box<dyn ObjectResolver>>(Box::new(NoteResolver {
                 missing: self.missing.clone(),
+                resolved: self.resolved.clone(),
             }));
             Ok(())
         }
@@ -2006,8 +2022,15 @@ mod tests {
 
     /// The contributions of the fake `notes` module, omitting `missing` from resolution.
     fn contributions(missing: BTreeSet<Uuid>) -> AllContributions {
+        recording_contributions(missing, ResolvedLog::default())
+    }
+
+    /// Like `contributions`, logging the ids each resolver call receives in `resolved`.
+    fn recording_contributions(missing: BTreeSet<Uuid>, resolved: ResolvedLog) -> AllContributions {
         let mut registry = Registry::default();
-        registry.register(Box::new(Notes::new(missing))).unwrap();
+        registry
+            .register(Box::new(Notes::recording(missing, resolved)))
+            .unwrap();
         registry.provide(Capability::Search);
         registry.provide(Capability::Authz);
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -2062,31 +2085,6 @@ mod tests {
         }
     }
 
-    /// A cursor service the query tests never reach.
-    struct NoCursors;
-
-    impl Cursors for NoCursors {
-        fn seal(
-            &self,
-            _principal: &Principal,
-            _op: &str,
-            _query_fp: [u8; 32],
-            _keyset: &serde_json::Value,
-        ) -> Result<String, Problem> {
-            unreachable!("the query tests do not seal cursors")
-        }
-
-        fn open(
-            &self,
-            _principal: &Principal,
-            _op: &str,
-            _query_fp: [u8; 32],
-            _cursor: &str,
-        ) -> Result<serde_json::Value, Problem> {
-            unreachable!("the query tests do not open cursors")
-        }
-    }
-
     /// Registers the fake module context the resolver receives.
     fn register_query_context(service: &SearchService) {
         let manifest = Notes::new(BTreeSet::new()).manifest();
@@ -2101,7 +2099,7 @@ mod tests {
         .household_modules(Arc::new(crate::testing::EnabledModules::with_ids(&[
             MODULE,
         ])))
-        .cursors(Arc::new(NoCursors))
+        .cursors(Arc::new(crate::testing::TokenCursors::default()))
         .build()
         .unwrap();
         service.register_context(&ctx);
@@ -2121,6 +2119,14 @@ mod tests {
         }
 
         async fn with_contributions(contributions: AllContributions) -> Self {
+            let config = SearchConfig {
+                post_filter_floor_ms: 0,
+                ..SearchConfig::default()
+            };
+            Self::with_config(config, contributions).await
+        }
+
+        async fn with_config(config: SearchConfig, contributions: AllContributions) -> Self {
             let authz = Arc::new(crate::testing::Grants::default());
             let test_db = TestDb::with_max_connections(5).await.unwrap();
             migrate(
@@ -2151,14 +2157,14 @@ mod tests {
                     registry,
                     &contributions,
                     &SharedMetrics::default(),
-                    &SearchConfig {
-                        post_filter_floor_ms: 0,
-                        ..SearchConfig::default()
-                    },
+                    &config,
                     authz.clone(),
                     Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
                 )
-                .with_query_services(contributions, Arc::new(NoCursors)),
+                .with_query_services(
+                    contributions,
+                    Arc::new(crate::testing::TokenCursors::default()),
+                ),
             );
             let principal = Principal::mint(
                 PrincipalKind::User,
