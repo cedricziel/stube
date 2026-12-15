@@ -9,11 +9,57 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:jose_plus/jose.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'support/app_fixture.dart';
+import 'support/identity_fixture.dart';
+
+const _second = 'https://second.example.org';
+
+/// A server for every origin that counts what asks for discovery, can hold one origin's answer
+/// back and, when told, refuses the library's data with a 401 so the person must sign in again.
+class _Net extends http.BaseClient {
+  _Net(this.identity);
+
+  final FakeServer identity;
+  final discovery = <http.BaseRequest>[];
+  final holds = <String, Completer<void>>{};
+  var libraryUnauthorized = false;
+
+  /// Only the refresh asks without following redirects; the registry's own fetch follows them.
+  Iterable<http.BaseRequest> refreshes([String? origin]) => discovery.where(
+    (r) => !r.followRedirects && (origin == null || r.url.origin == origin),
+  );
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    if (path == '/.well-known/stube') {
+      discovery.add(request);
+      await holds[request.url.origin]?.future;
+    }
+    if (libraryUnauthorized && path == '/api/photos/v1/timeline/buckets') {
+      return _reply(401, {'type': 'urn:stube:problem:unauthenticated'});
+    }
+    if (request is http.Request &&
+        path == '/oauth/token' &&
+        request.bodyFields['grant_type'] == 'refresh_token') {
+      return _reply(400, {'error': 'invalid_grant'});
+    }
+    return identity.client.send(request);
+  }
+
+  http.StreamedResponse _reply(int status, Object body) =>
+      http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(body))),
+        status,
+        headers: {'content-type': 'application/json'},
+      );
+}
 
 void main() {
   late Phone phone;
@@ -147,5 +193,146 @@ void main() {
       DiscoveryStatus.idle,
       reason: 'the round in flight was abandoned, not applied',
     );
+  });
+
+  group('account changes', () {
+    late JsonWebKey key;
+    late FakeBrowser browser;
+    late _Net net;
+
+    setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
+    setUp(() {
+      browser = FakeBrowser();
+      net = _Net(FakeServer(key)..browser = browser);
+    });
+
+    Future<AppRootState> open(
+      WidgetTester tester, {
+      bool bea = false,
+      bool forgetSelection = false,
+    }) async {
+      platform(TargetPlatform.android);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await real(tester, () async {
+        await phone.seed(servers: [serverAt(home), serverAt(_second)]);
+        if (bea) {
+          await phone.sessions().adopt(
+            serverAt(_second),
+            signedIn(account: 'stube:identity:account:bea', name: 'Bea'),
+          );
+        }
+      });
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: net,
+          browser: browser,
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          lockTimeout: const Duration(milliseconds: 200),
+          now: () => clock,
+        ),
+      );
+      await settle(tester);
+      return tester.state<AppRootState>(find.byType(AppRoot));
+    }
+
+    bool shows(String who) =>
+        find.bySemanticsLabel('Account, $who').evaluate().isNotEmpty;
+
+    testWidgets(
+      'selecting_another_account_binds_it_and_discards_the_old_reply',
+      (tester) async {
+        net.holds[home] = Completer<void>();
+        final state = await open(tester, bea: true);
+        expect(state.discovery!.snapshot.status, DiscoveryStatus.pending);
+        final events = <DiscoverySnapshot>[];
+        final listening = state.discovery!.snapshots.listen(events.add);
+        addTearDown(listening.cancel);
+
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bea on $_second'));
+        await settle(tester, done: () => shows('Bea'));
+        await elapse(tester);
+
+        final bea = accountKeyFor(
+          Uri.parse(_second),
+          'stube:identity:account:bea',
+        );
+        final snapshot = state.discovery!.snapshot;
+        expect(
+          snapshot.identity,
+          DiscoveryIdentity(origin: Uri.parse(_second), accountKey: bea),
+        );
+        expect(snapshot.generation, 2);
+        expect(snapshot.status, DiscoveryStatus.succeeded);
+        expect(net.refreshes().map((r) => r.url.origin), [home, _second]);
+
+        final before = events.length;
+        net.holds[home]!.complete();
+        await elapse(tester);
+        expect(events.length, before, reason: 'the old reply changes nothing');
+        expect(state.discovery!.snapshot.identity!.accountKey, bea);
+      },
+    );
+
+    testWidgets('reauthentication_starts_a_new_generation', (tester) async {
+      net.libraryUnauthorized = true;
+      final state = await open(tester);
+      await settle(
+        tester,
+        done: () => find.text('Sign in again').evaluate().isNotEmpty,
+      );
+      final first = state.discovery!.snapshot;
+      expect(first.generation, 1);
+
+      browser.answer = FakeBrowser.approveOwn;
+      await tester.tap(find.text('Sign in again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(tester, done: () => browser.opened.length == 1);
+      await elapse(tester);
+
+      final next = state.discovery!.snapshot;
+      expect(next.generation, 2);
+      expect(next.identity, first.identity, reason: 'the same account');
+      expect(next.status, DiscoveryStatus.succeeded);
+      expect(net.refreshes(), hasLength(2));
+    });
+
+    testWidgets('sign_out_unbinds_and_sends_nothing', (tester) async {
+      final state = await open(tester);
+      expect(state.discovery!.snapshot.status, DiscoveryStatus.succeeded);
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settle(
+        tester,
+        done: () =>
+            find.widgetWithText(FilledButton, 'Sign in').evaluate().isNotEmpty,
+      );
+      await elapse(tester);
+
+      expect(state.discovery!.snapshot.status, DiscoveryStatus.idle);
+      expect(state.discovery!.snapshot.identity, isNull);
+      await foreground(tester);
+      expect(net.refreshes(), hasLength(1), reason: 'nothing is sent unbound');
+
+      net.holds[home] = Completer<void>();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(tester, done: () => shows('Alex'));
+      expect(
+        state.discovery!.snapshot.capability('search').lastKnown,
+        CapabilityKind.unknown,
+        reason: 'what the account last showed was forgotten at sign-out',
+      );
+      net.holds[home]!.complete();
+      await elapse(tester);
+    });
   });
 }
