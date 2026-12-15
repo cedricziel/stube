@@ -142,7 +142,7 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 #### Scenario: Bulk trash and restore
 
 - **WHEN** a folder or file holding more than 500 photos is trashed and later restored
-- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left; a removal the job misses can leave a document that query-time eligibility hides but that can still take a ranked slot until that reindex, and a restored photo the job misses, left `pending` or `failed` by a writer without a hook, is not searchable until it becomes `ready`, which is not guaranteed
+- **THEN** trashed photos are hidden at query time at once and restored ones return as the job's batches of at most 500 commit; if the job fails it retries from the same cursor and never undoes the restore, and a household owner or admin's reindex repairs what it left; the job's membership does not depend on `updated_at`, so an earlier-started writer cannot drop a row, and a restored photo a writer without a hook left `pending` or `failed` is not searchable until it becomes `ready`, which is not guaranteed
 
 #### Scenario: Existing library
 
@@ -549,7 +549,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 
 ### Requirement: Search adds no other surface or inactive control
 
-The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase`, `ParityExemption` or migration.
+The search screen SHALL be reached from one active, accessibly named Search action on the Photos Library destination only and SHALL show no filter, semantic mode, person, place, backup or other inactive control. The change SHALL NOT alter shared navigation, `StubeScaffold` or the existing Library and album requirements, and SHALL NOT add a REST route, MCP tool, `ParityCase` or `ParityExemption`, or a migration other than the separately approved search-sync table (O6).
 
 #### Scenario: Open and leave search
 
