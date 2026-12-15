@@ -1894,16 +1894,50 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
-        async fn summaries_do_not_enter_share_listings_or_activity() {
+        async fn summaries_do_not_enter_share_link_listings_or_activity() {
             let (f, id) = summarized().await;
-            let token = note_token(&f);
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "UPDATE core.memberships SET role = 'admin' \
+                  WHERE household_id = $1 AND account_id = $2",
+            )
+            .bind(f.home)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.share_links \
+                   (id, household_id, object_type, object_id, relation, token_hash, \
+                    expires_at, created_by) \
+                 VALUES ($1, $2, $3, $4, 'viewer', $5, now() + interval '1 day', $6)",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(format!("{}/{}", id.module(), id.type_name()))
+            .bind(id.uuid())
+            .bind(uuid::Uuid::now_v7().as_bytes().to_vec())
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let token = f.token(
+                "user",
+                "core:read core:write core:admin notes:read notes:write",
+                "/api",
+                f.home,
+            );
             f.seed_activity("Create", &id, activity_time(0)).await;
 
             let shares = f.rest(&token, "GET", "/api/v1/shares?subject=me", None);
+            let links = f.rest(&token, "GET", "/api/v1/share-links", None);
             let activity = f.rest(&token, "GET", "/api/v1/activity", None);
 
             assert_eq!(shares.status, 200, "{}", shares.text);
             assert_eq!(shares.body["items"], json!([]));
+            assert_eq!(links.status, 200, "{}", links.text);
+            assert_eq!(links.body["items"], json!([]));
             assert_eq!(activity.status, 200, "{}", activity.text);
             let object = &activity.body["orderedItems"][0]["object"];
             assert_eq!(object["id"], id.to_string());
