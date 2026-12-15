@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RendererBinding;
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
@@ -308,6 +310,31 @@ class _Rig {
   }
 }
 
+/// The label and tooltip of every node in the semantics tree, hidden or not.
+List<String> semanticsTexts() {
+  final texts = <String>[];
+  void visit(SemanticsNode node) {
+    final data = node.getSemanticsData();
+    texts
+      ..add(data.label)
+      ..add(data.tooltip);
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  final root = RendererBinding
+      .instance
+      .renderViews
+      .first
+      .owner
+      ?.semanticsOwner
+      ?.rootSemanticsNode;
+  if (root != null) visit(root);
+  return texts;
+}
+
 /// Watches frames until the viewer's paint gate is revoked, then records what
 /// that first revoked frame still shows of the bottom bar. A control counts as
 /// hidden only if it is absent or under a revoked paint gate.
@@ -360,19 +387,71 @@ class _RevokedFrame {
         if (!gated) leaks.add('${key.value} is still painted');
       }
     }
-    if (find
-        .bySemanticsLabel(RegExp('Photo [0-9] of 3'))
-        .evaluate()
-        .isNotEmpty) {
-      leaks.add('position semantics node');
+    for (final image in [find.byType(Image), find.byType(RawImage)]) {
+      final built = find.descendant(
+        of: viewer,
+        matching: image,
+        skipOffstage: false,
+      );
+      for (final element in built.evaluate()) {
+        var gated = false;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor.widget is! PhotosLibraryPreviewPaintGate) return true;
+          gated = revoked(ancestor);
+          return false;
+        });
+        if (!gated) leaks.add('viewer image is painted');
+      }
     }
-    if (find.bySemanticsLabel('Next photo').evaluate().isNotEmpty ||
-        find.bySemanticsLabel('Previous photo').evaluate().isNotEmpty) {
-      leaks.add('control semantics node');
+    final texts = semanticsTexts().join('|');
+    for (final shown in ['Photo 1 of 3', 'Photo 2 of 3', 'Photo 3 of 3']) {
+      if (texts.contains(shown)) leaks.add('position semantics node');
+    }
+    for (final name in ['Previous photo', 'Next photo']) {
+      if (texts.contains(name)) leaks.add('semantics node for $name');
     }
   });
 
   bool get seen => revokedGates > 0;
+}
+
+/// A home below an unchanged [MaterialApp] and Navigator, as `AppRoot` is: a
+/// session or refresh change rebuilds only this subtree, never the Navigator.
+class _Home extends StatefulWidget {
+  const _Home({
+    required this.rig,
+    required this.session,
+    required this.keyed,
+    super.key,
+  });
+
+  final _Rig rig;
+  final AccountSession session;
+  final bool keyed;
+
+  @override
+  State<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<_Home> {
+  late AccountSession session = widget.session;
+
+  void update(VoidCallback change) => setState(change);
+
+  void useSession(AccountSession next) => setState(() => session = next);
+
+  void refresh() => setState(() => widget.rig.refreshRequest++);
+
+  @override
+  Widget build(BuildContext context) => widget.keyed
+      ? PhotosLibraryNavigation(
+          key: ObjectKey(session),
+          library: widget.rig.screen(session),
+          albums: const SizedBox.shrink(),
+          accountName: 'Synthetic',
+          onAccount: () {},
+        )
+      : Scaffold(body: widget.rig.screen(session));
 }
 
 void main() {
@@ -577,8 +656,8 @@ void main() {
     'photos_library_still_invalidation_hides_controls_and_position_first_frame',
     (tester) async {
       platform(TargetPlatform.android);
-      // The first two rebuild the app around the Library; the last two are
-      // driven only through the Library's own state, with no rebuild above it.
+      // Keyed session and refresh rebuild only the home below the Navigator;
+      // token and quarantine go through the loader and grid, outside a build.
       for (final lever in [
         'keyed session',
         'refresh generation',
@@ -588,23 +667,21 @@ void main() {
         final rig = _Rig(tester);
         final first = await rig.session('first');
         final second = await rig.session('second');
-        final keyed = lever == 'keyed session';
-        // One theme instance, so a revocation is the only reason to rebuild.
-        final theme = StubeTheme.light();
-        Widget app(AccountSession session) => MaterialApp(
-          theme: theme,
-          navigatorObservers: [rig.observer],
-          home: keyed
-              ? PhotosLibraryNavigation(
-                  key: ObjectKey(session),
-                  library: rig.screen(session),
-                  albums: const SizedBox.shrink(),
-                  accountName: 'Synthetic',
-                  onAccount: () {},
-                )
-              : Scaffold(body: rig.screen(session)),
+        final home = GlobalKey<_HomeState>();
+        // The root is pumped once and never again, so the MaterialApp and its
+        // Navigator stay unchanged after the viewer opens.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            navigatorObservers: [rig.observer],
+            home: _Home(
+              key: home,
+              rig: rig,
+              session: first,
+              keyed: lever == 'keyed session',
+            ),
+          ),
         );
-        await tester.pumpWidget(app(first));
         await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
         await tester.tap(rig.tile(_a));
         await settle(tester, done: () => rig.client.requests.length == 1);
@@ -623,22 +700,28 @@ void main() {
           ['Photo 1 of 3', 'Photo 2 of 3'],
           reason: '$lever: opening and moving announce the position',
         );
-        // Before the revocation the bar is really on screen.
+        // Before the revocation the bar is on screen and in the semantics tree.
         for (final key in _RevokedFrame._controls) {
           expect(find.byKey(key), findsOneWidget, reason: '$lever: before');
         }
-        expect(
-          find.bySemanticsLabel('Photo 2 of 3, April 2026'),
-          findsOneWidget,
-        );
+        final before = semanticsTexts().join('|');
+        for (final label in [
+          'Photo 2 of 3, April 2026',
+          'Previous photo',
+          'Next photo',
+        ]) {
+          expect(before, contains(label), reason: '$lever: semantics before');
+        }
+        expect(rig.viewerImage, findsWidgets, reason: '$lever: before');
 
         final frame = _RevokedFrame();
         switch (lever) {
           case 'keyed session':
-            await tester.pumpWidget(app(second));
+            home.currentState!.useSession(second);
+            await tester.pump();
           case 'refresh generation':
-            rig.refreshRequest++;
-            await tester.pumpWidget(app(first));
+            home.currentState!.refresh();
+            await tester.pump();
           case 'accepted token':
             unawaited(rig.months.last.loadLatest());
             await tester.pump();
