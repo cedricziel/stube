@@ -174,6 +174,54 @@ fn scenario_named(name: &str) -> Result<Scenario, RecordError> {
         .ok_or_else(|| RecordError::UnknownScenario(name.to_owned()))
 }
 
+/// Checks one record against the gate: identity, content manifest, queries and shape.
+fn check_record(
+    record: &TimingRecord,
+    records: &[TimingRecord],
+    terms: &[String],
+) -> Result<(), RecordError> {
+    let first = &records[0];
+    let at = format!("{} block {}", record.scenario, record.sequence);
+    if !is_git_hash(&record.revision) || !is_git_hash(&record.tree) {
+        return Err(RecordError::Identity(format!(
+            "{at} has a malformed revision or tree"
+        )));
+    }
+    let own = records
+        .iter()
+        .find(|other| other.build == record.build)
+        .unwrap_or(first);
+    if (&record.revision, &record.tree) != (&own.revision, &own.tree) {
+        return Err(RecordError::Identity(format!(
+            "{at} names another {:?} revision or tree",
+            record.build
+        )));
+    }
+    if record.inputs != first.inputs {
+        return Err(RecordError::Inputs(format!(
+            "{at} differs from {} block {}",
+            first.scenario, first.sequence
+        )));
+    }
+    if record.queries != terms {
+        return Err(RecordError::Queries(format!(
+            "{at} does not measure exactly term00 to term19 in order"
+        )));
+    }
+    let shaped = record.warmups == WARMUPS
+        && record.samples_us.len() == QUERIES
+        && record
+            .samples_us
+            .iter()
+            .all(|s| s.len() == MEASURED_PER_BLOCK);
+    if !shaped {
+        return Err(RecordError::Shape(format!(
+            "{at}: expected {WARMUPS} warm-ups and {QUERIES}x{MEASURED_PER_BLOCK} samples"
+        )));
+    }
+    Ok(())
+}
+
 /// Accepts the records of a full gate: every scenario ran all four blocks in order, with the
 /// procedure's warm-ups and sample counts, the fixed queries, fresh nonces, a stable identity
 /// per build and a complete, identical content manifest.
@@ -198,46 +246,7 @@ pub(crate) fn validate(records: &[TimingRecord]) -> Result<(), RecordError> {
                 record.scenario, record.sequence
             )));
         }
-        if !is_git_hash(&record.revision) || !is_git_hash(&record.tree) {
-            return Err(RecordError::Identity(format!(
-                "{} block {} has a malformed revision or tree",
-                record.scenario, record.sequence
-            )));
-        }
-        let own = records
-            .iter()
-            .find(|other| other.build == record.build)
-            .unwrap_or(first);
-        if (&record.revision, &record.tree) != (&own.revision, &own.tree) {
-            return Err(RecordError::Identity(format!(
-                "{} block {} names another {:?} revision or tree",
-                record.scenario, record.sequence, record.build
-            )));
-        }
-        if record.inputs != first.inputs {
-            return Err(RecordError::Inputs(format!(
-                "{} block {} differs from {} block {}",
-                record.scenario, record.sequence, first.scenario, first.sequence
-            )));
-        }
-        if record.queries != terms {
-            return Err(RecordError::Queries(format!(
-                "{} block {} does not measure exactly term00 to term19 in order",
-                record.scenario, record.sequence
-            )));
-        }
-        let shaped = record.warmups == WARMUPS
-            && record.samples_us.len() == QUERIES
-            && record
-                .samples_us
-                .iter()
-                .all(|s| s.len() == MEASURED_PER_BLOCK);
-        if !shaped {
-            return Err(RecordError::Shape(format!(
-                "{} block {}: expected {WARMUPS} warm-ups and {QUERIES}x{MEASURED_PER_BLOCK} samples",
-                record.scenario, record.sequence
-            )));
-        }
+        check_record(record, records, &terms)?;
     }
     let revision = |build| {
         records
@@ -499,6 +508,8 @@ mod tests {
     fn blocks_in_the_wrong_order_are_not_recorded() {
         let mut records = full_set(|_| 1_000);
         records[1].build = Build::Baseline;
+        records[1].revision = HASH_A.to_owned();
+        records[1].tree = HASH_A.to_owned();
 
         let Err(RecordError::Blocks(why)) = gate(&records) else {
             panic!("accepted")
