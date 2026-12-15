@@ -704,18 +704,74 @@ fn contribute_search_notes(
     contributions: &mut stube_sdk::Contributions,
     source: Arc<dyn stube_sdk::search::DocumentSource>,
 ) {
-    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
-    use stube_sdk::search::SearchSource;
+    contribute_notes_with_resolver(contributions, source, note_type(false));
+}
 
-    contributions.add(
+/// The fixture `note` type; `shareable` gives it a `viewer` share role, so share rows of
+/// the type are eligible for the share listings.
+fn note_type(shareable: bool) -> stube_sdk::authz::AuthzTypeDef {
+    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+
+    if shareable {
+        AuthzTypeDef::new("note")
+            .relation("viewer", SubjectType::SHAREES)
+            .permission("view", ["viewer"])
+            .permission("share", ["household:manage"])
+            .visibility("view")
+            .share_role("viewer", "view")
+    } else {
         AuthzTypeDef::new("note")
             .relation("viewer", [SubjectType::ACCOUNT])
             .permission("view", ["viewer"])
-            .visibility("view"),
-    );
+            .visibility("view")
+    }
+}
+
+fn contribute_notes_with_resolver(
+    contributions: &mut stube_sdk::Contributions,
+    source: Arc<dyn stube_sdk::search::DocumentSource>,
+    note: stube_sdk::authz::AuthzTypeDef,
+) {
+    use stube_sdk::search::SearchSource;
+
+    contributions.add(note);
     contributions.add(SearchSource::new("notes/note", source));
     let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
     contributions.add(resolver);
+}
+
+/// [`SearchNotes`] with a `viewer` share role on `notes/note`.
+pub struct SearchSharedNotes;
+
+impl stube_sdk::Module for SearchSharedNotes {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        contribute_notes_with_resolver(contributions, Arc::new(EmptyNotes), note_type(true));
+        Ok(())
+    }
+}
+
+/// [`SearchSummaryNotes`] with a `viewer` share role on `notes/note`.
+pub struct SearchSharedSummaryNotes;
+
+impl stube_sdk::Module for SearchSharedSummaryNotes {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        contribute_summary_notes(contributions, "notes/note", true);
+        Ok(())
+    }
 }
 
 /// A search-capable fixture module whose `notes/note` type renders search hits through
@@ -731,7 +787,7 @@ impl stube_sdk::Module for SearchSummaryNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        contribute_summary_notes(contributions, "notes/note");
+        contribute_summary_notes(contributions, "notes/note", false);
         Ok(())
     }
 }
@@ -749,21 +805,19 @@ impl stube_sdk::Module for SearchWrongTypeNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        contribute_summary_notes(contributions, "notes/other");
+        contribute_summary_notes(contributions, "notes/other", false);
         Ok(())
     }
 }
 
-fn contribute_summary_notes(contributions: &mut stube_sdk::Contributions, kind: &'static str) {
-    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+fn contribute_summary_notes(
+    contributions: &mut stube_sdk::Contributions,
+    kind: &'static str,
+    shareable: bool,
+) {
     use stube_sdk::search::SearchSource;
 
-    contributions.add(
-        AuthzTypeDef::new("note")
-            .relation("viewer", [SubjectType::ACCOUNT])
-            .permission("view", ["viewer"])
-            .visibility("view"),
-    );
+    contributions.add(note_type(shareable));
     contributions.add(
         SearchSource::new("notes/note", Arc::new(EmptyNotes))
             .summaries(Arc::new(NoteSummaries { kind })),
