@@ -3388,6 +3388,55 @@ mod tests {
         assert_eq!(pages[1].1, None);
     }
 
+    // Order and cursors across refill boundaries (task 2.3): the pages hold the authorized
+    // ranked set once, in rank order, however many candidates the resolver omits.
+
+    #[tokio::test]
+    async fn ranked_pages_do_not_repeat_or_skip_across_omissions() {
+        let missing = (1..=260).filter(|n| n % 3 == 0).map(object).collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 260, serde_json::json!({})).await;
+
+        let pages = refill_pages(&fixture, refill_listing(260), refill_query(25, None)).await;
+
+        let expected: Vec<_> = (1..=260).filter(|n| n % 3 != 0).map(object).collect();
+        assert_eq!(expected.len(), 174);
+        assert_eq!(refill_sizes(&pages), [25, 25, 25, 25, 25, 25, 24]);
+        assert!(pages[..6].iter().all(|(_, cursor)| cursor.is_some()));
+        assert_eq!(pages[6].1, None);
+        assert_eq!(refill_items(&pages), expected);
+    }
+
+    #[tokio::test]
+    async fn ranked_pages_hold_exactly_the_authorized_ranked_set() {
+        // Every third note is omitted by its resolver and every seventh is denied: absent
+        // from the listing. The 172 others cross several refill boundaries.
+        let missing = (1..=300).filter(|n| n % 3 == 0).map(object).collect();
+        let (fixture, _) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 300, serde_json::json!({})).await;
+        let listing = || {
+            let listed = (1..=300).filter(|n| n % 7 != 0).map(object).collect();
+            ListedObjects::page(listed, None)
+        };
+
+        let pages = refill_pages(&fixture, listing, refill_query(20, None)).await;
+
+        let expected: Vec<_> = (1..=300)
+            .filter(|n| n % 3 != 0 && n % 7 != 0)
+            .map(object)
+            .collect();
+        assert_eq!(expected.len(), 172);
+        assert_eq!(refill_items(&pages), expected);
+        let mut shown = Vec::new();
+        for (ids, cursor) in &pages {
+            shown.extend(ids.iter().copied().map(refill_hash));
+            if let Some(token) = cursor {
+                assert_eq!(refill_shown(token), shown);
+            }
+        }
+        assert_eq!(pages.last().unwrap().1, None);
+    }
+
     #[tokio::test]
     async fn post_filter_page_reports_inexact_facets() {
         let fixture = Fixture::new().await;
