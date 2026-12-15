@@ -1,0 +1,35 @@
+# Proposal
+
+## Why
+
+A signed-in person cannot find a photo in the Photos app by typing. Core search is shipped (`GET /api/v1/search`, `core_search`, the generated Dart `CoreApi.search`), but Photos contributes no `SearchSource` and no `ObjectResolver`, so core search returns no `photos/asset` result today: documents are never indexed, and a hit without a resolver is dropped at render time.
+
+The planned route to Photos search is photos group 16 ("Search source, facade and status") and mobile-apps task 19.3 ("Search screen through core search restricted to `photos/asset`"). Both are gated behind unfinished work this outcome does not need: place names (photos group 9), the intelligence hook (14), the person filter (15), the OpenAPI/Dart client group (20) and the timeline screen (19.1, 19.2). This change defines the smallest independently usable slice that lets a person search their own photos, open a result in the existing still preview and return to the results with Back, online only. It leaves group 16, task 19.3 and every other existing requirement and gate untouched.
+
+## What Changes
+
+- Add a Photos lexical `SearchSource` for `photos/asset` built only from metadata that has already shipped: the effective description, file name, camera make, model and lens, capture month and year words, and the media kind. It carries no person or face data, embedding, place name, folder or file path, `source`, coordinate or Files identity. Its permission is `library`, so only a member who holds the asset through its source file can match it; album-only sharees and share-link principals never do.
+- Add a Photos `ObjectResolver` for `photos/asset` that core search renders through. At query time it omits an asset the caller hid, a trashed asset, a Live Photo clip a still withholds, an asset that is not `ready`, and every asset for a share-link principal. This is how per-account `hidden` is honored, because hidden is account state in `m_photos.asset_account_state`, not an authorization tuple.
+- Submit and remove the asset's search document in the transaction that changes it (derivation reaches `ready`, rename, trash, restore, Live Photo pairing and unpairing). Deletion relies on the shipped `dev.stube.photos.asset.deleted` event and core's `core.search-object-deleted` subscriber.
+- Add an account-bound `stube_core` search client over `CoreApi.search` restricted to `photos/asset` in `lexical` mode, with the Library facade's session and refresh-generation discipline, and an optional-version `thumb` read for results.
+- Add a Photos app search screen reached from the Library: query entry, a result grid, distinct empty, denied, disabled, retryable and rate-limited states, stale-result discard on account change, access loss and revalidation, opening one result in the existing still preview, and Back returning to the results with the query and scroll position retained.
+- Record unchecked, independently reviewable task groups, a documented dependency resolution for every existing gate, a capability-level sequencing exception that requires approval, and a guide with synthetic captures.
+
+## Capabilities
+
+### New Capabilities
+
+- `photos-online-search`: authorized, online-only lexical search of a signed-in member's own Photos library, from query to still preview and back.
+
+### Modified Capabilities
+
+- None. Photos group 16, photos `photo-search`, mobile-apps task 19.3 and `photos-online-library` keep their text, gates and ticks. Group 16.1 later extends the source this change adds (place names, intelligence extras, embeddings, the album source, and a possible widening of the permission to `view`); group 16.2 later adds the Photos facade.
+
+## Impact
+
+- Owner: the `photos` module for the source, resolver and submission hooks; the Photos app and `stube_core` for the client. No core addition: core search, `ObjectResolver`, the `search` capability and the generated `CoreApi.search` are used as shipped, and no second module needs anything new.
+- REST: no endpoint is added or changed. The app calls `GET /api/v1/search?type=photos/asset&mode=lexical` and the existing `GET /api/photos/v1/assets/{id}/thumbnail/{variant}`. `server/openapi.json` and the generated Dart client do not change, so `make api-check` stays clean.
+- MCP: no tool or resource is added or changed. `core_search` already returns the same hits through the same service; parity is shown by one integration test, with no new `ParityCase` and no `ParityExemption`.
+- Data/schema: no table, migration or CloudEvent. The search index is derived data in core's `core.search_documents`, rebuilt by an admin `POST /api/v1/search/reindex`. The client keeps results, thumbnails and preview bytes in memory only.
+- Standards: RFC 9457 problem details for every error; sealed JMAP-style search cursors from core; CloudEvents `dev.stube.photos.asset.deleted` is consumed by core as shipped.
+- Non-goals: offline or cached search, backup, ingestion changes, Files changes, viewer changes, shared navigation or `StubeScaffold` changes, semantic or hybrid search, embeddings, the person filter, place or map search, album search, filters or facets, a web UI, the Photos `GET /search` facade and `GET /status`.
