@@ -24,4 +24,4 @@ PHOTOS_SCREEN_EXPORT_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
 "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=library
 ```
 
-Glyph shapes follow the font you pass, so captures from different fonts differ in text width and weight. The committed Library images in `docs/images/photos-online-library/` were rendered with DejaVu Sans.
+The exporter loads the font under `Roboto` as well as the Stube family, because Material text roles that `StubeTheme` leaves undefined, such as the Library's month and day headings and the navigation labels, fall back to it. Glyph shapes follow the font you pass, so captures from different fonts differ in text width and weight. The committed Library images in `docs/images/photos-online-library/` were rendered with DejaVu Sans.
