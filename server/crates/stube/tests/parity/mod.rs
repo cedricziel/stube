@@ -718,6 +718,67 @@ fn contribute_search_notes(
     contributions.add(resolver);
 }
 
+/// A search-capable fixture module whose `notes/note` type renders search hits through
+/// search-only summaries and has no `ObjectResolver`.
+pub struct SearchSummaryNotes;
+
+impl stube_sdk::Module for SearchSummaryNotes {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+        use stube_sdk::search::SearchSource;
+
+        contributions.add(
+            AuthzTypeDef::new("note")
+                .relation("viewer", [SubjectType::ACCOUNT])
+                .permission("view", ["viewer"])
+                .visibility("view"),
+        );
+        contributions.add(
+            SearchSource::new("notes/note", Arc::new(EmptyNotes))
+                .summaries(Arc::new(NoteSummaries)),
+        );
+        Ok(())
+    }
+}
+
+struct NoteSummaries;
+
+impl stube_sdk::search::SearchSummaries for NoteSummaries {
+    fn object_type(&self) -> &'static str {
+        "notes/note"
+    }
+
+    fn summaries<'a>(
+        &'a self,
+        _ctx: &'a stube_sdk::ModuleCtx,
+        _scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        Box::pin(async move {
+            Ok(ids
+                .iter()
+                .map(|id| {
+                    stube_sdk::ObjectSummary::new(
+                        id.clone(),
+                        "notes/note",
+                        "Summarized note",
+                        "note",
+                        stube_sdk::time::OffsetDateTime::UNIX_EPOCH,
+                        format!("/notes/note/{}", id.uuid()),
+                    )
+                })
+                .collect())
+        })
+    }
+}
+
 /// A search-capable fixture module with a registered `clip-vit-b32` query embedder.
 pub struct SearchNotesWithEmbedder;
 

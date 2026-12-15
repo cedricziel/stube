@@ -15,7 +15,8 @@ mod net;
 mod http {
     mod tests {
         use super::super::fixture::{
-            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, UNAVAILABLE_NOTE,
+            Fixture, ReindexGate, SearchNotes, SearchNotesWithGate, SearchSummaryNotes,
+            UNAVAILABLE_NOTE,
         };
         use serde_json::{Value, json};
         use std::sync::Arc;
@@ -1858,6 +1859,124 @@ mod discovery {
                 response.body["search"]["semantic_spaces"],
                 serde_json::json!([])
             );
+            f.stop().await;
+        }
+
+        /// A fixture whose only searchable type has summaries and no resolver, with one
+        /// note the caller may view.
+        async fn summarized() -> (Fixture, GlobalId) {
+            let f = Fixture::with_modules(vec![Box::new(SearchSummaryNotes)]).await;
+            let id = f
+                .seed_search_note("Invoice", "household invoice text")
+                .await;
+            (f, id)
+        }
+
+        fn note_token(f: &Fixture) -> String {
+            f.token(
+                "user",
+                "core:read core:write notes:read notes:write",
+                "/api",
+                f.home,
+            )
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn summaries_do_not_enable_objects_resolve() {
+            let (f, id) = summarized().await;
+            let ids = json!({"ids": [id.to_string()]});
+
+            let search = f.rest(&note_token(&f), "GET", "/api/v1/search?query=invoice", None);
+            let rest = f.rest(
+                &note_token(&f),
+                "POST",
+                "/api/v1/objects/resolve",
+                Some(ids.clone()),
+            );
+            let mcp_token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+            let mcp = f.mcp_call(&mcp_token, "core_resolve", &ids);
+
+            assert_eq!(search.status, 200, "{}", search.text);
+            assert_eq!(search.body["items"][0]["title"], "Summarized note");
+            assert_eq!(rest.status, 200, "{}", rest.text);
+            assert_eq!(rest.body["items"], json!([]));
+            assert_eq!(rest.body["not_found"], json!([id.to_string()]));
+            assert_eq!(mcp.structured()["items"], json!([]));
+            assert_eq!(mcp.structured()["not_found"], json!([id.to_string()]));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn summaries_do_not_enable_share_or_link_creation() {
+            let (f, id) = summarized().await;
+            let token = note_token(&f);
+            let other = format!("stube:core:account:{}", uuid::Uuid::now_v7());
+
+            let share = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/shares",
+                Some(json!({"object": id.to_string(), "subject": other, "role": "viewer"})),
+                "share",
+            );
+            let link = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/share-links",
+                Some(json!({"object": id.to_string(), "role": "viewer"})),
+                "link",
+            );
+
+            for response in [&share, &link] {
+                assert_eq!(response.status, 404, "{}", response.text);
+                assert_eq!(response.body["type"], "urn:stube:problem:not-found");
+            }
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn summaries_do_not_enter_share_link_listings_or_activity() {
+            let (f, id) = summarized().await;
+            let token = note_token(&f);
+            f.seed_activity("Create", &id, activity_time(0)).await;
+
+            let shares = f.rest(&token, "GET", "/api/v1/shares", None);
+            let links = f.rest(&token, "GET", "/api/v1/share-links", None);
+            let activity = f.rest(&token, "GET", "/api/v1/activity", None);
+
+            assert_eq!(shares.status, 200, "{}", shares.text);
+            assert_eq!(shares.body["items"], json!([]));
+            assert_eq!(links.status, 200, "{}", links.text);
+            assert_eq!(links.body["items"], json!([]));
+            assert_eq!(activity.status, 200, "{}", activity.text);
+            let object = &activity.body["orderedItems"][0]["object"];
+            assert_eq!(object["id"], id.to_string());
+            assert!(object.get("name").is_none(), "{object}");
+            assert!(object.get("stube:summary").is_none(), "{object}");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn rest_and_core_search_render_the_same_summaries() {
+            let (f, _) = summarized().await;
+            let api_token = f.token("user", "core:read notes:read", "/api", f.home);
+            let mcp_token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+            let mut rest = f.rest(&api_token, "GET", "/api/v1/search?query=invoice", None);
+            let mcp = f.mcp_call(&mcp_token, "core_search", &json!({"query": "invoice"}));
+
+            assert_eq!(rest.status, 200, "{}", rest.text);
+            assert_eq!(mcp.status, 200, "{}", mcp.text);
+            let mut mcp_body = mcp.structured().clone();
+            // Transport JSON rounds an f32 score to its shortest spelling.
+            for body in [&mut rest.body, &mut mcp_body] {
+                for item in body["items"].as_array_mut().unwrap() {
+                    item.as_object_mut().unwrap().remove("score");
+                }
+            }
+            assert_eq!(mcp_body, rest.body);
+            assert_eq!(rest.body["items"][0]["title"], "Summarized note");
+            assert_eq!(rest.body["items"][0]["updated_at"], "1970-01-01T00:00:00Z");
             f.stop().await;
         }
     }
