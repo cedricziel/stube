@@ -8,6 +8,8 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+#[path = "search_latency/docker.rs"]
+mod docker;
 #[path = "search_latency/fixture.rs"]
 mod fixture;
 #[path = "common/inprocess.rs"]
