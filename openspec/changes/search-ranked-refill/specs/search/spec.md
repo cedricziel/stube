@@ -111,6 +111,11 @@ Where retrieval is exact (lexical lists, and the exact semantic scan up to dista
 - **WHEN** Carol is on the post-filter path with `scan_window` 500, a hybrid query matches exactly 300 documents she may view, none is omitted, and `limit` is 100
 - **THEN** she receives the same 200 items in the same order as before this requirement, over two pages, and the second page's `next_cursor` is `null`
 
+#### Scenario: Post-filter sequence is not deepened
+
+- **WHEN** Carol is on the post-filter path with `scan_window` 500 and `ranked_render_budget` above 200, a lexical query matches exactly 201 documents she may view, and the resolver omits the best 200
+- **THEN** the response has no items and `next_cursor` is `null`, as before this requirement, because the post-filter sequence holds at most 200 candidates
+
 #### Scenario: Prefilter scores ranks 1 to 200 only
 
 - **WHEN** Alice's candidate P is lexical rank 5 and semantic rank 250, and Q is lexical rank 1 only
