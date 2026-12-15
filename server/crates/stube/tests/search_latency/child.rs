@@ -27,9 +27,9 @@ use crate::stats::{MEASURED_PER_BLOCK, QUERIES, Scenario};
 /// Set by the outer test to the run's nonce; without it the child does nothing.
 pub(crate) const TIMING_CHILD: &str = "STUBE_LATENCY_TIMING_CHILD";
 /// The database the test support connects to (an admin URL on the plain container).
-const DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
+pub(crate) const DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
 /// A bound input `<key>` arrives as `STUBE_LATENCY_BIND_<KEY>`.
-const BIND_PREFIX: &str = "STUBE_LATENCY_BIND_";
+pub(crate) const BIND_PREFIX: &str = "STUBE_LATENCY_BIND_";
 
 /// What one timing child has been told to measure.
 #[derive(Debug, PartialEq, Eq)]
