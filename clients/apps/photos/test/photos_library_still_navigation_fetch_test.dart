@@ -32,6 +32,8 @@ final _png = base64.decode(
   '60e6kgAAAABJRU5ErkJggg==',
 );
 
+const _rateLimited = 'urn:stube:problem:rate-limited';
+
 class _Session extends Fake implements AccountSession {}
 
 /// One preview call: answered by the test, or cancelled by the viewer.
@@ -410,6 +412,102 @@ void main() {
       expect(screen.client.requestedIds, [a.id, b.id, b.id]);
     },
   );
+
+  Future<void> tick(WidgetTester tester, Duration by) async {
+    screen.clock = screen.clock.add(by);
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  Future<void> retryOnce(WidgetTester tester) async {
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+  }
+
+  Future<void> shown(WidgetTester tester, String text) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(text), findsOneWidget);
+  }
+
+  /// A holds only its own asset: B is requested at once, and moving back to A
+  /// is held by A's deadline alone, zero requests until it passes, one after.
+  for (final (name, status, type) in [
+    (
+      'photos_library_still_untyped_429_holds_only_its_asset_not_the_viewer',
+      429,
+      null,
+    ),
+    (
+      'photos_library_still_503_retry_after_holds_only_its_asset_not_the_viewer',
+      503,
+      'urn:stube:problem:not-ready',
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, status, type: type);
+      await settle(
+        tester,
+        done: () => find.text('Retry in 30 s').evaluate().isNotEmpty,
+      );
+
+      expect(screen.move(PhotosLibraryStillDirection.next), isTrue);
+      await tester.pump();
+      expect(screen.client.count(b), 1, reason: 'B is not held by the viewer');
+      expect(find.textContaining('Retry in'), findsNothing);
+
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      await shown(tester, 'Retry in 30 s');
+      expect(screen.client.count(a), 1, reason: 'A is held by its own key');
+      await tick(tester, const Duration(seconds: 29));
+      expect(find.text('Retry in 1 s'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(screen.client.count(a), 1, reason: 'none a second before');
+      await tick(tester, const Duration(seconds: 2));
+      await retryOnce(tester);
+      expect(screen.client.count(a), 2, reason: 'exactly one after');
+      expect(screen.client.count(b), 1);
+    });
+  }
+
+  /// Opens A, answers 429 with [aWait], goes Back, opens B fresh, answers 429
+  /// with [bWait] and moves back to A, so A's deadline and the viewer's hold
+  /// differ. Both apply and the later one wins.
+  for (final (name, aWait, bWait) in [
+    ('asset_deadline_longer_than_viewer_hold', 60, 10),
+    ('viewer_hold_longer_than_asset_deadline', 10, 60),
+  ]) {
+    testWidgets('photos_library_still_${name}_wins', (tester) async {
+      await openScreen(tester);
+      await screen.openPreview(a);
+      screen.client.answer(a, 429, retryAfter: aWait);
+      await settle(
+        tester,
+        done: () => find.text('Retry in $aWait s').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Back to Library'));
+      await tester.pumpAndSettle();
+      await screen.openPreview(b);
+      screen.client.answer(b, 429, retryAfter: bWait);
+      await settle(
+        tester,
+        done: () => find.text('Retry in $bWait s').evaluate().isNotEmpty,
+      );
+
+      expect(screen.move(PhotosLibraryStillDirection.previous), isTrue);
+      final later = aWait > bWait ? aWait : bWait;
+      await shown(tester, 'Retry in $later s');
+      expect(screen.client.count(a), 1);
+      await tick(tester, Duration(seconds: later - 1));
+      expect(find.text('Retry in 1 s'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(screen.client.count(a), 1, reason: 'none a second before');
+      await tick(tester, const Duration(seconds: 2));
+      await retryOnce(tester);
+      expect(screen.client.count(a), 2, reason: 'exactly one after');
+    });
+  }
 }
 
 Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
@@ -466,26 +564,41 @@ class _HeldHttp extends http.BaseClient {
     return (_held[id] = Completer<http.StreamedResponse>()).future;
   }
 
-  void answer(PhotosTimelineBucketItem item, int status) {
-    _held[item.id]!.complete(switch (status) {
-      200 => http.StreamedResponse(Stream.value(_png), 200),
-      _ => http.StreamedResponse(
-        Stream.value(
-          utf8.encode(
-            jsonEncode({
-              'type': 'urn:stube:problem:rate-limited',
-              'title': 'Slow down',
-              'status': status,
-            }),
-          ),
-        ),
-        status,
-        headers: const {
-          'content-type': 'application/problem+json',
-          'retry-after': '30',
-        },
-      ),
-    });
+  int count(PhotosTimelineBucketItem item) =>
+      requestedIds.where((id) => id == item.id).length;
+
+  /// Answers [item]'s held request: a body for 200, otherwise a problem of
+  /// [type] (none sends an untyped plain-text error) with a `Retry-After`.
+  void answer(
+    PhotosTimelineBucketItem item,
+    int status, {
+    String? type = _rateLimited,
+    int retryAfter = 30,
+  }) {
+    _held[item.id]!.complete(
+      status == 200
+          ? http.StreamedResponse(Stream.value(_png), 200)
+          : http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  type == null
+                      ? 'Gateway answered'
+                      : jsonEncode({
+                          'type': type,
+                          'title': 'Slow down',
+                          'status': status,
+                        }),
+                ),
+              ),
+              status,
+              headers: {
+                'content-type': type == null
+                    ? 'text/plain'
+                    : 'application/problem+json',
+                'retry-after': '$retryAfter',
+              },
+            ),
+    );
   }
 
   @override
