@@ -103,7 +103,7 @@ Photos documents SHALL carry no facets, so no facet count over `photos/asset` ex
 #### Scenario: Open decision, ranked window
 
 - **WHEN** 200 hidden or stale photos rank before an eligible 201st match for a query
-- **THEN** the eligible photo is not returned today and the empty state says only "No photos found in these search results."; this is pinned, neither accepted nor approved, separate from the browse tail, and the separate core refill fix is unapproved and does not block group 2
+- **THEN** the eligible photo is not returned today and the empty state shows the one defined copy, "No photos found in these search results. If photos you expect are missing, a household owner or admin can rebuild the search index."; this is pinned, neither accepted nor approved, separate from the browse tail, and the separate core refill fix is unapproved and does not block group 2
 
 #### Scenario: Facet request
 
@@ -190,7 +190,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: No matches
 
 - **WHEN** the first page has no items and `GET /api/v1/household/modules` lists `photos`
-- **THEN** the empty state says only "No photos found in these search results", claims neither an empty library nor completeness, blames and infers nothing about hidden, stale or trashed photos, and points to a household owner or admin rebuilding the search index; a non-empty page shows no total or completeness claim; the Library bucket list is never requested
+- **THEN** the empty state shows exactly "No photos found in these search results. If photos you expect are missing, a household owner or admin can rebuild the search index.": the first sentence says only what was searched and the second is a neutral, conditional pointer, so the copy claims neither an empty library nor completeness, shows no total and blames and infers nothing about hidden, stale or trashed photos; a non-empty page shows no total or completeness claim; the Library bucket list is never requested
 
 #### Scenario: Photos is disabled
 
@@ -310,7 +310,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 ### Requirement: Search follows the active server's current capability
 
-The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground and each identity change. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
+The Photos app SHALL offer Search only while discovery of the active server lists `photos/asset`, refreshed on launch, foreground, each identity change and manual retry. A refresh SHALL NOT change the stored server, `public_url`, links or OIDC pin; a failed one, or one naming another `public_url` or `openid-configuration` link, SHALL keep the last known value and never newly enable Search. A search SHALL be sent only after a successful refresh of the current cycle for this identity.
 
 #### Scenario: Server upgrade
 
@@ -336,6 +336,11 @@ The Photos app SHALL offer Search only while discovery of the active server list
 
 - **WHEN** the account switches, a server switch is confirmed, or the session is replaced, reauthentication included
 - **THEN** the old results and query are discarded, a discovery fetch of the active server starts and reaches a terminal status, nothing is sent before, and only after success with `photos/asset` listed does a fresh user submit work, without backgrounding; the confirmed-switch fetch itself does not confirm the new identity's cycle
+
+#### Scenario: Manual retry after a failed refresh
+
+- **WHEN** a person taps Retry on "cannot confirm search on this server"
+- **THEN** the registry refetches discovery of the active server, its status goes pending then terminal, bound to the current account, server, session and cycle; success with `photos/asset` listed enables a user submit and starts no search, failure keeps the retryable state, and a changed identity discards the outcome and sends nothing
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
