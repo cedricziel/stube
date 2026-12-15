@@ -355,7 +355,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Foreground joins or supersedes a round
 
 - **WHEN** a foreground arrives no more than 2 seconds after the latest round started, or later than that while a slow round is still in flight
-- **THEN** the first joins the round in flight, and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
+- **THEN** the first joins the round if it is in flight or, if it has already finished, takes that round's result with no new request, and the later one supersedes it and starts a fresh round; Search is offered only from that round's own `confirmed` (`supported`), and a late reply of the superseded round changes nothing
 
 #### Scenario: Discarded or superseded outcome
 
@@ -365,7 +365,7 @@ The Photos app SHALL offer and send a Search only from the current round's own `
 #### Scenario: Pending or failed availability on an open Photos screen
 
 - **WHEN** the availability is pending (a round in flight, or `unknown` after an unbind or foreground) or failed
-- **THEN** the Library shows no Search and no new action in either state and clears nothing, and stays visible and usable; recovery from failed uses only the existing triggers, a later foreground or identity event, subject to `Retry-After`, and Retry exists only on an already-open Search screen
+- **THEN** the Library shows no Search and no new action in either state and clears nothing of its own content or state (the Search screen's results and query clear by their own rows), and stays visible and usable; a capability that is absent (`confirmed` without `photos/asset`) or a Library read that has not succeeded in this session means no Search action in every availability state (7.1); recovery from failed uses only the existing triggers, a later foreground or identity event, subject to `Retry-After`, and Retry exists only on an already-open Search screen
 
 #### Scenario: Submit or resume while capability is unconfirmed
 
