@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart'
         PipelineOwner,
         RenderObjectVisitor,
         RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -56,10 +57,10 @@ class PhotosLibraryPreviewPaintGateRenderObject extends RenderProxyBox {
   ValueListenable<int> _revocation;
   bool _paintSuppressed;
   bool _listening = false;
-  OpacityLayer? _opacityLayer;
 
   /// Whether this render object suppresses its child immediately.
-  bool get paintSuppressed => _paintSuppressed && _opacityLayer?.alpha == 0;
+  bool get paintSuppressed =>
+      _paintSuppressed && (layer as OpacityLayer?)?.alpha == 0;
 
   @override
   bool get alwaysNeedsCompositing => true;
@@ -77,7 +78,6 @@ class PhotosLibraryPreviewPaintGateRenderObject extends RenderProxyBox {
     }
     markNeedsPaint();
     markNeedsSemanticsUpdate();
-    markNeedsCompositingBitsUpdate();
   }
 
   @override
@@ -107,16 +107,15 @@ class PhotosLibraryPreviewPaintGateRenderObject extends RenderProxyBox {
     _paintSuppressed = true;
     markNeedsPaint();
     markNeedsSemanticsUpdate();
-    markNeedsCompositingBitsUpdate();
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    _opacityLayer = context.pushOpacity(
+    layer = context.pushOpacity(
       offset,
       _paintSuppressed ? 0 : 255,
       _paintSuppressed ? (_, _) {} : super.paint,
-      oldLayer: _opacityLayer,
+      oldLayer: layer as OpacityLayer?,
     );
   }
 
@@ -182,6 +181,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   ThumbnailTransfer? _transfer;
   StreamIterator<List<int>>? _iterator;
   MemoryImage? _image;
+  MemoryImage? _retiredImage;
   StubeProblem? _problem;
   var _generation = 0;
   var _loading = true;
@@ -276,6 +276,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       if (problem.status == 401 ||
           problem.type == 'urn:stube:problem:unauthenticated') {
         _handlingTerminalResult = true;
+        _closed = true;
+        _loading = false;
+        _problem = null;
         _retirePreview();
         widget.onReauthenticationRequired();
         _handlingTerminalResult = false;
@@ -291,6 +294,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               problem.status == 404 ||
               problem.type == 'urn:stube:problem:not-found')) {
         _handlingTerminalResult = true;
+        _closed = true;
+        _loading = false;
+        _problem = null;
         _retirePreview();
         widget.onAssetDenied();
         _handlingTerminalResult = false;
@@ -313,7 +319,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   Future<void> _retry() async {
     if (_loading || !_isCurrent(_generation)) return;
     final image = _image;
-    if (image != null) await image.evict();
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
     setState(() {
       _image = null;
       _problem = null;
@@ -388,7 +394,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (didPop) _close();
   }
 
-  void _retirePreview() {
+  void _retirePreview({bool rebuild = true}) {
     if (_retired) return;
     _retired = true;
     ++_generation;
@@ -399,14 +405,41 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (iterator != null) unawaited(_cancelIterator(iterator));
     final image = _image;
     _image = null;
-    if (image != null) unawaited(image.evict());
+    _retiredImage = image;
+    _evictRetiredImage();
     _paintRevocation.value++;
+    if (rebuild) _showRetired();
+  }
+
+  /// Evicts now, and again once the displaced [Image] has left the tree: until then it can
+  /// resolve the same provider again and put the decoded pixels back in the cache.
+  void _evictRetiredImage() {
+    final image = _retiredImage;
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
+  }
+
+  /// Replaces the retired preview's widgets so none of them outlive the revocation.
+  void _showRetired() {
+    if (!mounted) return;
+    void rebuild() {
+      if (!mounted) return;
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evictRetiredImage());
+    }
+
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => rebuild());
+    } else {
+      rebuild();
+    }
   }
 
   @override
   void dispose() {
     widget.ownershipChanges.removeListener(_onOwnershipChanged);
-    _retirePreview();
+    _retirePreview(rebuild: false);
+    _evictRetiredImage();
     _paintRevocation.dispose();
     super.dispose();
   }
@@ -429,8 +462,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final canRender = !_closed && _isCurrent(_generation);
-    if (!canRender && !_closed && !_handlingTerminalResult) _retireAndDismiss();
+    final canRender = !_closed && !_retired && _isCurrent(_generation);
+    if (!canRender && !_closed && !_retired && !_handlingTerminalResult) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkOwnership();
+      });
+    }
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(

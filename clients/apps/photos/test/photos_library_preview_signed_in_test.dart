@@ -615,6 +615,7 @@ void main() {
       expect(spaceMonth, '2026-06');
       final spaceOffset = scrollState.position.pixels;
       expect(spaceOffset, greaterThan(0));
+      client.autoPreviewBytes = false;
       client.holdPreviewBodyCalls.add(2);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await settle(
@@ -631,6 +632,12 @@ void main() {
           .where((request) => request.url.path.endsWith('/thumbnail/preview'))
           .toList();
       expect(previewRequests, hasLength(2));
+      expect(
+        client.previewBodies.last.hasListener,
+        isTrue,
+        reason: 'the preview is reading the second response body',
+      );
+      expect(client.previewBodies.last.isClosed, isFalse);
       expect(
         client.previewBodyCancelled.last,
         isFalse,
@@ -909,7 +916,7 @@ void main() {
         isFalse,
       );
       expect(find.text('Still preview'), findsOneWidget);
-      expect(previewRoute.isActive, isTrue);
+      expect(previewRoute.navigator, isNotNull);
       await tester.pumpAndSettle();
       expect(find.text('Still preview'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1225,6 +1232,7 @@ void main() {
         addTearDown(client.close);
         final item = _item(6, 0);
         var targetThumbnailCalls = 0;
+        final targetThumbnailGate = Completer<void>();
         var signOutCalls = 0;
         final observer = _RecordingNavigatorObserver();
         final thumbnailClient = OwnerAlbumContentsClient(
@@ -1240,7 +1248,9 @@ void main() {
           required ThumbnailTransfer transfer,
           required bool Function() canSendRequest,
         }) async {
-          if (assetId == item.id) targetThumbnailCalls++;
+          if (assetId == item.id && ++targetThumbnailCalls == 1) {
+            await targetThumbnailGate.future;
+          }
           return thumbnailClient.getAssetThumbnail(
             assetId: assetId,
             variant: 'thumb',
@@ -1251,14 +1261,12 @@ void main() {
         }
 
         PhotosLibraryThumbnailLoader? thumbnailLoader;
-        PhotosLibraryMonthLoader? monthLoader;
         await tester.pumpWidget(
           _app(
             _screen(
               session: active,
               client: client,
               thumbnailFetch: fetch,
-              onMonthLoaderCreated: (loader) => monthLoader = loader,
               onThumbnailLoaderCreated: (loader) => thumbnailLoader = loader,
             ),
             observer: observer,
@@ -1295,45 +1303,24 @@ void main() {
           expect(_previewImage(tester), findsOneWidget);
         }
 
+        // The grid's own request for this tile started before it was tapped and is still in
+        // flight; the server now answers it with a 401.
+        expect(targetThumbnailCalls, 1);
         client.thumbnailStatus = 401;
-        thumbnailLoader!.reset(
-          accountKey: active.record.accountId,
-          fetch: fetch,
-        );
-        final accepted = monthLoader!.captureAcceptedMonth('2026-06')!;
-        final previousTargetCalls = targetThumbnailCalls;
-        for (
-          var generation = 1;
-          generation <= 4 && targetThumbnailCalls == previousTargetCalls;
-          generation++
-        ) {
-          thumbnailLoader!.demand(
-            item,
-            scope: accepted,
-            ownerGeneration: generation,
-          );
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 5)),
-          );
-        }
-        await tester.runAsync(() async {
-          for (var attempt = 0; attempt < 80; attempt++) {
-            if (targetThumbnailCalls > previousTargetCalls) return;
-            await Future<void>.delayed(const Duration(milliseconds: 25));
-          }
-        });
-        expect(targetThumbnailCalls, previousTargetCalls + 1);
-        for (var attempt = 0; attempt < 12; attempt++) {
-          if (_previewRawImage(tester).evaluate().isEmpty &&
-              find.byType(StubeLoading).evaluate().isEmpty) {
-            break;
-          }
+        targetThumbnailGate.complete();
+        for (var attempt = 0; attempt < 80; attempt++) {
+          await tester.pump();
+          if (thumbnailLoader!.inFlight == 0) break;
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
-          await tester.pump(const Duration(milliseconds: 16));
         }
-        expect(_previewPaintSuppressed(tester), isTrue);
+        await tester.pump();
+        expect(
+          _previewPaintSuppressed(tester),
+          isTrue,
+          reason: 'the first frame after the 401 paints nothing of the photo',
+        );
         expect(find.bySemanticsLabel('Photo preview'), findsNothing);
         expect(
           find.text('Still preview'),
@@ -1341,8 +1328,8 @@ void main() {
           reason: '401 hides and evicts the preview before route dismissal',
         );
         expect(
-          previewRoute.isActive,
-          isTrue,
+          previewRoute.navigator,
+          isNotNull,
           reason: 'the owned route is still in its dismissal transition',
         );
         if (decodedPreview) {

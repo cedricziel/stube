@@ -2093,6 +2093,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     unawaited(
       Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
+          // A route transition paints a cached snapshot of the page, so a photo revoked
+          // while the route animates would stay on screen until the animation ends.
+          allowSnapshotting: false,
           builder: (_) => PhotosLibraryStillPreview(
             session: session,
             item: item,
