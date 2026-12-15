@@ -50,8 +50,10 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
     return held.future;
   }
 
+  /// The latest request for [item]: an earlier one belongs to a viewer that may
+  /// already be gone.
   Completer<Stream<List<int>>> _held(PhotosTimelineBucketItem item) =>
-      _pending[item.id]!.removeAt(0);
+      _pending[item.id]!.removeLast();
 
   void body(PhotosTimelineBucketItem item) =>
       _held(item).complete(Stream.value(_png));
@@ -69,6 +71,7 @@ class _Observer extends NavigatorObserver {
   var pops = 0;
   final removed = <Route<dynamic>>[];
   void Function()? onPop;
+  void Function()? onRemove;
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
@@ -77,8 +80,10 @@ class _Observer extends NavigatorObserver {
   }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      removed.add(route);
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    removed.add(route);
+    onRemove?.call();
+  }
 }
 
 /// A viewer route whose closures are rebuilt per item, as the Library does.
@@ -95,6 +100,7 @@ class _Host {
   final reauthentications = <String>[];
   var retires = 0;
   var retiresAtPop = -1;
+  var retiresAtRemove = -1;
 
   Future<void> open() async {
     await _tester.pumpWidget(
@@ -111,6 +117,7 @@ class _Host {
   Future<void> push() async {
     current.value = first;
     observer.onPop = () => retiresAtPop = retires;
+    observer.onRemove = () => retiresAtRemove = retires;
     final route = MaterialPageRoute<void>(
       builder: (_) => ValueListenableBuilder<PhotosTimelineBucketItem?>(
         valueListenable: current,
@@ -192,9 +199,25 @@ void main() {
       expect(host.observer.pops, 1);
       expect(host.retiresAtPop, 1);
 
+      expect(host.client.requests, [a.id, a.id], reason: 'two viewers asked');
       host.client.fail(a, _forbidden, 403);
       await tester.pumpAndSettle();
       expect(host.retires, 1, reason: 'a closed viewer retires only once');
+
+      host.retires = 0;
+      await host.push();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(builder: (_) => const Text('Cover')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      host.ownership.value++;
+      await tester.pump();
+      expect(host.observer.removed, hasLength(1), reason: 'covered: removed');
+      expect(host.retiresAtRemove, 1, reason: 'retired before the removal');
+      expect(host.retires, 1);
     },
   );
 
