@@ -23,7 +23,7 @@ Requires: photos-library-still-navigation group 1
 
 Requires: photos-library-still-navigation group 2
 
-- [ ] 3.1 Focus a safe target once when the viewer is the top route and closes without Back; a covering route keeps focus. Prove with `photos_library_still_auto_dismissal_${cause}_focuses_safe_target` (causes session, account, access, refresh_generation, quarantine and unauthenticated, the last targeting the reauthentication status), `photos_library_still_auto_dismissal_never_refocuses_a_tile_later`, `photos_library_still_auto_dismissal_under_covering_route_keeps_its_focus`, `photos_library_still_auto_dismissal_makes_one_neutral_announcement`, `photos_library_still_safe_target_is_made_visible`, and `photos_library_still_month_heading_is_focusable_but_not_a_tab_stop` in `photos_library_still_return_safe_target_test.dart`.
+- [ ] 3.1 Focus a safe target once when the viewer is the top route and closes without Back; a covering route keeps focus. Prove with `photos_library_still_auto_dismissal_${cause}_focuses_safe_target` (causes session, account, access, refresh_generation, accepted_token, quarantine and unauthenticated, the last targeting the reauthentication status), `photos_library_still_auto_dismissal_never_refocuses_a_tile_later`, `photos_library_still_auto_dismissal_under_covering_route_keeps_its_focus`, `photos_library_still_auto_dismissal_makes_one_neutral_announcement`, `photos_library_still_safe_target_is_made_visible`, and `photos_library_still_month_heading_is_focusable_but_not_a_tab_stop` in `photos_library_still_return_safe_target_test.dart`.
 
 ## 4. Photos app: zoom and return position (scope `app-photos`)
 

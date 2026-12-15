@@ -59,7 +59,7 @@ The currently shown item decides, whatever happened earlier.
 | Authorized after moves, including after the grid quarantined a sibling | The last-viewed tile, offset kept if visible, else nearest edge within 1dp (case 2) |
 | Authorized but loading, rate-limit held or derivative-unavailable | Its tile, by case 1 or 2 |
 | Unavailable, shown only in the pending group 6 stay-open state | The month heading, else the Library status or heading; overrides any earlier success |
-| Dismissed without Back by session, account, access, refresh-generation or quarantine change, or a 401 | Once, if the viewer is the top route: the month heading if still in the accepted body and authorized, else the status or heading region (the reauthentication status for a 401); never a tile, and no later re-focus |
+| Dismissed without Back by session, account, access, refresh-generation, accepted-token or quarantine change, or a 401 | Once, if the viewer is the top route: the month heading if still in the accepted body and authorized, else the status or heading region (the reauthentication status for a 401); never a tile, and no later re-focus |
 
 ## Return reveal
 

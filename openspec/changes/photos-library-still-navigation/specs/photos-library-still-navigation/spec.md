@@ -286,11 +286,11 @@ When the person returns with Back after moving, the currently shown item decides
 
 ### Requirement: Automatic dismissal focuses a safe target
 
-When the viewer closes without Back, by a session, account, access, refresh-generation or quarantine change or a 401, focus SHALL move once, and only if the viewer is the top route, to a safe target: the retained month heading if still in the accepted body and authorized, otherwise the Library status or heading region, which for a 401 is the reauthentication status. A covering route keeps focus, there is no later re-focus, and the Library SHALL make one neutral announcement.
+When the viewer closes without Back, by a session, account, access, refresh-generation, accepted-token or quarantine change or a 401, focus SHALL move once, and only if the viewer is the top route, to a safe target: the retained month heading if still in the accepted body and authorized, otherwise the Library status or heading region, which for a 401 is the reauthentication status. A covering route keeps focus, there is no later re-focus, and the Library SHALL make one neutral announcement.
 
 #### Scenario: Auto-dismissal focuses the safe target
 
-- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, quarantine of the current item or a 401
+- **WHEN** the viewer is the top route and closes by session change, account change, Library access loss, refresh-generation change, accepted-token change without a refresh-generation change, quarantine of the current item or a 401
 - **THEN** keyboard and assistive focus land once on the retained month heading, or on the status or heading region when the heading is gone, or on the reauthentication status for a 401, one neutral announcement is made, and no stale tile is ever focused afterwards, even if a refresh still contains it
 
 #### Scenario: The safe target is made visible
