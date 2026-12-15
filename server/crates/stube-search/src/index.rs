@@ -466,7 +466,6 @@ impl SearchService {
     /// the first `limit`; `path` says how the lists were retrieved.
     #[must_use]
     pub(crate) fn fuse_candidates(
-        &self,
         lexical: &[Candidate],
         semantic: &[Candidate],
         path: crate::rank::FusionPath,
@@ -1013,7 +1012,7 @@ impl SearchService {
             } else {
                 crate::rank::FusionPath::PostFilter
             };
-            self.fuse_candidates(&results.lists[0], &results.lists[1], path, 200)
+            Self::fuse_candidates(&results.lists[0], &results.lists[1], path, 200)
         } else {
             results
                 .candidates
