@@ -62,7 +62,6 @@ class _Job {
   _Job(this.item, this.generation, this.scope, this.ownerGeneration);
 
   /// Asset rendition that produced the failure.
-  /// Asset rendition that produced the failure.
   final PhotosTimelineBucketItem item;
   final int generation;
   final PhotosLibraryAcceptedMonth? scope;
@@ -187,14 +186,19 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   /// A denied row remains as a tombstone until its accepted body is replaced,
   /// so a tile cannot re-demand it during the parent's next rebuild.
   void retainAcceptedMonths(
-    Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>> months,
-  ) {
+    Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>> months, {
+    required int ownerGeneration,
+  }) {
     if (_disposed) return;
     for (final pair in _entries.entries.toList()) {
       final id = pair.key;
       final entry = pair.value;
       final scope = entry.scope;
       if (scope == null) continue;
+      if (entry.ownerGeneration != ownerGeneration) {
+        _drop(id);
+        continue;
+      }
       final items = months[scope];
       if (items == null) {
         _drop(id);
@@ -386,33 +390,35 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     try {
       if (_stale(job)) {
         job.cancel();
+        _inFlight--;
+        _pump();
+        return;
+      }
+      final stream = await _fetch(
+        assetId: job.item.id,
+        thumbV: job.item.thumbV,
+        transfer: job.transfer,
+      );
+      if (_stale(job)) {
+        job.cancel();
+        await stream.listen(null).cancel();
       } else {
-        final stream = await _fetch(
-          assetId: job.item.id,
-          thumbV: job.item.thumbV,
-          transfer: job.transfer,
+        job.subscription = stream.listen(
+          (chunk) {
+            if (_stale(job)) {
+              job.cancel();
+              return;
+            }
+            bytes.add(chunk);
+          },
+          onError: (Object e) {
+            error = e;
+            job._finish();
+          },
+          onDone: job._finish,
+          cancelOnError: true,
         );
-        if (_stale(job)) {
-          job.cancel();
-          await stream.listen(null).cancel();
-        } else {
-          job.subscription = stream.listen(
-            (chunk) {
-              if (_stale(job)) {
-                job.cancel();
-                return;
-              }
-              bytes.add(chunk);
-            },
-            onError: (Object e) {
-              error = e;
-              job._finish();
-            },
-            onDone: job._finish,
-            cancelOnError: true,
-          );
-          await job.finished.future;
-        }
+        await job.finished.future;
       }
     } on Object catch (e) {
       error = e;
