@@ -1221,7 +1221,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _ownsEmptyTraversal(traversal)) {
       if (traversal.busy || traversal.advancing) return;
       if (pendingTraversal?.emptyTraversal == traversal &&
-          pendingTraversal?.emptyMonth == active) {
+          pendingTraversal?.issuedGeneration == _loadGeneration &&
+          identical(pendingTraversal?.loader, owner) &&
+          identical(pendingTraversal?.session, widget.session) &&
+          pendingTraversal?.issuedRefreshGeneration ==
+              owner.refreshGeneration()) {
         return;
       }
       if (traversal.recheckedMonths.add(active)) {
@@ -1542,6 +1546,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             loader.loadedMonths[month]?.isEmpty == true) {
           if (traversal.visitedMonths.length >= 3) {
             _retireEmptyTraversal(traversal);
+            if (mounted &&
+                identical(loader, _loader) &&
+                identical(session, widget.session) &&
+                generation == _loadGeneration &&
+                _isCurrentSession()) {
+              setState(() {});
+            }
           } else {
             traversal.advancing = false;
             await _refreshIndexThenAdvanceOlder(
