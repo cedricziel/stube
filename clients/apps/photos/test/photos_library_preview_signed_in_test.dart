@@ -390,11 +390,19 @@ Finder _previewRawImage(WidgetTester tester) => find.descendant(
   matching: find.byType(RawImage),
 );
 
-bool _previewPaintSuppressed(WidgetTester tester) => tester
-    .renderObject<PhotosLibraryPreviewPaintGateRenderObject>(
-      find.byType(PhotosLibraryPreviewPaintGate),
-    )
-    .paintSuppressed;
+/// The image and the navigation bar each sit under a gate that shares one
+/// revocation, so a split state is itself a leak.
+bool _previewPaintSuppressed(WidgetTester tester) {
+  final states = tester
+      .renderObjectList<PhotosLibraryPreviewPaintGateRenderObject>(
+        find.byType(PhotosLibraryPreviewPaintGate),
+      )
+      .map((gate) => gate.paintSuppressed)
+      .toSet();
+  expect(states, isNotEmpty, reason: 'no preview paint gate is built');
+  expect(states, hasLength(1), reason: 'preview paint gates disagree');
+  return states.single;
+}
 
 PhotosLibraryScreen _screen({
   Key? key,
